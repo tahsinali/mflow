@@ -1,6 +1,17 @@
 @import "tailwindcss";
 @import "./dailyreview/theme.css";
 
+/* Make Tailwind's `dark:` variant follow the SAME rule the tokens do: an explicit [data-theme]
+   choice wins in either direction, and the un-stamped default falls through to the OS setting.
+   Without this, `dark:` would track prefers-color-scheme only and silently ignore the in-app
+   toggle — so a `dark:`-styled element would disagree with every token-styled element beside it. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) { @slot; }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) { @slot; }
+  }
+}
+
 /* App design tokens — proof-of-concept palette + type, applied live on SO Dispatch first.
    Additive only: these are new Tailwind utility names (bg-accent, text-ink, etc.), so pages
    that don't opt in are byte-identical to before. See docs/superpowers/specs for the rollout call.
@@ -12,6 +23,11 @@
   --color-canvas: #eef0f6;
   --color-surface: rgba(255, 255, 255, 0.72);
   --color-surface-alt: rgba(255, 255, 255, 0.5);
+  /* OPAQUE surface for anything that floats over page content — drawers, modals, dropdowns, popovers.
+     The glass `surface` above is translucent by design, which is right for cards sitting ON the page
+     but makes an overlay see-through (content reads straight through the panel). Use this instead
+     whenever the element covers something. */
+  --color-surface-solid: #ffffff;
   --color-ink: #1b1b22;
   --color-ink-soft: #6a6b78;
   --color-ink-faint: #9a9aa8;
@@ -39,6 +55,7 @@
     --color-canvas: #0b0b12;
     --color-surface: rgba(255, 255, 255, 0.045);
     --color-surface-alt: rgba(255, 255, 255, 0.03);
+    --color-surface-solid: #16161d;
     --color-ink: #f4f3fa;
     --color-ink-soft: #a8a6c0;
     --color-ink-faint: #6e6c87;
@@ -62,6 +79,7 @@
   --color-canvas: #0b0b12;
   --color-surface: rgba(255, 255, 255, 0.045);
   --color-surface-alt: rgba(255, 255, 255, 0.03);
+  --color-surface-solid: #16161d;
   --color-ink: #f4f3fa;
   --color-ink-soft: #a8a6c0;
   --color-ink-faint: #6e6c87;
@@ -81,6 +99,11 @@
   --color-blob-b: #3ddc84;
 }
 
+/* The app's own ground. Pages sit inside AppShell (which sets bg-canvas/text-ink), but anything
+   rendered outside it — the login screen, an error boundary — would otherwise inherit the browser's
+   default white/black and invert wrongly in dark mode. */
 body {
   font-family: var(--font-sans);
+  background: var(--color-canvas);
+  color: var(--color-ink);
 }

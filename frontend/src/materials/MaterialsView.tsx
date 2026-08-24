@@ -41,17 +41,17 @@ interface AlertsResponse {
 
 function StatusPill({ status }: { status: Material['status'] }) {
   if (status === 'ok') return (
-    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">ok</span>
+    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-surface-alt text-ink-soft">ok</span>
   )
   if (status === 'amber') return (
-    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">amber</span>
+    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-warn-soft text-warn">amber</span>
   )
   if (status === 'red') return (
-    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-red-100 text-red-700">red</span>
+    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-bad-soft text-bad">red</span>
   )
   // out
   return (
-    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">out</span>
+    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-bad-soft text-bad">out</span>
   )
 }
 
@@ -120,7 +120,7 @@ export default function MaterialsView() {
     }
   }
 
-  if (loading) return <div className="p-4 text-sm text-gray-500">Loading materials…</div>
+  if (loading) return <div className="p-4 text-sm text-ink-soft">Loading materials…</div>
 
   const exportCsv = () => {
     const csv = toCsv(items, [
@@ -136,28 +136,28 @@ export default function MaterialsView() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-2xl mx-auto">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Packing Materials</h1>
+        <h1 className="font-semibold text-ink">Packing Materials</h1>
         <div className="flex items-center gap-2">
           <CsvButton onClick={exportCsv} disabled={items.length === 0} />
-          {isInv && <a href="/materials/config" className="text-sm text-blue-600">+ Config</a>}
+          {isInv && <a href="/materials/config" className="text-sm text-accent">+ Config</a>}
         </div>
       </div>
-      <a href={isInv ? '/admin' : '/tasks'} className="text-sm text-blue-600">← Back</a>
+      <a href={isInv ? '/admin' : '/tasks'} className="text-sm text-accent">← Back</a>
 
       {alerts && alerts.projected.length > 0 && (() => {
         // Label = name + its packing type (front label / back label / pouch …), so same-named labels
         // and pouches are distinguishable in the alert.
         const labelById = new Map(items.map(m => [m._id, `${m.name}${m.category ? ` — ${packCatLabel(m.category)}` : ''}`]))
         return (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 space-y-1">
-            <p className="text-sm font-semibold text-amber-800">
+          <div className="rounded-lg border border-warn bg-warn-soft px-4 py-3 space-y-1">
+            <p className="text-sm font-semibold text-warn">
               ⚠️ {alerts.projected.length} material{alerts.projected.length !== 1 ? 's' : ''} projected short for the next {alerts.horizonDays} days' plan
             </p>
             <ul className="list-disc list-inside space-y-0.5">
               {alerts.projected.map(p => (
-                <li key={p.materialId} className="text-sm text-amber-700">
+                <li key={p.materialId} className="text-sm text-warn">
                   {labelById.get(p.materialId) ?? p.materialId}
                 </li>
               ))}
@@ -169,19 +169,19 @@ export default function MaterialsView() {
       {isInv && leftovers.length > 0 && (
         <div className="space-y-2">
           {leftovers.map(l => (
-            <div key={l.flagId} className="rounded-lg border border-purple-300 bg-purple-50 px-4 py-3 space-y-2">
-              <p className="text-sm font-semibold text-purple-800">
+            <div key={l.flagId} className="rounded-lg border border-accent bg-accent-soft px-4 py-3 space-y-2">
+              <p className="text-sm font-semibold text-accent">
                 {l.delta} coded article{l.delta !== 1 ? 's' : ''} left over
                 {l.batchCode ? ` · batch ${l.batchCode}` : ''}
               </p>
-              <p className="text-xs text-purple-700">{l.materials.map(m => m.name).join(', ')}</p>
+              <p className="text-xs text-accent">{l.materials.map(m => m.name).join(', ')}</p>
               <div className="flex gap-2">
                 <button onClick={() => resolveLeftover(l.flagId, 'reuse')} disabled={resolving === l.flagId}
-                  className="flex-1 text-xs bg-green-600 text-white rounded-lg py-2 font-medium disabled:opacity-40">
+                  className="flex-1 text-xs bg-good text-white rounded-lg py-2 font-medium disabled:opacity-40">
                   Reuse (credit stock)
                 </button>
                 <button onClick={() => resolveLeftover(l.flagId, 'discard')} disabled={resolving === l.flagId}
-                  className="flex-1 text-xs border border-red-300 text-red-700 rounded-lg py-2 font-medium disabled:opacity-40">
+                  className="flex-1 text-xs border border-bad text-bad rounded-lg py-2 font-medium disabled:opacity-40">
                   Discard
                 </button>
               </div>
@@ -190,35 +190,35 @@ export default function MaterialsView() {
         </div>
       )}
 
-      {err && <p className="text-sm text-red-600">{err}</p>}
+      {err && <p className="text-sm text-bad">{err}</p>}
 
       {items.length === 0 && !err && (
-        <p className="text-sm text-gray-400">No materials configured yet.</p>
+        <p className="text-sm text-ink-faint">No materials configured yet.</p>
       )}
 
       {items.length > 0 && (
-        <div className="bg-white rounded-lg shadow-sm overflow-hidden">
+        <div className="bg-surface rounded-lg shadow-sm overflow-hidden">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-gray-100">
-                <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500">Name</th>
-                <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500">Category</th>
-                <th className="text-right px-4 py-2.5 text-xs font-medium text-gray-500">On hand</th>
-                <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500">Unit</th>
-                <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500">Status</th>
+              <tr className="border-b border-line-soft">
+                <th className="text-left px-4 py-2.5 text-xs font-medium text-ink-soft">Name</th>
+                <th className="text-left px-4 py-2.5 text-xs font-medium text-ink-soft">Category</th>
+                <th className="text-right px-4 py-2.5 text-xs font-medium text-ink-soft">On hand</th>
+                <th className="text-left px-4 py-2.5 text-xs font-medium text-ink-soft">Unit</th>
+                <th className="text-left px-4 py-2.5 text-xs font-medium text-ink-soft">Status</th>
                 <th className="px-4 py-2.5"></th>
               </tr>
             </thead>
             <tbody>
               {items.map((m) => (
-                <tr key={m._id} className="border-t border-gray-50">
-                  <td className="px-4 py-3 font-medium text-gray-900">
+                <tr key={m._id} className="border-t border-line-soft">
+                  <td className="px-4 py-3 font-medium text-ink">
                     {m.name}
-                    {m.size && <span className="ml-1 text-xs text-gray-400">{m.size}</span>}
+                    {m.size && <span className="ml-1 text-xs text-ink-faint">{m.size}</span>}
                   </td>
-                  <td className="px-4 py-3 text-gray-600 capitalize">{m.category}</td>
-                  <td className={`px-4 py-3 text-right tabular-nums ${m.onHand < 0 ? 'text-red-600 font-semibold' : 'text-gray-900'}`}>{m.onHand}</td>
-                  <td className="px-4 py-3 text-gray-500">{m.unit}</td>
+                  <td className="px-4 py-3 text-ink-soft capitalize">{m.category}</td>
+                  <td className={`px-4 py-3 text-right tabular-nums ${m.onHand < 0 ? 'text-bad font-semibold' : 'text-ink'}`}>{m.onHand}</td>
+                  <td className="px-4 py-3 text-ink-soft">{m.unit}</td>
                   <td className="px-4 py-3">
                     <StatusPill status={m.status} />
                   </td>
@@ -228,7 +228,7 @@ export default function MaterialsView() {
                         <button
                           disabled={flagging === m._id}
                           onClick={() => flagLow(m._id)}
-                          className="text-xs text-amber-600 border border-amber-200 rounded px-2 py-0.5 disabled:opacity-40"
+                          className="text-xs text-warn border border-warn rounded px-2 py-0.5 disabled:opacity-40"
                         >
                           Flag low
                         </button>

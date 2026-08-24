@@ -29,10 +29,10 @@ interface JobsResp { jobs: JobRow[]; clients: Client[] }
 
 // Status → chip. Dispatch state refines "completed" (packed, awaiting/partial dispatch).
 const STATUS_CHIP: Record<string, string> = {
-  pending: 'bg-gray-100 text-gray-600', in_progress: 'bg-amber-100 text-amber-700',
-  qc_hold: 'bg-red-100 text-red-700', completed: 'bg-blue-100 text-blue-700',
-  dispatched: 'bg-green-100 text-green-700', cancelled: 'bg-gray-100 text-gray-400 line-through',
-  expired: 'bg-gray-100 text-gray-400', superseded: 'bg-indigo-50 text-indigo-600',
+  pending: 'bg-surface-alt text-ink-soft', in_progress: 'bg-warn-soft text-warn',
+  qc_hold: 'bg-bad-soft text-bad', completed: 'bg-accent-soft text-accent',
+  dispatched: 'bg-good-soft text-good', cancelled: 'bg-surface-alt text-ink-faint line-through',
+  expired: 'bg-surface-alt text-ink-faint', superseded: 'bg-accent-soft text-accent',
 }
 const STATUSES = ['pending', 'in_progress', 'qc_hold', 'completed', 'dispatched', 'cancelled']
 const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' }) : '—'
@@ -85,84 +85,84 @@ export default function JobsPage() {
   useEffect(() => { load() }, [status, clientGstin]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-2xl mx-auto space-y-4">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Jobs</h1>
-        <span className="text-xs text-gray-400">{jobs.length}{jobs.length === 300 ? '+' : ''} shown</span>
+        <h1 className="font-semibold text-ink">Jobs</h1>
+        <span className="text-xs text-ink-faint">{jobs.length}{jobs.length === 300 ? '+' : ''} shown</span>
       </div>
-      <p className="text-xs text-gray-400">Find any job by short ID, PO, SKU or batch code — any status. Tap a row for its full trace.</p>
+      <p className="text-xs text-ink-faint">Find any job by short ID, PO, SKU or batch code — any status. Tap a row for its full trace.</p>
 
       <div className="flex gap-2">
-        <div className="flex-1 flex items-center gap-2 bg-white border border-gray-200 rounded-lg px-2">
-          <Search className="w-4 h-4 text-gray-400 shrink-0" />
+        <div className="flex-1 flex items-center gap-2 bg-surface border border-line rounded-lg px-2">
+          <Search className="w-4 h-4 text-ink-faint shrink-0" />
           <input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && load()}
             placeholder="SH-1, PO number, SKU, batch code…" className="flex-1 py-2 text-sm outline-none bg-transparent" />
-          {q && <button onClick={() => { setQ(''); load('') }} className="text-xs text-gray-400 shrink-0">clear</button>}
+          {q && <button onClick={() => { setQ(''); load('') }} className="text-xs text-ink-faint shrink-0">clear</button>}
         </div>
-        <button onClick={() => load()} className="bg-gray-900 text-white rounded-lg px-4 text-sm font-medium">Search</button>
+        <button onClick={() => load()} className="bg-ink text-canvas rounded-lg px-4 text-sm font-medium">Search</button>
       </div>
       <div className="flex gap-2">
-        <select value={status} onChange={e => setStatus(e.target.value)} className="flex-1 text-xs border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
+        <select value={status} onChange={e => setStatus(e.target.value)} className="flex-1 text-xs border border-line rounded-lg px-2 py-1.5 bg-surface">
           <option value="">All statuses</option>
           {STATUSES.map(s => <option key={s} value={s} className="capitalize">{humanStatus(s)}</option>)}
         </select>
-        <select value={clientGstin} onChange={e => setClientGstin(e.target.value)} className="flex-1 text-xs border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
+        <select value={clientGstin} onChange={e => setClientGstin(e.target.value)} className="flex-1 text-xs border border-line rounded-lg px-2 py-1.5 bg-surface">
           <option value="">All clients</option>
           {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientShortName ?? c.clientName}</option>)}
         </select>
       </div>
 
-      {err && <p className="text-xs text-red-600">{err}</p>}
-      {loading && <p className="text-sm text-gray-400">Loading…</p>}
-      {!loading && jobs.length === 0 && !err && <p className="text-sm text-gray-400">No jobs match.</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
+      {loading && <p className="text-sm text-ink-faint">Loading…</p>}
+      {!loading && jobs.length === 0 && !err && <p className="text-sm text-ink-faint">No jobs match.</p>}
 
-      <div className="bg-white rounded-lg shadow-sm divide-y divide-gray-100">
+      <div className="bg-surface rounded-lg shadow-sm divide-y divide-line">
         {jobs.map(j => {
           const short = (j.shortfallUnits ?? 0) > 0
           const open = cancelId === j._id
           return (
             <div key={j._id}>
-              <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50">
+              <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-surface-alt">
                 <Link to={`/trace/${encodeURIComponent(j._id)}`} className="flex items-center gap-3 min-w-0 flex-1">
-                  <span className="text-[11px] text-gray-400 tabular-nums w-12 shrink-0">{fmtDate(j.deliveryDeadline)}</span>
+                  <span className="text-[11px] text-ink-faint tabular-nums w-12 shrink-0">{fmtDate(j.deliveryDeadline)}</span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm text-gray-800 truncate">
+                    <p className="text-sm text-ink truncate">
                       {j.shortId && <span className="font-medium">{j.shortId}</span>}
                       {j.shortId ? ' · ' : ''}<span className="capitalize">{j.skuLabel ?? '—'}</span>
-                      {j.packSizeGrams ? <span className="text-gray-400"> · {fmtPack(j.packSizeGrams)}</span> : ''}
+                      {j.packSizeGrams ? <span className="text-ink-faint"> · {fmtPack(j.packSizeGrams)}</span> : ''}
                     </p>
-                    <p className="text-[11px] text-gray-400 truncate" title={j.clientShortName ? (j.clientName ?? undefined) : undefined}>
+                    <p className="text-[11px] text-ink-faint truncate" title={j.clientShortName ? (j.clientName ?? undefined) : undefined}>
                       {j.clientShortName ?? j.clientName ?? '—'}{j.poNumber ? ` · ${j.poNumber}` : ''}
                       {j.packedUnits != null && j.targetUnits != null ? ` · ${j.packedUnits}/${j.targetUnits}` : ''}
-                      {short ? <span className="text-red-600 font-medium"> · {j.shortfallUnits} short</span> : ''}
+                      {short ? <span className="text-bad font-medium"> · {j.shortfallUnits} short</span> : ''}
                     </p>
                   </div>
                 </Link>
-                <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 capitalize ${STATUS_CHIP[j.status] ?? 'bg-gray-100 text-gray-500'}`}>
+                <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 capitalize ${STATUS_CHIP[j.status] ?? 'bg-surface-alt text-ink-soft'}`}>
                   {j.status === 'completed' && j.dispatchState === 'partially_dispatched' ? 'partial' : humanStatus(j.status)}
                 </span>
                 {canManage && isCancellable(j) && (
                   <button onClick={() => { setCancelId(open ? null : j._id); setReason(''); setRowErr(null) }}
-                    className="text-[11px] text-red-600 hover:text-red-700 shrink-0">{open ? 'close' : 'Cancel'}</button>
+                    className="text-[11px] text-bad hover:text-bad shrink-0">{open ? 'close' : 'Cancel'}</button>
                 )}
                 {canManage && j.status === 'cancelled' && (
                   <button onClick={() => reopenJob(j._id)} disabled={busy}
-                    className="text-[11px] text-blue-600 hover:text-blue-700 shrink-0 disabled:opacity-40">Reopen</button>
+                    className="text-[11px] text-accent hover:text-accent shrink-0 disabled:opacity-40">Reopen</button>
                 )}
               </div>
               {open && (
-                <div className="px-4 pb-3 pt-1 bg-gray-50 space-y-2">
-                  <p className="text-[11px] text-gray-500">Cancel this job (won't fulfil) — its PO siblings are untouched. Reversible via Reopen.</p>
+                <div className="px-4 pb-3 pt-1 bg-surface-alt space-y-2">
+                  <p className="text-[11px] text-ink-soft">Cancel this job (won't fulfil) — its PO siblings are untouched. Reversible via Reopen.</p>
                   <input value={reason} onChange={e => setReason(e.target.value)} placeholder="reason (required)"
-                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                    className="w-full border border-line rounded-lg px-3 py-2 text-sm" />
                   <div className="flex gap-2">
                     <button onClick={() => cancelJob(j._id)} disabled={!reason.trim() || busy}
-                      className="bg-red-600 text-white rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">Confirm cancel</button>
-                    <button onClick={() => { setCancelId(null); setRowErr(null) }} className="text-sm text-gray-500 px-3 py-1.5">Keep job</button>
+                      className="bg-bad text-white rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">Confirm cancel</button>
+                    <button onClick={() => { setCancelId(null); setRowErr(null) }} className="text-sm text-ink-soft px-3 py-1.5">Keep job</button>
                   </div>
                 </div>
               )}
-              {rowErr?.id === j._id && <p className="px-4 pb-2 text-[11px] text-red-600">{rowErr.msg}</p>}
+              {rowErr?.id === j._id && <p className="px-4 pb-2 text-[11px] text-bad">{rowErr.msg}</p>}
             </div>
           )
         })}

@@ -38,15 +38,15 @@ const KIND_LABEL: Record<Kind, string> = {
   packing: 'Packing', raw: 'Raw Materials', intermediate: 'Intermediate', whitelabel: 'White-Label', consumable: 'Consumables',
 }
 const KIND_CHIP: Record<Kind, string> = {
-  packing: 'bg-sky-100 text-sky-700', raw: 'bg-amber-100 text-amber-700',
-  intermediate: 'bg-violet-100 text-violet-700', whitelabel: 'bg-emerald-100 text-emerald-700',
-  consumable: 'bg-rose-100 text-rose-700',
+  packing: 'bg-accent-soft text-accent', raw: 'bg-warn-soft text-warn',
+  intermediate: 'bg-accent-soft text-accent', whitelabel: 'bg-good-soft text-good',
+  consumable: 'bg-bad-soft text-bad',
 }
 const STATUS_CHIP: Record<string, string> = {
-  draft: 'bg-gray-100 text-gray-500', pending_approval: 'bg-amber-100 text-amber-700',
-  approved: 'bg-blue-100 text-blue-700', sent: 'bg-blue-100 text-blue-700',
-  partially_received: 'bg-indigo-100 text-indigo-700', received: 'bg-green-100 text-green-700',
-  closed: 'bg-gray-100 text-gray-400',
+  draft: 'bg-surface-alt text-ink-soft', pending_approval: 'bg-warn-soft text-warn',
+  approved: 'bg-accent-soft text-accent', sent: 'bg-accent-soft text-accent',
+  partially_received: 'bg-accent-soft text-accent', received: 'bg-good-soft text-good',
+  closed: 'bg-surface-alt text-ink-faint',
 }
 
 function rangeFor(preset: Preset, fromInput: string, toInput: string): { from?: string; to?: string } {
@@ -105,7 +105,7 @@ export default function PoHistoryTab() {
   const receiptedCount = useMemo(() => allRows.filter(r => (r.receipts?.length ?? 0) > 0).length, [allRows])
   const s = report?.summary
 
-  const inp = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white'
+  const inp = 'border border-line rounded-lg px-2 py-1.5 text-sm bg-surface'
   const kindTabs: (Kind | 'all')[] = ['all', 'raw', 'intermediate', 'packing', 'whitelabel', 'consumable']
 
   const tiles = useMemo(() => {
@@ -120,13 +120,13 @@ export default function PoHistoryTab() {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-gray-500">Every stock purchase order — raw, intermediate, packing, white-label &amp; consumables — raised in the selected window. Tap a row for the full order.</p>
+      <p className="text-xs text-ink-soft">Every stock purchase order — raw, intermediate, packing, white-label &amp; consumables — raised in the selected window. Tap a row for the full order.</p>
 
       {/* Type tabs */}
       <div className="flex flex-wrap gap-1">
         {kindTabs.map(k => (
           <button key={k} onClick={() => setKind(k)}
-            className={`text-xs px-3 py-1.5 rounded-full border ${kind === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
+            className={`text-xs px-3 py-1.5 rounded-full border ${kind === k ? 'bg-ink text-canvas border-ink' : 'bg-surface text-ink-soft border-line hover:bg-surface-alt'}`}>
             {k === 'all' ? 'All types' : KIND_LABEL[k]}
           </button>
         ))}
@@ -134,10 +134,10 @@ export default function PoHistoryTab() {
 
       {/* Search + filters */}
       <div className="flex flex-wrap items-end gap-2">
-        <label className="text-xs font-medium text-gray-500 flex-1 min-w-[12rem]">Search
+        <label className="text-xs font-medium text-ink-soft flex-1 min-w-[12rem]">Search
           <input className={`${inp} block mt-0.5 w-full`} placeholder="PO no. or vendor…" value={search} onChange={e => setSearch(e.target.value)} />
         </label>
-        <label className="text-xs font-medium text-gray-500">Range
+        <label className="text-xs font-medium text-ink-soft">Range
           <select className={`${inp} block mt-0.5`} value={preset} onChange={e => setPreset(e.target.value as Preset)}>
             <option value="7d">Last 7 days</option>
             <option value="30d">Last 30 days</option>
@@ -148,36 +148,36 @@ export default function PoHistoryTab() {
         </label>
         {preset === 'range' && (
           <>
-            <label className="text-xs font-medium text-gray-500">From
+            <label className="text-xs font-medium text-ink-soft">From
               <input type="date" className={`${inp} block mt-0.5`} value={fromInput} max={toInput || istDateInput(new Date())} onChange={e => setFromInput(e.target.value)} />
             </label>
-            <label className="text-xs font-medium text-gray-500">To
+            <label className="text-xs font-medium text-ink-soft">To
               <input type="date" className={`${inp} block mt-0.5`} value={toInput} min={fromInput} max={istDateInput(new Date())} onChange={e => setToInput(e.target.value)} />
             </label>
           </>
         )}
-        <label className="text-xs font-medium text-gray-500">Vendor
+        <label className="text-xs font-medium text-ink-soft">Vendor
           <select className={`${inp} block mt-0.5 max-w-[14rem]`} value={vendorId} onChange={e => setVendorId(e.target.value)} disabled={!report || report.vendors.length === 0}>
             <option value="">All vendors</option>
             {report?.vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
         </label>
-        <label className="text-xs font-medium text-gray-600 flex items-center gap-1.5 pb-1.5 cursor-pointer select-none">
-          <input type="checkbox" className="rounded border-gray-300" checked={onlyWithReceipts} onChange={e => setOnlyWithReceipts(e.target.checked)} />
+        <label className="text-xs font-medium text-ink-soft flex items-center gap-1.5 pb-1.5 cursor-pointer select-none">
+          <input type="checkbox" className="rounded border-line" checked={onlyWithReceipts} onChange={e => setOnlyWithReceipts(e.target.checked)} />
           Only with receipts{receiptedCount > 0 ? ` (${receiptedCount})` : ''}
         </label>
       </div>
 
-      {error && <p className="text-sm text-red-600">Couldn’t load purchase orders. {error}</p>}
+      {error && <p className="text-sm text-bad">Couldn’t load purchase orders. {error}</p>}
 
       {/* Summary tiles */}
       {s && (
         <div className={`grid grid-cols-1 gap-3 ${money ? 'sm:grid-cols-3' : 'sm:grid-cols-1'}`}>
           {tiles.map(t => (
-            <div key={t.label} className="bg-white rounded-xl border border-gray-200 p-3">
-              <div className="text-[11px] uppercase tracking-wide text-gray-500">{t.label}</div>
-              <div className="text-xl font-semibold text-gray-900 mt-0.5 tabular-nums">{t.value}</div>
-              <div className="text-[11px] text-gray-400 mt-0.5">{t.sub}</div>
+            <div key={t.label} className="bg-surface rounded-xl border border-line p-3">
+              <div className="text-[11px] uppercase tracking-wide text-ink-soft">{t.label}</div>
+              <div className="text-xl font-semibold text-ink mt-0.5 tabular-nums">{t.value}</div>
+              <div className="text-[11px] text-ink-faint mt-0.5">{t.sub}</div>
             </div>
           ))}
         </div>
@@ -187,10 +187,10 @@ export default function PoHistoryTab() {
       {s && money && kind === 'all' && s.byKind.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {s.byKind.map(k => (
-            <div key={k.kind} className="bg-white rounded-lg border border-gray-200 px-3 py-1.5 text-xs flex items-center gap-2">
+            <div key={k.kind} className="bg-surface rounded-lg border border-line px-3 py-1.5 text-xs flex items-center gap-2">
               <span className={`px-2 py-0.5 rounded-full ${KIND_CHIP[k.kind]}`}>{KIND_LABEL[k.kind]}</span>
-              <span className="text-gray-500">{k.count} PO{k.count !== 1 ? 's' : ''}</span>
-              <span className="font-semibold text-gray-800 tabular-nums">{rupees(k.total)}</span>
+              <span className="text-ink-soft">{k.count} PO{k.count !== 1 ? 's' : ''}</span>
+              <span className="font-semibold text-ink tabular-nums">{rupees(k.total)}</span>
             </div>
           ))}
         </div>
@@ -198,14 +198,14 @@ export default function PoHistoryTab() {
 
       {/* Table */}
       {loading ? (
-        <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>
+        <p className="text-sm text-ink-faint py-8 text-center">Loading…</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-gray-400 py-8 text-center">No purchase orders match these filters.</p>
+        <p className="text-sm text-ink-faint py-8 text-center">No purchase orders match these filters.</p>
       ) : (
-        <div className="overflow-x-auto bg-white rounded-lg border border-gray-200">
+        <div className="overflow-x-auto bg-surface rounded-lg border border-line">
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wide text-gray-500 border-b border-gray-100">
+              <tr className="text-left text-[11px] uppercase tracking-wide text-ink-soft border-b border-line-soft">
                 <th className="px-3 py-2 font-medium">Date</th>
                 <th className="px-3 py-2 font-medium">PO No.</th>
                 <th className="px-3 py-2 font-medium">Type</th>
@@ -219,34 +219,34 @@ export default function PoHistoryTab() {
             </thead>
             <tbody>
               {rows.map(r => (
-                <tr key={r.id} onClick={() => setSelected(r)} className="border-b border-gray-50 last:border-0 cursor-pointer hover:bg-gray-50">
-                  <td className="px-3 py-2 whitespace-nowrap text-gray-600">{fmtDate(r.createdAt)}</td>
-                  <td className="px-3 py-2 whitespace-nowrap font-mono text-gray-800">{r.poNumber || '—'}</td>
+                <tr key={r.id} onClick={() => setSelected(r)} className="border-b border-line-soft last:border-0 cursor-pointer hover:bg-surface-alt">
+                  <td className="px-3 py-2 whitespace-nowrap text-ink-soft">{fmtDate(r.createdAt)}</td>
+                  <td className="px-3 py-2 whitespace-nowrap font-mono text-ink">{r.poNumber || '—'}</td>
                   <td className="px-3 py-2 whitespace-nowrap">
                     <span className={`text-[11px] px-2 py-0.5 rounded-full ${KIND_CHIP[r.kind]}`}>{KIND_LABEL[r.kind]}</span>
                   </td>
-                  <td className="px-3 py-2 text-gray-700">{r.vendorName}</td>
+                  <td className="px-3 py-2 text-ink-soft">{r.vendorName}</td>
                   <td className="px-3 py-2 whitespace-nowrap">
-                    <span className={`text-[11px] px-2 py-0.5 rounded-full capitalize ${STATUS_CHIP[r.status] ?? 'bg-gray-100 text-gray-500'}`}>
+                    <span className={`text-[11px] px-2 py-0.5 rounded-full capitalize ${STATUS_CHIP[r.status] ?? 'bg-surface-alt text-ink-soft'}`}>
                       {r.status.replace(/_/g, ' ')}
                     </span>
                   </td>
-                  <td className="px-3 py-2 text-right text-gray-600 tabular-nums">{r.lineCount}</td>
-                  <td className="px-3 py-2 text-right text-gray-600 tabular-nums">{r.qtyOrdered.toLocaleString('en-IN')}</td>
-                  {money && <td className="px-3 py-2 text-right font-medium text-gray-900 tabular-nums">{rupees(r.total)}</td>}
+                  <td className="px-3 py-2 text-right text-ink-soft tabular-nums">{r.lineCount}</td>
+                  <td className="px-3 py-2 text-right text-ink-soft tabular-nums">{r.qtyOrdered.toLocaleString('en-IN')}</td>
+                  {money && <td className="px-3 py-2 text-right font-medium text-ink tabular-nums">{rupees(r.total)}</td>}
                   <td className="px-3 py-2">
                     {r.receipts && r.receipts.length > 0 ? (
                       <div className="flex flex-wrap items-center gap-1.5">
                         {r.receipts.map((rc, i) => (
                           <a key={i} href={rc.photoUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}
                             title={`Receipt ${i + 1}${rc.receivedByName ? ` · ${rc.receivedByName}` : ''}${rc.receivedAt ? ` · ${fmtDate(rc.receivedAt)}` : ''}`}
-                            className="block h-9 w-9 rounded border border-gray-200 overflow-hidden hover:ring-2 hover:ring-blue-300">
+                            className="block h-9 w-9 rounded border border-line overflow-hidden hover:ring-2 hover:ring-accent">
                             <img src={rc.photoUrl} alt={`Receipt ${i + 1}`} className="h-full w-full object-cover" loading="lazy" />
                           </a>
                         ))}
                       </div>
                     ) : (
-                      <span className="text-[11px] text-gray-300">—</span>
+                      <span className="text-[11px] text-ink-faint">—</span>
                     )}
                   </td>
                 </tr>
@@ -266,26 +266,26 @@ function PoDetailDrawer({ row, money, onClose }: { row: PoRow; money: boolean; o
   return (
     <>
       <div className="fixed inset-0 bg-black/40 z-40" onClick={onClose} />
-      <div className="fixed top-0 right-0 bottom-0 w-[min(460px,92vw)] bg-white border-l border-gray-200 z-50 overflow-y-auto p-5 space-y-4">
+      <div className="fixed top-0 right-0 bottom-0 w-[min(460px,92vw)] bg-surface-solid border-l border-line z-50 overflow-y-auto p-5 space-y-4">
         <div className="flex justify-between items-start">
           <div>
-            <p className="font-mono text-sm font-semibold text-gray-900">{row.poNumber || '—'}</p>
-            <p className="text-xs text-gray-500 mt-1 flex items-center gap-2">
+            <p className="font-mono text-sm font-semibold text-ink">{row.poNumber || '—'}</p>
+            <p className="text-xs text-ink-soft mt-1 flex items-center gap-2">
               <span className={`px-2 py-0.5 rounded-full ${KIND_CHIP[row.kind]}`}>{KIND_LABEL[row.kind]}</span>
               {row.vendorName} · {fmtDate(row.createdAt)}
             </p>
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-xl leading-none" aria-label="Close">✕</button>
+          <button onClick={onClose} className="text-ink-faint hover:text-ink-soft text-xl leading-none" aria-label="Close">✕</button>
         </div>
 
-        <span className={`inline-block text-[11px] px-2 py-0.5 rounded-full capitalize ${STATUS_CHIP[row.status] ?? 'bg-gray-100 text-gray-500'}`}>
+        <span className={`inline-block text-[11px] px-2 py-0.5 rounded-full capitalize ${STATUS_CHIP[row.status] ?? 'bg-surface-alt text-ink-soft'}`}>
           {row.status.replace(/_/g, ' ')}
         </span>
 
-        <div className="border border-gray-100 rounded-lg overflow-hidden">
+        <div className="border border-line-soft rounded-lg overflow-hidden">
           <table className="w-full text-sm">
             <thead>
-              <tr className="bg-gray-50 border-b border-gray-100 text-[11px] text-gray-500">
+              <tr className="bg-surface-alt border-b border-line-soft text-[11px] text-ink-soft">
                 <th className="text-left px-3 py-2 font-medium">Item</th>
                 <th className="text-right px-2 py-2 font-medium">Ordered</th>
                 <th className="text-right px-2 py-2 font-medium">Recv</th>
@@ -295,36 +295,36 @@ function PoDetailDrawer({ row, money, onClose }: { row: PoRow; money: boolean; o
             </thead>
             <tbody>
               {(row.lines ?? []).map((l, i) => (
-                <tr key={i} className="border-t border-gray-50">
-                  <td className="px-3 py-2 text-gray-700 text-xs">{l.name}</td>
-                  <td className="px-2 py-2 text-right tabular-nums text-gray-900">{l.qtyOrdered.toLocaleString('en-IN')}</td>
-                  <td className="px-2 py-2 text-right tabular-nums text-gray-500">{l.qtyReceived.toLocaleString('en-IN')}</td>
-                  {money && <td className="px-2 py-2 text-right tabular-nums text-gray-900">{l.unitCost || '—'}</td>}
-                  <td className="px-2 py-2 text-right tabular-nums text-gray-500">{l.gstRate || 0}</td>
+                <tr key={i} className="border-t border-line-soft">
+                  <td className="px-3 py-2 text-ink-soft text-xs">{l.name}</td>
+                  <td className="px-2 py-2 text-right tabular-nums text-ink">{l.qtyOrdered.toLocaleString('en-IN')}</td>
+                  <td className="px-2 py-2 text-right tabular-nums text-ink-soft">{l.qtyReceived.toLocaleString('en-IN')}</td>
+                  {money && <td className="px-2 py-2 text-right tabular-nums text-ink">{l.unitCost || '—'}</td>}
+                  <td className="px-2 py-2 text-right tabular-nums text-ink-soft">{l.gstRate || 0}</td>
                 </tr>
               ))}
               {(row.lines?.length ?? 0) === 0 && (
-                <tr><td colSpan={money ? 5 : 4} className="px-3 py-3 text-xs text-gray-400">No line detail on this PO.</td></tr>
+                <tr><td colSpan={money ? 5 : 4} className="px-3 py-3 text-xs text-ink-faint">No line detail on this PO.</td></tr>
               )}
             </tbody>
           </table>
         </div>
 
-        {money && <p className="text-xs text-gray-600 text-right font-medium tabular-nums">Total (incl. GST): {rupees(total)}</p>}
+        {money && <p className="text-xs text-ink-soft text-right font-medium tabular-nums">Total (incl. GST): {rupees(total)}</p>}
 
-        <p className="text-[11px] text-gray-400 leading-relaxed">
+        <p className="text-[11px] text-ink-faint leading-relaxed">
           {row.createdByName ? `Raised by ${row.createdByName}` : 'Raised'} on {fmtDate(row.createdAt)}
           {row.qtyReceived > 0 ? ` · ${row.qtyReceived.toLocaleString('en-IN')} of ${row.qtyOrdered.toLocaleString('en-IN')} received` : ''}
         </p>
 
         {row.receipts && row.receipts.length > 0 && (
           <div className="space-y-1.5">
-            <p className="text-[11px] uppercase tracking-wide text-gray-500">Receipt photos</p>
+            <p className="text-[11px] uppercase tracking-wide text-ink-soft">Receipt photos</p>
             <div className="flex flex-wrap gap-2">
               {row.receipts.map((rc, i) => (
                 <a key={i} href={rc.photoUrl} target="_blank" rel="noreferrer"
                   title={`${rc.receivedByName || ''}${rc.receivedAt ? ` · ${fmtDate(rc.receivedAt)}` : ''}`}
-                  className="block h-16 w-16 rounded border border-gray-200 overflow-hidden hover:ring-2 hover:ring-blue-300">
+                  className="block h-16 w-16 rounded border border-line overflow-hidden hover:ring-2 hover:ring-accent">
                   <img src={rc.photoUrl} alt={`Receipt ${i + 1}`} className="h-full w-full object-cover" loading="lazy" />
                 </a>
               ))}

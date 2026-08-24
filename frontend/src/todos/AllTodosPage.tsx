@@ -39,16 +39,16 @@ export default function AllTodosPage() {
 
   return (
     <div className="p-3 space-y-3 max-w-xl mx-auto">
-      <h1 className="text-lg font-bold text-slate-800">All To-Dos</h1>
+      <h1 className="text-lg font-bold text-ink">All To-Dos</h1>
       <TodoFilterBar view="all" value={filters} onChange={setFilters} assignees={directory} />
-      <button onClick={() => setSheet({ mode: 'create' })} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium">+ Add to-do</button>
+      <button onClick={() => setSheet({ mode: 'create' })} className="w-full bg-accent text-white rounded-lg py-2 text-sm font-medium">+ Add to-do</button>
       {GROUPS.map(g => {
         const items = hydratedTodos.filter(t => t.status === g.key)
         if (g.key === 'completed') {
           return (
             <div key={g.key}>
-              <button onClick={() => setShowCompleted(s => !s)} className="w-full text-left px-1 text-xs font-semibold text-slate-500">
-                {g.label} {showCompleted ? '▾' : '▸'} <span className="text-slate-400">{items.length} · last 30 days</span>
+              <button onClick={() => setShowCompleted(s => !s)} className="w-full text-left px-1 text-xs font-semibold text-ink-soft">
+                {g.label} {showCompleted ? '▾' : '▸'} <span className="text-ink-faint">{items.length} · last 30 days</span>
               </button>
               {showCompleted && <div className="space-y-2 mt-1.5">{items.map(t => <TodoCard key={t._id} todo={t} onTap={() => setSheet({ mode: 'edit', todo: t })} showAssignee />)}</div>}
             </div>
@@ -57,7 +57,7 @@ export default function AllTodosPage() {
         if (!items.length) return null
         return (
           <div key={g.key}>
-            <p className="px-1 mb-1.5 text-xs font-semibold text-slate-500">{g.label} <span className="text-slate-400">{items.length}</span></p>
+            <p className="px-1 mb-1.5 text-xs font-semibold text-ink-soft">{g.label} <span className="text-ink-faint">{items.length}</span></p>
             <div className="space-y-2">{items.map(t => <TodoCard key={t._id} todo={t} onTap={() => setSheet({ mode: 'edit', todo: t })} showAssignee />)}</div>
           </div>
         )

@@ -35,31 +35,31 @@ export default function ChipCarousel(
   }
 
   return (
-    <div className="bg-white rounded-lg p-3 shadow-sm">
+    <div className="bg-surface rounded-lg p-3 shadow-sm">
       <div ref={stripRef} className="flex items-center gap-1.5 overflow-x-auto pb-2">
         <button onClick={() => step(-1)} disabled={idx <= 0} aria-label="Previous"
-          className="shrink-0 border border-gray-200 rounded-lg px-2 py-2 text-gray-500 disabled:opacity-30">
+          className="shrink-0 border border-line rounded-lg px-2 py-2 text-ink-soft disabled:opacity-30">
           <ChevronLeft size={14} />
         </button>
 
         {chips.map(c => {
           const active = c.key === activeKey
-          const tone = c.tone === 'bad' ? 'text-red-600' : c.tone === 'warn' ? 'text-amber-700' : 'text-gray-500'
+          const tone = c.tone === 'bad' ? 'text-bad' : c.tone === 'warn' ? 'text-warn' : 'text-ink-soft'
           return (
             <button key={c.key} data-chip={c.key} onClick={() => onSelect(c.key)}
               aria-current={active}
               className={`shrink-0 text-left border rounded-lg px-3 py-1.5 ${
-                active ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white border-gray-200 text-gray-800'}`}>
+                active ? 'bg-ink border-ink text-white' : 'bg-surface border-line text-ink'}`}>
               <span className="block text-xs font-semibold">{c.label}</span>
               {c.meta && (
-                <span className={`block text-[10px] ${active ? 'text-gray-300' : tone}`}>{c.meta}</span>
+                <span className={`block text-[10px] ${active ? 'text-ink-faint' : tone}`}>{c.meta}</span>
               )}
             </button>
           )
         })}
 
         <button onClick={() => step(1)} disabled={idx >= chips.length - 1} aria-label="Next"
-          className="shrink-0 border border-gray-200 rounded-lg px-2 py-2 text-gray-500 disabled:opacity-30">
+          className="shrink-0 border border-line rounded-lg px-2 py-2 text-ink-soft disabled:opacity-30">
           <ChevronRight size={14} />
         </button>
       </div>

@@ -25,27 +25,27 @@ function StageCard({ s }: { s: StageProductivity }) {
   const [open, setOpen] = useState(false)
   const hasWorkers = s.workers.length > 0
   return (
-    <div className="border border-gray-200 rounded-lg p-4 bg-white">
+    <div className="border border-line rounded-lg p-4 bg-surface">
       <div className="flex items-baseline justify-between">
-        <span className="font-semibold text-gray-800">{STAGE_LABEL[s.stage]}</span>
-        <span className="text-xs text-gray-400">{s.unit}</span>
+        <span className="font-semibold text-ink">{STAGE_LABEL[s.stage]}</span>
+        <span className="text-xs text-ink-faint">{s.unit}</span>
       </div>
       <div className="mt-1 flex items-baseline gap-1">
-        <span className="text-2xl font-bold text-gray-900">{num(s.perHour)}</span>
-        <span className="text-sm text-gray-500">{s.unit}/hr</span>
+        <span className="text-2xl font-bold text-ink">{num(s.perHour)}</span>
+        <span className="text-sm text-ink-soft">{s.unit}/hr</span>
       </div>
-      <div className="text-xs text-gray-500 mt-0.5">{num(s.actual)} {s.unit} logged in window</div>
+      <div className="text-xs text-ink-soft mt-0.5">{num(s.actual)} {s.unit} logged in window</div>
       {hasWorkers && (
-        <button onClick={() => setOpen(o => !o)} className="text-xs text-blue-600 font-medium mt-2">
+        <button onClick={() => setOpen(o => !o)} className="text-xs text-accent font-medium mt-2">
           {open ? '▲ hide workers' : `▼ ${s.workers.length} worker${s.workers.length > 1 ? 's' : ''}`}
         </button>
       )}
       {open && hasWorkers && (
-        <div className="mt-2 divide-y divide-gray-100">
+        <div className="mt-2 divide-y divide-line">
           {s.workers.map(w => (
             <div key={w.name} className="flex items-baseline justify-between py-1 text-sm">
-              <span className={w.name === 'Unattributed' ? 'text-gray-400 italic' : 'text-gray-700'}>{w.name}</span>
-              <span className="text-gray-800 tabular-nums"><b>{num(w.perHour)}</b> <span className="text-gray-400">{s.unit}/hr</span> · {num(w.actual)}</span>
+              <span className={w.name === 'Unattributed' ? 'text-ink-faint italic' : 'text-ink-soft'}>{w.name}</span>
+              <span className="text-ink tabular-nums"><b>{num(w.perHour)}</b> <span className="text-ink-faint">{s.unit}/hr</span> · {num(w.actual)}</span>
             </div>
           ))}
         </div>
@@ -96,7 +96,7 @@ export default function RateReportPage() {
   return (
     <div className="p-4 md:p-6">
       <h1 className="text-xl font-semibold mb-1">Observed Throughput</h1>
-      <p className="text-sm text-gray-500 mb-4">
+      <p className="text-sm text-ink-soft mb-4">
         Actual output logged per hour, from live production events — never task targets, never waiting for a task
         to be marked done. Updates every 30s as workers log, exactly like stock.
       </p>
@@ -104,31 +104,31 @@ export default function RateReportPage() {
       <div className="flex flex-wrap gap-2 items-center mb-3">
         {PRESETS.map(p => (
           <button key={p.key} onClick={() => pickPreset(p)}
-            className={`px-3 py-1 rounded-full text-sm border ${rangeKey === p.key && !showCustom ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700'}`}>
+            className={`px-3 py-1 rounded-full text-sm border ${rangeKey === p.key && !showCustom ? 'bg-ink text-canvas border-ink' : 'bg-surface text-ink-soft'}`}>
             {p.label}
           </button>
         ))}
         <button onClick={() => setShowCustom(s => !s)}
-          className={`px-3 py-1 rounded-full text-sm border ${rangeKey === 'custom' || showCustom ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700'}`}>
+          className={`px-3 py-1 rounded-full text-sm border ${rangeKey === 'custom' || showCustom ? 'bg-ink text-canvas border-ink' : 'bg-surface text-ink-soft'}`}>
           Custom…
         </button>
       </div>
 
       {showCustom && (
-        <div className="flex flex-wrap gap-2 items-center mb-3 text-sm text-gray-600">
+        <div className="flex flex-wrap gap-2 items-center mb-3 text-sm text-ink-soft">
           <label>From <input type="datetime-local" value={from} max={to} onChange={e => setFrom(e.target.value)} className="border rounded px-2 py-1" /></label>
           <label>To <input type="datetime-local" value={to} onChange={e => setTo(e.target.value)} className="border rounded px-2 py-1" /></label>
-          <button onClick={applyCustom} className="px-3 py-1 rounded-full text-sm border bg-white">Apply</button>
+          <button onClick={applyCustom} className="px-3 py-1 rounded-full text-sm border bg-surface">Apply</button>
         </div>
       )}
 
-      <div className="text-xs text-gray-500 mb-4">
+      <div className="text-xs text-ink-soft mb-4">
         Showing <b>{rangeLabel}</b>{report ? ` · ${report.hours} h window` : ''} · live
       </div>
-      {err && <p className="text-sm text-red-600 mb-3">{err}</p>}
+      {err && <p className="text-sm text-bad mb-3">{err}</p>}
 
       {!report ? (
-        <p className="text-sm text-gray-400">Loading…</p>
+        <p className="text-sm text-ink-faint">Loading…</p>
       ) : (
         <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', maxWidth: '900px' }}>
           {report.stages.map(s => <StageCard key={s.stage} s={s} />)}

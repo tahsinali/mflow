@@ -51,48 +51,48 @@ export default function MakeupJobsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
-      <h1 className="font-semibold text-gray-900">Makeup Jobs ({rows.length})</h1>
-      <p className="text-xs text-gray-400 -mt-2">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-md mx-auto">
+      <h1 className="font-semibold text-ink">Makeup Jobs ({rows.length})</h1>
+      <p className="text-xs text-ink-faint -mt-2">
         Active backorder (makeup) children. Void a phantom one — spawned off a wrong figure — to cancel
         it and reverse its parent’s makeup count. Children that have already produced can’t be voided.
       </p>
 
-      {loading && <p className="text-sm text-gray-400">Loading…</p>}
-      {err && <p className="text-sm text-red-600">{err}</p>}
+      {loading && <p className="text-sm text-ink-faint">Loading…</p>}
+      {err && <p className="text-sm text-bad">{err}</p>}
 
       {!loading && (
-        <div className="bg-white rounded-lg p-4 shadow-sm">
+        <div className="bg-surface rounded-lg p-4 shadow-sm">
           {rows.map(j => (
             <div key={j._id} className="border-t first:border-t-0 pt-2 mt-2 first:pt-0 first:mt-0">
               <p className="text-sm">
-                {j.shortId && <span className="font-semibold text-gray-900">{j.shortId} · </span>}
+                {j.shortId && <span className="font-semibold text-ink">{j.shortId} · </span>}
                 {j.product ?? j.grainVariety ?? 'job'}
-                {j.parentShortId && <span className="text-gray-400"> — from {j.parentShortId}</span>}
+                {j.parentShortId && <span className="text-ink-faint"> — from {j.parentShortId}</span>}
               </p>
-              <p className="text-[11px] text-gray-400">
+              <p className="text-[11px] text-ink-faint">
                 {[j.targetUnits != null ? `${j.targetUnits} units` : '', j.clientName || '', j.deliveryDeadline ? `🚚 ${fmtDate(j.deliveryDeadline)}` : '']
                   .filter(Boolean).join(' · ')}
               </p>
 
               {j.hasProduction ? (
-                <p className="mt-1 text-[11px] text-amber-700">Has production — can’t be voided</p>
+                <p className="mt-1 text-[11px] text-warn">Has production — can’t be voided</p>
               ) : voiding === j._id ? (
                 <div className="mt-1 space-y-1">
-                  <input value={reason} onChange={e => setReason(e.target.value)} placeholder="reason (required)" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  <input value={reason} onChange={e => setReason(e.target.value)} placeholder="reason (required)" className="w-full border border-line rounded-lg px-3 py-2 text-sm" />
                   <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => reason.trim() && voidChild(j._id)} disabled={busy === j._id || !reason.trim()} className="bg-red-600 text-white rounded-lg py-2 text-sm disabled:opacity-40">
+                    <button onClick={() => reason.trim() && voidChild(j._id)} disabled={busy === j._id || !reason.trim()} className="bg-bad text-white rounded-lg py-2 text-sm disabled:opacity-40">
                       {busy === j._id ? 'Voiding…' : 'Confirm void'}
                     </button>
                     <button onClick={() => { setVoiding(null); setReason(''); setErr(null) }} className="border rounded-lg py-2 text-sm">Cancel</button>
                   </div>
                 </div>
               ) : (
-                <button onClick={() => { setVoiding(j._id); setErr(null) }} className="mt-1 text-xs text-red-600">Void makeup</button>
+                <button onClick={() => { setVoiding(j._id); setErr(null) }} className="mt-1 text-xs text-bad">Void makeup</button>
               )}
             </div>
           ))}
-          {rows.length === 0 && <p className="text-sm text-gray-400">No active makeup jobs.</p>}
+          {rows.length === 0 && <p className="text-sm text-ink-faint">No active makeup jobs.</p>}
         </div>
       )}
     </div>

@@ -42,16 +42,16 @@ export default function LoginPage() {
 
   const tabClass = (m: Mode) =>
     `flex-1 rounded-lg py-2 text-sm font-medium transition-colors ${
-      mode === m ? 'bg-neutral-800 text-white' : 'text-gray-400 hover:text-gray-200'
+      mode === m ? 'bg-ink text-white' : 'text-ink-faint hover:text-ink-faint'
     }`
   const inputClass =
-    'mt-1 w-full bg-neutral-800 border border-neutral-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
+    'mt-1 w-full bg-ink border border-neutral-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent'
 
   return (
     <div className="min-h-screen bg-black flex items-center justify-center p-4">
-      <div className="w-full max-w-sm bg-neutral-900 border border-neutral-800 rounded-2xl shadow-lg p-8">
+      <div className="w-full max-w-sm bg-ink border border-neutral-800 rounded-2xl shadow-lg p-8">
         <Logo className="h-12 mb-3" />
-        <p className="text-sm text-gray-400 mb-6">MillStory Operations</p>
+        <p className="text-sm text-ink-faint mb-6">MillStory Operations</p>
 
         <div className="flex gap-1 bg-neutral-950 border border-neutral-800 rounded-xl p-1 mb-6">
           <button type="button" onClick={() => pickMode('code')} className={tabClass('code')}>Login code</button>
@@ -62,7 +62,7 @@ export default function LoginPage() {
           {mode === 'code' ? (
             <>
               <div>
-                <label className="text-sm font-medium text-gray-300">Login code</label>
+                <label className="text-sm font-medium text-ink-faint">Login code</label>
                 <input
                   type="text" inputMode="numeric" autoComplete="off" maxLength={4}
                   value={loginCode}
@@ -72,7 +72,7 @@ export default function LoginPage() {
                 />
               </div>
               <div>
-                <label className="text-sm font-medium text-gray-300">PIN</label>
+                <label className="text-sm font-medium text-ink-faint">PIN</label>
                 <input
                   type="password" inputMode="numeric" autoComplete="off"
                   value={pin}
@@ -85,21 +85,21 @@ export default function LoginPage() {
           ) : (
             <>
               <div>
-                <label className="text-sm font-medium text-gray-300">Email</label>
+                <label className="text-sm font-medium text-ink-faint">Email</label>
                 <input type="email" value={email} onChange={e => setEmail(e.target.value)}
                   className={inputClass} autoFocus required />
               </div>
               <div>
-                <label className="text-sm font-medium text-gray-300">Password</label>
+                <label className="text-sm font-medium text-ink-faint">Password</label>
                 <input type="password" value={password} onChange={e => setPassword(e.target.value)}
                   className={inputClass} required />
               </div>
             </>
           )}
 
-          {error && <p className="text-sm text-red-400">{error}</p>}
+          {error && <p className="text-sm text-bad">{error}</p>}
           <button type="submit" disabled={loading}
-            className="w-full bg-blue-600 text-white rounded-lg py-2.5 text-sm font-medium disabled:opacity-50">
+            className="w-full bg-accent text-white rounded-lg py-2.5 text-sm font-medium disabled:opacity-50">
             {loading ? 'Signing in...' : 'Sign in'}
           </button>
         </form>

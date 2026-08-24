@@ -25,7 +25,7 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
       .catch(() => setState('unset'))
   }, [productKey])
 
-  if (state === 'loading') return <p className="text-xs text-gray-400 mt-2">Loading spec…</p>
+  if (state === 'loading') return <p className="text-xs text-ink-faint mt-2">Loading spec…</p>
 
   const hasSpec = !!spec
   const e = hasSpec ? evaluatePSD(spec, values) : null
@@ -66,32 +66,32 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
           <PSDTable spec={spec!} values={values} onChange={setValues} />
         </div>
       ) : (
-        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">
+        <div className="bg-warn-soft border border-warn rounded-lg p-3 text-sm text-warn">
           ⚠ PSD spec not configured for this product. Ask your manager to configure it in Product Config — you can still record a Pass/Fail below.
         </div>
       )}
       <div>
-        <p className="text-xs text-gray-500 mb-1">Result</p>
+        <p className="text-xs text-ink-soft mb-1">Result</p>
         <div className="grid grid-cols-3 gap-2">
           <button type="button" onClick={() => { setNotTested(false); setOverride('pass') }}
-            className={`rounded-lg py-2 text-sm border ${!notTested && override === 'pass' ? 'bg-green-600 text-white border-green-600' : 'border-gray-200'}`}>Pass</button>
+            className={`rounded-lg py-2 text-sm border ${!notTested && override === 'pass' ? 'bg-good text-white border-good' : 'border-line'}`}>Pass</button>
           <button type="button" onClick={() => { setNotTested(false); setOverride('fail') }}
-            className={`rounded-lg py-2 text-sm border ${!notTested && override === 'fail' ? 'bg-red-600 text-white border-red-600' : 'border-gray-200'}`}>Fail</button>
+            className={`rounded-lg py-2 text-sm border ${!notTested && override === 'fail' ? 'bg-bad text-white border-bad' : 'border-line'}`}>Fail</button>
           <button type="button" onClick={() => { setNotTested(true); setOverride(null) }}
-            className={`rounded-lg py-2 text-sm border ${notTested ? 'bg-gray-700 text-white border-gray-700' : 'border-gray-200'}`}>Proceed w/o test</button>
+            className={`rounded-lg py-2 text-sm border ${notTested ? 'bg-ink-soft text-white border-ink' : 'border-line'}`}>Proceed w/o test</button>
         </div>
       </div>
       {!notTested && finalResult === 'fail' && (
-        <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+        <p className="text-xs text-warn bg-warn-soft border border-warn rounded-lg px-3 py-2">
           Trial out of spec — adjust mill setup before the full run. (Recorded; run not blocked.)
         </p>
       )}
-      <label className="block text-xs text-gray-600">{notTested ? 'Reason for proceeding w/o test (required)' : 'Notes (optional)'}
+      <label className="block text-xs text-ink-soft">{notTested ? 'Reason for proceeding w/o test (required)' : 'Notes (optional)'}
         <input value={note} onChange={ev => setNote(ev.target.value)}
-          className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
       </label>
       <button onClick={submit} disabled={loading || !canSubmit}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : notTested ? 'Save (Not Tested)' : `Save Trial PSD${finalResult && finalResult !== 'not_tested' ? ` (${finalResult.toUpperCase()})` : ''}`}
       </button>
     </div>

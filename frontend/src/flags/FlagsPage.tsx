@@ -24,9 +24,9 @@ interface SystemFlag {
 }
 
 const sevColor = (s: SystemFlag['severity']) =>
-  s === 'critical' ? 'bg-red-100 text-red-800 border-red-300'
-  : s === 'warning' ? 'bg-amber-100 text-amber-800 border-amber-300'
-  : 'bg-blue-50 text-blue-700 border-blue-200'
+  s === 'critical' ? 'bg-bad-soft text-bad border-bad'
+  : s === 'warning' ? 'bg-warn-soft text-warn border-warn'
+  : 'bg-accent-soft text-accent border-accent'
 
 const ago = (iso: string) => {
   const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000)
@@ -106,8 +106,8 @@ export default function FlagsPage() {
     finally { setBusy(null) }
   }
 
-  if (error) return <div className="p-6 text-red-600">Alarms unavailable: {error}</div>
-  if (!flags) return <div className="p-6 text-gray-500">Loading alarms…</div>
+  if (error) return <div className="p-6 text-bad">Alarms unavailable: {error}</div>
+  if (!flags) return <div className="p-6 text-ink-soft">Loading alarms…</div>
 
   // Picker = the known types plus any type currently on the board that isn't in the known list.
   const knownSet = new Set(KNOWN_FLAG_TYPES.map(t => t.type))
@@ -117,16 +117,16 @@ export default function FlagsPage() {
   return (
     <div className="p-4 md:p-6 space-y-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h1 className="text-xl font-semibold text-gray-800">Live Alarms</h1>
+        <h1 className="text-xl font-semibold text-ink">Live Alarms</h1>
         {speechSupported() && (
           <div className="flex items-center gap-2">
             <button onClick={toggleAnnounce}
-              className={`flex items-center gap-1.5 text-sm rounded-lg px-3 py-1.5 border ${announceOn ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
+              className={`flex items-center gap-1.5 text-sm rounded-lg px-3 py-1.5 border ${announceOn ? 'bg-good text-white border-good hover:bg-good' : 'bg-surface text-ink-soft border-line hover:bg-surface-alt'}`}>
               {announceOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
               {announceOn ? 'Announcing' : 'Announce alarms'}
             </button>
             <button onClick={() => setShowVoice(s => !s)} title="Choose which alarms are read aloud"
-              className={`flex items-center gap-1.5 text-sm rounded-lg px-2.5 py-1.5 border ${showVoice ? 'bg-gray-100 border-gray-300' : 'bg-white border-gray-300 hover:bg-gray-50'} text-gray-600`}>
+              className={`flex items-center gap-1.5 text-sm rounded-lg px-2.5 py-1.5 border ${showVoice ? 'bg-surface-alt border-line' : 'bg-surface border-line hover:bg-surface-alt'} text-ink-soft`}>
               <SlidersHorizontal className="w-4 h-4" /> Choose
             </button>
           </div>
@@ -134,8 +134,8 @@ export default function FlagsPage() {
       </div>
 
       {showVoice && (
-        <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-          <div className="text-sm font-medium text-gray-700 mb-1">Read these alarms aloud</div>
+        <div className="rounded-lg border border-line bg-surface-alt p-3">
+          <div className="text-sm font-medium text-ink-soft mb-1">Read these alarms aloud</div>
           {/* Type a line to hear, or leave it blank for an auto sample. Speaks through the SAME path a
               real alarm uses — no waiting, no DB flag. */}
           <div className="flex items-center gap-2 mb-2">
@@ -144,7 +144,7 @@ export default function FlagsPage() {
               onChange={e => setTestText(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
               placeholder="Type a test message… (blank = auto sample)"
-              className="flex-1 min-w-0 border border-gray-300 rounded-lg px-2.5 py-1.5 text-sm bg-white" />
+              className="flex-1 min-w-0 border border-line rounded-lg px-2.5 py-1.5 text-sm bg-surface" />
             <button
               onClick={() => {
                 const custom = testText.trim()
@@ -154,17 +154,17 @@ export default function FlagsPage() {
                 const label = pickerTypes.find(t => t.type === type)?.label ?? titleCaseType(type)
                 speak(flagUtterance('critical', `Test alarm. ${label}. This is a test of the floor speaker.`))
               }}
-              className="flex items-center gap-1.5 text-xs rounded-lg px-3 py-1.5 border border-emerald-300 bg-white text-emerald-700 hover:bg-emerald-50 shrink-0">
+              className="flex items-center gap-1.5 text-xs rounded-lg px-3 py-1.5 border border-good bg-surface text-good hover:bg-good-soft shrink-0">
               <Play className="w-3.5 h-3.5" /> Test
             </button>
           </div>
-          <p className="text-xs text-gray-500 mb-2">
+          <p className="text-xs text-ink-soft mb-2">
             Only new alarms are spoken — the ones already on the board stay quiet. Audio plays to this
             computer’s default output; set your Bluetooth speaker as default to hear it there.
           </p>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
             {pickerTypes.map(t => (
-              <label key={t.type} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+              <label key={t.type} className="flex items-center gap-2 text-sm text-ink-soft cursor-pointer">
                 <input type="checkbox" checked={spokenTypes.includes(t.type)} onChange={() => toggleType(t.type)} />
                 {t.label}
               </label>
@@ -174,23 +174,23 @@ export default function FlagsPage() {
       )}
 
       {flags.length === 0 ? (
-        <div className="rounded-lg bg-green-50 text-green-700 px-4 py-6 text-center">
+        <div className="rounded-lg bg-good-soft text-good px-4 py-6 text-center">
           No open alarms — nothing needs a human right now.
         </div>
       ) : (
         <>
         {data && data.total > flags.length && (
-          <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2 text-sm">
+          <div className="rounded-lg bg-warn-soft border border-warn text-warn px-4 py-2 text-sm">
             Showing the top {flags.length} of {data.total} open alarms (most critical first). Resolve some to reveal the rest.
           </div>
         )}
-        <div className="rounded-lg border border-gray-200 divide-y">
+        <div className="rounded-lg border border-line divide-y">
           {flags.map(f => (
             <div key={f._id} className={`px-4 py-3 flex items-start justify-between gap-4 border-l-4 ${sevColor(f.severity)}`}>
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs uppercase font-bold tracking-wide">{f.severity}</span>
-                  <span className="text-xs text-gray-500">· {f.type} · {f.source} · {f.derived ? 'live' : ago(f.createdAt)}</span>
+                  <span className="text-xs text-ink-soft">· {f.type} · {f.source} · {f.derived ? 'live' : ago(f.createdAt)}</span>
                 </div>
                 <div className="font-medium mt-0.5">{f.message}</div>
                 {f.status === 'acknowledged' && <div className="text-xs mt-0.5 opacity-70">acknowledged — someone is on it</div>}
@@ -200,13 +200,13 @@ export default function FlagsPage() {
                 {/* Derived flags are read-only — the condition, not a person, closes them. */}
                 {!f.derived && f.status === 'open' && (
                   <button onClick={() => act(f._id, 'acknowledge')} disabled={busy === f._id}
-                    className="text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50">
+                    className="text-xs px-2 py-1 rounded border border-line bg-surface hover:bg-surface-alt disabled:opacity-50">
                     Acknowledge
                   </button>
                 )}
                 {!f.derived && (
                   <button onClick={() => act(f._id, 'resolve')} disabled={busy === f._id}
-                    className="text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50">
+                    className="text-xs px-2 py-1 rounded border border-line bg-surface hover:bg-surface-alt disabled:opacity-50">
                     Resolve
                   </button>
                 )}

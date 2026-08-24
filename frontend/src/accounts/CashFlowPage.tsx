@@ -155,12 +155,12 @@ export default function CashFlowPage() {
 
   const switchTab = (t: 'receivable' | 'payable') => { setTab(t); setParty('') }
 
-  if (loading) return <div className="p-4 text-sm text-gray-500">Loading…</div>
-  if (err) return <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto"><h1 className="font-semibold text-gray-900">Ledger</h1><p className="mt-3 text-sm text-red-600">{err}</p></div>
+  if (loading) return <div className="p-4 text-sm text-ink-soft">Loading…</div>
+  if (err) return <div className="min-h-screen bg-surface-alt p-4 max-w-3xl mx-auto"><h1 className="font-semibold text-ink">Ledger</h1><p className="mt-3 text-sm text-bad">{err}</p></div>
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-4">
-      <h1 className="font-semibold text-gray-900">Ledger</h1>
+    <div className="min-h-screen bg-surface-alt p-4 max-w-3xl mx-auto space-y-4">
+      <h1 className="font-semibold text-ink">Ledger</h1>
 
       {/* Snapshot */}
       {cf && (
@@ -173,24 +173,24 @@ export default function CashFlowPage() {
       )}
 
       {/* Current cash anchor */}
-      <div className="bg-white rounded-lg p-4 shadow-sm">
-        <p className="text-sm font-medium text-gray-700">Current cash on hand</p>
-        <p className="text-xs text-gray-400 mb-2">As of {cf ? fmtDate(cf.asOf) : '—'} — resets to today each time you save. Enter your actual bank + cash total now; expenses logged afterward are subtracted below automatically, so don't deduct them yourself.</p>
+      <div className="bg-surface rounded-lg p-4 shadow-sm">
+        <p className="text-sm font-medium text-ink-soft">Current cash on hand</p>
+        <p className="text-xs text-ink-faint mb-2">As of {cf ? fmtDate(cf.asOf) : '—'} — resets to today each time you save. Enter your actual bank + cash total now; expenses logged afterward are subtracted below automatically, so don't deduct them yourself.</p>
         <div className="flex gap-2 items-center">
-          <span className="text-gray-500">₹</span>
+          <span className="text-ink-soft">₹</span>
           <input type="number" value={balInput} onChange={e => setBalInput(e.target.value)}
-            className="w-40 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
+            className="w-40 border border-line rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
           <button onClick={saveBalance} disabled={savingBal}
-            className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-40">
+            className="bg-ink text-canvas rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-40">
             {savingBal ? 'Saving…' : 'Save'}</button>
         </div>
         {cf && cf.expenseSpentSinceAnchor > 0 && (
-          <div className="mt-3 pt-3 border-t border-gray-100 text-sm space-y-0.5">
-            <div className="flex justify-between text-gray-500">
+          <div className="mt-3 pt-3 border-t border-line-soft text-sm space-y-0.5">
+            <div className="flex justify-between text-ink-soft">
               <span>Less business-account expenses since {fmtDate(cf.asOf)}</span>
-              <span className="tabular-nums text-red-700">− {rupees(cf.expenseSpentSinceAnchor)}</span>
+              <span className="tabular-nums text-bad">− {rupees(cf.expenseSpentSinceAnchor)}</span>
             </div>
-            <div className="flex justify-between font-semibold text-gray-900">
+            <div className="flex justify-between font-semibold text-ink">
               <span>Current cash</span>
               <span className="tabular-nums">{rupees(cf.currentBalance)}</span>
             </div>
@@ -200,11 +200,11 @@ export default function CashFlowPage() {
 
       {/* Weekly timeline */}
       {cf && (
-        <div className="bg-white rounded-lg shadow-sm overflow-hidden">
-          <div className="px-4 py-3 border-b border-gray-100"><p className="text-sm font-medium text-gray-700">Next 8 weeks · money in vs out</p></div>
+        <div className="bg-surface rounded-lg shadow-sm overflow-hidden">
+          <div className="px-4 py-3 border-b border-line-soft"><p className="text-sm font-medium text-ink-soft">Next 8 weeks · money in vs out</p></div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead><tr className="bg-gray-50 text-xs text-gray-500">
+              <thead><tr className="bg-surface-alt text-xs text-ink-soft">
                 <th className="text-left px-4 py-2 font-medium">Week</th>
                 <th className="text-right px-3 py-2 font-medium">In</th>
                 <th className="text-right px-3 py-2 font-medium">Out</th>
@@ -212,20 +212,20 @@ export default function CashFlowPage() {
                 <th className="text-right px-4 py-2 font-medium">Running</th>
               </tr></thead>
               <tbody>
-                <tr className="border-t border-gray-100 text-gray-500">
-                  <td className="px-4 py-2 font-medium text-amber-700">Overdue</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-green-700">{rupees(cf.overdue.in)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-red-700">{rupees(cf.overdue.out)}</td>
+                <tr className="border-t border-line-soft text-ink-soft">
+                  <td className="px-4 py-2 font-medium text-warn">Overdue</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-good">{rupees(cf.overdue.in)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-bad">{rupees(cf.overdue.out)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">—</td>
                   <td className="px-4 py-2 text-right tabular-nums">—</td>
                 </tr>
                 {cf.weeks.map((w) => (
-                  <tr key={w.weekStart} className="border-t border-gray-100">
-                    <td className="px-4 py-2 text-gray-700">{weekLabel(w.weekStart)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-green-700">{w.in ? rupees(w.in) : '—'}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-red-700">{w.out ? rupees(w.out) : '—'}</td>
-                    <td className={`px-3 py-2 text-right tabular-nums ${w.net < 0 ? 'text-red-700' : 'text-gray-700'}`}>{w.net ? rupees(w.net) : '—'}</td>
-                    <td className={`px-4 py-2 text-right tabular-nums font-medium ${w.running < 0 ? 'text-red-700 bg-red-50' : 'text-gray-900'}`}>{rupees(w.running)}{w.running < 0 ? ' ⚠️' : ''}</td>
+                  <tr key={w.weekStart} className="border-t border-line-soft">
+                    <td className="px-4 py-2 text-ink-soft">{weekLabel(w.weekStart)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-good">{w.in ? rupees(w.in) : '—'}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-bad">{w.out ? rupees(w.out) : '—'}</td>
+                    <td className={`px-3 py-2 text-right tabular-nums ${w.net < 0 ? 'text-bad' : 'text-ink-soft'}`}>{w.net ? rupees(w.net) : '—'}</td>
+                    <td className={`px-4 py-2 text-right tabular-nums font-medium ${w.running < 0 ? 'text-bad bg-bad-soft' : 'text-ink'}`}>{rupees(w.running)}{w.running < 0 ? ' ⚠️' : ''}</td>
                   </tr>
                 ))}
               </tbody>
@@ -249,10 +249,10 @@ export default function CashFlowPage() {
 }
 
 function Stat({ label, value, tone }: { label: string; value: string; tone: 'green' | 'red' | 'amber' | 'gray' }) {
-  const c = tone === 'green' ? 'text-green-700' : tone === 'red' ? 'text-red-700' : tone === 'amber' ? 'text-amber-700' : 'text-gray-700'
+  const c = tone === 'green' ? 'text-good' : tone === 'red' ? 'text-bad' : tone === 'amber' ? 'text-warn' : 'text-ink-soft'
   return (
-    <div className="bg-white rounded-lg p-3 shadow-sm">
-      <p className="text-[11px] text-gray-400 leading-tight">{label}</p>
+    <div className="bg-surface rounded-lg p-3 shadow-sm">
+      <p className="text-[11px] text-ink-faint leading-tight">{label}</p>
       <p className={`text-base font-semibold tabular-nums ${c}`}>{value}</p>
     </div>
   )
@@ -342,45 +342,45 @@ function Lists(p: ListsProps) {
   const partyLabel = tab === 'receivable' ? 'client' : 'vendor'
 
   return (
-    <div className="bg-white rounded-lg shadow-sm overflow-hidden">
-      <div className="flex border-b border-gray-100">
+    <div className="bg-surface rounded-lg shadow-sm overflow-hidden">
+      <div className="flex border-b border-line-soft">
         {(['receivable', 'payable'] as const).map(t => (
           <button key={t} onClick={() => p.switchTab(t)}
-            className={`flex-1 px-4 py-2.5 text-sm font-medium ${tab === t ? 'text-gray-900 border-b-2 border-gray-900' : 'text-gray-400'}`}>
+            className={`flex-1 px-4 py-2.5 text-sm font-medium ${tab === t ? 'text-ink border-b-2 border-ink' : 'text-ink-faint'}`}>
             {t === 'receivable' ? 'Receivables (money in)' : 'Payables (money out)'}</button>
         ))}
       </div>
 
       {/* Filters */}
-      <div className="px-4 py-3 border-b border-gray-100 space-y-2">
+      <div className="px-4 py-3 border-b border-line-soft space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <select value={dateFilter} onChange={e => p.setDateFilter(e.target.value)}
-            className="border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700">
+            className="border border-line rounded-lg px-2 py-1 text-xs text-ink-soft">
             <option value="all">All dates</option>
             <option value="overdue">Overdue</option>
             {weekOptions.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
             <option value="custom">Custom range…</option>
           </select>
           <select value={party} onChange={e => p.setParty(e.target.value)}
-            className="border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700 max-w-[50%]">
+            className="border border-line rounded-lg px-2 py-1 text-xs text-ink-soft max-w-[50%]">
             <option value="">All {partyLabel}s</option>
             {parties.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
         </div>
         {dateFilter === 'custom' && (
-          <div className="flex items-center gap-1.5 text-xs text-gray-500">
+          <div className="flex items-center gap-1.5 text-xs text-ink-soft">
             <input type="date" value={p.customFrom} onChange={e => p.setCustomFrom(e.target.value)}
-              className="border border-gray-200 rounded-lg px-2 py-1 text-xs" />
+              className="border border-line rounded-lg px-2 py-1 text-xs" />
             <span>to</span>
             <input type="date" value={p.customTo} onChange={e => p.setCustomTo(e.target.value)}
-              className="border border-gray-200 rounded-lg px-2 py-1 text-xs" />
+              className="border border-line rounded-lg px-2 py-1 text-xs" />
           </div>
         )}
       </div>
 
-      <div className="divide-y divide-gray-100">
+      <div className="divide-y divide-line">
         {rows.length === 0 && (
-          <p className="px-4 py-6 text-sm text-gray-400 text-center">
+          <p className="px-4 py-6 text-sm text-ink-faint text-center">
             {filtersActive ? `No ${tab}s match these filters.` : 'Nothing here yet.'}</p>
         )}
         {rows.map(r => (
@@ -406,35 +406,35 @@ function Row({ r, tab, busy, expanded, onExpand, onToggle }: {
     <div className="px-4 py-2.5">
       <div className="flex items-center gap-3">
         {r.isGroup ? (
-          <button onClick={onExpand} className="shrink-0 w-4 text-gray-400 text-xs" aria-label="Toggle dispatches">
+          <button onClick={onExpand} className="shrink-0 w-4 text-ink-faint text-xs" aria-label="Toggle dispatches">
             {expanded ? '▾' : '▸'}</button>
         ) : <span className="shrink-0 w-4" />}
         <div className="flex-1 min-w-0">
-          <p className={`text-sm truncate ${r.overdue ? 'text-red-700 font-semibold' : 'text-gray-800'}`}>
+          <p className={`text-sm truncate ${r.overdue ? 'text-bad font-semibold' : 'text-ink'}`}>
             {r.party}
-            {r.grnCredit && <span className="ml-1.5 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded px-1 py-0.5">GRN credit</span>}
-            {r.overdue && <span className="ml-1.5 text-[10px] font-semibold text-red-700 bg-red-50 border border-red-100 rounded px-1 py-0.5">OVERDUE</span>}
+            {r.grnCredit && <span className="ml-1.5 text-[10px] font-medium text-warn bg-warn-soft border border-warn rounded px-1 py-0.5">GRN credit</span>}
+            {r.overdue && <span className="ml-1.5 text-[10px] font-semibold text-bad bg-bad-soft border border-bad rounded px-1 py-0.5">OVERDUE</span>}
           </p>
-          <p className="text-[11px] text-gray-400">
+          <p className="text-[11px] text-ink-faint">
             {r.isGroup ? `Invoice ${r.invoiceNo} · ${r.children.length} dispatches`
               : r.invoiceNo ? `Invoice ${r.invoiceNo} · ${entryRef(r.children[0])}`
               : entryRef(r.children[0])}
             {' · '}{rupees(r.amount)}
-            {dueText && <span className={r.overdue ? 'text-red-600 font-medium' : ''}> · {dueText}</span>}
+            {dueText && <span className={r.overdue ? 'text-bad font-medium' : ''}> · {dueText}</span>}
             {r.fullySettled ? ' · settled' : ''}
           </p>
         </div>
         {!r.hasCommitted && (
           <button onClick={onToggle} disabled={busy === r.key}
-            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-40 ${r.fullySettled ? 'border border-gray-200 text-gray-600' : 'bg-teal-600 text-white'}`}>
+            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-40 ${r.fullySettled ? 'border border-line text-ink-soft' : 'bg-good text-white'}`}>
             {busy === r.key ? '…' : settleLabel}</button>
         )}
       </div>
 
       {r.isGroup && expanded && (
-        <div className="mt-2 ml-7 space-y-1 border-l border-gray-100 pl-3">
+        <div className="mt-2 ml-7 space-y-1 border-l border-line-soft pl-3">
           {r.children.map(c => (
-            <div key={c._id} className="flex justify-between text-[11px] text-gray-500">
+            <div key={c._id} className="flex justify-between text-[11px] text-ink-soft">
               <span className="truncate pr-2">{dispatchRef(c)}</span>
               <span className="tabular-nums shrink-0">
                 {rupees(c.amount)}{c.status === 'settled' ? ' · settled' : ''}

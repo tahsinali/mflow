@@ -60,24 +60,24 @@ function DayRow({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
     <li className="px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="font-medium text-gray-900">{day.userName || day.userId}</div>
-          <div className="text-xs text-gray-500">
+          <div className="font-medium text-ink">{day.userName || day.userId}</div>
+          <div className="text-xs text-ink-soft">
             {day.date} · {day.firstInAt ? fmtTime(day.firstInAt) : '—'} → {day.lastOutAt ? fmtTime(day.lastOutAt) : '—'}
             {day.workedMinutes > 0 && <> · {fmtDuration(day.workedMinutes)}</>}
-            {day.otMinutes > 0 && <> · <span className="text-amber-700">OT {fmtDuration(day.otMinutes)}</span></>}
+            {day.otMinutes > 0 && <> · <span className="text-warn">OT {fmtDuration(day.otMinutes)}</span></>}
           </div>
         </div>
         {day.reviewState === 'open'
           ? (
             <button
               onClick={() => setOpen(o => !o)}
-              className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+              className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent"
             >
               {open ? 'Cancel' : 'Review'}
             </button>
           )
           : (
-            <span className="text-xs text-gray-500">
+            <span className="text-xs text-ink-soft">
               {day.resolution ? `${day.resolution.action.replace('_', ' ')} by ${day.resolution.byName}` : day.reviewState}
             </span>
           )}
@@ -86,7 +86,7 @@ function DayRow({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
       {!!day.exceptions.length && (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {day.exceptions.map((e, i) => (
-            <span key={i} className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900" title={e.detail}>
+            <span key={i} className="rounded-full bg-warn-soft px-2 py-0.5 text-xs text-warn" title={e.detail}>
               {EXCEPTION_LABELS[e.code] ?? e.code}
             </span>
           ))}
@@ -94,21 +94,21 @@ function DayRow({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
       )}
 
       {open && (
-        <div className="mt-3 space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+        <div className="mt-3 space-y-3 rounded-lg border border-line bg-surface-alt p-3">
           {(needsIn || needsOut) && (
             <div className="flex flex-wrap gap-3">
               {needsIn && (
-                <label className="text-xs text-gray-600">
+                <label className="text-xs text-ink-soft">
                   Actual punch in
                   <input type="datetime-local" value={inAt} onChange={e => setInAt(e.target.value)}
-                    className="mt-1 block rounded-md border border-gray-300 px-2 py-1 text-sm" />
+                    className="mt-1 block rounded-md border border-line px-2 py-1 text-sm" />
                 </label>
               )}
               {needsOut && (
-                <label className="text-xs text-gray-600">
+                <label className="text-xs text-ink-soft">
                   Actual punch out
                   <input type="datetime-local" value={outAt} onChange={e => setOutAt(e.target.value)}
-                    className="mt-1 block rounded-md border border-gray-300 px-2 py-1 text-sm" />
+                    className="mt-1 block rounded-md border border-line px-2 py-1 text-sm" />
                 </label>
               )}
             </div>
@@ -116,25 +116,25 @@ function DayRow({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
           <input
             value={note} onChange={e => setNote(e.target.value)}
             placeholder="Note (what happened)"
-            className="w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+            className="w-full rounded-md border border-line px-2 py-1.5 text-sm"
           />
           <div className="flex flex-wrap gap-2">
             <button disabled={busy} onClick={() => act('accepted')}
-              className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60">
+              className="rounded-md bg-good px-3 py-1.5 text-sm font-medium text-white hover:bg-good disabled:opacity-60">
               Accept as worked
             </button>
             {(needsIn || needsOut) && (
               <button disabled={busy || (!inAt && !outAt)} onClick={() => act('corrected')}
-                className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
+                className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent disabled:opacity-60">
                 Save correction
               </button>
             )}
             <button disabled={busy} onClick={() => act('marked_absent')}
-              className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-60">
+              className="rounded-md border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink-soft hover:bg-surface-alt disabled:opacity-60">
               Mark absent
             </button>
           </div>
-          {err && <div className="text-sm text-red-700">{err}</div>}
+          {err && <div className="text-sm text-bad">{err}</div>}
         </div>
       )}
     </li>
@@ -173,39 +173,39 @@ function MarkPanel({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="mb-4 rounded-lg border border-gray-200 bg-white">
+    <div className="mb-4 rounded-lg border border-line bg-surface">
       <button onClick={() => setOpen(o => !o)}
-        className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-medium text-gray-800">
+        className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-medium text-ink">
         <Plus size={16} /> Mark someone in
-        <span className="ml-1 text-xs font-normal text-gray-500">dead phone, forgotten punch, or no MFlow account yet</span>
+        <span className="ml-1 text-xs font-normal text-ink-soft">dead phone, forgotten punch, or no MFlow account yet</span>
       </button>
       {open && (
-        <div className="space-y-3 border-t border-gray-200 p-4">
+        <div className="space-y-3 border-t border-line p-4">
           <select value={userId} onChange={e => setUserId(e.target.value)}
-            className="w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm">
+            className="w-full rounded-md border border-line px-2 py-1.5 text-sm">
             <option value="">Select worker…</option>
             {workers.map(w => <option key={w.userId} value={w.userId}>{w.name}</option>)}
           </select>
           <div className="flex flex-wrap gap-3">
-            <label className="text-xs text-gray-600">
+            <label className="text-xs text-ink-soft">
               Punch in
               <input type="datetime-local" value={inAt} onChange={e => setInAt(e.target.value)}
-                className="mt-1 block rounded-md border border-gray-300 px-2 py-1 text-sm" />
+                className="mt-1 block rounded-md border border-line px-2 py-1 text-sm" />
             </label>
-            <label className="text-xs text-gray-600">
+            <label className="text-xs text-ink-soft">
               Punch out (optional)
               <input type="datetime-local" value={outAt} onChange={e => setOutAt(e.target.value)}
-                className="mt-1 block rounded-md border border-gray-300 px-2 py-1 text-sm" />
+                className="mt-1 block rounded-md border border-line px-2 py-1 text-sm" />
             </label>
           </div>
           <input value={note} onChange={e => setNote(e.target.value)} placeholder="Reason"
-            className="w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm" />
+            className="w-full rounded-md border border-line px-2 py-1.5 text-sm" />
           <div className="flex items-center gap-3">
             <button disabled={busy} onClick={submit}
-              className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
+              className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent disabled:opacity-60">
               Save
             </button>
-            {err && <span className="text-sm text-red-700">{err}</span>}
+            {err && <span className="text-sm text-bad">{err}</span>}
           </div>
         </div>
       )}
@@ -235,10 +235,10 @@ export default function AttendanceReviewPage() {
 
   return (
     <div className="mx-auto max-w-3xl p-4 sm:p-6">
-      <h1 className="mb-1 flex items-center gap-2 text-xl font-semibold text-gray-900">
+      <h1 className="mb-1 flex items-center gap-2 text-xl font-semibold text-ink">
         <UserCheck size={20} /> Attendance Review
       </h1>
-      <p className="mb-4 text-sm text-gray-500">
+      <p className="mb-4 text-sm text-ink-soft">
         Only days that need a decision appear here. Clean punches never reach this queue.
       </p>
 
@@ -247,27 +247,27 @@ export default function AttendanceReviewPage() {
       <div className="mb-3 flex gap-2">
         {STATES.map(s => (
           <button key={s.key} onClick={() => setState(s.key)}
-            className={`rounded-full px-3 py-1 text-sm ${state === s.key ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
+            className={`rounded-full px-3 py-1 text-sm ${state === s.key ? 'bg-accent text-white' : 'bg-surface-alt text-ink-soft hover:bg-line'}`}>
             {s.label}
           </button>
         ))}
       </div>
 
-      {error && <div className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
+      {error && <div className="mb-3 rounded-lg border border-bad bg-bad-soft p-3 text-sm text-bad">{error}</div>}
 
       {loading
-        ? <div className="p-4 text-sm text-gray-500">Loading…</div>
+        ? <div className="p-4 text-sm text-ink-soft">Loading…</div>
         : days.length === 0
           ? (
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-8 text-center">
-              <Clock size={28} className="mx-auto mb-2 text-gray-400" />
-              <p className="text-sm text-gray-600">
+            <div className="rounded-lg border border-line bg-surface-alt p-8 text-center">
+              <Clock size={28} className="mx-auto mb-2 text-ink-faint" />
+              <p className="text-sm text-ink-soft">
                 {state === 'open' ? 'Nothing to review — every punch so far is clean.' : 'Nothing here yet.'}
               </p>
             </div>
           )
           : (
-            <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
+            <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
               {days.map(d => <DayRow key={d._id} day={d} onDone={load} />)}
             </ul>
           )}

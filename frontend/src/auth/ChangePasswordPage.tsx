@@ -58,15 +58,15 @@ export default function ChangePasswordPage() {
 
   if (done) {
     return (
-      <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
-        <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-          <p className="font-semibold text-sm text-green-700">Password changed</p>
-          <p className="text-sm text-gray-600">
+      <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-md mx-auto">
+        <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
+          <p className="font-semibold text-sm text-good">Password changed</p>
+          <p className="text-sm text-ink-soft">
             Sign in again with your new password. Anyone else signed in as you on another device will
             be signed out within the hour.
           </p>
           <button onClick={logout}
-            className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium">Sign in again</button>
+            className="w-full bg-accent text-white rounded-lg py-2 text-sm font-medium">Sign in again</button>
         </div>
       </div>
     )
@@ -74,64 +74,64 @@ export default function ChangePasswordPage() {
 
   const field = (label: string, value: string, set: (v: string) => void, autoComplete: string) => (
     <div>
-      <label className="text-sm font-medium text-gray-700">{label}</label>
+      <label className="text-sm font-medium text-ink-soft">{label}</label>
       <input type="password" value={value} onChange={e => set(e.target.value)} autoComplete={autoComplete}
         className="mt-1 w-full border rounded p-2 text-sm" required />
     </div>
   )
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
-      <h1 className="font-semibold text-gray-900 flex items-center gap-2">
-        <KeyRound className="h-5 w-5 text-gray-500" /> Change password
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-md mx-auto">
+      <h1 className="font-semibold text-ink flex items-center gap-2">
+        <KeyRound className="h-5 w-5 text-ink-soft" /> Change password
       </h1>
-      <p className="text-sm text-gray-500">
+      <p className="text-sm text-ink-soft">
         Signed in as {user?.email}. Choose a password only you know — at least 6 characters.
       </p>
 
-      <form onSubmit={submit} className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+      <form onSubmit={submit} className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
         {field('Current password', current, setCurrent, 'current-password')}
         {field('New password', next, setNext, 'new-password')}
         {field('Confirm new password', confirm, setConfirm, 'new-password')}
         {error && (
-          <p className="rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-700">{error}</p>
+          <p className="rounded-lg border border-bad bg-bad-soft p-2 text-sm text-bad">{error}</p>
         )}
         <button type="submit" disabled={busy}
-          className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+          className="w-full bg-accent text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
           {busy ? 'Changing…' : 'Change password'}
         </button>
       </form>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-        <p className="font-semibold text-sm text-gray-800">Login PIN</p>
-        <p className="text-xs text-gray-500">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
+        <p className="font-semibold text-sm text-ink">Login PIN</p>
+        <p className="text-xs text-ink-soft">
           For the quick sign-in with your 4-digit login code. 4 to 8 digits — pick something you'll
           remember. Setting it here replaces any existing PIN.
         </p>
         <form onSubmit={savePin} className="space-y-3">
           <div>
-            <label className="text-sm font-medium text-gray-700">New PIN</label>
+            <label className="text-sm font-medium text-ink-soft">New PIN</label>
             <input type="password" inputMode="numeric" value={pin} autoComplete="off"
               onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
               className="mt-1 w-full border rounded p-2 text-sm tracking-widest text-center" required />
           </div>
           <div>
-            <label className="text-sm font-medium text-gray-700">Confirm PIN</label>
+            <label className="text-sm font-medium text-ink-soft">Confirm PIN</label>
             <input type="password" inputMode="numeric" value={pinConfirm} autoComplete="off"
               onChange={e => setPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 8))}
               className="mt-1 w-full border rounded p-2 text-sm tracking-widest text-center" required />
           </div>
           {pinMsg && (
-            <p className={`rounded-lg border p-2 text-sm ${pinMsg.ok ? 'border-green-200 bg-green-50 text-green-700' : 'border-red-200 bg-red-50 text-red-700'}`}>{pinMsg.text}</p>
+            <p className={`rounded-lg border p-2 text-sm ${pinMsg.ok ? 'border-good bg-good-soft text-good' : 'border-bad bg-bad-soft text-bad'}`}>{pinMsg.text}</p>
           )}
           <button type="submit" disabled={pinBusy}
-            className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+            className="w-full bg-accent text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
             {pinBusy ? 'Saving…' : 'Save PIN'}
           </button>
         </form>
       </div>
 
-      <p className="text-xs text-gray-500">
+      <p className="text-xs text-ink-soft">
         Forgotten your password or PIN? Ask the plant manager to reset it for you.
       </p>
     </div>

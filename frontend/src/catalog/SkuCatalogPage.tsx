@@ -215,7 +215,7 @@ export default function SkuCatalogPage() {
     } finally { setBomSaving(false) }
   }
 
-  const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
+  const inp = 'border border-line rounded px-2 py-1 text-sm'
 
   // Passive duplicate detection: two SKUs for the same client sharing a label + pack size are almost
   // certainly the same product entered twice (the '2x Protein Flour 400g' footgun). Badge both so a
@@ -233,7 +233,7 @@ export default function SkuCatalogPage() {
   const missingBom = items.filter(needsBom).length
 
   const bomEditor = (sku: string) => (
-    <div className="mt-2 space-y-2 bg-gray-50 rounded-lg p-2">
+    <div className="mt-2 space-y-2 bg-surface-alt rounded-lg p-2">
       {bomLines.map((line, i) => (
         <div key={i} className="grid grid-cols-[1fr_56px_auto] gap-1.5 items-center">
           <MaterialCombobox
@@ -245,14 +245,14 @@ export default function SkuCatalogPage() {
           />
           <input className={inp} type="number" min={0} step={1} value={line.qty}
             onChange={e => editBomLine(i, { qty: Number(e.target.value) })} placeholder="qty" />
-          <button onClick={() => removeBomLine(i)} className="text-red-500 text-xs font-bold px-1" aria-label="Remove line">✕</button>
+          <button onClick={() => removeBomLine(i)} className="text-bad text-xs font-bold px-1" aria-label="Remove line">✕</button>
         </div>
       ))}
-      <button onClick={addBomLine} className="text-xs text-blue-600">+ Add material</button>
-      <p className="text-[10px] text-gray-400">qty = pieces per unit packed. Sticker mode = labels + a blank pouch/jar; printed-pouch mode = a printed pouch (no labels).</p>
-      {bomErr && <p className="text-[11px] text-red-600">{bomErr}</p>}
+      <button onClick={addBomLine} className="text-xs text-accent">+ Add material</button>
+      <p className="text-[10px] text-ink-faint">qty = pieces per unit packed. Sticker mode = labels + a blank pouch/jar; printed-pouch mode = a printed pouch (no labels).</p>
+      {bomErr && <p className="text-[11px] text-bad">{bomErr}</p>}
       <div className="grid grid-cols-2 gap-2">
-        <button onClick={() => saveBom(sku)} disabled={bomSaving} className="bg-blue-600 text-white rounded py-1.5 text-xs disabled:opacity-40">
+        <button onClick={() => saveBom(sku)} disabled={bomSaving} className="bg-accent text-white rounded py-1.5 text-xs disabled:opacity-40">
           {bomSaving ? 'Saving…' : 'Save BOM'}</button>
         <button onClick={closeBom} className="border rounded py-1.5 text-xs">Cancel</button>
       </div>
@@ -263,14 +263,14 @@ export default function SkuCatalogPage() {
     const v = field(m)
     const need = needsBom(m)
     return (
-      <div key={m._id} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${m.status === 'pending' ? 'border-l-amber-400' : 'border-l-green-500'} ${need ? 'ring-2 ring-amber-300' : ''}`}>
+      <div key={m._id} className={`bg-surface rounded-lg p-3 shadow-sm border-l-4 ${m.status === 'pending' ? 'border-l-warn' : 'border-l-good'} ${need ? 'ring-2 ring-warn' : ''}`}>
         <div className="flex justify-between items-baseline">
-          <p className="text-xs text-gray-400" title={m.clientShortName ? (m.clientName ?? undefined) : undefined}>{m.clientShortName || m.clientName || m.clientGstin} · <span className="font-mono">{m.clientSku}</span></p>
+          <p className="text-xs text-ink-faint" title={m.clientShortName ? (m.clientName ?? undefined) : undefined}>{m.clientShortName || m.clientName || m.clientGstin} · <span className="font-mono">{m.clientSku}</span></p>
           <div className="flex gap-1 items-center">
-            {isDup(m) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700" title="Another SKU for this client has the same label and pack size — check they aren't the same product entered twice, or fix the pack size.">⚠ possible duplicate</span>}
+            {isDup(m) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-bad-soft text-bad" title="Another SKU for this client has the same label and pack size — check they aren't the same product entered twice, or fix the pack size.">⚠ possible duplicate</span>}
             {m.status === 'pending'
-              ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW — confirm</span>
-              : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-100 text-green-700">confirmed</span>}
+              ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-warn-soft text-warn">NEW — confirm</span>
+              : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-good-soft text-good">confirmed</span>}
           </div>
         </div>
         <input className={`${inp} w-full mt-2`} value={v.productLabel ?? ''} onChange={e => edit(m._id, { productLabel: e.target.value })} placeholder="Product label" />
@@ -286,22 +286,22 @@ export default function SkuCatalogPage() {
             {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
           </select>
         </div>
-        <p className="text-[10px] uppercase tracking-wide text-gray-400 mt-3">Prices (₹/unit, GST-exclusive)</p>
+        <p className="text-[10px] uppercase tracking-wide text-ink-faint mt-3">Prices (₹/unit, GST-exclusive)</p>
         <div className="grid grid-cols-4 gap-2 mt-1">
           {(['nlc', 'sellingPrice', 'mrp'] as const).map(k => (
             <label key={k} className="flex flex-col">
-              <span className="text-[10px] text-gray-500 mb-0.5">{PRICE_LABEL[k]}</span>
+              <span className="text-[10px] text-ink-soft mb-0.5">{PRICE_LABEL[k]}</span>
               <input className={inp} type="number" min="0" value={v[k] ?? ''}
                 onChange={e => edit(m._id, { [k]: e.target.value === '' ? null : Number(e.target.value) })} placeholder="—" />
             </label>
           ))}
           <label className="flex flex-col">
-            <span className="text-[10px] text-gray-500 mb-0.5">GST %</span>
+            <span className="text-[10px] text-ink-soft mb-0.5">GST %</span>
             <input className={inp} type="number" min="0" max="100" value={v.gstRate ?? ''}
               onChange={e => edit(m._id, { gstRate: e.target.value === '' ? null : Number(e.target.value) })} placeholder="5" />
           </label>
           <label className="flex flex-col">
-            <span className="text-[10px] text-gray-500 mb-0.5">NOICE code</span>
+            <span className="text-[10px] text-ink-soft mb-0.5">NOICE code</span>
             <input className={inp} value={v.noiceSkuCode ?? ''}
               onChange={e => edit(m._id, { noiceSkuCode: e.target.value || null })} placeholder="e.g. 01" />
           </label>
@@ -310,14 +310,14 @@ export default function SkuCatalogPage() {
         {/* Packing BOM — which materials this SKU consumes + qty per unit. Drives stock auto-deduction. */}
         <div className="mt-3 border-t pt-2">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] uppercase tracking-wide text-gray-400">Packing BOM</span>
+            <span className="text-[10px] uppercase tracking-wide text-ink-faint">Packing BOM</span>
             {need
-              ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">⚠ NEEDS BOM</span>
+              ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-warn-soft text-warn">⚠ NEEDS BOM</span>
               : hasBom(m)
-                ? <span className="text-[11px] text-gray-500">{bomCount[m.clientSku]} material{bomCount[m.clientSku] === 1 ? '' : 's'}</span>
-                : <span className="text-[11px] text-gray-400">not packed in-house</span>}
+                ? <span className="text-[11px] text-ink-soft">{bomCount[m.clientSku]} material{bomCount[m.clientSku] === 1 ? '' : 's'}</span>
+                : <span className="text-[11px] text-ink-faint">not packed in-house</span>}
             {openBomSku !== m.clientSku && (m.productionMode !== 'outsourced' || hasBom(m)) && (
-              <button onClick={() => openBom(m.clientSku)} className="text-xs text-blue-600">
+              <button onClick={() => openBom(m.clientSku)} className="text-xs text-accent">
                 {hasBom(m) ? 'Edit' : 'Add BOM'}</button>
             )}
           </div>
@@ -325,13 +325,13 @@ export default function SkuCatalogPage() {
         </div>
 
         <div className="flex gap-2 mt-3 items-center">
-          <button onClick={() => save(m)} disabled={!draft[m._id] || busy?.id === m._id} className="text-xs text-blue-600 disabled:opacity-40">
+          <button onClick={() => save(m)} disabled={!draft[m._id] || busy?.id === m._id} className="text-xs text-accent disabled:opacity-40">
             {busy?.id === m._id && busy.action === 'save' ? 'Saving…' : 'Save'}</button>
-          {savedId === m._id && !busy && <span className="text-xs text-green-600">✓ Saved</span>}
-          <button onClick={() => del(m)} className={`text-xs text-red-600 ${m.status === 'pending' ? '' : 'ml-auto'}`}>Delete</button>
+          {savedId === m._id && !busy && <span className="text-xs text-good">✓ Saved</span>}
+          <button onClick={() => del(m)} className={`text-xs text-bad ${m.status === 'pending' ? '' : 'ml-auto'}`}>Delete</button>
           {m.status === 'pending' && (
             <button onClick={() => confirm(m)} disabled={busy?.id === m._id}
-              className="ml-auto text-xs font-semibold text-white bg-green-600 rounded px-3 py-1 disabled:opacity-50">
+              className="ml-auto text-xs font-semibold text-white bg-good rounded px-3 py-1 disabled:opacity-50">
               {busy?.id === m._id && busy.action === 'confirm' ? 'Confirming…' : 'Confirm'}</button>
           )}
         </div>
@@ -340,52 +340,52 @@ export default function SkuCatalogPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">SKU Catalog</h1>
-        <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
+        <h1 className="font-semibold text-ink">SKU Catalog</h1>
+        <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
       </div>
-      {err && <p className="text-xs text-red-600">{err}</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
 
       {!adding
-        ? <button onClick={() => { setAdding(true); setErr(null) }} className="w-full border border-dashed border-gray-300 rounded-lg py-2 text-sm text-gray-600 hover:bg-gray-100">+ Add SKU manually</button>
+        ? <button onClick={() => { setAdding(true); setErr(null) }} className="w-full border border-dashed border-line rounded-lg py-2 text-sm text-ink-soft hover:bg-surface-alt">+ Add SKU manually</button>
         : (
-          <div className="bg-white rounded-lg p-3 shadow-sm space-y-2 border-l-4 border-l-blue-400">
-            <p className="text-xs font-medium text-gray-700">New finished-goods SKU</p>
+          <div className="bg-surface rounded-lg p-3 shadow-sm space-y-2 border-l-4 border-l-accent">
+            <p className="text-xs font-medium text-ink-soft">New finished-goods SKU</p>
             <input className={`${inp} w-full`} value={newSku.productLabel ?? ''} onChange={nf('productLabel')} placeholder="Product label (e.g. Sharbati Atta 1kg)" />
             <input className={`${inp} w-full`} value={newSku.ourSku ?? ''} onChange={nf('ourSku')} placeholder="Our SKU code (own-brand identity)" />
             <div className="grid grid-cols-2 gap-2">
-              <label className="text-[11px] text-gray-500 flex flex-col">{varietyLabel(newSku.productionMode)}
+              <label className="text-[11px] text-ink-soft flex flex-col">{varietyLabel(newSku.productionMode)}
                 <select className={inp} value={newSku.grainVariety ?? ''} onChange={nf('grainVariety')}>{varietyOptions(newSku.grainVariety, newSku.productionMode)}</select></label>
-              <label className="text-[11px] text-gray-500 flex flex-col">Pack size (g)
+              <label className="text-[11px] text-ink-soft flex flex-col">Pack size (g)
                 <input className={inp} type="number" value={newSku.packSizeGrams ?? ''} onChange={nf('packSizeGrams')} placeholder="e.g. 1000" /></label>
             </div>
-            <p className="text-[10px] text-gray-400">The material this SKU is made from. <b>In-house</b> lists milled products (Product Config); <b>we pack it</b> lists bulk/intermediate materials (received via Ingest Intermediate Goods); <b>dispatch only</b> needs none. This is what its stock deducts from when packed.</p>
+            <p className="text-[10px] text-ink-faint">The material this SKU is made from. <b>In-house</b> lists milled products (Product Config); <b>we pack it</b> lists bulk/intermediate materials (received via Ingest Intermediate Goods); <b>dispatch only</b> needs none. This is what its stock deducts from when packed.</p>
             <select className={`${inp} w-full`} value={newSku.productionMode ?? 'in_house'} onChange={nf('productionMode')}>
               {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
             </select>
-            <p className="text-[10px] uppercase tracking-wide text-gray-400 pt-1">Client (optional — leave blank for a house/own-brand SKU)</p>
+            <p className="text-[10px] uppercase tracking-wide text-ink-faint pt-1">Client (optional — leave blank for a house/own-brand SKU)</p>
             <div className="grid grid-cols-2 gap-2">
               <input className={inp} value={newSku.clientName ?? ''} onChange={nf('clientName')} placeholder="Client name" />
               <input className={inp} value={newSku.clientSku ?? ''} onChange={nf('clientSku')} placeholder="Client's SKU code" />
             </div>
             <input className={`${inp} w-full`} value={newSku.clientGstin ?? ''} onChange={nf('clientGstin')} placeholder="Client GSTIN (optional)" />
             <div className="grid grid-cols-2 gap-2 pt-1">
-              <button onClick={createSku} disabled={addBusy} className="bg-blue-600 text-white rounded py-1.5 text-xs font-semibold disabled:opacity-40">{addBusy ? 'Adding…' : 'Add SKU'}</button>
+              <button onClick={createSku} disabled={addBusy} className="bg-accent text-white rounded py-1.5 text-xs font-semibold disabled:opacity-40">{addBusy ? 'Adding…' : 'Add SKU'}</button>
               <button onClick={() => { setAdding(false); setNewSku({}); setErr(null) }} className="border rounded py-1.5 text-xs">Cancel</button>
             </div>
-            <p className="text-[10px] text-gray-400">Prices &amp; packing BOM can be set on the card after it's created.</p>
+            <p className="text-[10px] text-ink-faint">Prices &amp; packing BOM can be set on the card after it's created.</p>
           </div>
         )}
       {missingBom > 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
+        <div className="bg-warn-soft border border-warn rounded-lg px-3 py-2 text-xs text-warn">
           ⚠ <b>{missingBom}</b> SKU{missingBom === 1 ? '' : 's'} need a packing BOM — without one, packing materials won't deduct from stock. Look for the highlighted cards below.
         </div>
       )}
-      {items.length === 0 && <p className="text-sm text-gray-400">No SKU mappings yet — add one above, or they appear as Sales Orders are ingested.</p>}
-      {pending.length > 0 && <p className="text-xs font-medium text-amber-700 uppercase tracking-wide">Needs confirmation ({pending.length})</p>}
+      {items.length === 0 && <p className="text-sm text-ink-faint">No SKU mappings yet — add one above, or they appear as Sales Orders are ingested.</p>}
+      {pending.length > 0 && <p className="text-xs font-medium text-warn uppercase tracking-wide">Needs confirmation ({pending.length})</p>}
       {pending.map(card)}
-      {confirmed.length > 0 && <p className="text-xs font-medium text-gray-400 uppercase tracking-wide pt-2">Confirmed ({confirmed.length})</p>}
+      {confirmed.length > 0 && <p className="text-xs font-medium text-ink-faint uppercase tracking-wide pt-2">Confirmed ({confirmed.length})</p>}
       {confirmed.map(card)}
     </div>
   )

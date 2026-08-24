@@ -25,20 +25,20 @@ export default function ReceiveGoodsForm({ task, onSubmit, loading }: TaskFormPr
   return (
     <div className="space-y-2">
       <input value={vendor} onChange={e => setVendor(e.target.value)} placeholder="Vendor / mill name"
-        className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        className="w-full border border-line rounded-lg px-3 py-2 text-sm" />
       <div className="flex gap-2">
         <input type="number" value={receivedKg} onChange={e => setReceivedKg(e.target.value)} placeholder="Received (kg)"
-          className="w-32 border border-gray-200 rounded-lg px-3 py-2 text-sm" inputMode="decimal" />
+          className="w-32 border border-line rounded-lg px-3 py-2 text-sm" inputMode="decimal" />
         <input type="number" value={unitCost} onChange={e => setUnitCost(e.target.value)} placeholder="₹/kg (cost)"
-          className="w-28 border border-gray-200 rounded-lg px-3 py-2 text-sm" inputMode="decimal" />
+          className="w-28 border border-line rounded-lg px-3 py-2 text-sm" inputMode="decimal" />
         <input value={vendorLot} onChange={e => setVendorLot(e.target.value)} placeholder="Vendor lot / batch ref"
-          className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          className="flex-1 border border-line rounded-lg px-3 py-2 text-sm" />
       </div>
       <textarea value={notes} onChange={e => setNotes(e.target.value)} placeholder="Notes (optional)"
-        className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" rows={2} />
-      {short && <p className="text-xs text-amber-700">⚠ {Math.round(kg)} kg is below the {target} kg this order needs — may run short at packing.</p>}
+        className="w-full border border-line rounded-lg px-3 py-2 text-sm" rows={2} />
+      {short && <p className="text-xs text-warn">⚠ {Math.round(kg)} kg is below the {target} kg this order needs — may run short at packing.</p>}
       <button onClick={submit} disabled={loading || !valid}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">Log receipt</button>
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">Log receipt</button>
     </div>
   )
 }

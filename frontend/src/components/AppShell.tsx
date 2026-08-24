@@ -4,6 +4,7 @@ import { Menu } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import NavDrawer from './NavDrawer'
 import Logo from './Logo'
+import ThemeToggle from '../ui/ThemeToggle'
 import PunchNudge from '../attendance/PunchNudge'
 import NotificationBell from '../notifications/NotificationBell'
 import UpkeepBanner from '../notifications/UpkeepBanner'
@@ -16,24 +17,27 @@ export default function AppShell() {
   const [drawerOpen, setDrawerOpen] = useState(false)
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b bg-white px-3 py-2">
+    <div className="min-h-screen bg-canvas text-ink">
+      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface px-3 py-2 backdrop-blur-lg">
         <div className="flex items-center gap-3">
           <button
             onClick={() => setDrawerOpen(true)}
             aria-label="Open menu"
-            className="rounded p-1.5 text-gray-600 hover:bg-gray-100"
+            className="rounded-full p-1.5 text-ink-soft hover:bg-surface-alt hover:text-ink"
           >
             <Menu className="h-5 w-5" />
           </button>
           <div className="leading-tight">
-            <Logo className="h-5 brightness-0" />
-            <p className="text-sm font-semibold text-gray-900">{user?.displayName}</p>
+            {/* brightness-0 forced the mark black, which disappeared on the dark canvas — invert it
+                in dark mode so the logo reads on either ground. */}
+            <Logo className="h-5 brightness-0 dark:brightness-0 dark:invert" />
+            <p className="font-display text-sm font-bold text-ink">{user?.displayName}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <ThemeToggle />
           <NotificationBell />
-          <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
+          <button onClick={logout} className="text-sm text-ink-faint hover:text-ink-soft">Sign out</button>
         </div>
       </header>
 

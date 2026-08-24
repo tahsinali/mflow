@@ -16,9 +16,9 @@ const STATUS_OPTS: { v: StatusGroup; label: string }[] = [
   { v: 'completed', label: 'Completed' }, { v: 'all', label: 'All' },
 ]
 const STATUS_CLS: Record<string, string> = {
-  buffering: 'bg-indigo-100 text-indigo-700',
-  review: 'bg-blue-100 text-blue-700', created: 'bg-green-100 text-green-700',
-  expired: 'bg-red-100 text-red-700', completed: 'bg-gray-200 text-gray-600',
+  buffering: 'bg-accent-soft text-accent',
+  review: 'bg-accent-soft text-accent', created: 'bg-good-soft text-good',
+  expired: 'bg-bad-soft text-bad', completed: 'bg-line text-ink-soft',
 }
 const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
 const todayISO = () => new Date().toISOString().slice(0, 10)
@@ -89,43 +89,43 @@ export default function PoListPage() {
     }
   }, [pos])
 
-  const sel = 'border border-gray-200 rounded px-2 py-1.5 text-sm bg-white'
+  const sel = 'border border-line rounded px-2 py-1.5 text-sm bg-surface'
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-3">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-3xl mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">SO Analyzer</h1>
+        <h1 className="font-semibold text-ink">SO Analyzer</h1>
       </div>
 
       {/* Filters */}
-      <div className="bg-white rounded-lg p-3 shadow-sm grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <label className="text-xs font-medium text-gray-600">Client
+      <div className="bg-surface rounded-lg p-3 shadow-sm grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <label className="text-xs font-medium text-ink-soft">Client
           <select className={`${sel} w-full mt-0.5`} value={client} onChange={e => setClient(e.target.value)}>
             <option value="">All clients</option>
             {clients.map(c => <option key={c} value={c}>{c}</option>)}
           </select></label>
-        <label className="text-xs font-medium text-gray-600">Status
+        <label className="text-xs font-medium text-ink-soft">Status
           <select className={`${sel} w-full mt-0.5`} value={status} onChange={e => setStatus(e.target.value as StatusGroup)}>
             {STATUS_OPTS.map(o => <option key={o.v} value={o.v}>{o.label}</option>)}
           </select></label>
-        <label className="text-xs font-medium text-gray-600">Dispatch from
+        <label className="text-xs font-medium text-ink-soft">Dispatch from
           <input type="date" className={`${sel} w-full mt-0.5`} value={from} onChange={e => setFrom(e.target.value)} /></label>
-        <label className="text-xs font-medium text-gray-600">Dispatch to
+        <label className="text-xs font-medium text-ink-soft">Dispatch to
           <input type="date" className={`${sel} w-full mt-0.5`} value={to} onChange={e => setTo(e.target.value)} /></label>
         {(client || from || to || status !== 'completed') && (
           <button onClick={() => { setClient(''); setFrom(''); setTo(''); setStatus('completed') }}
-            className="col-span-2 sm:col-span-4 text-xs text-gray-500 text-left">Clear filters</button>
+            className="col-span-2 sm:col-span-4 text-xs text-ink-soft text-left">Clear filters</button>
         )}
       </div>
 
-      {err && <p className="text-xs text-red-600">{err}</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
 
       {/* Summary */}
-      <div className="bg-white rounded-lg p-3 shadow-sm flex justify-around text-center">
-        <div><p className="text-lg font-semibold text-gray-900">{pos.length}</p><p className="text-[11px] text-gray-400">Sales Orders</p></div>
-        <div><p className="text-lg font-semibold text-gray-900">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">units</p></div>
-        <div><p className="text-lg font-semibold text-gray-900">{Math.round(totalWeightKg).toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">kg</p></div>
-        <div><p className="text-lg font-semibold text-gray-900">{inr(totalRevenue)}</p><p className="text-[11px] text-gray-400">value</p></div>
+      <div className="bg-surface rounded-lg p-3 shadow-sm flex justify-around text-center">
+        <div><p className="text-lg font-semibold text-ink">{pos.length}</p><p className="text-[11px] text-ink-faint">Sales Orders</p></div>
+        <div><p className="text-lg font-semibold text-ink">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-ink-faint">units</p></div>
+        <div><p className="text-lg font-semibold text-ink">{Math.round(totalWeightKg).toLocaleString('en-IN')}</p><p className="text-[11px] text-ink-faint">kg</p></div>
+        <div><p className="text-lg font-semibold text-ink">{inr(totalRevenue)}</p><p className="text-[11px] text-ink-faint">value</p></div>
       </div>
 
       {/* Charts */}
@@ -140,22 +140,22 @@ export default function PoListPage() {
       )}
 
       {/* PO list */}
-      {loading && pos.length === 0 && <p className="text-sm text-gray-400">Loading Sales Orders…</p>}
-      {!loading && pos.length === 0 && <p className="text-sm text-gray-400">No Sales Orders match these filters.</p>}
+      {loading && pos.length === 0 && <p className="text-sm text-ink-faint">Loading Sales Orders…</p>}
+      {!loading && pos.length === 0 && <p className="text-sm text-ink-faint">No Sales Orders match these filters.</p>}
       <div className="space-y-2">
         {pos.map(po => (
           <button key={po._id} onClick={() => nav(`/po/review/${po._id}?from=analyzer`)}
-            className="w-full bg-white rounded-lg shadow-sm p-3 text-left hover:bg-gray-50">
+            className="w-full bg-surface rounded-lg shadow-sm p-3 text-left hover:bg-surface-alt">
             <div className="flex justify-between items-baseline gap-2">
-              <span className="text-sm font-medium text-gray-900 truncate">{po.poNumber || '(no PO#)'}</span>
+              <span className="text-sm font-medium text-ink truncate">{po.poNumber || '(no PO#)'}</span>
               <span className="shrink-0 flex items-center gap-1">
-                {isPastDue(po) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">PAST DUE</span>}
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-gray-100 text-gray-500'}`}>{po.status.toUpperCase()}</span>
+                {isPastDue(po) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-warn-soft text-warn">PAST DUE</span>}
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-surface-alt text-ink-soft'}`}>{po.status.toUpperCase()}</span>
               </span>
             </div>
-            <p className="text-xs text-gray-400">{po.clientName} · dispatch {dateVal(po.dispatchTargetDate)}</p>
-            <p className="text-[11px] text-gray-400 mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
-            {createdVal(po.createdAt) && <p className="text-[11px] text-gray-300 mt-0.5">created {createdVal(po.createdAt)}</p>}
+            <p className="text-xs text-ink-faint">{po.clientName} · dispatch {dateVal(po.dispatchTargetDate)}</p>
+            <p className="text-[11px] text-ink-faint mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
+            {createdVal(po.createdAt) && <p className="text-[11px] text-ink-faint mt-0.5">created {createdVal(po.createdAt)}</p>}
           </button>
         ))}
       </div>

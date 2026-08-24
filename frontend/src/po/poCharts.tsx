@@ -26,10 +26,10 @@ export function ChartCard({ title, data, fmt, footer }: {
   title: string; data: { name: string; value: number }[]; fmt: (v: number) => string; footer?: string
 }) {
   return (
-    <div className="bg-white rounded-lg p-3 shadow-sm">
-      <p className="text-xs font-medium text-gray-500 mb-1">{title}</p>
+    <div className="bg-surface rounded-lg p-3 shadow-sm">
+      <p className="text-xs font-medium text-ink-soft mb-1">{title}</p>
       {data.length === 0 ? (
-        <p className="text-xs text-gray-400 py-8 text-center">No data.</p>
+        <p className="text-xs text-ink-faint py-8 text-center">No data.</p>
       ) : (
         <div>
           <ResponsiveContainer width="100%" height={300} minHeight={300}>
@@ -43,7 +43,7 @@ export function ChartCard({ title, data, fmt, footer }: {
           </ResponsiveContainer>
         </div>
       )}
-      {footer && <p className="text-[10px] text-amber-600 mt-1">{footer}</p>}
+      {footer && <p className="text-[10px] text-warn mt-1">{footer}</p>}
     </div>
   )
 }

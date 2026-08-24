@@ -10,9 +10,9 @@ import type { Todo } from './types'
 function Separator({ label }: { label: string }) {
   return (
     <div className="flex items-center gap-2 my-3">
-      <div className="flex-1 h-px bg-slate-300" />
-      <span className="text-[11px] font-semibold text-slate-400 tracking-wide">{label}</span>
-      <div className="flex-1 h-px bg-slate-300" />
+      <div className="flex-1 h-px bg-line" />
+      <span className="text-[11px] font-semibold text-ink-faint tracking-wide">{label}</span>
+      <div className="flex-1 h-px bg-line" />
     </div>
   )
 }
@@ -40,15 +40,15 @@ export default function TodoRegions() {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between px-1">
-        <span className="text-xs font-semibold text-slate-500">ASSIGNED TO ME <span className="text-slate-400">{assigned.length}</span></span>
-        <button onClick={() => setSheet({ mode: 'create' })} className="text-xs text-blue-600">+ Add to-do</button>
+        <span className="text-xs font-semibold text-ink-soft">ASSIGNED TO ME <span className="text-ink-faint">{assigned.length}</span></span>
+        <button onClick={() => setSheet({ mode: 'create' })} className="text-xs text-accent">+ Add to-do</button>
       </div>
       {assigned.length ? assigned.map(t => <TodoCard key={t._id} todo={t} onTap={() => setSheet({ mode: 'edit', todo: t })} showAssignee />)
-        : <p className="text-xs text-slate-400 px-1">Nothing assigned to you.</p>}
+        : <p className="text-xs text-ink-faint px-1">Nothing assigned to you.</p>}
 
       <Separator label="PERSONAL" />
       {personal.length ? personal.map(t => <TodoCard key={t._id} todo={t} onTap={() => setSheet({ mode: 'edit', todo: t })} />)
-        : <p className="text-xs text-slate-400 px-1">No personal to-dos.</p>}
+        : <p className="text-xs text-ink-faint px-1">No personal to-dos.</p>}
 
       <Separator label="JOB TASKS" />
 

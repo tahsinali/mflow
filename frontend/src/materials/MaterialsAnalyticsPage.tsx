@@ -21,10 +21,10 @@ const CAT_LABEL: Record<Category, string> = {
 }
 const FLAG_LABEL: Record<WasteFlagType, string> = { overbuy: 'Overbuy', overconsume: 'Over-consume', stale: 'Stale' }
 const FLAG_CHIP: Record<WasteFlagType, string> = {
-  overbuy: 'bg-amber-100 text-amber-800', overconsume: 'bg-orange-100 text-orange-800', stale: 'bg-rose-100 text-rose-800',
+  overbuy: 'bg-warn-soft text-warn', overconsume: 'bg-warn-soft text-warn', stale: 'bg-bad-soft text-bad',
 }
 const FLAG_DOT: Record<WasteFlagType, string> = {
-  overbuy: 'bg-amber-500', overconsume: 'bg-orange-500', stale: 'bg-rose-500',
+  overbuy: 'bg-warn', overconsume: 'bg-warn', stale: 'bg-bad',
 }
 
 export default function MaterialsAnalyticsPage() {
@@ -65,50 +65,50 @@ export default function MaterialsAnalyticsPage() {
     if (!k) return []
     if (purchases) return [
       {
-        label: 'Total purchased', dot: 'bg-sky-500',
+        label: 'Total purchased', dot: 'bg-accent',
         value: money ? rupeesShort(k.totalPurchasedValue ?? 0) : `${k.purchasedCount}`,
         sub: `${k.purchasedCount} item${k.purchasedCount !== 1 ? 's' : ''} purchased in window`,
       },
       {
-        label: 'On order (pipeline)', dot: 'bg-blue-500',
+        label: 'On order (pipeline)', dot: 'bg-accent',
         value: money ? rupeesShort(k.onOrderValue ?? 0) : `${num(k.onOrderQty)}`,
         sub: 'arriving on top of on-hand',
       },
     ]
     return [
       {
-        label: 'Excess purchasing', dot: 'bg-amber-500',
+        label: 'Excess purchasing', dot: 'bg-warn',
         value: money ? rupeesShort(k.excessPurchasingValue ?? 0) : `${k.excessPurchasingCount}`,
         sub: `${k.excessPurchasingCount} item${k.excessPurchasingCount !== 1 ? 's' : ''} bought past run-rate`,
       },
       {
-        label: 'Dead stock', dot: 'bg-rose-500',
+        label: 'Dead stock', dot: 'bg-bad',
         value: money ? rupeesShort(k.deadStockValue ?? 0) : `${k.staleCount}`,
         sub: `${k.staleCount} item${k.staleCount !== 1 ? 's' : ''} · no movement in window`,
       },
       {
-        label: 'Over-consumption', dot: 'bg-orange-500',
+        label: 'Over-consumption', dot: 'bg-warn',
         value: `${k.overConsumeCount}`,
         sub: money && k.overConsumeValue ? `${rupeesShort(k.overConsumeValue)} scrap / over-BOM` : 'scrap & discrepancy flags',
       },
       {
-        label: 'On order (pipeline)', dot: 'bg-sky-500',
+        label: 'On order (pipeline)', dot: 'bg-accent',
         value: money ? rupeesShort(k.onOrderValue ?? 0) : `${num(k.onOrderQty)}`,
         sub: 'arriving on top of on-hand',
       },
     ]
   }, [k, money, purchases])
 
-  const inp = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white'
+  const inp = 'border border-line rounded-lg px-2 py-1.5 text-sm bg-surface'
   const catTabs: Category[] = ['all', 'grain', 'additive', 'packing', 'consumable']
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-6xl mx-auto space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-gray-900">Materials Waste</h1>
-        <a href="/stock-alerts" className="text-sm text-blue-600">← Back</a>
+        <h1 className="text-lg font-semibold text-ink">Materials Waste</h1>
+        <a href="/stock-alerts" className="text-sm text-accent">← Back</a>
       </div>
-      <p className="text-xs text-gray-500 -mt-2">
+      <p className="text-xs text-ink-soft -mt-2">
         {purchases
           ? 'Consumables have no auto-deduction, so this is a purchase summary — spend & what’s on order over the window. Tap a row for the purchase trend.'
           : 'Purchase vs consumption over the selected window — flags overbuying, over-consumption & dead stock. Tap a row to see its purchase-vs-consumption trend.'}
@@ -117,7 +117,7 @@ export default function MaterialsAnalyticsPage() {
 
       {/* Filters */}
       <div className="flex flex-wrap items-end gap-3">
-        <label className="text-xs font-medium text-gray-500">Window
+        <label className="text-xs font-medium text-ink-soft">Window
           <select className={`${inp} block mt-0.5`} value={windowDays} onChange={e => setWindowDays(Number(e.target.value))}>
             <option value={30}>Last 30 days</option>
             <option value={60}>Last 60 days</option>
@@ -127,25 +127,25 @@ export default function MaterialsAnalyticsPage() {
         <div className="flex flex-wrap gap-1">
           {catTabs.map(c => (
             <button key={c} onClick={() => setCategory(c)}
-              className={`text-xs px-3 py-1.5 rounded-full border ${category === c ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
+              className={`text-xs px-3 py-1.5 rounded-full border ${category === c ? 'bg-ink text-canvas border-ink' : 'bg-surface text-ink-soft border-line hover:bg-surface-alt'}`}>
               {CAT_LABEL[c]}
             </button>
           ))}
         </div>
       </div>
 
-      {error && <p className="text-sm text-red-600">Couldn’t load materials analytics. {error}</p>}
+      {error && <p className="text-sm text-bad">Couldn’t load materials analytics. {error}</p>}
 
       {/* KPI tiles */}
       {k && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {tiles.map(t => (
-            <div key={t.label} className="bg-white rounded-xl border border-gray-200 p-3">
-              <div className="text-[11px] text-gray-500 flex items-center gap-1.5">
+            <div key={t.label} className="bg-surface rounded-xl border border-line p-3">
+              <div className="text-[11px] text-ink-soft flex items-center gap-1.5">
                 <span className={`h-2 w-2 rounded-full ${t.dot}`} />{t.label}
               </div>
-              <div className="text-2xl font-semibold text-gray-900 mt-1.5">{t.value}</div>
-              <div className="text-[11px] text-gray-400 mt-0.5">{t.sub}</div>
+              <div className="text-2xl font-semibold text-ink mt-1.5">{t.value}</div>
+              <div className="text-[11px] text-ink-faint mt-0.5">{t.sub}</div>
             </div>
           ))}
         </div>
@@ -153,18 +153,18 @@ export default function MaterialsAnalyticsPage() {
 
       {/* Table */}
       {loading ? (
-        <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>
+        <p className="text-sm text-ink-faint py-8 text-center">Loading…</p>
       ) : !report || report.rows.length === 0 ? (
-        <p className="text-sm text-gray-400 py-8 text-center">
+        <p className="text-sm text-ink-faint py-8 text-center">
           {purchases
             ? 'No consumable purchases in this window.'
             : `No waste flagged in this window${category !== 'all' ? ` for ${CAT_LABEL[category].toLowerCase()}` : ''}. ${report ? `${report.scanned} materials scanned.` : ''}`}
         </p>
       ) : (
-        <div className="overflow-x-auto bg-white rounded-lg border border-gray-200">
+        <div className="overflow-x-auto bg-surface rounded-lg border border-line">
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wide text-gray-500 border-b border-gray-100">
+              <tr className="text-left text-[11px] uppercase tracking-wide text-ink-soft border-b border-line-soft">
                 <th className="px-3 py-2 font-medium">Material</th>
                 <th className="px-3 py-2 font-medium text-right">Purchased</th>
                 {!purchases && <th className="px-3 py-2 font-medium text-right">Consumed</th>}
@@ -182,21 +182,21 @@ export default function MaterialsAnalyticsPage() {
                 return (
                   <Fragment key={r.materialId}>
                     <tr onClick={() => toggle(r)}
-                      className="border-b border-gray-50 last:border-0 cursor-pointer hover:bg-gray-50">
+                      className="border-b border-line-soft last:border-0 cursor-pointer hover:bg-surface-alt">
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-1.5">
-                          <span className={`text-gray-400 transition-transform ${open ? 'rotate-90' : ''}`}>▸</span>
+                          <span className={`text-ink-faint transition-transform ${open ? 'rotate-90' : ''}`}>▸</span>
                           <div>
-                            <div className="font-medium text-gray-800">{r.name}</div>
-                            <div className="text-[11px] text-gray-400 capitalize">{r.category} · {r.unit}</div>
+                            <div className="font-medium text-ink">{r.name}</div>
+                            <div className="text-[11px] text-ink-faint capitalize">{r.category} · {r.unit}</div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-gray-600">{num(r.purchased)}</td>
-                      {!purchases && <td className="px-3 py-2 text-right tabular-nums text-gray-600">{num(r.consumed)}</td>}
-                      {!purchases && <td className="px-3 py-2 text-right tabular-nums text-gray-600">{num(r.onHand)}</td>}
-                      <td className="px-3 py-2 text-right tabular-nums text-gray-500">{r.onOrder ? num(r.onOrder) : '—'}</td>
-                      {!purchases && <td className="px-3 py-2 text-right tabular-nums text-gray-600">{r.daysOfCover != null ? `${r.daysOfCover}d` : '∞'}</td>}
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{num(r.purchased)}</td>
+                      {!purchases && <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{num(r.consumed)}</td>}
+                      {!purchases && <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{num(r.onHand)}</td>}
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{r.onOrder ? num(r.onOrder) : '—'}</td>
+                      {!purchases && <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{r.daysOfCover != null ? `${r.daysOfCover}d` : '∞'}</td>}
                       {!purchases && (
                         <td className="px-3 py-2">
                           <div className="flex flex-wrap gap-1">
@@ -208,10 +208,10 @@ export default function MaterialsAnalyticsPage() {
                           </div>
                         </td>
                       )}
-                      {money && <td className="px-3 py-2 text-right font-medium text-gray-900 tabular-nums">{(purchases ? r.purchaseValue : r.wasteValue) ? rupees((purchases ? r.purchaseValue : r.wasteValue) as number) : '—'}</td>}
+                      {money && <td className="px-3 py-2 text-right font-medium text-ink tabular-nums">{(purchases ? r.purchaseValue : r.wasteValue) ? rupees((purchases ? r.purchaseValue : r.wasteValue) as number) : '—'}</td>}
                     </tr>
                     {open && (
-                      <tr className="bg-gray-50/70">
+                      <tr className="bg-surface-alt/70">
                         <td colSpan={colSpan} className="px-4 py-4">
                           <TrendPanel row={r} trend={trends[r.materialId]} purchases={purchases} />
                         </td>
@@ -226,10 +226,10 @@ export default function MaterialsAnalyticsPage() {
       )}
 
       {report && !purchases && (
-        <p className="text-[11px] text-gray-400">
-          <span className="inline-flex items-center gap-1 mr-3"><span className="h-2 w-2 rounded-full bg-amber-500" />Overbuy — bought past the run-rate</span>
-          <span className="inline-flex items-center gap-1 mr-3"><span className="h-2 w-2 rounded-full bg-orange-500" />Over-consume — scrap/misprint (packing) or discrepancy flags (grain)</span>
-          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-rose-500" />Stale — on-hand, no use in window</span>
+        <p className="text-[11px] text-ink-faint">
+          <span className="inline-flex items-center gap-1 mr-3"><span className="h-2 w-2 rounded-full bg-warn" />Overbuy — bought past the run-rate</span>
+          <span className="inline-flex items-center gap-1 mr-3"><span className="h-2 w-2 rounded-full bg-warn" />Over-consume — scrap/misprint (packing) or discrepancy flags (grain)</span>
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-bad" />Stale — on-hand, no use in window</span>
         </p>
       )}
     </div>
@@ -255,17 +255,17 @@ function TrendPanel({ row, trend, purchases }: { row: MaterialWasteRow; trend: M
 
   const chartBlock = (
     <div>
-      <div className="text-xs font-semibold text-gray-700">
+      <div className="text-xs font-semibold text-ink-soft">
         {purchases ? `Cumulative purchases — ${row.name}` : `Cumulative purchased vs consumed — ${row.name}`}
       </div>
-      <div className="text-[11px] text-gray-400 mb-1">last 12 weeks · {row.unit}</div>
-      {trend === 'loading' && <p className="text-xs text-gray-400 py-10 text-center">Loading trend…</p>}
-      {trend === 'error' && <p className="text-xs text-red-500 py-10 text-center">Couldn’t load the trend.</p>}
+      <div className="text-[11px] text-ink-faint mb-1">last 12 weeks · {row.unit}</div>
+      {trend === 'loading' && <p className="text-xs text-ink-faint py-10 text-center">Loading trend…</p>}
+      {trend === 'error' && <p className="text-xs text-bad py-10 text-center">Couldn’t load the trend.</p>}
       {chart.length > 0 && (
         <>
-          <div className="flex gap-4 text-[11px] text-gray-500 mb-1">
-            <span className="inline-flex items-center gap-1.5"><span className="inline-block w-3.5 h-[3px] rounded bg-blue-600" />Purchased (cumulative)</span>
-            {!purchases && <span className="inline-flex items-center gap-1.5"><span className="inline-block w-3.5 h-[3px] rounded bg-orange-500" />Consumed (cumulative)</span>}
+          <div className="flex gap-4 text-[11px] text-ink-soft mb-1">
+            <span className="inline-flex items-center gap-1.5"><span className="inline-block w-3.5 h-[3px] rounded bg-accent" />Purchased (cumulative)</span>
+            {!purchases && <span className="inline-flex items-center gap-1.5"><span className="inline-block w-3.5 h-[3px] rounded bg-warn" />Consumed (cumulative)</span>}
           </div>
           <ResponsiveContainer width="100%" height={200}>
             <LineChart data={chart} margin={{ top: 6, right: 10, bottom: 0, left: 0 }}>
@@ -288,8 +288,8 @@ function TrendPanel({ row, trend, purchases }: { row: MaterialWasteRow; trend: M
   return (
     <div className="grid md:grid-cols-[1.5fr_1fr] gap-5">
       {chartBlock}
-      <div className="text-[13px] text-gray-600 leading-relaxed">
-        <div className="font-semibold text-gray-700 mb-1">Why it’s flagged</div>
+      <div className="text-[13px] text-ink-soft leading-relaxed">
+        <div className="font-semibold text-ink-soft mb-1">Why it’s flagged</div>
         <ul className="list-disc pl-4 space-y-1.5">
           {why.map((w, i) => <li key={i}>{w}</li>)}
         </ul>

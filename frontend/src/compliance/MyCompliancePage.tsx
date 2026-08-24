@@ -124,29 +124,29 @@ export default function MyCompliancePage() {
   }
 
   const ReworkCard = ({ l }: { l: LogEntry }) => (
-    <div className="bg-amber-50 border border-amber-500 rounded-lg p-3 flex items-center gap-3">
-      <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500 text-white font-semibold shrink-0">
+    <div className="bg-warn-soft border border-warn rounded-lg p-3 flex items-center gap-3">
+      <span className="text-[11px] px-2 py-0.5 rounded-full bg-warn text-white font-semibold shrink-0">
         Rework{(l.attempt ?? 1) > 2 ? ` ×${(l.attempt ?? 1) - 1}` : ''}
       </span>
       <div className="min-w-0 flex-1">
         <div className="font-medium text-sm">{l.target || TYPE_LABEL[l.type]}</div>
-        <div className="text-xs text-gray-400">Failed {fmtDate(l.verifiedAt)} by {l.verifiedByName || 'a verifier'}</div>
-        <div className="text-[13px] text-amber-700 mt-1 font-medium">“{l.failReason}”</div>
+        <div className="text-xs text-ink-faint">Failed {fmtDate(l.verifiedAt)} by {l.verifiedByName || 'a verifier'}</div>
+        <div className="text-[13px] text-warn mt-1 font-medium">“{l.failReason}”</div>
       </div>
       <button onClick={() => setReworkItem(l)}
-        className="bg-emerald-600 text-white rounded-lg px-3 py-2 text-sm hover:bg-emerald-700 shrink-0">Redo</button>
+        className="bg-good text-white rounded-lg px-3 py-2 text-sm hover:bg-good shrink-0">Redo</button>
     </div>
   )
 
   const Card = ({ s }: { s: Schedule }) => (
-    <div className="bg-white border border-gray-200 rounded-lg p-3 flex items-center gap-3">
+    <div className="bg-surface border border-line rounded-lg p-3 flex items-center gap-3">
       <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${TYPE_PILL[s.type]}`}>{TYPE_LABEL[s.type].split(' ')[0]}</span>
       <div className="min-w-0 flex-1">
         <div className="font-medium text-sm">{s.title}</div>
-        <div className="text-xs text-gray-400">{s.target ? `${s.target} · ` : ''}Due {fmtDate(s.nextDueAt)}</div>
+        <div className="text-xs text-ink-faint">{s.target ? `${s.target} · ` : ''}Due {fmtDate(s.nextDueAt)}</div>
       </div>
       <button onClick={() => setActive(s)}
-        className="bg-emerald-600 text-white rounded-lg px-3 py-2 text-sm hover:bg-emerald-700 flex items-center gap-1.5 shrink-0">
+        className="bg-good text-white rounded-lg px-3 py-2 text-sm hover:bg-good flex items-center gap-1.5 shrink-0">
         <Check className="w-4 h-4" /> Do it
       </button>
     </div>
@@ -156,17 +156,17 @@ export default function MyCompliancePage() {
   const IncidentCard = ({ i }: { i: Incident }) => {
     const redo = i.status === 'rework'
     return (
-      <div className={`border rounded-lg p-3 flex items-center gap-3 ${redo ? 'bg-amber-50 border-amber-500' : 'bg-white border-gray-200'}`}>
-        <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${redo ? 'bg-amber-500 text-white font-semibold' : TYPE_PILL[i.type]}`}>
+      <div className={`border rounded-lg p-3 flex items-center gap-3 ${redo ? 'bg-warn-soft border-warn' : 'bg-surface border-line'}`}>
+        <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${redo ? 'bg-warn text-white font-semibold' : TYPE_PILL[i.type]}`}>
           {redo ? 'Rework' : TYPE_LABEL[i.type].split(' ')[0]}
         </span>
         <div className="min-w-0 flex-1">
           <div className="font-medium text-sm">{i.location || TYPE_LABEL[i.type]}</div>
-          <div className="text-xs text-gray-400">{i.notes ? i.notes.slice(0, 60) : `Reported ${fmtDate(i.reportedAt)}`}</div>
-          {redo && i.reviewReason && <div className="text-[13px] text-amber-700 mt-1 font-medium">“{i.reviewReason}”</div>}
+          <div className="text-xs text-ink-faint">{i.notes ? i.notes.slice(0, 60) : `Reported ${fmtDate(i.reportedAt)}`}</div>
+          {redo && i.reviewReason && <div className="text-[13px] text-warn mt-1 font-medium">“{i.reviewReason}”</div>}
         </div>
         <button onClick={() => setActioning(i)}
-          className="bg-emerald-600 text-white rounded-lg px-3 py-2 text-sm hover:bg-emerald-700 flex items-center gap-1.5 shrink-0">
+          className="bg-good text-white rounded-lg px-3 py-2 text-sm hover:bg-good flex items-center gap-1.5 shrink-0">
           <Wrench className="w-4 h-4" /> {redo ? 'Redo' : 'Do it'}
         </button>
       </div>
@@ -189,13 +189,13 @@ export default function MyCompliancePage() {
     return (
       <div className="mb-6">
         <div className="mb-2 flex items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wide text-red-600">Overdue</span>
-          <span className="text-[11px] text-red-600 bg-red-50 rounded-full px-1.5 py-0.5">{items.length}</span>
+          <span className="text-xs font-semibold uppercase tracking-wide text-bad">Overdue</span>
+          <span className="text-[11px] text-bad bg-bad-soft rounded-full px-1.5 py-0.5">{items.length}</span>
         </div>
         <div className="space-y-2">{shown.map(s => <Card key={s._id} s={s} />)}</div>
         {collapsible && (
           <button onClick={() => setShowAllOverdue(v => !v)}
-            className="mt-2 text-xs text-gray-500 hover:text-gray-700 flex items-center gap-1">
+            className="mt-2 text-xs text-ink-soft hover:text-ink-soft flex items-center gap-1">
             {showAllOverdue
               ? <><ChevronUp className="w-3.5 h-3.5" /> Show fewer</>
               : <><ChevronDown className="w-3.5 h-3.5" /> Show {items.length - OVERDUE_PREVIEW} more overdue</>}
@@ -212,50 +212,50 @@ export default function MyCompliancePage() {
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
       <h1 className="text-xl font-bold mb-1">My Upkeep</h1>
-      <p className="text-sm text-gray-500 mb-5">
+      <p className="text-sm text-ink-soft mb-5">
         Everything assigned to you — recurring tasks and incidents{isVerifier ? ', plus anything waiting on your sign-off' : ''}. Record each as you do it; this is your record for the auditor.
-        {!isMgr && <span className="text-indigo-600"> Snap a photo when it helps show the work.</span>}
+        {!isMgr && <span className="text-accent"> Snap a photo when it helps show the work.</span>}
       </p>
 
-      {loading && <div className="text-sm text-gray-400">Loading…</div>}
+      {loading && <div className="text-sm text-ink-faint">Loading…</div>}
       {!loading && err && (
-        <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>
+        <div className="text-sm text-ink-soft bg-surface border border-line rounded-lg p-4">{err}</div>
       )}
       {empty && (
-        <div className="text-center py-16 text-gray-400">
+        <div className="text-center py-16 text-ink-faint">
           <CalendarClock className="w-10 h-10 mx-auto mb-3 opacity-40" />
           <div className="text-sm">Nothing to do right now. You're all caught up.</div>
         </div>
       )}
 
       {isVerifier && (notDone.length > 0 || toVerify.length > 0 || toReview.length > 0) && (
-        <div className="mb-6 border border-indigo-200 rounded-xl p-3 bg-indigo-50/40">
-          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-indigo-700">
+        <div className="mb-6 border border-accent rounded-xl p-3 bg-accent-soft/40">
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-accent">
             <BadgeCheck className="w-3.5 h-3.5" /> Verifying
           </div>
 
           {notDone.length > 0 && (
             <div className="mb-3">
-              <div className="text-[11px] font-semibold text-gray-500 mb-1.5">Not yet done · {notDone.length}</div>
-              {extendErr && <div className="text-xs text-red-600 mb-1">{extendErr}</div>}
+              <div className="text-[11px] font-semibold text-ink-soft mb-1.5">Not yet done · {notDone.length}</div>
+              {extendErr && <div className="text-xs text-bad mb-1">{extendErr}</div>}
               <div className="space-y-1.5">
                 {notDone.map((r, i) => {
                   const key = `${r.scheduleId}-${r.uid}-${r.dueAt}`
                   const daysOverdue = Math.max(0, Math.round((Date.now() - new Date(r.dueAt).getTime()) / 86400000))
                   return (
-                    <div key={`${key}-${i}`} className="bg-white border border-gray-200 rounded-lg px-3 py-2 flex items-center gap-2 text-sm">
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${r.status === 'overdue' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>
+                    <div key={`${key}-${i}`} className="bg-surface border border-line rounded-lg px-3 py-2 flex items-center gap-2 text-sm">
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${r.status === 'overdue' ? 'bg-bad-soft text-bad' : 'bg-warn-soft text-warn'}`}>
                         {r.status === 'overdue' ? `Overdue ${daysOverdue}d` : 'Due today'}
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="truncate">{r.label}</div>
-                        <div className="text-gray-400 text-[11px]">{r.who} · due {fmtDate(r.dueAt)}</div>
+                        <div className="text-ink-faint text-[11px]">{r.who} · due {fmtDate(r.dueAt)}</div>
                       </div>
                       {extended.has(key) ? (
-                        <span className="text-[11px] text-emerald-600 shrink-0">Extended +3d</span>
+                        <span className="text-[11px] text-good shrink-0">Extended +3d</span>
                       ) : (
                         <button onClick={() => extendRow(r)} disabled={extending === key}
-                          className="text-[11px] text-indigo-600 hover:underline shrink-0 disabled:opacity-50">
+                          className="text-[11px] text-accent hover:underline shrink-0 disabled:opacity-50">
                           {extending === key ? 'Extending…' : 'Extend +3d'}
                         </button>
                       )}
@@ -268,35 +268,35 @@ export default function MyCompliancePage() {
 
           {toVerify.length > 0 && (
             <div className="mb-3">
-              <div className="text-[11px] font-semibold text-gray-500 mb-1.5">Awaiting your sign-off · {toVerify.length}</div>
+              <div className="text-[11px] font-semibold text-ink-soft mb-1.5">Awaiting your sign-off · {toVerify.length}</div>
               <div className="space-y-2">
                 {toVerify.map(l => (
-                  <div key={l._id} className="bg-white border border-gray-200 rounded-lg p-3">
+                  <div key={l._id} className="bg-surface border border-line rounded-lg p-3">
                     <div className="flex items-center gap-2">
                       <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${TYPE_PILL[l.type]}`}>{TYPE_LABEL[l.type].split(' ')[0]}</span>
                       <div className="min-w-0 flex-1">
                         <div className="font-medium text-sm">{l.target || TYPE_LABEL[l.type]}</div>
-                        <div className="text-xs text-gray-400">{l.performedByName || 'Worker'} · recorded {fmtDate(l.performedAt)}</div>
+                        <div className="text-xs text-ink-faint">{l.performedByName || 'Worker'} · recorded {fmtDate(l.performedAt)}</div>
                       </div>
                     </div>
                     {reasonFor === l._id ? (
                       <div className="mt-2">
-                        <textarea className="border border-red-300 rounded-lg px-2.5 py-2 text-sm w-full" rows={2}
+                        <textarea className="border border-bad rounded-lg px-2.5 py-2 text-sm w-full" rows={2}
                           value={reasonText} onChange={e => setReasonText(e.target.value)} placeholder="Why did it fail?" />
                         <div className="flex gap-2 mt-1.5">
-                          <button onClick={clearReason} className="flex-1 border border-gray-200 rounded-lg py-1.5 text-sm">Cancel</button>
+                          <button onClick={clearReason} className="flex-1 border border-line rounded-lg py-1.5 text-sm">Cancel</button>
                           <button disabled={!reasonText.trim() || verifyBusy === l._id} onClick={() => decideLog(l._id, 'fail')}
-                            className="flex-1 bg-red-600 text-white rounded-lg py-1.5 text-sm disabled:opacity-50">Fail &amp; send back</button>
+                            className="flex-1 bg-bad text-white rounded-lg py-1.5 text-sm disabled:opacity-50">Fail &amp; send back</button>
                         </div>
                       </div>
                     ) : (
                       <div className="flex gap-2 mt-2">
                         <button disabled={verifyBusy === l._id} onClick={() => decideLog(l._id, 'pass')}
-                          className="flex-1 bg-emerald-600 text-white rounded-lg py-1.5 text-sm hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-1.5">
+                          className="flex-1 bg-good text-white rounded-lg py-1.5 text-sm hover:bg-good disabled:opacity-60 flex items-center justify-center gap-1.5">
                           {verifyBusy === l._id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Pass
                         </button>
                         <button onClick={() => { setReasonFor(l._id); setReasonText('') }}
-                          className="flex-1 bg-red-600 text-white rounded-lg py-1.5 text-sm hover:bg-red-700">Fail</button>
+                          className="flex-1 bg-bad text-white rounded-lg py-1.5 text-sm hover:bg-bad">Fail</button>
                       </div>
                     )}
                   </div>
@@ -307,38 +307,38 @@ export default function MyCompliancePage() {
 
           {toReview.length > 0 && (
             <div>
-              <div className="text-[11px] font-semibold text-gray-500 mb-1.5">Incidents awaiting your review · {toReview.length}</div>
+              <div className="text-[11px] font-semibold text-ink-soft mb-1.5">Incidents awaiting your review · {toReview.length}</div>
               <div className="space-y-2">
                 {toReview.map(i => {
                   const act = latestAction(i)
                   return (
-                    <div key={i._id} className="bg-white border border-gray-200 rounded-lg p-3">
+                    <div key={i._id} className="bg-surface border border-line rounded-lg p-3">
                       <div className="flex items-center gap-2">
                         <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${TYPE_PILL[i.type]}`}>{TYPE_LABEL[i.type].split(' ')[0]}</span>
                         <div className="min-w-0 flex-1">
                           <div className="font-medium text-sm">{i.location || TYPE_LABEL[i.type]}</div>
-                          <div className="text-xs text-gray-400">{act?.byName || 'Worker'} · did {fmtDate(act?.at)}</div>
+                          <div className="text-xs text-ink-faint">{act?.byName || 'Worker'} · did {fmtDate(act?.at)}</div>
                         </div>
                       </div>
-                      {act?.notes && <div className="text-sm text-gray-600 mt-1.5">{act.notes}</div>}
+                      {act?.notes && <div className="text-sm text-ink-soft mt-1.5">{act.notes}</div>}
                       {reasonFor === i._id ? (
                         <div className="mt-2">
-                          <textarea className="border border-amber-300 rounded-lg px-2.5 py-2 text-sm w-full" rows={2}
+                          <textarea className="border border-warn rounded-lg px-2.5 py-2 text-sm w-full" rows={2}
                             value={reasonText} onChange={e => setReasonText(e.target.value)} placeholder="What should be redone?" />
                           <div className="flex gap-2 mt-1.5">
-                            <button onClick={clearReason} className="flex-1 border border-gray-200 rounded-lg py-1.5 text-sm">Cancel</button>
+                            <button onClick={clearReason} className="flex-1 border border-line rounded-lg py-1.5 text-sm">Cancel</button>
                             <button disabled={!reasonText.trim() || verifyBusy === i._id} onClick={() => decideIncident(i._id, 'rework')}
-                              className="flex-1 bg-amber-500 text-white rounded-lg py-1.5 text-sm disabled:opacity-50">Send for rework</button>
+                              className="flex-1 bg-warn text-white rounded-lg py-1.5 text-sm disabled:opacity-50">Send for rework</button>
                           </div>
                         </div>
                       ) : (
                         <div className="flex gap-2 mt-2">
                           <button disabled={verifyBusy === i._id} onClick={() => decideIncident(i._id, 'approve')}
-                            className="flex-1 bg-emerald-600 text-white rounded-lg py-1.5 text-sm hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-1.5">
+                            className="flex-1 bg-good text-white rounded-lg py-1.5 text-sm hover:bg-good disabled:opacity-60 flex items-center justify-center gap-1.5">
                             {verifyBusy === i._id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Approve
                           </button>
                           <button onClick={() => { setReasonFor(i._id); setReasonText('') }}
-                            className="flex-1 bg-amber-500 text-white rounded-lg py-1.5 text-sm hover:bg-amber-600">Send back</button>
+                            className="flex-1 bg-warn text-white rounded-lg py-1.5 text-sm hover:bg-warn">Send back</button>
                         </div>
                       )}
                     </div>
@@ -352,31 +352,31 @@ export default function MyCompliancePage() {
 
       {data.rework.length > 0 && (
         <div className="mb-6">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-600">Needs rework · {data.rework.length}</div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-warn">Needs rework · {data.rework.length}</div>
           <div className="space-y-2">{data.rework.map(l => <ReworkCard key={l._id} l={l} />)}</div>
         </div>
       )}
 
       {incidents.assigned.length > 0 && (
         <div className="mb-6">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-sky-600">Assigned incidents · {incidents.assigned.length}</div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-accent">Assigned incidents · {incidents.assigned.length}</div>
           <div className="space-y-2">{incidents.assigned.map(i => <IncidentCard key={i._id} i={i} />)}</div>
         </div>
       )}
 
       <OverdueSection items={data.overdue} />
-      <Section label="Due today" items={data.today} tone="text-gray-400" />
+      <Section label="Due today" items={data.today} tone="text-ink-faint" />
 
       {data.awaiting.length > 0 && (
         <div className="mb-6">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">Awaiting verification · {data.awaiting.length}</div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-faint">Awaiting verification · {data.awaiting.length}</div>
           <div className="space-y-2">
             {data.awaiting.map(l => (
-              <div key={l._id} className="bg-white border border-gray-200 rounded-lg p-3 flex items-center gap-3">
-                <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 shrink-0">Sent</span>
+              <div key={l._id} className="bg-surface border border-line rounded-lg p-3 flex items-center gap-3">
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-warn-soft text-warn shrink-0">Sent</span>
                 <div className="min-w-0 flex-1">
                   <div className="font-medium text-sm">{l.target || TYPE_LABEL[l.type]}</div>
-                  <div className="text-xs text-gray-400">
+                  <div className="text-xs text-ink-faint">
                     Recorded {fmtDate(l.performedAt)} · with {l.verifyNames?.length
                       ? l.verifyNames.join(' or ')
                       : l.verifyRole ? `the ${ROLE_SHORT(l.verifyRole)}` : ROLE_SHORT('')}
@@ -390,18 +390,18 @@ export default function MyCompliancePage() {
 
       {incidents.reported.length > 0 && (
         <div className="mb-6">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">Incidents you reported · {incidents.reported.length}</div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-faint">Incidents you reported · {incidents.reported.length}</div>
           <div className="space-y-2">
             {incidents.reported.map(i => {
               const meta = STATUS_META[i.status]
               const assignee = [...(i.assignedNames ?? []).filter(Boolean), ...(i.assignedRoles ?? []).map(r => `${r} (any)`)].join(', ')
               return (
-                <div key={i._id} className="bg-white border border-gray-200 rounded-lg p-3">
+                <div key={i._id} className="bg-surface border border-line rounded-lg p-3">
                   <div className="flex items-center gap-2">
                     <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${meta.pill}`}>{meta.label}</span>
                     <div className="min-w-0 flex-1">
                       <div className="font-medium text-sm truncate">{i.location || TYPE_LABEL[i.type]}</div>
-                      <div className="text-xs text-gray-400">
+                      <div className="text-xs text-ink-faint">
                         Reported {fmtDate(i.reportedAt)}
                         {(i.status === 'assigned' || i.status === 'rework' || i.status === 'awaiting_review') && (
                           <> · {assignee ? `assigned to ${assignee}` : 'not yet assigned'}</>
@@ -410,17 +410,17 @@ export default function MyCompliancePage() {
                     </div>
                   </div>
                   {i.status === 'dismissed' && i.dismissReason && (
-                    <div className="text-[13px] text-gray-500 mt-1.5">“{i.dismissReason}”</div>
+                    <div className="text-[13px] text-ink-soft mt-1.5">“{i.dismissReason}”</div>
                   )}
                   {isMgr && (i.status === 'assigned' || i.status === 'rework') && (
                     <div className="flex gap-2 mt-2.5">
                       <button onClick={() => nudgeIncident(i._id)} disabled={nudging === i._id}
-                        className="flex-1 border border-amber-300 text-amber-700 rounded-lg py-1.5 text-sm hover:bg-amber-50 disabled:opacity-50 flex items-center justify-center gap-1.5">
+                        className="flex-1 border border-warn text-warn rounded-lg py-1.5 text-sm hover:bg-warn-soft disabled:opacity-50 flex items-center justify-center gap-1.5">
                         {nudging === i._id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
                         {nudged.has(i._id) ? 'Nudged ✓' : 'Nudge'}
                       </button>
                       <button onClick={() => setReassigning(i)}
-                        className="flex-1 border border-gray-200 rounded-lg py-1.5 text-sm hover:bg-gray-50">Reassign</button>
+                        className="flex-1 border border-line rounded-lg py-1.5 text-sm hover:bg-surface-alt">Reassign</button>
                     </div>
                   )}
                 </div>

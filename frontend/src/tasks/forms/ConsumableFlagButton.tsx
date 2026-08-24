@@ -27,20 +27,20 @@ export default function ConsumableFlagButton() {
   }
 
   return (
-    <div className="mt-2 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2">
-      <button type="button" onClick={() => setOpen(o => !o)} className="text-xs text-amber-700 font-medium">
+    <div className="mt-2 rounded-lg bg-surface-alt border border-line px-3 py-2">
+      <button type="button" onClick={() => setOpen(o => !o)} className="text-xs text-warn font-medium">
         ⚠ Out of a consumable?
       </button>
       {open && (
         <div className="mt-2 space-y-1">
           {consumables.map(m => (
             <div key={m._id} className="flex items-center justify-between text-xs">
-              <span className="text-gray-700">{m.name}</span>
+              <span className="text-ink-soft">{m.name}</span>
               {done.has(m._id) ? (
-                <span className="text-green-600">flagged ✓</span>
+                <span className="text-good">flagged ✓</span>
               ) : (
                 <button type="button" onClick={() => flag(m._id)} disabled={busy === m._id}
-                  className="text-amber-600 border border-amber-200 rounded px-2 py-0.5 disabled:opacity-40">
+                  className="text-warn border border-warn rounded px-2 py-0.5 disabled:opacity-40">
                   {busy === m._id ? '…' : 'Flag out'}
                 </button>
               )}

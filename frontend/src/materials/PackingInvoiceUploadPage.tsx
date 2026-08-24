@@ -37,37 +37,37 @@ export default function PackingInvoiceUploadPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-4">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Ingest Packing Invoice</h1>
-        <button onClick={() => nav('/purchasing?type=packing')} className="text-sm text-gray-500">← Packing Material POs</button>
+        <h1 className="font-semibold text-ink">Ingest Packing Invoice</h1>
+        <button onClick={() => nav('/purchasing?type=packing')} className="text-sm text-ink-soft">← Packing Material POs</button>
       </div>
-      <div className="bg-white rounded-lg p-6 shadow-sm text-center">
-        <p className="text-sm text-gray-600 mb-3">Upload a packing-material vendor invoice PDF. Claude parses it and proposes a material match per line — you review before stock is updated.</p>
-        <label className={`inline-block rounded-lg px-5 py-2.5 text-sm font-semibold cursor-pointer ${busy ? 'bg-gray-200 text-gray-400' : 'bg-gray-900 text-white'}`}>
+      <div className="bg-surface rounded-lg p-6 shadow-sm text-center">
+        <p className="text-sm text-ink-soft mb-3">Upload a packing-material vendor invoice PDF. Claude parses it and proposes a material match per line — you review before stock is updated.</p>
+        <label className={`inline-block rounded-lg px-5 py-2.5 text-sm font-semibold cursor-pointer ${busy ? 'bg-line text-ink-faint' : 'bg-ink text-canvas'}`}>
           {busy ? 'Parsing invoice with Claude…' : 'Choose PDF'}
           <input type="file" accept="application/pdf" className="hidden" disabled={busy}
             onChange={e => e.target.files?.[0] && onFile(e.target.files[0])} />
         </label>
-        {err && <p className="text-xs text-red-600 mt-3">{err}</p>}
+        {err && <p className="text-xs text-bad mt-3">{err}</p>}
       </div>
 
       {alreadyConfirmed && (
-        <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 text-sm">
-          <p className="text-amber-900 font-semibold">This invoice was already confirmed</p>
+        <div className="bg-warn-soft border border-warn rounded-lg p-4 text-sm">
+          <p className="text-warn font-semibold">This invoice was already confirmed</p>
         </div>
       )}
 
       {drafts.length > 0 && (
-        <div className="bg-white rounded-lg shadow-sm divide-y divide-gray-100">
-          <p className="px-4 pt-3 pb-2 text-xs font-semibold text-gray-500 uppercase tracking-wide">In-review drafts</p>
+        <div className="bg-surface rounded-lg shadow-sm divide-y divide-line">
+          <p className="px-4 pt-3 pb-2 text-xs font-semibold text-ink-soft uppercase tracking-wide">In-review drafts</p>
           {drafts.map(d => (
             <div key={d._id} className="flex items-center justify-between px-4 py-3">
               <div>
-                <p className="text-sm font-medium text-gray-900">{d.invoiceNumber}</p>
-                <p className="text-xs text-gray-500">{d.vendorName}{d.date ? ` · ${d.date}` : ''}</p>
+                <p className="text-sm font-medium text-ink">{d.invoiceNumber}</p>
+                <p className="text-xs text-ink-soft">{d.vendorName}{d.date ? ` · ${d.date}` : ''}</p>
               </div>
-              <button onClick={() => nav('/materials/invoices/review/' + d._id)} className="text-xs font-semibold text-blue-600 hover:underline">Resume →</button>
+              <button onClick={() => nav('/materials/invoices/review/' + d._id)} className="text-xs font-semibold text-accent hover:underline">Resume →</button>
             </div>
           ))}
         </div>

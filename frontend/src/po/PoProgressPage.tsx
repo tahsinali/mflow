@@ -26,20 +26,20 @@ interface TracerSO {
 }
 
 const RISK: Record<string, { label: string; tag: string; bar: string }> = {
-  behind: { label: 'BEHIND', tag: 'bg-red-100 text-red-700', bar: 'bg-red-500' },
-  at_risk: { label: 'AT RISK', tag: 'bg-amber-100 text-amber-700', bar: 'bg-amber-500' },
-  on_track: { label: 'ON TRACK', tag: 'bg-green-100 text-green-700', bar: 'bg-green-500' },
+  behind: { label: 'BEHIND', tag: 'bg-bad-soft text-bad', bar: 'bg-bad' },
+  at_risk: { label: 'AT RISK', tag: 'bg-warn-soft text-warn', bar: 'bg-warn' },
+  on_track: { label: 'ON TRACK', tag: 'bg-good-soft text-good', bar: 'bg-good' },
 }
 // Task status → chip (all six states: locked | ready | in_progress | done | blocked | expired).
 const STATUS: Record<string, { text: string; cls: string }> = {
-  done: { text: 'Done', cls: 'bg-emerald-100 text-emerald-700' },
-  in_progress: { text: 'In progress', cls: 'bg-blue-100 text-blue-700' },
-  ready: { text: 'Waiting', cls: 'bg-amber-100 text-amber-700' },
-  locked: { text: 'Not started', cls: 'bg-gray-100 text-gray-500' },
-  blocked: { text: 'Blocked', cls: 'bg-red-100 text-red-700' },
-  expired: { text: 'Expired', cls: 'bg-red-100 text-red-700' },
+  done: { text: 'Done', cls: 'bg-good-soft text-good' },
+  in_progress: { text: 'In progress', cls: 'bg-accent-soft text-accent' },
+  ready: { text: 'Waiting', cls: 'bg-warn-soft text-warn' },
+  locked: { text: 'Not started', cls: 'bg-surface-alt text-ink-soft' },
+  blocked: { text: 'Blocked', cls: 'bg-bad-soft text-bad' },
+  expired: { text: 'Expired', cls: 'bg-bad-soft text-bad' },
 }
-const statusOf = (s: string) => STATUS[s] ?? { text: s, cls: 'bg-gray-100 text-gray-600' }
+const statusOf = (s: string) => STATUS[s] ?? { text: s, cls: 'bg-surface-alt text-ink-soft' }
 const taskName = (t: string) => TASK_DISPLAY[t] ?? t
 const fmtPack = (g?: number | null) => (g == null ? '' : g >= 1000 ? `${g / 1000} kg` : `${g} g`)
 const fmtDay = (d?: string | null) =>
@@ -54,7 +54,7 @@ const pct = (tasks: TracerTask[]) =>
 
 function Bar({ v, cls }: { v: number; cls: string }) {
   return (
-    <div className="h-2 w-full rounded-full bg-gray-200 overflow-hidden">
+    <div className="h-2 w-full rounded-full bg-line overflow-hidden">
       <div className={`h-full rounded-full ${cls}`} style={{ width: `${v}%` }} />
     </div>
   )
@@ -65,11 +65,11 @@ function TaskRow({ t }: { t: TracerTask }) {
   const st = statusOf(t.status)
   const late = t.flag === 'overdue' && t.status !== 'done'
   return (
-    <div className="flex items-start justify-between gap-3 py-2 border-b border-gray-100 last:border-0">
+    <div className="flex items-start justify-between gap-3 py-2 border-b border-line-soft last:border-0">
       <div className="min-w-0">
-        <p className="text-sm text-gray-800">{taskName(t.taskType)}</p>
-        {t.detail && <p className="text-xs font-medium text-gray-600 mt-0.5 tabular-nums">{t.detail}</p>}
-        <p className="text-[11px] text-gray-400 mt-0.5">
+        <p className="text-sm text-ink">{taskName(t.taskType)}</p>
+        {t.detail && <p className="text-xs font-medium text-ink-soft mt-0.5 tabular-nums">{t.detail}</p>}
+        <p className="text-[11px] text-ink-faint mt-0.5">
           {t.assignedToName ? `${t.assignedToName}` : 'unassigned'}
           {t.dueDate ? ` · due ${fmtDay(t.dueDate)}` : ''}
           {late ? ' · overdue' : t.flag === 'at_risk' && t.status !== 'done' ? ' · due soon' : ''}
@@ -84,7 +84,7 @@ function TaskRow({ t }: { t: TracerTask }) {
 function Bucket({ title, tasks, tint }: { title: string; tasks: TracerTask[]; tint: string }) {
   if (!tasks.length) return null
   return (
-    <div className="bg-white rounded-lg shadow-sm p-3">
+    <div className="bg-surface rounded-lg shadow-sm p-3">
       <p className={`text-xs font-bold uppercase tracking-wide mb-1 ${tint}`}>
         {title} · {tasks.length}
       </p>
@@ -144,10 +144,10 @@ export default function TracerPage() {
     label: string; value: string; onChange: (v: string) => void; disabled?: boolean; children: React.ReactNode
   }) => (
     <label className="flex-1 min-w-0 block">
-      <span className="text-[11px] font-medium text-gray-500 uppercase tracking-wide">{label}</span>
+      <span className="text-[11px] font-medium text-ink-soft uppercase tracking-wide">{label}</span>
       <select
         value={value} onChange={e => onChange(e.target.value)} disabled={disabled}
-        className="mt-0.5 w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm text-gray-800 disabled:bg-gray-100 disabled:text-gray-400"
+        className="mt-0.5 w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm text-ink disabled:bg-surface-alt disabled:text-ink-faint"
       >
         {children}
       </select>
@@ -155,12 +155,12 @@ export default function TracerPage() {
   )
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-3">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-2xl mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Tracer</h1>
-        <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
+        <h1 className="font-semibold text-ink">Tracer</h1>
+        <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
       </div>
-      <p className="text-xs text-gray-400">Drill down Sales Order → PO → Job → Task to see progress at every stage.</p>
+      <p className="text-xs text-ink-faint">Drill down Sales Order → PO → Job → Task to see progress at every stage.</p>
 
       {/* Keyword search over the SO card list (SO code, client, PO#, product / variety / SKU).
           Stays mounted at every level; typing while drilled into an SO/job drops back to the
@@ -170,11 +170,11 @@ export default function TracerPage() {
           type="search" value={q}
           onChange={e => { setQ(e.target.value); if (soId) pickSo('') }}
           placeholder="Search by SO#, client, PO#, product…"
-          className="w-full rounded-lg border border-gray-300 bg-white pl-3 pr-8 py-2 text-sm text-gray-800 placeholder:text-gray-400"
+          className="w-full rounded-lg border border-line bg-surface pl-3 pr-8 py-2 text-sm text-ink placeholder:text-ink-faint"
         />
         {q && (
           <button onClick={() => setQ('')} aria-label="Clear search"
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-lg leading-none">×</button>
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-faint hover:text-ink-soft text-lg leading-none">×</button>
         )}
       </div>
 
@@ -200,10 +200,10 @@ export default function TracerPage() {
         </Dropdown>
       </div>
 
-      {!loaded && <p className="text-sm text-gray-400">Loading…</p>}
-      {loaded && !sos.length && <p className="text-sm text-gray-400">No Sales Orders to trace.</p>}
+      {!loaded && <p className="text-sm text-ink-faint">Loading…</p>}
+      {loaded && !sos.length && <p className="text-sm text-ink-faint">No Sales Orders to trace.</p>}
       {loaded && !so && !!sos.length && !filteredSos.length && (
-        <p className="text-sm text-gray-400">No Sales Orders match “{q}”.</p>
+        <p className="text-sm text-ink-faint">No Sales Orders match “{q}”.</p>
       )}
 
       {/* Level 0 — no SO chosen: list every SO as a card (click to drill in). */}
@@ -212,19 +212,19 @@ export default function TracerPage() {
         const all = s.jobs.flatMap(j => j.tasks)
         return (
           <button key={s._id} onClick={() => pickSo(s._id)}
-            className="w-full text-left bg-white rounded-lg p-3 shadow-sm space-y-2 hover:ring-1 hover:ring-blue-200">
+            className="w-full text-left bg-surface rounded-lg p-3 shadow-sm space-y-2 hover:ring-1 hover:ring-accent">
             <div className="flex justify-between items-baseline gap-2">
-              <span className="text-sm font-semibold text-gray-900">
-                <span className="font-mono">{s.soCode}</span> <span className="text-gray-400 font-normal">({fmtDay(s.dispatchTargetDate)})</span>
+              <span className="text-sm font-semibold text-ink">
+                <span className="font-mono">{s.soCode}</span> <span className="text-ink-faint font-normal">({fmtDay(s.dispatchTargetDate)})</span>
               </span>
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${risk.tag}`}>{risk.label}</span>
             </div>
-            <p className="text-xs text-gray-400">{s.clientName} · dispatch by {fmtFullDay(s.dispatchTargetDate)}</p>
+            <p className="text-xs text-ink-faint">{s.clientName} · dispatch by {fmtFullDay(s.dispatchTargetDate)}</p>
             <div className="flex items-center gap-2">
               <div className="flex-1"><Bar v={pct(all)} cls={risk.bar} /></div>
-              <span className="text-xs font-semibold text-gray-700 tabular-nums w-9 text-right">{pct(all)}%</span>
+              <span className="text-xs font-semibold text-ink-soft tabular-nums w-9 text-right">{pct(all)}%</span>
             </div>
-            <p className="text-[11px] text-gray-400">{s.jobs.length} job{s.jobs.length === 1 ? '' : 's'} · {s.poNumbers.join(' + ') || 'no PO#'}</p>
+            <p className="text-[11px] text-ink-faint">{s.jobs.length} job{s.jobs.length === 1 ? '' : 's'} · {s.poNumbers.join(' + ') || 'no PO#'}</p>
           </button>
         )
       })}
@@ -233,24 +233,24 @@ export default function TracerPage() {
       {so && !job && (
         <div className="space-y-3">
           <SoHeader so={so} onClear={() => pickSo('')} />
-          {!scopedJobs.length && <p className="text-sm text-gray-400">No jobs for this PO.</p>}
+          {!scopedJobs.length && <p className="text-sm text-ink-faint">No jobs for this PO.</p>}
           {scopedJobs.map(j => {
             const risk = RISK[so.riskLevel] ?? RISK.on_track
             const cur = j.tasks.find(t => t.status === 'in_progress') ?? j.tasks.find(t => t.status === 'ready')
             const short = j.shortfallUnits ?? 0
             return (
               <button key={j.jobId} onClick={() => setJobId(j.jobId)}
-                className="w-full text-left bg-white rounded-lg p-3 shadow-sm space-y-1.5 hover:ring-1 hover:ring-blue-200">
+                className="w-full text-left bg-surface rounded-lg p-3 shadow-sm space-y-1.5 hover:ring-1 hover:ring-accent">
                 <div className="flex justify-between items-baseline gap-2">
-                  <span className="text-sm text-gray-800">{jobLabel(j)}</span>
-                  <span className="text-[11px] text-gray-500 tabular-nums">{pct(j.tasks)}%</span>
+                  <span className="text-sm text-ink">{jobLabel(j)}</span>
+                  <span className="text-[11px] text-ink-soft tabular-nums">{pct(j.tasks)}%</span>
                 </div>
                 <Bar v={pct(j.tasks)} cls={risk.bar} />
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {j.status === 'qc_hold' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">ON HOLD</span>}
-                  {j.isMakeup && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">MAKEUP</span>}
-                  {short > 0 && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">SHORT {short}</span>}
-                  <span className="text-[11px] text-gray-500">
+                  {j.status === 'qc_hold' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-bad-soft text-bad">ON HOLD</span>}
+                  {j.isMakeup && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-warn-soft text-warn">MAKEUP</span>}
+                  {short > 0 && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-bad-soft text-bad">SHORT {short}</span>}
+                  <span className="text-[11px] text-ink-soft">
                     {cur ? `▸ ${taskName(cur.taskType)}` : j.status === 'completed' || j.status === 'dispatched' ? '✓ complete' : j.status}
                   </span>
                 </div>
@@ -264,28 +264,28 @@ export default function TracerPage() {
       {so && job && (
         <div className="space-y-3">
           <SoHeader so={so} onClear={() => pickSo('')} />
-          <div className="bg-white rounded-lg p-3 shadow-sm space-y-1">
+          <div className="bg-surface rounded-lg p-3 shadow-sm space-y-1">
             <div className="flex justify-between items-baseline gap-2">
-              <button onClick={() => setJobId('')} className="text-sm font-semibold text-gray-900 text-left">
+              <button onClick={() => setJobId('')} className="text-sm font-semibold text-ink text-left">
                 {jobLabel(job)}
               </button>
-              <span className="text-xs font-semibold text-gray-700 tabular-nums">{pct(job.tasks)}%</span>
+              <span className="text-xs font-semibold text-ink-soft tabular-nums">{pct(job.tasks)}%</span>
             </div>
-            <p className="text-[11px] text-gray-400">
+            <p className="text-[11px] text-ink-faint">
               {job.poNumbers.join(' + ') || 'no PO#'}
               {job.targetUnits != null ? ` · target ${job.targetUnits.toLocaleString('en-IN')} units` : ''}
               {job.packedUnits != null ? ` · packed ${job.packedUnits.toLocaleString('en-IN')}` : ''}
             </p>
             {job.status === 'qc_hold' && (
-              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-1">
+              <p className="text-xs text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2 mt-1">
                 On hold{job.holdReason ? ` — ${job.holdReason}` : ''}
               </p>
             )}
           </div>
-          <Bucket title="In progress" tasks={buckets.inProgress} tint="text-blue-700" />
-          <Bucket title="Held / failed" tasks={buckets.heldFailed} tint="text-red-700" />
-          <Bucket title="Remaining" tasks={buckets.remaining} tint="text-gray-500" />
-          <Bucket title="Completed" tasks={buckets.done} tint="text-emerald-700" />
+          <Bucket title="In progress" tasks={buckets.inProgress} tint="text-accent" />
+          <Bucket title="Held / failed" tasks={buckets.heldFailed} tint="text-bad" />
+          <Bucket title="Remaining" tasks={buckets.remaining} tint="text-ink-soft" />
+          <Bucket title="Completed" tasks={buckets.done} tint="text-good" />
         </div>
       )}
     </div>
@@ -298,14 +298,14 @@ function SoHeader({ so, onClear }: { so: TracerSO; onClear: () => void }) {
   return (
     <div className="flex justify-between items-center gap-2 px-1">
       <div className="min-w-0">
-        <p className="text-sm font-semibold text-gray-900">
+        <p className="text-sm font-semibold text-ink">
           <span className="font-mono">{so.soCode}</span>
-          <span className="text-gray-400 font-normal"> ({fmtDay(so.dispatchTargetDate)}) · {so.clientName}</span>
+          <span className="text-ink-faint font-normal"> ({fmtDay(so.dispatchTargetDate)}) · {so.clientName}</span>
         </p>
       </div>
       <div className="flex items-center gap-2 shrink-0">
         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${risk.tag}`}>{risk.label}</span>
-        <button onClick={onClear} className="text-xs text-gray-500 hover:text-gray-700">← All orders</button>
+        <button onClick={onClear} className="text-xs text-ink-soft hover:text-ink-soft">← All orders</button>
       </div>
     </div>
   )

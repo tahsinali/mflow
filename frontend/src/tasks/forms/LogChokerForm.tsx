@@ -24,14 +24,14 @@ export default function LogChokerForm({ task, onSubmit, loading }: TaskFormProps
 
   return (
     <div className="space-y-3 mt-2">
-      <p className="text-xs text-gray-500">Sieved flour (from sub-lots): <b>{flourKg.toFixed(1)} kg</b></p>
-      <label className="block text-xs text-gray-600">Choker / byproduct collected (kg)
+      <p className="text-xs text-ink-soft">Sieved flour (from sub-lots): <b>{flourKg.toFixed(1)} kg</b></p>
+      <label className="block text-xs text-ink-soft">Choker / byproduct collected (kg)
         <input type="number" step="0.1" value={chokerKg} onChange={e => setChokerKg(e.target.value === '' ? '' : Number(e.target.value))}
-          className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
       </label>
-      <p className="text-[11px] text-gray-400">Just log the choker collected — loss/yield reconciliation is reviewed later by the ops manager.</p>
+      <p className="text-[11px] text-ink-faint">Just log the choker collected — loss/yield reconciliation is reviewed later by the ops manager.</p>
       <button onClick={submit} disabled={loading || chokerKg === ''}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Save Choker Log'}
       </button>
     </div>

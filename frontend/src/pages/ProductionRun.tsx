@@ -289,46 +289,46 @@ export default function ProductionRun() {
   const line = lines.find(l => l.variety === variety)
   const p = progress[variety] ?? { producedKg: 0, toGoKg: line?.targetKg ?? 0 }
 
-  if (loadingPlan) return <div className="p-6 text-gray-500">Loading…</div>
+  if (loadingPlan) return <div className="p-6 text-ink-soft">Loading…</div>
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-2xl mx-auto">
       <div>
-        <h1 className="font-semibold text-gray-900 text-lg">Milling Production</h1>
-        <p className="text-xs text-gray-400 mt-0.5">{day} — record one run per grain lot: grain in, flour + choker out.</p>
+        <h1 className="font-semibold text-ink text-lg">Milling Production</h1>
+        <p className="text-xs text-ink-faint mt-0.5">{day} — record one run per grain lot: grain in, flour + choker out.</p>
       </div>
 
-      {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{error}</div>}
-      {saved && <div className="bg-green-50 text-green-700 text-sm rounded-lg px-3 py-2">{saved}</div>}
+      {error && <div className="bg-bad-soft text-bad text-sm rounded-lg px-3 py-2">{error}</div>}
+      {saved && <div className="bg-good-soft text-good text-sm rounded-lg px-3 py-2">{saved}</div>}
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <label className="block text-xs font-medium text-gray-500">Variety</label>
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
+        <label className="block text-xs font-medium text-ink-soft">Variety</label>
         {varieties.length === 0 ? (
-          <p className="text-sm text-gray-400">No milled products configured — add one in intermediate-goods configuration.</p>
+          <p className="text-sm text-ink-faint">No milled products configured — add one in intermediate-goods configuration.</p>
         ) : (
           // All milled varieties are selectable — a run is a fact that doesn't depend on the plan.
           // Varieties on today's plan are marked "· on plan" as the suggestion; the plan doesn't gate.
           <select value={variety} onChange={e => setVariety(e.target.value)}
-            className="w-full border border-gray-200 rounded px-2 py-2 text-sm">
+            className="w-full border border-line rounded px-2 py-2 text-sm">
             {varieties.map(v => {
               const planned = lines.some(l => l.variety === v.key)
               return <option key={v.key} value={v.key}>{v.name}{planned ? ' · on plan' : ''}</option>
             })}
           </select>
         )}
-        <p className="text-xs text-gray-500 h-4">{variety ? `${p.producedKg} kg done · ${p.toGoKg} kg to go today` : ''}</p>
+        <p className="text-xs text-ink-soft h-4">{variety ? `${p.producedKg} kg done · ${p.toGoKg} kg to go today` : ''}</p>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
         <div className="flex items-center justify-between">
-          <label className="block text-xs font-medium text-gray-500">Grain lot (FEFO — oldest first)</label>
-          <span className="text-xs text-gray-400 h-4">{loadingLots ? 'Loading…' : ''}</span>
+          <label className="block text-xs font-medium text-ink-soft">Grain lot (FEFO — oldest first)</label>
+          <span className="text-xs text-ink-faint h-4">{loadingLots ? 'Loading…' : ''}</span>
         </div>
         {lots.length === 0 ? (
-          <p className="text-sm text-gray-400">No open grain lots for this variety.</p>
+          <p className="text-sm text-ink-faint">No open grain lots for this variety.</p>
         ) : (
           <select value={lotId} onChange={e => setLotId(e.target.value)}
-            className="w-full border border-gray-200 rounded px-2 py-2 text-sm">
+            className="w-full border border-line rounded px-2 py-2 text-sm">
             {lots.map((l, i) => (
               <option key={l._id} value={l._id}>
                 {l.lotId} — {l.remaining} kg remaining{i === 0 ? ' (suggested)' : ''}
@@ -336,122 +336,122 @@ export default function ProductionRun() {
             ))}
           </select>
         )}
-        <p className="text-xs text-gray-400 h-4">
+        <p className="text-xs text-ink-faint h-4">
           {selectedLot?.receivedAt ? `Received ${new Date(selectedLot.receivedAt).toLocaleDateString()}` : ''}
         </p>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
         <div className="grid grid-cols-2 gap-3">
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Grain used (kg)
             <input type="number" min={0} step="0.1" value={entry.grainUsedKg}
               onChange={e => setEntry(prev => ({ ...prev, grainUsedKg: e.target.value }))}
-              className="mt-1 w-full border border-gray-200 rounded px-2 py-2 text-sm text-right tabular-nums" />
+              className="mt-1 w-full border border-line rounded px-2 py-2 text-sm text-right tabular-nums" />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Flour out (kg)
             <input type="number" min={0} step="0.1" value={entry.flourKg}
               onChange={e => setEntry(prev => ({ ...prev, flourKg: e.target.value }))}
-              className="mt-1 w-full border border-gray-200 rounded px-2 py-2 text-sm text-right tabular-nums" />
+              className="mt-1 w-full border border-line rounded px-2 py-2 text-sm text-right tabular-nums" />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Choker (kg)
             <input type="number" min={0} step="0.1" value={entry.chokerKg}
               onChange={e => setEntry(prev => ({ ...prev, chokerKg: e.target.value }))}
-              className="mt-1 w-full border border-gray-200 rounded px-2 py-2 text-sm text-right tabular-nums" />
+              className="mt-1 w-full border border-line rounded px-2 py-2 text-sm text-right tabular-nums" />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Drums (optional)
             <input type="number" min={0} step="1" value={entry.drumCount}
               onChange={e => setEntry(prev => ({ ...prev, drumCount: e.target.value }))}
-              className="mt-1 w-full border border-gray-200 rounded px-2 py-2 text-sm text-right tabular-nums" />
+              className="mt-1 w-full border border-line rounded px-2 py-2 text-sm text-right tabular-nums" />
           </label>
         </div>
 
         {/* Live, read-only mass-balance hint — reassurance only, never a hard block on save.
             Fixed-height placeholder when empty keeps the card from resizing as the operator types. */}
-        <p className="text-xs text-gray-400 h-4">
+        <p className="text-xs text-ink-faint h-4">
           {haveBalanceInputs
             ? `Mass balance: ${grainUsedKg} kg grain → ${flourKg} + ${chokerKg} = ${outTotal} kg out (${diff === 0 ? 'balanced' : `${diff > 0 ? '+' : ''}${diff.toFixed(1)} kg diff`})`
             : ''}
         </p>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <label className="flex items-center gap-2 text-sm text-gray-700">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
+        <label className="flex items-center gap-2 text-sm text-ink-soft">
           <input type="checkbox" checked={checkCondition} onChange={e => setCheckCondition(e.target.checked)} />
           Record grain condition
         </label>
         {checkCondition && (
           <div className="space-y-2 pl-6">
-            <label className="flex items-center gap-2 text-sm text-gray-600">
+            <label className="flex items-center gap-2 text-sm text-ink-soft">
               <input type="checkbox" checked={condition.odourOk}
                 onChange={e => setCondition(prev => ({ ...prev, odourOk: e.target.checked }))} />
               Odour OK
             </label>
-            <label className="flex items-center gap-2 text-sm text-gray-600">
+            <label className="flex items-center gap-2 text-sm text-ink-soft">
               <input type="checkbox" checked={condition.visualOk}
                 onChange={e => setCondition(prev => ({ ...prev, visualOk: e.target.checked }))} />
               Visual OK
             </label>
             <input type="text" placeholder="Note (optional)" value={condition.note}
               onChange={e => setCondition(prev => ({ ...prev, note: e.target.value }))}
-              className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm" />
+              className="w-full border border-line rounded px-2 py-1.5 text-sm" />
           </div>
         )}
       </div>
 
       <div className="flex gap-2">
         <button onClick={() => save()} disabled={saving || !variety || !lotId}
-          className="flex-1 bg-gray-900 text-white rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
+          className="flex-1 bg-ink text-canvas rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
           {saving ? 'Saving…' : 'Save this lot'}
         </button>
         <button onClick={resetForNewLot} disabled={!variety}
-          className="bg-white border border-gray-300 text-gray-700 rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
+          className="bg-surface border border-line text-ink-soft rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
           New grain lot
         </button>
       </div>
 
       {shortage && (
-        <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 space-y-3">
-          <p className="text-sm font-semibold text-amber-900">
+        <div className="bg-warn-soft border border-warn rounded-lg p-4 space-y-3">
+          <p className="text-sm font-semibold text-warn">
             ⚠ {selectedLot?.lotId ?? 'This lot'} only has {shortage.remainingKg} kg left — you're reporting {shortage.neededKg} kg used.
           </p>
           {lots.filter(l => l._id !== lotId).length > 0 ? (
             <>
-              <p className="text-xs text-amber-800">Cover the other {(shortage.neededKg - shortage.coveredKg).toFixed(1)} kg from another lot already on hand — that's not new stock, just a different pile.</p>
+              <p className="text-xs text-warn">Cover the other {(shortage.neededKg - shortage.coveredKg).toFixed(1)} kg from another lot already on hand — that's not new stock, just a different pile.</p>
               {extraLots.map((row, i) => (
                 <div key={i} className="flex gap-2 items-center">
                   <select value={row.grainLotId}
                     onChange={e => setExtraLots(prev => prev.map((r, j) => j === i ? { ...r, grainLotId: e.target.value } : r))}
-                    className="flex-1 border border-amber-300 rounded px-2 py-1.5 text-sm bg-white">
+                    className="flex-1 border border-warn rounded px-2 py-1.5 text-sm bg-surface">
                     {lots.filter(l => l._id !== lotId).map(l => (
                       <option key={l._id} value={l._id}>{l.lotId} — {l.remaining} kg remaining</option>
                     ))}
                   </select>
                   <input type="number" min={0} step="0.1" value={row.kg}
                     onChange={e => setExtraLots(prev => prev.map((r, j) => j === i ? { ...r, kg: e.target.value } : r))}
-                    className="w-24 border border-amber-300 rounded px-2 py-1.5 text-sm text-right tabular-nums bg-white" />
-                  <span className="text-xs text-amber-700">kg</span>
+                    className="w-24 border border-warn rounded px-2 py-1.5 text-sm text-right tabular-nums bg-surface" />
+                  <span className="text-xs text-warn">kg</span>
                 </div>
               ))}
               <div className="flex gap-2">
                 <button onClick={saveWithExtras} disabled={saving}
-                  className="flex-1 bg-amber-700 text-white rounded px-3 py-2 text-sm font-semibold disabled:opacity-40">
+                  className="flex-1 bg-warn text-white rounded px-3 py-2 text-sm font-semibold disabled:opacity-40">
                   {saving ? 'Saving…' : 'Save run with top-up'}
                 </button>
               </div>
             </>
           ) : (
-            <p className="text-xs text-amber-800">No other open {variety} lots on hand to top up from.</p>
+            <p className="text-xs text-warn">No other open {variety} lots on hand to top up from.</p>
           )}
-          <div className="pt-2 border-t border-amber-200">
+          <div className="pt-2 border-t border-warn">
             {notified ? (
-              <p className="text-xs text-green-700 font-medium">✓ Supervisor notified — waiting for more {variety} grain to arrive.</p>
+              <p className="text-xs text-good font-medium">✓ Supervisor notified — waiting for more {variety} grain to arrive.</p>
             ) : (
               <button onClick={notifySupervisor} disabled={notifying}
-                className="w-full bg-white border border-amber-400 text-amber-900 rounded px-3 py-2 text-sm font-semibold disabled:opacity-40">
+                className="w-full bg-surface border border-warn text-warn rounded px-3 py-2 text-sm font-semibold disabled:opacity-40">
                 {notifying ? 'Notifying…' : `Notify Supervisor — wait for more ${variety || 'grain'} to arrive`}
               </button>
             )}
@@ -459,20 +459,20 @@ export default function ProductionRun() {
         </div>
       )}
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-gray-800">Correct an earlier entry</h2>
+          <h2 className="text-sm font-semibold text-ink">Correct an earlier entry</h2>
           <input type="date" value={historyDay} onChange={e => setHistoryDay(e.target.value)}
-            className="border border-gray-200 rounded px-2 py-1.5 text-sm" />
+            className="border border-line rounded px-2 py-1.5 text-sm" />
         </div>
 
-        {runsError && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{runsError}</div>}
-        {loadingRuns && <p className="text-sm text-gray-400">Loading…</p>}
+        {runsError && <div className="bg-bad-soft text-bad text-sm rounded-lg px-3 py-2">{runsError}</div>}
+        {loadingRuns && <p className="text-sm text-ink-faint">Loading…</p>}
         {!loadingRuns && !runsError && runs.length === 0 && (
-          <p className="text-sm text-gray-400">No entries for this day.</p>
+          <p className="text-sm text-ink-faint">No entries for this day.</p>
         )}
 
-        <div className="divide-y divide-gray-100">
+        <div className="divide-y divide-line">
           {runs.map(r => {
             const isReversed = Boolean(r.reversedAt)
             const isCorrecting = correctingId === r._id
@@ -480,52 +480,52 @@ export default function ProductionRun() {
               <div key={r._id} className={`py-2.5 ${isReversed ? 'opacity-50' : ''}`}>
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="text-sm">
-                    <span className={`font-medium text-gray-800 ${isReversed ? 'line-through' : ''}`}>{r.variety}</span>
-                    {r.lotCode && <span className="text-gray-400"> · {r.lotCode}</span>}
-                    <span className={`ml-2 text-gray-600 tabular-nums ${isReversed ? 'line-through' : ''}`}>
+                    <span className={`font-medium text-ink ${isReversed ? 'line-through' : ''}`}>{r.variety}</span>
+                    {r.lotCode && <span className="text-ink-faint"> · {r.lotCode}</span>}
+                    <span className={`ml-2 text-ink-soft tabular-nums ${isReversed ? 'line-through' : ''}`}>
                       {r.grainUsedKg} kg grain → {r.flourKg} kg flour + {r.chokerKg} kg choker
                     </span>
-                    {isReversed && <span className="ml-2 text-[11px] text-amber-600 font-medium">corrected → see below</span>}
-                    {r.correctionOf && <span className="ml-2 text-[11px] text-indigo-600 font-medium">correction</span>}
+                    {isReversed && <span className="ml-2 text-[11px] text-warn font-medium">corrected → see below</span>}
+                    {r.correctionOf && <span className="ml-2 text-[11px] text-accent font-medium">correction</span>}
                   </div>
                   {!isReversed && !isCorrecting && (
                     <button onClick={() => startCorrection(r)}
-                      className="text-xs text-indigo-600 font-semibold border border-indigo-200 rounded px-2 py-1">
+                      className="text-xs text-accent font-semibold border border-accent rounded px-2 py-1">
                       Correct
                     </button>
                   )}
                 </div>
 
                 {isCorrecting && (
-                  <div className="mt-2 bg-gray-50 rounded-lg p-3 space-y-2">
+                  <div className="mt-2 bg-surface-alt rounded-lg p-3 space-y-2">
                     <div className="grid grid-cols-3 gap-2">
-                      <label className="text-xs text-gray-500">
+                      <label className="text-xs text-ink-soft">
                         Grain used (kg)
                         <input type="number" min={0} step="0.1" value={correctionEntry.grainUsedKg}
                           onChange={e => setCorrectionEntry(prev => ({ ...prev, grainUsedKg: e.target.value }))}
-                          className="mt-1 w-full border border-gray-200 rounded px-2 py-1.5 text-sm text-right tabular-nums" />
+                          className="mt-1 w-full border border-line rounded px-2 py-1.5 text-sm text-right tabular-nums" />
                       </label>
-                      <label className="text-xs text-gray-500">
+                      <label className="text-xs text-ink-soft">
                         Flour out (kg)
                         <input type="number" min={0} step="0.1" value={correctionEntry.flourKg}
                           onChange={e => setCorrectionEntry(prev => ({ ...prev, flourKg: e.target.value }))}
-                          className="mt-1 w-full border border-gray-200 rounded px-2 py-1.5 text-sm text-right tabular-nums" />
+                          className="mt-1 w-full border border-line rounded px-2 py-1.5 text-sm text-right tabular-nums" />
                       </label>
-                      <label className="text-xs text-gray-500">
+                      <label className="text-xs text-ink-soft">
                         Choker (kg)
                         <input type="number" min={0} step="0.1" value={correctionEntry.chokerKg}
                           onChange={e => setCorrectionEntry(prev => ({ ...prev, chokerKg: e.target.value }))}
-                          className="mt-1 w-full border border-gray-200 rounded px-2 py-1.5 text-sm text-right tabular-nums" />
+                          className="mt-1 w-full border border-line rounded px-2 py-1.5 text-sm text-right tabular-nums" />
                       </label>
                     </div>
-                    {correctionError && <div className="bg-red-50 text-red-700 text-xs rounded-lg px-3 py-2">{correctionError}</div>}
+                    {correctionError && <div className="bg-bad-soft text-bad text-xs rounded-lg px-3 py-2">{correctionError}</div>}
                     <div className="flex gap-2">
                       <button onClick={submitCorrection} disabled={correctionSaving}
-                        className="bg-gray-900 text-white rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
+                        className="bg-ink text-canvas rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
                         {correctionSaving ? 'Saving…' : 'Save correction'}
                       </button>
                       <button onClick={cancelCorrection} disabled={correctionSaving}
-                        className="bg-white border border-gray-300 text-gray-700 rounded px-3 py-1.5 text-xs font-semibold">
+                        className="bg-surface border border-line text-ink-soft rounded px-3 py-1.5 text-xs font-semibold">
                         Cancel
                       </button>
                     </div>

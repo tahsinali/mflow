@@ -108,78 +108,78 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
   return (
     <div className="space-y-3 mt-2">
       {target ? (
-        <div className="bg-white rounded-lg p-3 shadow-sm">
-          <div className="flex justify-between text-xs text-gray-600 mb-1">
-            <span>Blended <b className="text-gray-900">{blendedKg.toFixed(0)} kg</b> of {target.toFixed(0)} kg target</span>
-            <span className={overTarget ? 'text-amber-700 font-medium' : 'text-gray-500'}>
+        <div className="bg-surface rounded-lg p-3 shadow-sm">
+          <div className="flex justify-between text-xs text-ink-soft mb-1">
+            <span>Blended <b className="text-ink">{blendedKg.toFixed(0)} kg</b> of {target.toFixed(0)} kg target</span>
+            <span className={overTarget ? 'text-warn font-medium' : 'text-ink-soft'}>
               {overTarget ? `over by ${(blendedKg - target).toFixed(0)} kg` : `${(target - blendedKg).toFixed(0)} kg to target`}
             </span>
           </div>
-          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-            <div className={`h-full ${overTarget ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${barPct}%` }} />
+          <div className="h-2 bg-surface-alt rounded-full overflow-hidden">
+            <div className={`h-full ${overTarget ? 'bg-warn' : 'bg-good'}`} style={{ width: `${barPct}%` }} />
           </div>
         </div>
       ) : null}
 
       <div className="flex items-center justify-between">
-        <p className="text-xs font-medium text-gray-500">
+        <p className="text-xs font-medium text-ink-soft">
           Blend output ({lots.length} sub-lots · {blendedKg.toFixed(0)} kg)
         </p>
       </div>
       {editing === null && (
         <button type="button" onClick={startAdd}
-          className="w-full bg-green-100 text-green-800 border border-green-300 rounded-lg py-2.5 text-sm font-semibold hover:bg-green-200 disabled:opacity-40">
+          className="w-full bg-good-soft text-good border border-good rounded-lg py-2.5 text-sm font-semibold hover:bg-good-soft disabled:opacity-40">
           + Add sub-lot
         </button>
       )}
 
-      {err && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
+      {err && <p className="text-xs text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2">{err}</p>}
 
       {lots.map(l => (
-        <div key={l._id} className="flex items-center justify-between border border-gray-200 rounded-lg px-3 py-2 text-sm">
-          <span>#{l.index} · {(l.kg ?? 0).toFixed(0)} kg of mix · <span className={l.quality === 'normal' ? 'text-gray-700' : 'text-amber-700'}>{l.quality}</span>{l.notes ? ` · ${l.notes}` : ''}</span>
+        <div key={l._id} className="flex items-center justify-between border border-line rounded-lg px-3 py-2 text-sm">
+          <span>#{l.index} · {(l.kg ?? 0).toFixed(0)} kg of mix · <span className={l.quality === 'normal' ? 'text-ink-soft' : 'text-warn'}>{l.quality}</span>{l.notes ? ` · ${l.notes}` : ''}</span>
           {editing === null && (
             <span className="flex gap-3">
-              <button type="button" onClick={() => startEdit(l)} className="text-xs text-blue-600">edit</button>
-              <button type="button" onClick={() => del(l._id)} className="text-xs text-red-600">delete</button>
+              <button type="button" onClick={() => startEdit(l)} className="text-xs text-accent">edit</button>
+              <button type="button" onClick={() => del(l._id)} className="text-xs text-bad">delete</button>
             </span>
           )}
         </div>
       ))}
 
       {editing !== null && (
-        <div className="border border-blue-200 bg-blue-50/40 rounded-lg p-3 space-y-2">
-          <label className="block text-xs text-gray-600">Kgs of mix in this sub-lot
+        <div className="border border-accent bg-accent-soft/40 rounded-lg p-3 space-y-2">
+          <label className="block text-xs text-ink-soft">Kgs of mix in this sub-lot
             <input type="number" step="0.1" min="0" value={kg}
               onChange={e => setKg(e.target.value === '' ? '' : Number(e.target.value))}
-              className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
           </label>
           <div>
-            <p className="text-xs text-gray-600 mb-1">Blend quality</p>
+            <p className="text-xs text-ink-soft mb-1">Blend quality</p>
             <div className="grid grid-cols-3 gap-2">
               {QUALITIES.map(q => (
                 <button type="button" key={q} onClick={() => setQuality(q)}
-                  className={`rounded-lg py-2 text-sm border capitalize ${quality === q ? (q === 'normal' ? 'bg-green-600 text-white border-green-600' : 'bg-amber-600 text-white border-amber-600') : 'border-gray-200'}`}>{q}</button>
+                  className={`rounded-lg py-2 text-sm border capitalize ${quality === q ? (q === 'normal' ? 'bg-good text-white border-good' : 'bg-warn text-white border-warn') : 'border-line'}`}>{q}</button>
               ))}
             </div>
           </div>
           {quality !== 'normal' && (
-            <label className="block text-xs text-gray-600">Notes (optional)
+            <label className="block text-xs text-ink-soft">Notes (optional)
               <input value={notes} onChange={e => setNotes(e.target.value)}
-                className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
             </label>
           )}
           <div className="grid grid-cols-2 gap-2">
-            <button onClick={save} disabled={busy || !valid} className="bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">{busy ? 'Saving…' : 'Save sub-lot'}</button>
+            <button onClick={save} disabled={busy || !valid} className="bg-accent text-white rounded-lg py-2 text-sm disabled:opacity-50">{busy ? 'Saving…' : 'Save sub-lot'}</button>
             <button onClick={() => setEditing(null)} className="border rounded-lg py-2 text-sm">Cancel</button>
           </div>
         </div>
       )}
 
       {addRows.length > 0 && (
-        <div className="border-t border-gray-100 pt-3">
-          <p className="text-xs text-gray-600 mb-1">Additive / repack lots used</p>
-          <p className="text-[11px] text-gray-500 mb-1.5">One row per additive in the mix — the oldest (FIFO) lot is pre-selected. Confirm or change the lot you actually used; leave blank if not in stock (it'll draw FIFO).</p>
+        <div className="border-t border-line-soft pt-3">
+          <p className="text-xs text-ink-soft mb-1">Additive / repack lots used</p>
+          <p className="text-[11px] text-ink-soft mb-1.5">One row per additive in the mix — the oldest (FIFO) lot is pre-selected. Confirm or change the lot you actually used; leave blank if not in stock (it'll draw FIFO).</p>
           <div className="space-y-1.5">
             {addRows.map(row => {
               const opts = addLotsFor(row.rawMaterialId)
@@ -187,13 +187,13 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
               return (
                 <div key={row.id}>
                   <div className="flex items-center justify-between mb-0.5">
-                    <span className="text-[11px] font-semibold text-gray-600 capitalize">{row.name}</span>
-                    {noStock && <span className="text-[11px] text-amber-600">no open lot — receive stock</span>}
+                    <span className="text-[11px] font-semibold text-ink-soft capitalize">{row.name}</span>
+                    {noStock && <span className="text-[11px] text-warn">no open lot — receive stock</span>}
                   </div>
                   <select
                     value={row.lotId}
                     onChange={e => setAddRowLot(row.id, e.target.value)}
-                    className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
+                    className="w-full border border-line rounded-lg px-2 py-1.5 text-sm bg-surface"
                   >
                     <option value="">{noStock ? '— no lot in stock —' : '— select lot (oldest first) —'}</option>
                     {opts.map((l, i) => (
@@ -211,7 +211,7 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
 
       <button onClick={handleComplete}
         disabled={loading || editing !== null}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Blend Run'}
       </button>
     </div>

@@ -217,33 +217,33 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   }
 
   const seg = (active: boolean, red?: boolean) =>
-    `border rounded-lg py-2 text-sm ${active ? (red ? 'bg-red-600 text-white' : 'bg-green-600 text-white') : ''}`
+    `border rounded-lg py-2 text-sm ${active ? (red ? 'bg-bad text-white' : 'bg-good text-white') : ''}`
 
   return (
     <div className="space-y-3 mt-2">
       <div>
-        <p className="text-xs text-gray-600 mb-1">Visual inspection</p>
+        <p className="text-xs text-ink-soft mb-1">Visual inspection</p>
         <div className="space-y-1.5">
           {VISUAL.map(([k, label]) => (
             <div key={k} className="flex items-center justify-between gap-2">
-              <span className="text-sm text-gray-700">{label}</span>
+              <span className="text-sm text-ink-soft">{label}</span>
               <div className="grid grid-cols-2 gap-1 w-36 shrink-0">
                 <button type="button" onClick={() => setVis(k, false)}
-                  className={`border rounded-lg py-1 text-xs ${visual[k] === false ? 'bg-green-600 text-white border-green-600' : 'border-gray-200'}`}>None</button>
+                  className={`border rounded-lg py-1 text-xs ${visual[k] === false ? 'bg-good text-white border-good' : 'border-line'}`}>None</button>
                 <button type="button" onClick={() => setVis(k, true)}
-                  className={`border rounded-lg py-1 text-xs ${visual[k] === true ? 'bg-red-600 text-white border-red-600' : 'border-gray-200'}`}>Present</button>
+                  className={`border rounded-lg py-1 text-xs ${visual[k] === true ? 'bg-bad text-white border-bad' : 'border-line'}`}>Present</button>
               </div>
             </div>
           ))}
         </div>
         <div className="mt-1.5 flex items-center gap-2">
-          <span className="text-[11px] text-gray-500">Photo of what you observed</span>
+          <span className="text-[11px] text-ink-soft">Photo of what you observed</span>
           <ReadingPhotoButton tag="visual" photos={photos} onChange={setPhotos} disabled={loading}
             upload={f => uploadInspectionPhoto(f, orgId)} />
         </div>
       </div>
       {outOfSpec.length > 0 && (
-        <div className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-2 text-xs text-red-700">
+        <div className="rounded-lg bg-bad-soft border border-bad px-2.5 py-2 text-xs text-bad">
           <b>{outOfSpec.length === 1 ? '1 reading is' : `${outOfSpec.length} readings are`} out of spec</b> for
           this grain. Rejecting is the normal outcome; passing anyway needs a reason below.
         </div>
@@ -260,38 +260,38 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
         ))}
       </div>
       <div>
-        <p className="text-xs text-gray-600 mb-1">Odour</p>
+        <p className="text-xs text-ink-soft mb-1">Odour</p>
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => setOdour('normal')} className={seg(odour === 'normal')}>Normal</button>
           <button type="button" onClick={() => setOdour('musty')} className={seg(odour === 'musty', true)}>Musty</button>
         </div>
       </div>
-      <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+      <div className="rounded-lg border border-line bg-surface-alt p-2.5">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-medium text-gray-600">Photo evidence {photosRequired ? '(required)' : '(optional)'}</p>
+          <p className="text-xs font-medium text-ink-soft">Photo evidence {photosRequired ? '(required)' : '(optional)'}</p>
           <ReadingPhotoButton tag="sample" photos={photos} onChange={setPhotos} disabled={loading}
             upload={f => uploadInspectionPhoto(f, orgId)} />
         </div>
-        <p className="mt-0.5 text-[11px] text-gray-500">
+        <p className="mt-0.5 text-[11px] text-ink-soft">
           Use the 📷 next to a reading to tag the photo to that test, or the button above for a general sample shot.
         </p>
         <div className="mt-2">
           <InspectionPhotoGallery photos={photos} onChange={setPhotos} disabled={loading} />
         </div>
         {photosRequired && !photos.length && (
-          <p className="mt-1 text-[11px] text-amber-700">At least one photo is required to submit this inspection.</p>
+          <p className="mt-1 text-[11px] text-warn">At least one photo is required to submit this inspection.</p>
         )}
       </div>
       {needsOverrideNote && (
-        <label className="block text-xs text-amber-800">
+        <label className="block text-xs text-warn">
           Reason for accepting this grain despite readings out of spec (required)
           <textarea value={overrideNote} onChange={ev => setOverrideNote(ev.target.value)} rows={2}
-            className="mt-1 w-full border border-amber-300 rounded-lg px-3 py-2 text-sm bg-amber-50" />
+            className="mt-1 w-full border border-warn rounded-lg px-3 py-2 text-sm bg-warn-soft" />
         </label>
       )}
 
       <div>
-        <p className="text-xs text-gray-600 mb-1">Overall result</p>
+        <p className="text-xs text-ink-soft mb-1">Overall result</p>
         <div className="grid grid-cols-3 gap-2">
           <button type="button" onClick={() => setResult('pass')} className={seg(result === 'pass')}>✓ Pass</button>
           <button type="button" onClick={() => setResult('fail')} className={seg(result === 'fail', true)}>✕ Reject</button>
@@ -299,18 +299,18 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
         </div>
       </div>
       {isOutsourced ? (
-        <p className="text-[11px] text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5">Outsourced product — no grain lot to declare. This is a receiving QC check; finished stock is booked from the white-label receipt and drawn at dispatch.</p>
+        <p className="text-[11px] text-ink-soft bg-surface-alt border border-line rounded-lg px-2 py-1.5">Outsourced product — no grain lot to declare. This is a receiving QC check; finished stock is booked from the white-label receipt and drawn at dispatch.</p>
       ) : (
       <div>
-        <p className="text-xs text-gray-600 mb-1">{task.taskType === 'qm_incoming_goods_check' ? 'Lots received' : 'Lots milled'}</p>
+        <p className="text-xs text-ink-soft mb-1">{task.taskType === 'qm_incoming_goods_check' ? 'Lots received' : 'Lots milled'}</p>
         {isBlend && (
-          <p className="text-[11px] text-gray-500 mb-1.5">This blend uses {lotRows.filter(r => r.rawMaterialId).length} grains — a row for each is filled in below. Confirm or change each lot; a grain with no open stock is left blank.</p>
+          <p className="text-[11px] text-ink-soft mb-1.5">This blend uses {lotRows.filter(r => r.rawMaterialId).length} grains — a row for each is filled in below. Confirm or change each lot; a grain with no open stock is left blank.</p>
         )}
         {lotsStatus === 'error' && (
-          <p className="text-xs text-red-500 mb-1">Couldn't load open lots — try refreshing.</p>
+          <p className="text-xs text-bad mb-1">Couldn't load open lots — try refreshing.</p>
         )}
         {lotsStatus === 'ok' && !isBlend && fifoLots.length === 0 && (
-          <p className="text-xs text-amber-600 mb-1">No open lots with stock available.</p>
+          <p className="text-xs text-warn mb-1">No open lots with stock available.</p>
         )}
         <div className="space-y-1.5">
           {lotRows.map((row, idx) => {
@@ -320,15 +320,15 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
               <div key={row.id}>
                 {row.ingredientName && (
                   <div className="flex items-center justify-between mb-0.5">
-                    <span className="text-[11px] font-semibold text-gray-600 capitalize">{row.ingredientName}</span>
-                    {noStock && <span className="text-[11px] text-amber-600">no open lot — receive stock</span>}
+                    <span className="text-[11px] font-semibold text-ink-soft capitalize">{row.ingredientName}</span>
+                    {noStock && <span className="text-[11px] text-warn">no open lot — receive stock</span>}
                   </div>
                 )}
                 <div className="flex items-center gap-2">
                   <select
                     value={row.lotId}
                     onChange={e => setLotRowValue(row.id, e.target.value)}
-                    className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
+                    className="flex-1 border border-line rounded-lg px-2 py-1.5 text-sm bg-surface"
                   >
                     <option value="">{noStock ? '— no lot in stock —' : '— select lot (oldest first) —'}</option>
                     {opts.map((l, i) => (
@@ -339,11 +339,11 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
                   </select>
                   {lotRows.length > 1 && (
                     <button type="button" onClick={() => removeLotRow(row.id)}
-                      className="text-gray-400 hover:text-red-500 text-lg leading-none shrink-0">×</button>
+                      className="text-ink-faint hover:text-bad text-lg leading-none shrink-0">×</button>
                   )}
                   {idx === lotRows.length - 1 && (
                     <button type="button" onClick={addLotRow}
-                      className="text-green-600 hover:text-green-700 text-lg leading-none shrink-0">+</button>
+                      className="text-good hover:text-good text-lg leading-none shrink-0">+</button>
                   )}
                 </div>
               </div>
@@ -351,17 +351,17 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
           })}
         </div>
         {shortKg > 0 && (
-          <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 mt-1">
+          <p className="text-[11px] text-warn bg-warn-soft border border-warn rounded-lg px-2 py-1.5 mt-1">
             ⚠ Selected lots total <b>{selectedRemaining.toLocaleString()} kg</b> — this job needs ~<b>{estGrainKg.toLocaleString()} kg</b> ({shortKg.toLocaleString()} kg short). Add another lot with the <b>+</b>.
           </p>
         )}
-        <p className="text-xs text-gray-400 mt-1">Lots are oldest-first (FIFO) with available kg; ▶ marks the FIFO lot. {isBlend ? 'Each grain of the blend has its own row; use + for a second lot of a grain.' : 'Add more than one lot (+) if the order needs it — consumption draws them oldest-first.'}</p>
+        <p className="text-xs text-ink-faint mt-1">Lots are oldest-first (FIFO) with available kg; ▶ marks the FIFO lot. {isBlend ? 'Each grain of the blend has its own row; use + for a second lot of a grain.' : 'Add more than one lot (+) if the order needs it — consumption draws them oldest-first.'}</p>
       </div>
       )}
-      {result === 'fail' && <p className="text-xs text-red-600">Submitting will quarantine the lot (qc_hold) and halt the chain.</p>}
-      {!isOutsourced && !!result && !hasLot && <p className="text-xs text-amber-600">Select at least one lot before submitting.</p>}
+      {result === 'fail' && <p className="text-xs text-bad">Submitting will quarantine the lot (qc_hold) and halt the chain.</p>}
+      {!isOutsourced && !!result && !hasLot && <p className="text-xs text-warn">Select at least one lot before submitting.</p>}
       <button onClick={submit} disabled={loading || !ready}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Submit Inspection'}
       </button>
     </div>

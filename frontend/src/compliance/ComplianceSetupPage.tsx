@@ -7,8 +7,8 @@ import {
   scheduleUids, scheduleNames, scheduleRoles, scheduleFansOut,
 } from './types'
 
-const inp = 'border border-gray-200 rounded-lg px-2.5 py-2 text-sm bg-white'
-const lbl = 'text-xs font-medium text-gray-500 block'
+const inp = 'border border-line rounded-lg px-2.5 py-2 text-sm bg-surface'
+const lbl = 'text-xs font-medium text-ink-soft block'
 const TYPES: ComplianceType[] = ['maintenance', 'hygiene', 'pest', 'general']
 const FREQS: Frequency[] = ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly']
 
@@ -142,14 +142,14 @@ export default function ComplianceSetupPage() {
     <div className="max-w-4xl mx-auto px-4 py-5">
       <div className="flex items-center justify-between mb-1">
         <h1 className="text-xl font-bold">Schedules &amp; Setup</h1>
-        <button onClick={() => { setForm(empty); setOpenSeq(n => n + 1) }} className="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm hover:bg-indigo-700 flex items-center gap-1.5">
+        <button onClick={() => { setForm(empty); setOpenSeq(n => n + 1) }} className="bg-accent text-white rounded-lg px-3 py-2 text-sm hover:bg-accent flex items-center gap-1.5">
           <Plus className="w-4 h-4" /> New schedule
         </button>
       </div>
-      <p className="text-sm text-gray-500 mb-5">Define what recurs, how often, and who’s responsible. Each schedule feeds the assignee’s “My Compliance” and the daily overdue sweep.</p>
+      <p className="text-sm text-ink-soft mb-5">Define what recurs, how often, and who’s responsible. Each schedule feeds the assignee’s “My Compliance” and the daily overdue sweep.</p>
 
       {form && (
-        <div ref={formRef} className="bg-white border border-gray-200 rounded-lg p-4 mb-5">
+        <div ref={formRef} className="bg-surface border border-line rounded-lg p-4 mb-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className={lbl}>Type
               <select className={`${inp} mt-0.5 w-full`} value={form.type} onChange={e => set({ type: e.target.value as ComplianceType })}>
@@ -176,24 +176,24 @@ export default function ComplianceSetupPage() {
                 </label>}
             <div className={`${lbl} sm:col-span-2`}>Assign to
               <div className="grid sm:grid-cols-2 gap-2 mt-0.5">
-                <div className="border border-gray-200 rounded-lg bg-white">
-                  <div className="text-[11px] text-gray-400 px-2.5 pt-2 pb-1">People</div>
+                <div className="border border-line rounded-lg bg-surface">
+                  <div className="text-[11px] text-ink-faint px-2.5 pt-2 pb-1">People</div>
                   <div className="max-h-40 overflow-y-auto px-2.5 pb-2 space-y-1">
-                    {assignees.length === 0 && <div className="text-xs text-gray-400 py-1">No active users.</div>}
+                    {assignees.length === 0 && <div className="text-xs text-ink-faint py-1">No active users.</div>}
                     {assignees.map(a => (
-                      <label key={a.uid} className="flex items-center gap-2 text-sm text-gray-700 font-normal">
+                      <label key={a.uid} className="flex items-center gap-2 text-sm text-ink-soft font-normal">
                         <input type="checkbox" checked={form.assignedUids.includes(a.uid)}
                           onChange={() => set({ assignedUids: toggle(form.assignedUids, a.uid) })} />
-                        <span className="truncate">{a.displayName} <span className="text-gray-400">({a.roles[0] ?? '—'})</span></span>
+                        <span className="truncate">{a.displayName} <span className="text-ink-faint">({a.roles[0] ?? '—'})</span></span>
                       </label>
                     ))}
                   </div>
                 </div>
-                <div className="border border-gray-200 rounded-lg bg-white">
-                  <div className="text-[11px] text-gray-400 px-2.5 pt-2 pb-1">Whole roles</div>
+                <div className="border border-line rounded-lg bg-surface">
+                  <div className="text-[11px] text-ink-faint px-2.5 pt-2 pb-1">Whole roles</div>
                   <div className="max-h-40 overflow-y-auto px-2.5 pb-2 space-y-1">
                     {ASSIGNABLE_ROLES.map(r => (
-                      <label key={r.value} className="flex items-center gap-2 text-sm text-gray-700 font-normal">
+                      <label key={r.value} className="flex items-center gap-2 text-sm text-ink-soft font-normal">
                         <input type="checkbox" checked={form.assignedRoles.includes(r.value)}
                           onChange={() => set({ assignedRoles: toggle(form.assignedRoles, r.value) })} />
                         <span className="truncate">{r.label}</span>
@@ -202,7 +202,7 @@ export default function ComplianceSetupPage() {
                   </div>
                 </div>
               </div>
-              <p className="text-[11px] text-gray-400 mt-1 font-normal">
+              <p className="text-[11px] text-ink-faint mt-1 font-normal">
                 {form.assignedUids.length === 0 && form.assignedRoles.length === 0
                   ? 'Unassigned — nobody will see this in their list.'
                   : fansOutNow
@@ -217,7 +217,7 @@ export default function ComplianceSetupPage() {
               <textarea className={`${inp} mt-0.5 w-full font-normal`} rows={4}
                 placeholder={'Hands washed\nJewellery removed\nNails not painted'}
                 value={form.checklist} onChange={e => set({ checklist: e.target.value })} />
-              <span className="text-[11px] text-gray-400 font-normal">
+              <span className="text-[11px] text-ink-faint font-normal">
                 Each line becomes a checkbox the worker ticks when recording this activity. Leave blank for none. Max 20.
               </span>
             </label>
@@ -225,7 +225,7 @@ export default function ComplianceSetupPage() {
               <textarea className={`${inp} mt-0.5 w-full font-normal`} rows={3}
                 placeholder={'Any pest sighting?\nMachine guard in place?'}
                 value={form.questions} onChange={e => set({ questions: e.target.value })} />
-              <span className="text-[11px] text-gray-400 font-normal">
+              <span className="text-[11px] text-ink-faint font-normal">
                 Each line the worker answers Yes or No. Use for questions where “No” is a real answer worth recording, not just an unticked box. Max 20.
               </span>
             </label>
@@ -233,36 +233,36 @@ export default function ComplianceSetupPage() {
               <textarea className={`${inp} mt-0.5 w-full font-normal`} rows={2}
                 placeholder={'Food-grade grease\nLint-free cloth'}
                 value={form.materials} onChange={e => set({ materials: e.target.value })} />
-              <span className="text-[11px] text-gray-400 font-normal">
+              <span className="text-[11px] text-ink-faint font-normal">
                 Reference list shown to the worker — what to carry for this task. Not a stock deduction. Leave blank for none.
               </span>
             </label>
-            <label className="flex items-center gap-2 text-sm text-gray-600 sm:col-span-2 mt-1">
+            <label className="flex items-center gap-2 text-sm text-ink-soft sm:col-span-2 mt-1">
               <input type="checkbox" checked={form.requiresVerify} onChange={e => set({ requiresVerify: e.target.checked })} />
               Requires a second-person sign-off (verification)
             </label>
             {form.requiresVerify && (
               <div className={`${lbl} sm:col-span-2`}>Verifier
-                <div className="border border-gray-200 rounded-lg bg-white mt-0.5">
+                <div className="border border-line rounded-lg bg-surface mt-0.5">
                   <div className="max-h-40 overflow-y-auto px-2.5 py-2 space-y-1">
-                    {assignees.length === 0 && <div className="text-xs text-gray-400 py-1">No active users.</div>}
+                    {assignees.length === 0 && <div className="text-xs text-ink-faint py-1">No active users.</div>}
                     {assignees.map(a => (
-                      <label key={a.uid} className="flex items-center gap-2 text-sm text-gray-700 font-normal">
+                      <label key={a.uid} className="flex items-center gap-2 text-sm text-ink-soft font-normal">
                         <input type="checkbox" checked={form.verifierUids.includes(a.uid)}
                           onChange={() => set({ verifierUids: toggle(form.verifierUids, a.uid) })} />
-                        <span className="truncate">{a.displayName} <span className="text-gray-400">({a.roles[0] ?? '—'})</span></span>
+                        <span className="truncate">{a.displayName} <span className="text-ink-faint">({a.roles[0] ?? '—'})</span></span>
                       </label>
                     ))}
                   </div>
                 </div>
                 {staleVerifiers(form.verifierUids, form.verifierNames).length > 0 && (
-                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1 font-normal">
+                  <p className="text-[11px] text-warn bg-warn-soft border border-warn rounded-lg px-2.5 py-1.5 mt-1 font-normal">
                     ⚠ {staleVerifiers(form.verifierUids, form.verifierNames).map(v => v.name).join(', ')} no
                     longer {staleVerifiers(form.verifierUids, form.verifierNames).length > 1 ? 'have active accounts' : 'has an active account'} —
                     pick someone else to verify. Saving without a replacement reverts this schedule to the automatic verifier ladder.
                   </p>
                 )}
-                <p className="text-[11px] text-gray-400 mt-1 font-normal">
+                <p className="text-[11px] text-ink-faint mt-1 font-normal">
                   {form.verifierUids.filter(u => assignees.some(a => a.uid === u)).length === 0
                     ? 'No one named — verification routes to the default ladder (the performer’s supervisor, up to plant manager).'
                     : 'Only the people picked here can sign off (never the person who did the work). Overrides the automatic ladder.'}
@@ -270,15 +270,15 @@ export default function ComplianceSetupPage() {
               </div>
             )}
           </div>
-          {err && <div className="text-sm text-red-600 mt-2">{err}</div>}
+          {err && <div className="text-sm text-bad mt-2">{err}</div>}
           <div className="flex gap-2 mt-3">
-            <button onClick={save} disabled={!form.title || !form.frequency} className="bg-emerald-600 text-white rounded-lg px-4 py-2 text-sm hover:bg-emerald-700 disabled:opacity-50">{form.id ? 'Save changes' : 'Create schedule'}</button>
-            <button onClick={() => { setForm(null); setErr(null) }} className="border border-gray-200 rounded-lg px-4 py-2 text-sm hover:bg-gray-50">Cancel</button>
+            <button onClick={save} disabled={!form.title || !form.frequency} className="bg-good text-white rounded-lg px-4 py-2 text-sm hover:bg-good disabled:opacity-50">{form.id ? 'Save changes' : 'Create schedule'}</button>
+            <button onClick={() => { setForm(null); setErr(null) }} className="border border-line rounded-lg px-4 py-2 text-sm hover:bg-surface-alt">Cancel</button>
           </div>
         </div>
       )}
 
-      {loading && <div className="text-sm text-gray-400">Loading…</div>}
+      {loading && <div className="text-sm text-ink-faint">Loading…</div>}
       <div className="space-y-2">
         {rows.map(s => {
           const stale = s.requiresVerify ? staleVerifiers(s.verifierUids ?? [], s.verifierNames ?? []) : []
@@ -287,11 +287,11 @@ export default function ComplianceSetupPage() {
             : verifierNames.length ? ` · verify: ${verifierNames.join(', ')}`
             : ' · verify'
           return (
-          <div key={s._id} className="bg-white border border-gray-200 rounded-lg p-3 flex items-center gap-3">
+          <div key={s._id} className="bg-surface border border-line rounded-lg p-3 flex items-center gap-3">
             <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${TYPE_PILL[s.type]}`}>{TYPE_LABEL[s.type].split(' ')[0]}</span>
             <div className="min-w-0 flex-1">
               <div className="font-medium text-sm">{s.title}</div>
-              <div className="text-xs text-gray-400">
+              <div className="text-xs text-ink-faint">
                 {FREQ_LABEL[s.frequency]}{s.target ? ` · ${s.target}` : ''}
                 {` · ${assignmentSummary(s)}`}
                 {s.checklist?.length ? ` · ${s.checklist.length} checks` : ''}
@@ -299,13 +299,13 @@ export default function ComplianceSetupPage() {
                 {verifyLabel} · {scheduleFansOut(s) ? 'from' : 'next'} {fmtDate(s.nextDueAt)}
               </div>
               {stale.length > 0 && (
-                <div className="text-[11px] text-amber-700 mt-0.5">
+                <div className="text-[11px] text-warn mt-0.5">
                   ⚠ Verifier {stale.map(v => v.name).join(', ')} no longer active — reassign.
                 </div>
               )}
             </div>
-            <button onClick={() => startEdit(s)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500"><Pencil className="w-4 h-4" /></button>
-            <button onClick={() => deactivate(s._id)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-500"><Trash2 className="w-4 h-4" /></button>
+            <button onClick={() => startEdit(s)} className="p-1.5 rounded-lg hover:bg-surface-alt text-ink-soft"><Pencil className="w-4 h-4" /></button>
+            <button onClick={() => deactivate(s._id)} className="p-1.5 rounded-lg hover:bg-bad-soft text-bad"><Trash2 className="w-4 h-4" /></button>
           </div>
           )
         })}

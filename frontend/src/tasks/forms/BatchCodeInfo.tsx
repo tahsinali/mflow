@@ -15,24 +15,24 @@ export default function BatchCodeInfo({ job }: { job: Task['jobId'] }) {
   const mrp = job?.mrp
   if (!code && !packing && !expiry && shelfLife == null && mrp == null) return null
 
-  const pill = 'text-[11px] text-gray-600 bg-white rounded-md px-2 py-1 shadow-sm'
+  const pill = 'text-[11px] text-ink-soft bg-surface rounded-md px-2 py-1 shadow-sm'
   const sku = job?.skuShortLabel || job?.product
   return (
     <div className="space-y-1.5">
       {(sku || job?.clientSku) && (
-        <p className="text-[11px] font-semibold text-gray-800 bg-white rounded-md px-2 py-1 shadow-sm">
+        <p className="text-[11px] font-semibold text-ink bg-surface rounded-md px-2 py-1 shadow-sm">
           {sku}{job?.clientSku ? ` · ${job.clientSku}` : ''}
         </p>
       )}
-      {code && <p className="text-[11px] text-gray-500 bg-white rounded-md px-2 py-1 shadow-sm">Code to apply: <b className="text-gray-800">{code}</b></p>}
+      {code && <p className="text-[11px] text-ink-soft bg-surface rounded-md px-2 py-1 shadow-sm">Code to apply: <b className="text-ink">{code}</b></p>}
       {(packing || expiry || shelfLife != null || mrp != null) && (
         <div className="flex flex-wrap gap-1.5">
-          {packing && <span className={pill}>Packed: <b className="text-gray-800">{packing}</b></span>}
+          {packing && <span className={pill}>Packed: <b className="text-ink">{packing}</b></span>}
           {/* Some products print the best-by (expiry) date, others the shelf life — show both so the
               packer prints whichever this product needs. */}
-          {expiry && <span className={pill}>Best by: <b className="text-gray-800">{expiry}</b></span>}
-          {shelfLife != null && <span className={pill}>Shelf life: <b className="text-gray-800">{shelfLife} days</b></span>}
-          {mrp != null && <span className={pill}>MRP: <b className="text-gray-800">₹{mrp}</b></span>}
+          {expiry && <span className={pill}>Best by: <b className="text-ink">{expiry}</b></span>}
+          {shelfLife != null && <span className={pill}>Shelf life: <b className="text-ink">{shelfLife} days</b></span>}
+          {mrp != null && <span className={pill}>MRP: <b className="text-ink">₹{mrp}</b></span>}
         </div>
       )}
     </div>

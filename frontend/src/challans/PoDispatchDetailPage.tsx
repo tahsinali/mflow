@@ -112,31 +112,31 @@ export default function PoDispatchDetailPage() {
     catch (e) { setErr(String((e as Error).message ?? e)) } finally { setCancelling(null) }
   }
 
-  if (!poNumber || !clientGstin) return <div className="p-4 text-sm text-red-600">Missing PO or client — go back and open this from SO Dispatch.</div>
-  if (loading) return <div className="p-4 text-sm text-gray-500">Loading…</div>
+  if (!poNumber || !clientGstin) return <div className="p-4 text-sm text-bad">Missing PO or client — go back and open this from SO Dispatch.</div>
+  if (loading) return <div className="p-4 text-sm text-ink-soft">Loading…</div>
 
   const td = 'px-3 py-2 text-sm'
-  const th = 'text-left text-xs font-medium text-gray-500 px-3 py-2'
+  const th = 'text-left text-xs font-medium text-ink-soft px-3 py-2'
 
   return (
     <div className="p-4 max-w-4xl mx-auto space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <button onClick={() => nav('/sales-order-dispatcher')} className="text-xs text-blue-600 hover:underline mb-1">← Back to SO Dispatch</button>
-          <h1 className="text-lg font-semibold">{poNumber} <span className="text-gray-400 font-normal">· {header?.clientName ?? clientGstin}</span></h1>
+          <button onClick={() => nav('/sales-order-dispatcher')} className="text-xs text-accent hover:underline mb-1">← Back to SO Dispatch</button>
+          <h1 className="text-lg font-semibold">{poNumber} <span className="text-ink-faint font-normal">· {header?.clientName ?? clientGstin}</span></h1>
         </div>
       </div>
 
-      {err && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
+      {err && <p className="text-sm text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2">{err}</p>}
       {done && (
-        <p className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
+        <p className="text-sm text-good bg-good-soft border border-good rounded-lg px-3 py-2">
           ✓ Dispatched.{done.closed ? ' This PO is now fully dispatched and has been closed automatically.' : ''}
         </p>
       )}
 
-      <div className="overflow-x-auto border border-gray-100 rounded">
+      <div className="overflow-x-auto border border-line-soft rounded">
         <table className="w-full">
-          <thead className="bg-gray-50"><tr>
+          <thead className="bg-surface-alt"><tr>
             <th className={th}>SKU</th>
             <th className={`${th} text-right`}>Ordered</th>
             <th className={`${th} text-right`}>Dispatched</th>
@@ -148,18 +148,18 @@ export default function PoDispatchDetailPage() {
               const entered = Number(shipNow[l.jobId]) || 0
               const overRemaining = entered > l.remainingUnits
               return (
-                <tr key={l.jobId} className="border-t border-gray-100 align-top">
+                <tr key={l.jobId} className="border-t border-line-soft align-top">
                   <td className={td}>
                     <div className="font-medium">{l.productLabel}</div>
-                    <div className="text-[11px] text-gray-400">{l.clientSku}{l.batchCode ? ` · ${l.batchCode}` : ''}</div>
+                    <div className="text-[11px] text-ink-faint">{l.clientSku}{l.batchCode ? ` · ${l.batchCode}` : ''}</div>
                     {l.taskOpen && (
-                      <div className="mt-1 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-1 inline-block">
+                      <div className="mt-1 text-[11px] text-warn bg-warn-soft border border-warn rounded px-1.5 py-1 inline-block">
                         Packing not marked done — {l.packedSoFar} logged so far.
                         {cancelOpenFor === l.jobId ? (
                           <span className="ml-1 inline-flex items-center gap-1">
                             <input value={cancelReason[l.jobId] ?? ''} placeholder="reason"
                               onChange={e => setCancelReason(prev => ({ ...prev, [l.jobId]: e.target.value }))}
-                              className="border border-amber-300 rounded px-1 py-0.5 text-[11px] w-24" />
+                              className="border border-warn rounded px-1 py-0.5 text-[11px] w-24" />
                             <button disabled={cancelling === l.jobId || !(cancelReason[l.jobId] ?? '').trim()}
                               onClick={() => cancelJob(l.jobId)} className="underline font-medium disabled:opacity-40">Confirm</button>
                             <button onClick={() => setCancelOpenFor(null)} className="underline">×</button>
@@ -170,51 +170,51 @@ export default function PoDispatchDetailPage() {
                       </div>
                     )}
                     {l.jobStatus === 'cancelled' && (
-                      <div className="mt-1 text-[11px] text-gray-500">
+                      <div className="mt-1 text-[11px] text-ink-soft">
                         Cancelled.{' '}
                         <button disabled={cancelling === l.jobId} onClick={() => reopenJob(l.jobId)} className="underline font-medium disabled:opacity-40">Reopen</button>
                       </div>
                     )}
                   </td>
-                  <td className={`${td} text-right text-gray-500`}>{l.orderedUnits}</td>
-                  <td className={`${td} text-right text-gray-500`}>{l.dispatchedUnits}</td>
-                  <td className={`${td} text-right text-gray-500`}>{l.remainingUnits}</td>
+                  <td className={`${td} text-right text-ink-soft`}>{l.orderedUnits}</td>
+                  <td className={`${td} text-right text-ink-soft`}>{l.dispatchedUnits}</td>
+                  <td className={`${td} text-right text-ink-soft`}>{l.remainingUnits}</td>
                   <td className={`${td} text-right`}>
                     <input type="number" min={0} value={shipNow[l.jobId] ?? ''}
                       onChange={e => setShipNow(prev => ({ ...prev, [l.jobId]: e.target.value }))}
-                      className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${overRemaining ? 'border-red-400 bg-red-50' : 'border-gray-200'}`} />
-                    {l.packedSoFar > 0 && <div className="text-[10px] text-gray-400 mt-0.5">from live pack-tally</div>}
+                      className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${overRemaining ? 'border-bad bg-bad-soft' : 'border-line'}`} />
+                    {l.packedSoFar > 0 && <div className="text-[10px] text-ink-faint mt-0.5">from live pack-tally</div>}
                   </td>
                 </tr>
               )
             })}
-            {lines.length === 0 && <tr><td colSpan={5} className="px-3 py-3 text-sm text-gray-400">No SKU lines found for this PO.</td></tr>}
+            {lines.length === 0 && <tr><td colSpan={5} className="px-3 py-3 text-sm text-ink-faint">No SKU lines found for this PO.</td></tr>}
           </tbody>
         </table>
       </div>
 
-      <div className="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
+      <div className="bg-surface border border-line rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="text-sm">
             Shipping <b className="tabular-nums">{totals.units.toLocaleString('en-IN')}</b> units
             {totals.value > 0 && <> · <b className="tabular-nums">{inr(totals.value)}</b></>}
           </div>
-          <button type="button" onClick={resetToSuggested} className="text-xs text-blue-600 hover:underline">Reset to suggested</button>
+          <button type="button" onClick={resetToSuggested} className="text-xs text-accent hover:underline">Reset to suggested</button>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Invoice number
             <input value={invoiceNo} onChange={e => setInvoiceNo(e.target.value)}
-              className="mt-1 w-full border border-gray-200 rounded px-2 py-2 text-sm" />
+              className="mt-1 w-full border border-line rounded px-2 py-2 text-sm" />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             E-way bill (optional)
             <input value={ewayBillNo} onChange={e => setEwayBillNo(e.target.value)}
-              className="mt-1 w-full border border-gray-200 rounded px-2 py-2 text-sm" />
+              className="mt-1 w-full border border-line rounded px-2 py-2 text-sm" />
           </label>
         </div>
         <button type="button" onClick={dispatch} disabled={dispatching || totals.units <= 0}
-          className="w-full bg-gray-900 text-white rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
+          className="w-full bg-ink text-canvas rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
           {dispatching ? 'Dispatching…' : `Dispatch ${totals.units.toLocaleString('en-IN')} units`}
         </button>
       </div>

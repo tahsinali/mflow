@@ -13,10 +13,10 @@ export default function PackerStockBar({ grainVariety }: { grainVariety: string 
   }, [grainVariety])
 
   return (
-    <div className="mt-2 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2">
+    <div className="mt-2 rounded-lg bg-surface-alt border border-line px-3 py-2">
       <div className="flex items-center justify-between">
-        <span className="text-xs text-gray-500 capitalize">{grainVariety} atta left</span>
-        <span className={`text-sm font-semibold tabular-nums ${onHand != null && onHand <= 0 ? 'text-red-600' : 'text-gray-900'}`}>
+        <span className="text-xs text-ink-soft capitalize">{grainVariety} atta left</span>
+        <span className={`text-sm font-semibold tabular-nums ${onHand != null && onHand <= 0 ? 'text-bad' : 'text-ink'}`}>
           {onHand == null ? '…' : `${Math.round(onHand)} kg`}
         </span>
       </div>

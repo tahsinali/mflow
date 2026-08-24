@@ -73,7 +73,7 @@ export default function ReleaseBatchCodeForm({ task, onSubmit, loading }: TaskFo
     })
   }
 
-  const inp = 'mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm'
+  const inp = 'mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm'
   const hint = sugg?.reason === 'product_unmapped' ? 'Product not in the Mill Story code table — enter the batch code manually.'
     : sugg?.reason === 'noice_no_code' ? "Set this SKU's NOICE code in the SKU Catalog to auto-fill — or enter the batch code manually."
     : sugg?.reason === 'no_date' ? 'Set the milling date to auto-fill the batch code.'
@@ -81,39 +81,39 @@ export default function ReleaseBatchCodeForm({ task, onSubmit, loading }: TaskFo
 
   return (
     <div className="space-y-3 mt-2">
-      <p className="text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+      <p className="text-xs text-accent bg-accent-soft border border-accent rounded-lg px-3 py-2">
         These are printed on the pack with the batch code. Packer batch-coding stays locked until you release.
       </p>
       {sugg?.dateBasis === 'milling' && (
-        <label className="block text-xs font-medium text-gray-600">Milling date (drives the batch code)
+        <label className="block text-xs font-medium text-ink-soft">Milling date (drives the batch code)
           <input type="date" value={millingDate} onChange={e => setMillingDate(e.target.value)} className={inp} />
         </label>
       )}
-      <label className="block text-xs font-medium text-gray-600">Batch code{sugg?.code ? ' (auto-suggested)' : ' (you assign)'}
+      <label className="block text-xs font-medium text-ink-soft">Batch code{sugg?.code ? ' (auto-suggested)' : ' (you assign)'}
         <input value={batchCode} onChange={e => { setCodeTouched(true); setBatchCode(e.target.value) }}
           placeholder="e.g. RGI10C6" className={inp} />
       </label>
-      {hint && <p className="text-[11px] text-gray-500 -mt-1">{hint}</p>}
+      {hint && <p className="text-[11px] text-ink-soft -mt-1">{hint}</p>}
       <div className="grid grid-cols-2 gap-3">
-        <label className="block text-xs font-medium text-gray-600">Packing date
+        <label className="block text-xs font-medium text-ink-soft">Packing date
           <input type="date" value={packingDate} onChange={e => setPackingDate(e.target.value)} className={inp} />
         </label>
-        <label className="block text-xs font-medium text-gray-600">Shelf life (days)
+        <label className="block text-xs font-medium text-ink-soft">Shelf life (days)
           <input type="number" step="1" min="1" value={shelfLifeDays}
             onChange={e => setShelfLifeDays(e.target.value === '' ? '' : Math.floor(Number(e.target.value)))}
             placeholder="e.g. 180" className={inp} />
         </label>
       </div>
-      <div className="text-xs bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 flex justify-between">
-        <span className="text-gray-500">Expiry date (auto)</span>
-        <span className="font-medium text-gray-800">{expiryDate ? prettyDate(expiryDate) : '—'}</span>
+      <div className="text-xs bg-surface-alt border border-line rounded-lg px-3 py-2 flex justify-between">
+        <span className="text-ink-soft">Expiry date (auto)</span>
+        <span className="font-medium text-ink">{expiryDate ? prettyDate(expiryDate) : '—'}</span>
       </div>
-      <label className="block text-xs font-medium text-gray-600">MRP (₹)
+      <label className="block text-xs font-medium text-ink-soft">MRP (₹)
         <input type="number" step="0.01" min="0" value={mrp}
           onChange={e => setMrp(e.target.value === '' ? '' : Number(e.target.value))} placeholder="e.g. 199" className={inp} />
       </label>
       <button onClick={submit} disabled={loading || !ready}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Release Batch Code'}
       </button>
     </div>

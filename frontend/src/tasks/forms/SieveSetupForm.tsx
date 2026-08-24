@@ -25,18 +25,18 @@ export default function SieveSetupForm({ task, onSubmit, loading }: TaskFormProp
       <ChoiceSelect label="Required mesh grade" value={meshGrade} options={['23', '28', '40', '120']} onChange={setMeshGrade} />
 
       <div>
-        <p className="text-xs text-gray-600 mb-1">Mesh integrity — inspect for tears</p>
+        <p className="text-xs text-ink-soft mb-1">Mesh integrity — inspect for tears</p>
         <PassFailToggle value={integrity} onChange={setIntegrity} passLabel="✓ Intact" failLabel="✕ Torn" />
       </div>
 
       <div>
-        <p className="text-xs text-gray-600 mb-1">Pre-run clean</p>
+        <p className="text-xs text-ink-soft mb-1">Pre-run clean</p>
         <ChecklistField items={CLEAN_ITEMS} checked={checks} onChange={setChecks} />
       </div>
 
       <button onClick={() => ready && onSubmit({ meshGrade, integrity, checks, method: 'sieve_setup_form' })}
         disabled={loading || !ready}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Confirm Setup'}
       </button>
     </div>

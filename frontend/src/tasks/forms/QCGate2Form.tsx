@@ -30,23 +30,23 @@ export default function QCGate2Form({ task, onSubmit, loading }: TaskFormProps) 
 
   return (
     <div className="space-y-3 mt-2">
-      <p className="text-xs font-medium text-gray-500">Final release check</p>
+      <p className="text-xs font-medium text-ink-soft">Final release check</p>
       <ChecklistField items={CHECKS} checked={checks} onChange={setChecks} />
       {/* Metal detection — discrete CCP, last in the list. */}
-      <div className="border-t border-gray-100 pt-2">
-        <p className="text-xs font-medium text-gray-600 mb-1">Metal detection <span className="text-[10px] font-bold text-purple-700 bg-purple-100 px-1.5 py-0.5 rounded-full">CCP</span></p>
+      <div className="border-t border-line-soft pt-2">
+        <p className="text-xs font-medium text-ink-soft mb-1">Metal detection <span className="text-[10px] font-bold text-accent bg-accent-soft px-1.5 py-0.5 rounded-full">CCP</span></p>
         <PassFailToggle value={metalDetection} onChange={setMetalDetection} passLabel="✓ Pass" failLabel="✕ Fail" />
-        {metalDetection === 'fail' && <p className="text-xs text-red-600 mt-1">A metal-detection fail will quarantine the job (qc_hold).</p>}
+        {metalDetection === 'fail' && <p className="text-xs text-bad mt-1">A metal-detection fail will quarantine the job (qc_hold).</p>}
       </div>
       <PassFailToggle value={result} onChange={setResult} passLabel="✓ Release" failLabel="✕ Hold" />
-      {effectiveResult === 'fail' && <p className="text-xs text-red-600">Holding will quarantine the job (qc_hold).</p>}
-      <label className={`block text-xs ${needsNote ? 'text-amber-700' : 'text-gray-600'}`}>
+      {effectiveResult === 'fail' && <p className="text-xs text-bad">Holding will quarantine the job (qc_hold).</p>}
+      <label className={`block text-xs ${needsNote ? 'text-warn' : 'text-ink-soft'}`}>
         {needsNote ? 'Reason (required)' : 'Notes (optional)'}
         <input value={note} onChange={e => setNote(e.target.value)}
-          className={`mt-1 w-full border rounded-lg px-3 py-2 text-sm ${needsNote ? 'border-amber-300' : 'border-gray-200'}`} />
+          className={`mt-1 w-full border rounded-lg px-3 py-2 text-sm ${needsNote ? 'border-warn' : 'border-line'}`} />
       </label>
       <button onClick={submit} disabled={loading || !canSubmit}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Submit QC Gate'}
       </button>
     </div>

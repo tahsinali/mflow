@@ -10,8 +10,8 @@ import MaterialsEditor from './MaterialsEditor'
 import { STATUS_META } from './types'
 import type { Incident, IncidentMaterial } from './types'
 
-const inp = 'border border-gray-200 rounded-lg px-2.5 py-2 text-sm bg-white w-full'
-const lbl = 'text-xs font-medium text-gray-500 block'
+const inp = 'border border-line rounded-lg px-2.5 py-2 text-sm bg-surface w-full'
+const lbl = 'text-xs font-medium text-ink-soft block'
 
 const KINDS: { value: ComplianceType; label: string }[] = [
   { value: 'maintenance', label: 'Something needs repair — machine, fitting, structure' },
@@ -99,10 +99,10 @@ export default function IncidentReportPage() {
     <div className="max-w-lg mx-auto px-4 py-16 text-center">
       <div className="text-4xl mb-3">✅</div>
       <h1 className="text-lg font-bold mb-1">{resolved ? 'Repair logged' : 'Reported'}</h1>
-      <p className="text-sm text-gray-500 mb-5">
+      <p className="text-sm text-ink-soft mb-5">
         {resolved ? 'Recorded. Any cost is on its way to the expense review.' : 'Your supervisor will review it. Thanks for flagging it.'}
       </p>
-      <button onClick={reset} className="border border-gray-200 rounded-lg px-4 py-2 text-sm hover:bg-gray-50">
+      <button onClick={reset} className="border border-line rounded-lg px-4 py-2 text-sm hover:bg-surface-alt">
         Log another
       </button>
     </div>
@@ -111,14 +111,14 @@ export default function IncidentReportPage() {
   return (
     <div className="max-w-lg mx-auto px-4 py-5">
       <h1 className="text-xl font-bold mb-1">Report an incident</h1>
-      <p className="text-sm text-gray-500 mb-4">
+      <p className="text-sm text-ink-soft mb-4">
         Something you noticed that isn’t part of your scheduled work. Reporting it is enough — you don’t have to fix it.
       </p>
 
       {canRepair && (
-        <label className="flex items-center gap-2 mb-4 text-sm bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 cursor-pointer">
+        <label className="flex items-center gap-2 mb-4 text-sm bg-surface-alt border border-line rounded-lg px-3 py-2 cursor-pointer">
           <input type="checkbox" checked={resolved} onChange={e => setResolved(e.target.checked)} />
-          <Wrench className="w-4 h-4 text-gray-500" />
+          <Wrench className="w-4 h-4 text-ink-soft" />
           <span>I already resolved this — log a repair with its cost</span>
         </label>
       )}
@@ -147,19 +147,19 @@ export default function IncidentReportPage() {
                 <button key={u.value} type="button" onClick={() => setUrgency(u.value)}
                   className={`flex-1 py-2 rounded-lg text-xs font-medium border ${
                     urgency === u.value
-                      ? u.value === 'stop_work' ? 'bg-red-600 text-white border-red-600' : 'bg-indigo-600 text-white border-indigo-600'
-                      : 'bg-white border-gray-200 text-gray-600'}`}>
+                      ? u.value === 'stop_work' ? 'bg-bad text-white border-bad' : 'bg-accent text-white border-accent'
+                      : 'bg-surface border-line text-ink-soft'}`}>
                   {u.label}
                 </button>
               ))}
             </div>
             {urgency === 'stop_work' &&
-              <div className="text-[11px] text-red-600 mt-1">This raises an immediate alarm for all managers.</div>}
+              <div className="text-[11px] text-bad mt-1">This raises an immediate alarm for all managers.</div>}
           </div>
         )}
 
         {resolved && (
-          <div className="space-y-3 border-t border-gray-100 pt-3">
+          <div className="space-y-3 border-t border-line-soft pt-3">
             <div className="grid grid-cols-2 gap-3">
               <label className={lbl}>Cost (₹)
                 <input type="number" min={0} value={cost} className={`${inp} mt-0.5 tabular-nums`}
@@ -198,32 +198,32 @@ export default function IncidentReportPage() {
           </div>
         </div>
 
-        {err && <div className="text-sm text-red-600">{err}</div>}
+        {err && <div className="text-sm text-bad">{err}</div>}
 
         <button onClick={submit} disabled={saving || !notes.trim()}
-          className="w-full bg-indigo-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-indigo-700 disabled:opacity-60 flex items-center justify-center gap-2">
+          className="w-full bg-accent text-white rounded-lg py-2.5 text-sm font-medium hover:bg-accent disabled:opacity-60 flex items-center justify-center gap-2">
           {saving ? <><Loader2 className="w-4 h-4 animate-spin" /> {resolved ? 'Logging…' : 'Reporting…'}</>
             : <><Send className="w-4 h-4" /> {resolved ? 'Log repair' : 'Report it'}</>}
         </button>
-        {!resolved && <div className="text-[11px] text-gray-400 text-center">Goes to your supervisor to triage.</div>}
+        {!resolved && <div className="text-[11px] text-ink-faint text-center">Goes to your supervisor to triage.</div>}
       </div>
 
       {reported.length > 0 && (
         <div className="mt-8">
-          <div className="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2">Your recent reports</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-ink-faint mb-2">Your recent reports</div>
           <div className="space-y-2">
             {reported.map(i => {
               const meta = STATUS_META[i.status]
               return (
-                <div key={i._id} className="bg-white border border-gray-200 rounded-lg p-3">
+                <div key={i._id} className="bg-surface border border-line rounded-lg p-3">
                   <div className="flex items-center gap-2">
                     <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${TYPE_PILL[i.type]}`}>{TYPE_LABEL[i.type].split(' ')[0]}</span>
                     <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${meta.pill}`}>{meta.label}</span>
-                    <div className="min-w-0 flex-1 text-xs text-gray-400 text-right">{fmtDate(i.reportedAt)}</div>
+                    <div className="min-w-0 flex-1 text-xs text-ink-faint text-right">{fmtDate(i.reportedAt)}</div>
                   </div>
                   <div className="text-sm mt-1">{i.location || i.notes || TYPE_LABEL[i.type]}</div>
                   {i.status === 'dismissed' && i.dismissReason && (
-                    <div className="text-[13px] text-gray-500 mt-1">Dismissed: “{i.dismissReason}”</div>
+                    <div className="text-[13px] text-ink-soft mt-1">Dismissed: “{i.dismissReason}”</div>
                   )}
                 </div>
               )

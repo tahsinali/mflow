@@ -48,7 +48,7 @@ export default function LocalPhotoPicker(
       <div className="flex items-center gap-2 flex-wrap">
         {camera && <CameraCapture onCapture={f => add([f])} disabled={disabled || full} />}
         {allowFile && (
-          <label className={`flex items-center justify-center gap-1.5 border border-dashed border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-600 ${disabled || full ? 'opacity-40' : 'cursor-pointer hover:bg-gray-50'}`}>
+          <label className={`flex items-center justify-center gap-1.5 border border-dashed border-line rounded-lg px-3 py-2 text-sm text-ink-soft ${disabled || full ? 'opacity-40' : 'cursor-pointer hover:bg-surface-alt'}`}>
             🖼 Choose file
             {/* No `capture` attribute: it would force a single fresh camera shot and suppress multi-select.
                 Without it the OS picker still offers the camera AND lets you pick several from the roll. */}
@@ -56,17 +56,17 @@ export default function LocalPhotoPicker(
               onChange={e => { add(Array.from(e.target.files ?? [])); e.target.value = '' }} />
           </label>
         )}
-        {full && <span className="text-[11px] text-gray-400">Up to {max} photos</span>}
+        {full && <span className="text-[11px] text-ink-faint">Up to {max} photos</span>}
       </div>
       {files.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-2">
           {files.map((f, i) => (
             <span key={`${f.name}-${i}`} className="relative">
               <img src={previews[i]} alt={f.name} loading="lazy"
-                className="h-16 w-16 rounded-lg object-cover border border-gray-200" />
+                className="h-16 w-16 rounded-lg object-cover border border-line" />
               {!disabled && (
                 <button type="button" aria-label="Remove photo" onClick={() => removeAt(i)}
-                  className="absolute -right-1.5 -top-1.5 size-5 rounded-full bg-gray-700 text-[11px] leading-none text-white">×</button>
+                  className="absolute -right-1.5 -top-1.5 size-5 rounded-full bg-ink-soft text-[11px] leading-none text-white">×</button>
               )}
             </span>
           ))}

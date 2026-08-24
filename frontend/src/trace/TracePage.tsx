@@ -106,45 +106,45 @@ const COMPLIANCE_LABEL: Record<string, string> = {
 
 // Terminal incident states read as resolved; anything mid-lifecycle (reported/assigned/…) is open.
 const INCIDENT_STATUS_CHIP: Record<string, { text: string; cls: string }> = {
-  reported: { text: 'Reported', cls: 'bg-amber-100 text-amber-700' },
-  assigned: { text: 'Assigned', cls: 'bg-blue-100 text-blue-700' },
-  awaiting_review: { text: 'Awaiting review', cls: 'bg-blue-100 text-blue-700' },
-  rework: { text: 'Rework', cls: 'bg-amber-100 text-amber-700' },
-  approved: { text: 'Resolved', cls: 'bg-green-100 text-green-700' },
-  rejected: { text: 'Rejected', cls: 'bg-red-100 text-red-700' },
-  dismissed: { text: 'Dismissed', cls: 'bg-gray-200 text-gray-600' },
+  reported: { text: 'Reported', cls: 'bg-warn-soft text-warn' },
+  assigned: { text: 'Assigned', cls: 'bg-accent-soft text-accent' },
+  awaiting_review: { text: 'Awaiting review', cls: 'bg-accent-soft text-accent' },
+  rework: { text: 'Rework', cls: 'bg-warn-soft text-warn' },
+  approved: { text: 'Resolved', cls: 'bg-good-soft text-good' },
+  rejected: { text: 'Rejected', cls: 'bg-bad-soft text-bad' },
+  dismissed: { text: 'Dismissed', cls: 'bg-line text-ink-soft' },
 }
 function IncidentRow({ entry }: { entry: IncidentEntry }) {
-  const chip = INCIDENT_STATUS_CHIP[entry.status] ?? { text: pretty(entry.status), cls: 'bg-gray-100 text-gray-600' }
+  const chip = INCIDENT_STATUS_CHIP[entry.status] ?? { text: pretty(entry.status), cls: 'bg-surface-alt text-ink-soft' }
   return (
     <div className={`rounded-lg px-2.5 py-2 mb-1.5 last:mb-0 ${
-      entry.prior ? 'border border-dashed border-gray-300 bg-gray-50' : 'border border-gray-200 bg-white'
+      entry.prior ? 'border border-dashed border-line bg-surface-alt' : 'border border-line bg-surface'
     }`}>
       <div className="flex items-center gap-2 flex-wrap">
         <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${chip.cls}`}>{chip.text}</span>
         {entry.urgency === 'stop_work' && (
-          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">STOP WORK</span>
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-bad-soft text-bad">STOP WORK</span>
         )}
-        <span className="text-sm font-medium text-gray-800">{COMPLIANCE_LABEL[entry.type] ?? pretty(entry.type)}</span>
-        {entry.location && <span className="text-xs text-gray-500">· {entry.location}</span>}
+        <span className="text-sm font-medium text-ink">{COMPLIANCE_LABEL[entry.type] ?? pretty(entry.type)}</span>
+        {entry.location && <span className="text-xs text-ink-soft">· {entry.location}</span>}
         {entry.prior && (
-          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-600">
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-line text-ink-soft">
             Prior · {entry.gapLabel ?? ''} before
           </span>
         )}
       </div>
-      <p className="text-[11px] text-gray-500 mt-0.5">
+      <p className="text-[11px] text-ink-soft mt-0.5">
         Reported {formatDateTime(entry.reportedAt)}{entry.reportedByName ? ` · ${entry.reportedByName}` : ''}
         {entry.resolvedAt ? ` · closed ${formatDateTime(entry.resolvedAt)}` : ''}
       </p>
-      {entry.notes && <p className="text-[11px] text-gray-600 mt-0.5">{entry.notes}</p>}
-      {entry.outcomeReason && <p className="text-[11px] text-gray-500 mt-0.5 italic">{entry.outcomeReason}</p>}
+      {entry.notes && <p className="text-[11px] text-ink-soft mt-0.5">{entry.notes}</p>}
+      {entry.outcomeReason && <p className="text-[11px] text-ink-soft mt-0.5 italic">{entry.outcomeReason}</p>}
       {!!entry.photos.length && (
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {entry.photos.map(p => (
             <a key={p.url} href={p.url} target="_blank" rel="noreferrer">
               <img src={p.url} alt="" loading="lazy"
-                className="size-22 rounded-lg border border-gray-200 object-cover"
+                className="size-22 rounded-lg border border-line object-cover"
                 onError={ev => { (ev.currentTarget as HTMLImageElement).style.display = 'none' }} />
             </a>
           ))}
@@ -160,29 +160,29 @@ function ComplianceRow({ entry, prior = false }: { entry: ComplianceEntry; prior
   const who = entry.performedByName || entry.externalPerformer
   return (
     <div className={`rounded-lg px-2.5 py-2 mb-1.5 last:mb-0 ${
-      prior ? 'border border-dashed border-gray-300 bg-gray-50' : 'border border-gray-200 bg-white'
+      prior ? 'border border-dashed border-line bg-surface-alt' : 'border border-line bg-surface'
     }`}>
       <div className="flex items-center gap-2 flex-wrap">
         <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
-          entry.result === 'fail' ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'
+          entry.result === 'fail' ? 'bg-bad-soft text-bad' : 'bg-good-soft text-good'
         }`}>{entry.result === 'fail' ? 'FAIL' : 'PASS'}</span>
-        {entry.target && <span className="text-sm font-medium text-gray-800">{entry.target}</span>}
+        {entry.target && <span className="text-sm font-medium text-ink">{entry.target}</span>}
         {prior && (
-          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-600">
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-line text-ink-soft">
             Prior · {entry.gapLabel ?? `${entry.daysBeforeWindow}d`} before
           </span>
         )}
       </div>
-      <p className="text-[11px] text-gray-500 mt-0.5">
+      <p className="text-[11px] text-ink-soft mt-0.5">
         {formatDateTime(entry.performedAt)}{who ? ` · ${who}` : ''}
       </p>
-      {entry.notes && <p className="text-[11px] text-gray-600 mt-0.5">{entry.notes}</p>}
+      {entry.notes && <p className="text-[11px] text-ink-soft mt-0.5">{entry.notes}</p>}
       {!!entry.photos.length && (
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {entry.photos.map(p => (
             <a key={p.url} href={p.url} target="_blank" rel="noreferrer">
               <img src={p.url} alt="" loading="lazy"
-                className="size-22 rounded-lg border border-gray-200 object-cover"
+                className="size-22 rounded-lg border border-line object-cover"
                 onError={ev => { (ev.currentTarget as HTMLImageElement).style.display = 'none' }} />
             </a>
           ))}
@@ -194,9 +194,9 @@ function ComplianceRow({ entry, prior = false }: { entry: ComplianceEntry; prior
 
 function Card({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
   return (
-    <section className="bg-white rounded-lg p-4 shadow-sm">
-      <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
-        {title}{count !== undefined && <span className="text-gray-400 font-normal"> · {count}</span>}
+    <section className="bg-surface rounded-lg p-4 shadow-sm">
+      <h2 className="text-xs font-semibold text-ink-soft uppercase tracking-wide mb-2">
+        {title}{count !== undefined && <span className="text-ink-faint font-normal"> · {count}</span>}
       </h2>
       {children}
     </section>
@@ -207,8 +207,8 @@ function Card({ title, count, children }: { title: string; count?: number; child
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex gap-2 text-sm">
-      <dt className="w-20 shrink-0 text-gray-400">{label}</dt>
-      <dd className="text-gray-800 min-w-0">{children ?? '—'}</dd>
+      <dt className="w-20 shrink-0 text-ink-faint">{label}</dt>
+      <dd className="text-ink min-w-0">{children ?? '—'}</dd>
     </div>
   )
 }
@@ -223,19 +223,19 @@ function FlourDrawCard({ title, blurb, draws }: { title: string; blurb: string; 
   if (!draws.length) return null
   return (
     <Card title={title} count={draws.length}>
-      <p className="text-[11px] text-gray-500 mb-2">{blurb}</p>
+      <p className="text-[11px] text-ink-soft mb-2">{blurb}</p>
       <div className="space-y-1.5">
         {draws.map((d, i) => {
           // Link by jobId, never shortId: short codes wrap 1..99 and repeat, so a shortId link could
           // resolve to the wrong job. The label stays human-readable (shortId / batch code).
           const label = d.shortId || d.batchCode || 'Job'
           return (
-            <div key={i} className="text-sm text-gray-800">
+            <div key={i} className="text-sm text-ink">
               <span className="font-semibold">
-                <Link to={`/trace/${encodeURIComponent(d.jobId)}`} className="text-blue-600 hover:underline">{label}</Link>
+                <Link to={`/trace/${encodeURIComponent(d.jobId)}`} className="text-accent hover:underline">{label}</Link>
               </span>
-              <span className="text-gray-500"> · {d.variety} · {d.kg.toLocaleString('en-IN')} kg</span>
-              <span className="block text-xs text-gray-500">
+              <span className="text-ink-soft"> · {d.variety} · {d.kg.toLocaleString('en-IN')} kg</span>
+              <span className="block text-xs text-ink-soft">
                 {[d.product, d.clientName, DRAW_REASON_LABEL[d.reason] ?? pretty(d.reason)].filter(Boolean).join(' · ')}
               </span>
             </div>
@@ -319,41 +319,41 @@ export default function TracePage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-3">
-      <h1 className="font-semibold text-gray-900">Traceability</h1>
-      <p className="text-xs text-gray-400">Enter a batch code, short ID, or PO number to see the full chronology for that batch.</p>
+    <div className="min-h-screen bg-surface-alt p-4 max-w-2xl mx-auto space-y-3">
+      <h1 className="font-semibold text-ink">Traceability</h1>
+      <p className="text-xs text-ink-faint">Enter a batch code, short ID, or PO number to see the full chronology for that batch.</p>
 
-      <div className="bg-white rounded-lg p-3 shadow-sm flex gap-2">
-        <input className="border border-gray-200 rounded px-2 py-1.5 text-sm flex-1" placeholder="Batch code, short ID (e.g. SH-7), or PO number"
+      <div className="bg-surface rounded-lg p-3 shadow-sm flex gap-2">
+        <input className="border border-line rounded px-2 py-1.5 text-sm flex-1" placeholder="Batch code, short ID (e.g. SH-7), or PO number"
           value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()} />
         <button onClick={() => search()} disabled={loading}
-          className="bg-gray-900 text-white rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-50">
+          className="bg-ink text-canvas rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-50">
           {loading ? 'Tracing…' : 'Trace'}</button>
       </div>
 
-      {err && <p className="text-sm text-red-600">{err}</p>}
+      {err && <p className="text-sm text-bad">{err}</p>}
 
       {/* Disambiguation: the typed code matched several jobs (short codes wrap 1..99 and repeat).
           Pick the exact batch — tracing then goes by the unique jobId. */}
       {candidates && !trace && (
         <Card title={`${candidates.length} jobs match "${code.trim()}"`}>
-          <p className="text-xs text-gray-500 mb-2">Short codes repeat over time. Pick the batch you mean:</p>
-          <div className="divide-y divide-gray-100">
+          <p className="text-xs text-ink-soft mb-2">Short codes repeat over time. Pick the batch you mean:</p>
+          <div className="divide-y divide-line">
             {candidates.map(c => (
               <button key={c.jobId} onClick={() => traceJob(c.jobId)}
-                className="w-full text-left py-2 hover:bg-gray-50 flex items-center justify-between gap-3">
+                className="w-full text-left py-2 hover:bg-surface-alt flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-sm text-gray-800 truncate">
+                  <p className="text-sm text-ink truncate">
                     {c.shortId && <span className="font-mono font-semibold">{c.shortId}</span>}
                     {c.shortId ? ' · ' : ''}<span>{c.batchCode || 'no batch code'}</span>
-                    {c.product ? <span className="text-gray-400"> · {c.product}</span> : ''}
+                    {c.product ? <span className="text-ink-faint"> · {c.product}</span> : ''}
                   </p>
-                  <p className="text-[11px] text-gray-400 truncate">
+                  <p className="text-[11px] text-ink-faint truncate">
                     {c.clientName ?? '—'}{c.poNumber ? ` · ${c.poNumber}` : ''}
                     {c.createdAt ? ` · created ${formatDate(c.createdAt)}` : ''}
                   </p>
                 </div>
-                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 capitalize bg-gray-100 text-gray-600">{pretty(c.status)}</span>
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 capitalize bg-surface-alt text-ink-soft">{pretty(c.status)}</span>
               </button>
             ))}
           </div>
@@ -366,14 +366,14 @@ export default function TracePage() {
           <Card title="Batch">
             <div className="flex justify-between items-start gap-3">
               <div className="min-w-0">
-                <h3 className="text-lg font-semibold text-gray-900 leading-tight">{job.product || 'Batch'}</h3>
-                <p className="text-sm text-gray-500 mt-0.5">
-                  Batch <span className="font-semibold text-gray-800">{job.batchCode || 'not released'}</span>
-                  <span className="text-gray-300"> · </span>{job.shortId}
+                <h3 className="text-lg font-semibold text-ink leading-tight">{job.product || 'Batch'}</h3>
+                <p className="text-sm text-ink-soft mt-0.5">
+                  Batch <span className="font-semibold text-ink">{job.batchCode || 'not released'}</span>
+                  <span className="text-ink-faint"> · </span>{job.shortId}
                 </p>
               </div>
               <button onClick={downloadPdf} disabled={pdfBusy}
-                className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-blue-600 border border-blue-200 rounded px-3 py-1.5 disabled:opacity-50">
+                className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-accent border border-accent rounded px-3 py-1.5 disabled:opacity-50">
                 <FileText size={13} />{pdfBusy ? 'Generating…' : 'PDF report'}</button>
             </div>
             <dl className="grid grid-cols-2 gap-x-5 gap-y-1 mt-3">
@@ -388,44 +388,44 @@ export default function TracePage() {
               <Row label="MRP">{job.mrp != null ? `₹${job.mrp}` : '—'}</Row>
             </dl>
             {trace.grain.lots.length > 0 ? (
-              <div className="mt-3 border-t border-gray-100 pt-2">
-                <p className="text-xs text-gray-400 mb-1">{job.productionMode === 'in_house' ? 'Grain lots consumed' : 'Source lots consumed'}</p>
+              <div className="mt-3 border-t border-line-soft pt-2">
+                <p className="text-xs text-ink-faint mb-1">{job.productionMode === 'in_house' ? 'Grain lots consumed' : 'Source lots consumed'}</p>
                 <div className="space-y-1">
                   {trace.grain.lots.map((l, i) => (
-                    <div key={i} className="text-sm text-gray-800">
+                    <div key={i} className="text-sm text-ink">
                       <span className="font-semibold">{l.lotId}</span>
-                      <span className="text-gray-500"> · {l.kg.toLocaleString('en-IN')} kg</span>
+                      <span className="text-ink-soft"> · {l.kg.toLocaleString('en-IN')} kg</span>
                       {(l.vendorName || l.receivedAt || l.supplierBatchRef) && (
-                        <span className="block text-xs text-gray-500">
+                        <span className="block text-xs text-ink-soft">
                           {[l.vendorName, l.receivedAt ? `received ${formatDate(l.receivedAt)}` : null, l.supplierBatchRef ? `supplier ref ${l.supplierBatchRef}` : null].filter(Boolean).join(' · ')}
                         </span>
                       )}
                       {/* Inspection record: the same readings the PDF's Grain Inspection Record shows,
                           so an auditor on screen sees the numbers next to the evidence, not just photos. */}
                       {l.inspection && (l.inspection.result || l.inspection.moisture != null) && (
-                        <div className="mt-1 rounded-lg bg-gray-50 border border-gray-100 px-2 py-1.5">
+                        <div className="mt-1 rounded-lg bg-surface-alt border border-line-soft px-2 py-1.5">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] text-gray-400">Inspection</span>
+                            <span className="text-[11px] text-ink-faint">Inspection</span>
                             {l.inspection.result && (
                               <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
-                                l.inspection.result === 'pass' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+                                l.inspection.result === 'pass' ? 'bg-good-soft text-good' : 'bg-bad-soft text-bad'
                               }`}>
                                 {l.inspection.result === 'pass' ? 'PASS' : 'REJECTED'}
                               </span>
                             )}
                             {l.inspection.moisture != null && (
-                              <span className="text-[11px] bg-white border border-gray-200 text-gray-700 rounded px-1.5 py-0.5">
-                                <span className="text-gray-400">Moisture</span> {l.inspection.moisture}%
+                              <span className="text-[11px] bg-surface border border-line text-ink-soft rounded px-1.5 py-0.5">
+                                <span className="text-ink-faint">Moisture</span> {l.inspection.moisture}%
                               </span>
                             )}
                             {l.inspection.foreignMatter != null && (
-                              <span className="text-[11px] bg-white border border-gray-200 text-gray-700 rounded px-1.5 py-0.5">
-                                <span className="text-gray-400">Foreign matter</span> {l.inspection.foreignMatter}%
+                              <span className="text-[11px] bg-surface border border-line text-ink-soft rounded px-1.5 py-0.5">
+                                <span className="text-ink-faint">Foreign matter</span> {l.inspection.foreignMatter}%
                               </span>
                             )}
                           </div>
                           {(l.inspection.inspectedByName || l.inspection.inspectedAt) && (
-                            <p className="mt-0.5 text-[11px] text-gray-500">
+                            <p className="mt-0.5 text-[11px] text-ink-soft">
                               {[l.inspection.inspectedByName, l.inspection.inspectedAt ? formatDateTime(l.inspection.inspectedAt) : null].filter(Boolean).join(' · ')}
                             </p>
                           )}
@@ -441,20 +441,20 @@ export default function TracePage() {
                 </div>
               </div>
             ) : (
-              <p className="text-[11px] text-amber-700 bg-amber-50 rounded px-2 py-1 mt-3">
+              <p className="text-[11px] text-warn bg-warn-soft rounded px-2 py-1 mt-3">
                 No grain lot recorded for this batch — traced by variety only.
               </p>
             )}
             {(trace.whiteLabelSource?.length ?? 0) > 0 && (
-              <div className="mt-3 border-t border-gray-100 pt-2">
-                <p className="text-xs text-gray-400 mb-1">Sourced (white-labeled)</p>
+              <div className="mt-3 border-t border-line-soft pt-2">
+                <p className="text-xs text-ink-faint mb-1">Sourced (white-labeled)</p>
                 <div className="space-y-1">
                   {trace.whiteLabelSource!.map((s, i) => (
-                    <div key={i} className="text-sm text-gray-800">
+                    <div key={i} className="text-sm text-ink">
                       <span className="font-semibold">{s.batchCode || '—'}</span>
-                      <span className="text-gray-500"> · {s.units.toLocaleString('en-IN')} units</span>
+                      <span className="text-ink-soft"> · {s.units.toLocaleString('en-IN')} units</span>
                       {(s.vendorName || s.receivedAt) && (
-                        <span className="block text-xs text-gray-500">
+                        <span className="block text-xs text-ink-soft">
                           {[s.vendorName, s.receivedAt ? `received ${formatDate(s.receivedAt)}` : null].filter(Boolean).join(' · ')}
                         </span>
                       )}
@@ -481,13 +481,13 @@ export default function TracePage() {
                 return (
                   <Fragment key={st.id}>
                     <div className="flex flex-col items-center gap-1 shrink-0 w-14">
-                      <div className={`size-9 rounded-full grid place-items-center ring-1 ${reached ? st.tint : 'bg-gray-50 text-gray-300 ring-gray-200'}`}>
+                      <div className={`size-9 rounded-full grid place-items-center ring-1 ${reached ? st.tint : 'bg-surface-alt text-ink-faint ring-line'}`}>
                         {state === 'done' ? <Check size={17} /> : <st.Icon size={16} />}
                       </div>
-                      <span className={`text-[10px] text-center leading-tight ${reached ? 'text-gray-600 font-medium' : 'text-gray-300'}`}>{st.label}</span>
+                      <span className={`text-[10px] text-center leading-tight ${reached ? 'text-ink-soft font-medium' : 'text-ink-faint'}`}>{st.label}</span>
                     </div>
                     {i < STAGES.length - 1 && (
-                      <div className={`h-px flex-1 mt-[18px] min-w-4 ${stageState(st.id) === 'done' ? 'bg-gray-300' : 'bg-gray-200'}`} />
+                      <div className={`h-px flex-1 mt-[18px] min-w-4 ${stageState(st.id) === 'done' ? 'bg-line' : 'bg-line'}`} />
                     )}
                   </Fragment>
                 )
@@ -501,16 +501,16 @@ export default function TracePage() {
             <Card title="Independent laboratory testing" count={trace.externalLab.covering.length || undefined}>
               {trace.externalLab.covering.length > 0 ? (
                 <>
-                  <p className="text-[11px] text-gray-500 mb-2">
+                  <p className="text-[11px] text-ink-soft mb-2">
                     Attached in full to the PDF version of this report, exactly as the laboratory issued it.
                   </p>
                   {trace.externalLab.covering.map(r => (
-                    <div key={r.id} className="border border-gray-200 rounded-lg px-2.5 py-2 mb-1.5 last:mb-0">
+                    <div key={r.id} className="border border-line rounded-lg px-2.5 py-2 mb-1.5 last:mb-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-medium text-gray-800">{r.lab}</span>
-                        <a href={r.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600">Open report</a>
+                        <span className="text-sm font-medium text-ink">{r.lab}</span>
+                        <a href={r.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-accent">Open report</a>
                       </div>
-                      <p className="text-[11px] text-gray-500">
+                      <p className="text-[11px] text-ink-soft">
                         Tested {formatDate(r.testedAt)} · valid to {formatDate(r.validUntil)}
                         {r.certificateNo ? ` · certificate ${r.certificateNo}` : ''}
                       </p>
@@ -518,13 +518,13 @@ export default function TracePage() {
                   ))}
                 </>
               ) : (
-                <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-2">
-                  <p className="text-sm text-amber-900">
+                <div className="rounded-lg bg-warn-soft border border-warn px-2.5 py-2">
+                  <p className="text-sm text-warn">
                     {trace.externalLab.lapsed
                       ? <>Last external test on <b>{formatDate(trace.externalLab.lapsed.testedAt)}</b> by {trace.externalLab.lapsed.lab} — past MillStory's standard.</>
                       : <>No independent laboratory test has been recorded for this product.</>}
                   </p>
-                  <p className="text-sm text-amber-900 mt-1">
+                  <p className="text-sm text-warn mt-1">
                     Please write to <b>{trace.externalLab.contactEmail}</b> and demand a report.
                   </p>
                 </div>
@@ -538,12 +538,12 @@ export default function TracePage() {
             <Card title="Mill environment during production"
               count={trace.millEnvironment.inWindow.length}>
               {!trace.millEnvironment.window ? (
-                <p className="text-sm text-gray-400">Production window not available — no started tasks.</p>
+                <p className="text-sm text-ink-faint">Production window not available — no started tasks.</p>
               ) : (
                 <>
-                  <p className="text-[11px] text-gray-500 mb-2">
+                  <p className="text-[11px] text-ink-soft mb-2">
                     {formatDateTime(trace.millEnvironment.window.from)} → {formatDateTime(trace.millEnvironment.window.to)}
-                    <span className="text-gray-400"> · first task started → last task completed</span>
+                    <span className="text-ink-faint"> · first task started → last task completed</span>
                   </p>
                   {(['maintenance', 'hygiene', 'pest'] as const).map(type => {
                     const during = trace.millEnvironment!.inWindow.filter(e => e.type === type)
@@ -551,14 +551,14 @@ export default function TracePage() {
                     if (!during.length && !before.length) return null
                     return (
                       <div key={type} className="mb-3 last:mb-0">
-                        <p className="text-[11px] font-semibold text-gray-600 mb-1">{COMPLIANCE_LABEL[type]}</p>
+                        <p className="text-[11px] font-semibold text-ink-soft mb-1">{COMPLIANCE_LABEL[type]}</p>
                         {before.map((e, i) => <ComplianceRow key={`p${i}`} entry={e} prior />)}
                         {during.map((e, i) => <ComplianceRow key={`d${i}`} entry={e} />)}
                       </div>
                     )
                   })}
                   {!trace.millEnvironment.inWindow.length && !trace.millEnvironment.prior.length && (
-                    <p className="text-sm text-gray-400">No compliance activity recorded in or before this window.</p>
+                    <p className="text-sm text-ink-faint">No compliance activity recorded in or before this window.</p>
                   )}
                 </>
               )}
@@ -571,9 +571,9 @@ export default function TracePage() {
             <Card title="Incidents around production"
               count={trace.incidents.during.length + trace.incidents.prior.length}>
               {!trace.incidents.window ? (
-                <p className="text-sm text-gray-400">Production window not available — no started tasks.</p>
+                <p className="text-sm text-ink-faint">Production window not available — no started tasks.</p>
               ) : (trace.incidents.during.length + trace.incidents.prior.length) === 0 ? (
-                <p className="text-sm text-gray-400">No facility incidents recorded in or just before this window.</p>
+                <p className="text-sm text-ink-faint">No facility incidents recorded in or just before this window.</p>
               ) : (
                 <>
                   {trace.incidents.prior.map(e => <IncidentRow key={e.id} entry={e} />)}
@@ -585,7 +585,7 @@ export default function TracePage() {
 
           {/* Step-by-step timeline */}
           <Card title="Process timeline" count={timeline.length}>
-            {timeline.length === 0 && <p className="text-sm text-gray-400">No steps recorded.</p>}
+            {timeline.length === 0 && <p className="text-sm text-ink-faint">No steps recorded.</p>}
             <ol className="relative">
               {timeline.map((s, i) => {
                 const st = stageById(stageForTask(s.taskType))
@@ -594,12 +594,12 @@ export default function TracePage() {
                 const dur = formatDuration(s.durationMinutes)
                 return (
                   <li key={i} className="relative pl-11 pb-4 last:pb-0">
-                    {i < timeline.length - 1 && <span className="absolute left-[17px] top-9 bottom-0 w-px bg-gray-200" />}
+                    {i < timeline.length - 1 && <span className="absolute left-[17px] top-9 bottom-0 w-px bg-line" />}
                     <span className={`absolute left-0 top-0 size-9 rounded-full grid place-items-center ring-1 ${st.tint}`}>
                       <st.Icon size={16} />
                     </span>
                     <div className="flex items-center justify-between gap-2 min-h-9">
-                      <h3 className="text-sm font-semibold text-gray-900">{taskLabel(s.taskType)}</h3>
+                      <h3 className="text-sm font-semibold text-ink">{taskLabel(s.taskType)}</h3>
                       <span className={`shrink-0 text-[10px] font-medium px-2 py-0.5 rounded-full ${chip.cls}`}>{chip.text}</span>
                     </div>
                     <dl className="mt-1 space-y-0.5">
@@ -609,8 +609,8 @@ export default function TracePage() {
                         <Row label="Readings">
                           <span className="flex flex-wrap gap-1">
                             {readings.map((r, j) => (
-                              <span key={j} className="text-[11px] bg-gray-100 text-gray-700 rounded px-1.5 py-0.5">
-                                <span className="text-gray-400">{r.label}</span> {r.value}
+                              <span key={j} className="text-[11px] bg-surface-alt text-ink-soft rounded px-1.5 py-0.5">
+                                <span className="text-ink-faint">{r.label}</span> {r.value}
                               </span>
                             ))}
                           </span>
@@ -641,8 +641,8 @@ export default function TracePage() {
             <Card title="Mill conditions" count={trace.millRuns.length}>
               <div className="space-y-2">
                 {trace.millRuns.map((m, i) => (
-                  <div key={i} className="text-xs text-gray-600">
-                    <p className="text-sm font-medium text-gray-800">Mill #{m.millNumber} <span className="text-gray-400 font-normal">· {pretty(m.status)}</span></p>
+                  <div key={i} className="text-xs text-ink-soft">
+                    <p className="text-sm font-medium text-ink">Mill #{m.millNumber} <span className="text-ink-faint font-normal">· {pretty(m.status)}</span></p>
                     {(m.inRunChecks || []).map((c: any, j: number) => (
                       <p key={j}>{formatDateTime(c.at)} — temp {c.temperature}°C, {c.fineness}{c.remedied ? `, ${c.action}` : ''}{c.notes ? ` — ${c.notes}` : ''}</p>
                     ))}
@@ -657,7 +657,7 @@ export default function TracePage() {
           {trace.subLots.length > 0 && (
             <Card title="Sub-lots" count={trace.subLots.length}>
               {trace.subLots.map((s, i) => (
-                <p key={i} className="text-xs text-gray-600">#{s.index} · {(s.kg ?? 0).toLocaleString('en-IN')} kg · {s.quality} · {pretty(s.status)}{s.notes ? ` · ${s.notes}` : ''}</p>
+                <p key={i} className="text-xs text-ink-soft">#{s.index} · {(s.kg ?? 0).toLocaleString('en-IN')} kg · {s.quality} · {pretty(s.status)}{s.notes ? ` · ${s.notes}` : ''}</p>
               ))}
             </Card>
           )}
@@ -670,9 +670,9 @@ export default function TracePage() {
 
           {/* Packing materials used */}
           <Card title="Packing materials used" count={trace.materialUsage.length}>
-            {trace.materialUsage.length === 0 && <p className="text-sm text-gray-400">No movements recorded against this batch.</p>}
+            {trace.materialUsage.length === 0 && <p className="text-sm text-ink-faint">No movements recorded against this batch.</p>}
             {trace.materialUsage.map((u, i) => (
-              <p key={i} className="text-xs text-gray-600">
+              <p key={i} className="text-xs text-ink-soft">
                 {u.materialId?.name || '—'}{u.materialId?.size ? ` (${u.materialId.size})` : ''} · {u.delta} {u.materialId?.unit || ''} · {pretty(u.reason)} · {formatDateTime(u.createdAt)}
               </p>
             ))}
@@ -690,26 +690,26 @@ export default function TracePage() {
             const openCount = sysOpen.length + stkOpen.length
             const doneCount = sysDone.length + stkDone.length
             const sysRow = (f: any, i: number) => (
-              <p key={`s${i}`} className="text-xs text-gray-700">
-                <span className="font-medium">{pretty(f.type)}</span> <span className="text-gray-400">· {f.severity} · {pretty(f.status)}</span> — {f.message} <span className="text-gray-400">· {formatDateTime(f.createdAt)}</span>
+              <p key={`s${i}`} className="text-xs text-ink-soft">
+                <span className="font-medium">{pretty(f.type)}</span> <span className="text-ink-faint">· {f.severity} · {pretty(f.status)}</span> — {f.message} <span className="text-ink-faint">· {formatDateTime(f.createdAt)}</span>
               </p>
             )
             const stkRow = (f: any, i: number) => (
-              <p key={`k${i}`} className="text-xs text-gray-400">(variety-level) {f.grainVariety} declared empty by {f.declaredByName || '—'} · {pretty(f.status)} · {formatDateTime(f.createdAt)}</p>
+              <p key={`k${i}`} className="text-xs text-ink-faint">(variety-level) {f.grainVariety} declared empty by {f.declaredByName || '—'} · {pretty(f.status)} · {formatDateTime(f.createdAt)}</p>
             )
             return (
               <Card title="Flags & alerts" count={total}>
-                {total === 0 && <p className="text-sm text-gray-400">No flags raised against this batch.</p>}
+                {total === 0 && <p className="text-sm text-ink-faint">No flags raised against this batch.</p>}
                 {openCount > 0 && (
                   <div className="mb-3 last:mb-0">
-                    <p className="text-[11px] font-semibold text-gray-600 mb-1">Open · {openCount}</p>
+                    <p className="text-[11px] font-semibold text-ink-soft mb-1">Open · {openCount}</p>
                     {sysOpen.map(sysRow)}
                     {stkOpen.map(stkRow)}
                   </div>
                 )}
                 {doneCount > 0 && (
                   <div className="mb-3 last:mb-0">
-                    <p className="text-[11px] font-semibold text-gray-400 mb-1">Resolved · {doneCount}</p>
+                    <p className="text-[11px] font-semibold text-ink-faint mb-1">Resolved · {doneCount}</p>
                     {sysDone.map(sysRow)}
                     {stkDone.map(stkRow)}
                   </div>
@@ -720,7 +720,7 @@ export default function TracePage() {
 
           {/* Dispatch */}
           <Card title="Dispatch">
-            {!trace.dispatch ? <p className="text-sm text-gray-400">Not yet dispatched.</p> : (
+            {!trace.dispatch ? <p className="text-sm text-ink-faint">Not yet dispatched.</p> : (
               <dl className="space-y-0.5">
                 <Row label="Challan">{trace.dispatch.challanNo || '—'}</Row>
                 <Row label="Invoice">{trace.dispatch.invoiceNo || '—'}</Row>

@@ -48,17 +48,17 @@ function rangeFor(preset: Preset, fromInput: string, toInput: string): { from?: 
 }
 
 const STATUS_CHIP: Record<string, string> = {
-  pending: 'bg-gray-100 text-gray-600', in_progress: 'bg-amber-100 text-amber-700',
-  qc_hold: 'bg-red-100 text-red-700', completed: 'bg-blue-100 text-blue-700',
-  dispatched: 'bg-green-100 text-green-700', cancelled: 'bg-gray-100 text-gray-400 line-through',
-  expired: 'bg-gray-100 text-gray-400', held: 'bg-red-100 text-red-700',
-  superseded: 'bg-indigo-50 text-indigo-600',
+  pending: 'bg-surface-alt text-ink-soft', in_progress: 'bg-warn-soft text-warn',
+  qc_hold: 'bg-bad-soft text-bad', completed: 'bg-accent-soft text-accent',
+  dispatched: 'bg-good-soft text-good', cancelled: 'bg-surface-alt text-ink-faint line-through',
+  expired: 'bg-surface-alt text-ink-faint', held: 'bg-bad-soft text-bad',
+  superseded: 'bg-accent-soft text-accent',
 }
 // task status → chip + label (done reads as "Completed")
 const TASK_STATUS_CHIP: Record<string, string> = {
-  in_progress: 'bg-amber-100 text-amber-700', done: 'bg-green-100 text-green-700',
-  expired: 'bg-gray-100 text-gray-400', cancelled: 'bg-gray-100 text-gray-400 line-through',
-  held: 'bg-red-100 text-red-700',
+  in_progress: 'bg-warn-soft text-warn', done: 'bg-good-soft text-good',
+  expired: 'bg-surface-alt text-ink-faint', cancelled: 'bg-surface-alt text-ink-faint line-through',
+  held: 'bg-bad-soft text-bad',
 }
 const taskStatusLabel = (s: string) => (s === 'done' ? 'Completed' : s.replace(/_/g, ' '))
 
@@ -119,21 +119,21 @@ export default function WorkHistoryPage() {
     return { kg: Math.round(kg), units }
   }, [rows])
 
-  const inp = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white'
+  const inp = 'border border-line rounded-lg px-2 py-1.5 text-sm bg-surface'
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-5xl mx-auto space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-5xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-gray-900">Work History</h1>
-        <a href="/tasks" className="text-sm text-blue-600">← Back</a>
+        <h1 className="text-lg font-semibold text-ink">Work History</h1>
+        <a href="/tasks" className="text-sm text-accent">← Back</a>
       </div>
-      <p className="text-xs text-gray-500 -mt-2">Tasks by worker — what they made, when, the task's status, and where the goods ended up.</p>
+      <p className="text-xs text-ink-soft -mt-2">Tasks by worker — what they made, when, the task's status, and where the goods ended up.</p>
 
       {/* User combobox */}
       <div ref={boxRef} className="relative max-w-sm">
-        <label className="text-xs font-medium text-gray-500 mb-1 block">Worker</label>
-        <div className="flex items-center gap-1 border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
-          <Search size={14} className="text-gray-400 shrink-0" />
+        <label className="text-xs font-medium text-ink-soft mb-1 block">Worker</label>
+        <div className="flex items-center gap-1 border border-line rounded-lg px-2 py-1.5 bg-surface">
+          <Search size={14} className="text-ink-faint shrink-0" />
           <input
             className="text-sm outline-none flex-1 min-w-0 bg-transparent"
             placeholder="Search a worker…"
@@ -142,21 +142,21 @@ export default function WorkHistoryPage() {
             onFocus={() => { setUserOpen(true); setUserQuery('') }}
           />
           {selectedUser && (
-            <button onClick={() => { setUserId(''); setUserQuery(''); setRows([]) }} aria-label="Clear worker" className="text-gray-400 hover:text-gray-600">
+            <button onClick={() => { setUserId(''); setUserQuery(''); setRows([]) }} aria-label="Clear worker" className="text-ink-faint hover:text-ink-soft">
               <X size={14} />
             </button>
           )}
         </div>
         {userOpen && filteredUsers.length > 0 && (
-          <div className="absolute z-10 mt-1 w-full max-h-64 overflow-y-auto bg-white border border-gray-200 rounded-lg shadow-lg">
+          <div className="absolute z-10 mt-1 w-full max-h-64 overflow-y-auto bg-surface border border-line rounded-lg shadow-lg">
             {filteredUsers.map(u => (
               <button
                 key={u.uid}
                 onClick={() => { setUserId(u.uid); setUserOpen(false); setUserQuery('') }}
-                className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center justify-between gap-2"
+                className="w-full text-left px-3 py-2 text-sm hover:bg-surface-alt flex items-center justify-between gap-2"
               >
-                <span className={u.isActive ? '' : 'text-gray-400'}>{u.displayName}{!u.isActive && ' (inactive)'}</span>
-                <span className="text-[10px] text-gray-400 truncate">{u.roles.join(', ')}</span>
+                <span className={u.isActive ? '' : 'text-ink-faint'}>{u.displayName}{!u.isActive && ' (inactive)'}</span>
+                <span className="text-[10px] text-ink-faint truncate">{u.roles.join(', ')}</span>
               </button>
             ))}
           </div>
@@ -165,7 +165,7 @@ export default function WorkHistoryPage() {
 
       {/* Filters */}
       <div className="flex flex-wrap items-end gap-2">
-        <label className="text-xs font-medium text-gray-500">Range
+        <label className="text-xs font-medium text-ink-soft">Range
           <select className={`${inp} block mt-0.5`} value={preset} onChange={e => setPreset(e.target.value as Preset)}>
             <option value="today">Today</option>
             <option value="yesterday">Yesterday</option>
@@ -175,37 +175,37 @@ export default function WorkHistoryPage() {
         </label>
         {preset === 'range' && (
           <>
-            <label className="text-xs font-medium text-gray-500">From
+            <label className="text-xs font-medium text-ink-soft">From
               <input type="date" className={`${inp} block mt-0.5`} value={fromInput} max={toInput || istDateInput(new Date())} onChange={e => setFromInput(e.target.value)} />
             </label>
-            <label className="text-xs font-medium text-gray-500">To
+            <label className="text-xs font-medium text-ink-soft">To
               <input type="date" className={`${inp} block mt-0.5`} value={toInput} min={fromInput} max={istDateInput(new Date())} onChange={e => setToInput(e.target.value)} />
             </label>
           </>
         )}
-        <label className="text-xs font-medium text-gray-500">PO
+        <label className="text-xs font-medium text-ink-soft">PO
           <input className={`${inp} block mt-0.5 w-28`} placeholder="PO no." value={po} onChange={e => setPo(e.target.value)} />
         </label>
-        <label className="text-xs font-medium text-gray-500">Job code
+        <label className="text-xs font-medium text-ink-soft">Job code
           <input className={`${inp} block mt-0.5 w-24`} placeholder="SH-…" value={shortId} onChange={e => setShortId(e.target.value)} />
         </label>
-        <label className="text-xs font-medium text-gray-500">Product
+        <label className="text-xs font-medium text-ink-soft">Product
           <input className={`${inp} block mt-0.5 w-36`} placeholder="Product name" value={product} onChange={e => setProduct(e.target.value)} />
         </label>
       </div>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <p className="text-sm text-bad">{error}</p>}
 
       {/* Results */}
       {!userId ? (
-        <p className="text-sm text-gray-400 py-8 text-center">Pick a worker to see their history.</p>
+        <p className="text-sm text-ink-faint py-8 text-center">Pick a worker to see their history.</p>
       ) : loading ? (
-        <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>
+        <p className="text-sm text-ink-faint py-8 text-center">Loading…</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-gray-400 py-8 text-center">No work for this worker in the selected range/filters.</p>
+        <p className="text-sm text-ink-faint py-8 text-center">No work for this worker in the selected range/filters.</p>
       ) : (
         <>
-          <div className="text-xs text-gray-500">
+          <div className="text-xs text-ink-soft">
             {rows.length} task{rows.length !== 1 ? 's' : ''}
             {(producedTotal.kg > 0 || producedTotal.units > 0) && (
               <> · produced {producedTotal.kg > 0 && <b>{producedTotal.kg.toLocaleString('en-IN')} kg</b>}
@@ -213,10 +213,10 @@ export default function WorkHistoryPage() {
                 {producedTotal.units > 0 && <b>{producedTotal.units.toLocaleString('en-IN')} units</b>}</>
             )}
           </div>
-          <div className="overflow-x-auto bg-white rounded-lg border border-gray-200">
+          <div className="overflow-x-auto bg-surface rounded-lg border border-line">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-[11px] uppercase tracking-wide text-gray-500 border-b border-gray-100">
+                <tr className="text-left text-[11px] uppercase tracking-wide text-ink-soft border-b border-line-soft">
                   <th className="px-3 py-2 font-medium">Date / Time</th>
                   <th className="px-3 py-2 font-medium">PO</th>
                   <th className="px-3 py-2 font-medium">Job</th>
@@ -229,23 +229,23 @@ export default function WorkHistoryPage() {
               </thead>
               <tbody>
                 {rows.map(r => (
-                  <tr key={r.taskId} className="border-b border-gray-50 last:border-0">
-                    <td className="px-3 py-2 whitespace-nowrap text-gray-600">{fmtDateTime(r.when)}</td>
-                    <td className="px-3 py-2 text-gray-700">{r.poNumbers.length ? r.poNumbers.join(', ') : '—'}</td>
+                  <tr key={r.taskId} className="border-b border-line-soft last:border-0">
+                    <td className="px-3 py-2 whitespace-nowrap text-ink-soft">{fmtDateTime(r.when)}</td>
+                    <td className="px-3 py-2 text-ink-soft">{r.poNumbers.length ? r.poNumbers.join(', ') : '—'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">
-                      <span className="font-mono text-gray-800">{r.jobShortId ?? '—'}</span>
-                      {r.product && <span className="text-gray-400 block text-[11px]">{r.product}</span>}
+                      <span className="font-mono text-ink">{r.jobShortId ?? '—'}</span>
+                      {r.product && <span className="text-ink-faint block text-[11px]">{r.product}</span>}
                     </td>
-                    <td className="px-3 py-2 whitespace-nowrap text-gray-600">{fmtDate(r.targetDispatch)}</td>
-                    <td className="px-3 py-2 text-gray-700">{r.taskLabel}</td>
+                    <td className="px-3 py-2 whitespace-nowrap text-ink-soft">{fmtDate(r.targetDispatch)}</td>
+                    <td className="px-3 py-2 text-ink-soft">{r.taskLabel}</td>
                     <td className="px-3 py-2 whitespace-nowrap">
-                      <span className={`text-[11px] px-2 py-0.5 rounded-full capitalize ${TASK_STATUS_CHIP[r.taskStatus] ?? 'bg-gray-100 text-gray-500'}`}>
+                      <span className={`text-[11px] px-2 py-0.5 rounded-full capitalize ${TASK_STATUS_CHIP[r.taskStatus] ?? 'bg-surface-alt text-ink-soft'}`}>
                         {taskStatusLabel(r.taskStatus)}
                       </span>
                     </td>
-                    <td className="px-3 py-2 text-gray-800">{r.producedLabel ?? '—'}</td>
+                    <td className="px-3 py-2 text-ink">{r.producedLabel ?? '—'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">
-                      <span className={`text-[11px] px-2 py-0.5 rounded-full ${STATUS_CHIP[r.goodsStatus] ?? 'bg-gray-100 text-gray-500'}`}>
+                      <span className={`text-[11px] px-2 py-0.5 rounded-full ${STATUS_CHIP[r.goodsStatus] ?? 'bg-surface-alt text-ink-soft'}`}>
                         {r.goodsDispatched ? 'Dispatched' : r.goodsStatus.replace(/_/g, ' ')}
                       </span>
                     </td>

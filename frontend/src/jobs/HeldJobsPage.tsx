@@ -39,43 +39,43 @@ export default function HeldJobsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
-      <h1 className="font-semibold text-gray-900">Held Jobs ({held.length})</h1>
-      <p className="text-xs text-gray-400 -mt-2">Jobs quarantined by a failed quality gate. Release to re-inspect and recover the lot, or close to scrap it.</p>
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-md mx-auto">
+      <h1 className="font-semibold text-ink">Held Jobs ({held.length})</h1>
+      <p className="text-xs text-ink-faint -mt-2">Jobs quarantined by a failed quality gate. Release to re-inspect and recover the lot, or close to scrap it.</p>
 
-      {loading && <p className="text-sm text-gray-400">Loading…</p>}
+      {loading && <p className="text-sm text-ink-faint">Loading…</p>}
 
       {!loading && (
-        <div className="bg-white rounded-lg p-4 shadow-sm">
+        <div className="bg-surface rounded-lg p-4 shadow-sm">
           {held.map(j => (
             <div key={j._id} className="border-t first:border-t-0 pt-2 mt-2 first:pt-0 first:mt-0">
               <p className="text-sm">
-                {j.shortId && <span className="font-semibold text-gray-900">{j.shortId} · </span>}
-                {j.product} — <span className="text-red-700">{j.holdReason}</span>
+                {j.shortId && <span className="font-semibold text-ink">{j.shortId} · </span>}
+                {j.product} — <span className="text-bad">{j.holdReason}</span>
               </p>
-              {jobMetaLine(j) && <p className="text-[11px] text-gray-400">{jobMetaLine(j)}</p>}
+              {jobMetaLine(j) && <p className="text-[11px] text-ink-faint">{jobMetaLine(j)}</p>}
               <div className="mt-1 flex items-center gap-3">
                 {canRelease && closing !== j._id && (
-                  <button onClick={() => releaseJob(j._id)} disabled={busy === j._id} className="text-xs text-green-700 disabled:text-gray-300">
+                  <button onClick={() => releaseJob(j._id)} disabled={busy === j._id} className="text-xs text-good disabled:text-ink-faint">
                     {busy === j._id ? 'Releasing…' : 'Release for re-inspection'}
                   </button>
                 )}
                 {canClose && closing !== j._id && (
-                  <button onClick={() => setClosing(j._id)} className="text-xs text-red-600">Close held job</button>
+                  <button onClick={() => setClosing(j._id)} className="text-xs text-bad">Close held job</button>
                 )}
               </div>
               {canClose && closing === j._id && (
                 <div className="mt-1 space-y-1">
-                  <input value={reason} onChange={e => setReason(e.target.value)} placeholder="reason (required)" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  <input value={reason} onChange={e => setReason(e.target.value)} placeholder="reason (required)" className="w-full border border-line rounded-lg px-3 py-2 text-sm" />
                   <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => reason && closeJob(j._id)} className="bg-red-600 text-white rounded-lg py-2 text-sm">Confirm close</button>
+                    <button onClick={() => reason && closeJob(j._id)} className="bg-bad text-white rounded-lg py-2 text-sm">Confirm close</button>
                     <button onClick={() => setClosing(null)} className="border rounded-lg py-2 text-sm">Cancel</button>
                   </div>
                 </div>
               )}
             </div>
           ))}
-          {held.length === 0 && <p className="text-sm text-gray-400">None.</p>}
+          {held.length === 0 && <p className="text-sm text-ink-faint">None.</p>}
         </div>
       )}
     </div>

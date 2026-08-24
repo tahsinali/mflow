@@ -18,7 +18,7 @@ type RangeKey = 'today' | 'yesterday' | 'last7' | 'last30' | 'mtd' | 'custom'
 const RANGE_LABELS: Record<RangeKey, string> = { today: 'Today', yesterday: 'Yesterday', last7: 'Last 7 days', last30: 'Last 30 days', mtd: 'Month to date', custom: 'Custom' }
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' })
-const th = 'text-left text-xs font-medium text-gray-500 px-3 py-2'
+const th = 'text-left text-xs font-medium text-ink-soft px-3 py-2'
 const td = 'px-3 py-2 text-sm'
 
 export default function DispatchHistoryPage() {
@@ -122,49 +122,49 @@ export default function DispatchHistoryPage() {
           PO totals; only Dispatched is scoped to the selected date range (see title on that tile). */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
         {totals.map(t => (
-          <div key={t.label} className="border border-gray-100 rounded px-3 py-2 bg-gray-50"
+          <div key={t.label} className="border border-line-soft rounded px-3 py-2 bg-surface-alt"
             title={t.label === 'Dispatched (period)' ? 'Only the ₹ dispatched within the selected date range — other tiles and the table below show each PO\'s full lifetime totals.' : undefined}>
-            <p className="text-[11px] uppercase tracking-wide text-gray-500">{t.label}</p>
-            <p className={`text-lg font-semibold ${t.warn && t.value ? 'text-red-600' : 'text-gray-900'}`}>{inr(t.value)}</p>
+            <p className="text-[11px] uppercase tracking-wide text-ink-soft">{t.label}</p>
+            <p className={`text-lg font-semibold ${t.warn && t.value ? 'text-bad' : 'text-ink'}`}>{inr(t.value)}</p>
           </div>
         ))}
       </div>
 
       <div className="flex items-center gap-2 flex-wrap mb-3">
-        <label className="flex items-center gap-1 text-xs text-gray-500">
+        <label className="flex items-center gap-1 text-xs text-ink-soft">
           Dispatched
           <select value={range} onChange={e => setRange(e.target.value)}
             aria-label="Dispatch date range"
-            className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
+            className="text-xs border border-line rounded-lg px-2 py-1 bg-surface">
             {(Object.keys(RANGE_LABELS) as RangeKey[]).map(k => <option key={k} value={k}>{RANGE_LABELS[k]}</option>)}
           </select>
         </label>
         {range === 'custom' && (
-          <label className="flex items-center gap-1 text-xs text-gray-500">
+          <label className="flex items-center gap-1 text-xs text-ink-soft">
             <input type="date" value={customFrom} max={customTo || undefined} onChange={e => setCustomFrom(e.target.value)}
-              aria-label="Custom range start" className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" />
-            <span className="text-gray-400">→</span>
+              aria-label="Custom range start" className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" />
+            <span className="text-ink-faint">→</span>
             <input type="date" value={customTo} min={customFrom || undefined} onChange={e => setCustomTo(e.target.value)}
-              aria-label="Custom range end" className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" />
+              aria-label="Custom range end" className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" />
           </label>
         )}
         {clients.length >= 2 && (
-          <label className="flex items-center gap-1 text-xs text-gray-500">
+          <label className="flex items-center gap-1 text-xs text-ink-soft">
             Client
             <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[11rem]">
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface max-w-[11rem]">
               <option value="">All clients</option>
               {clients.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
           </label>
         )}
       </div>
-      {range === 'custom' && !customReady && <p className="text-[11px] text-amber-500 -mt-2 mb-2">Pick both dates.</p>}
+      {range === 'custom' && !customReady && <p className="text-[11px] text-warn -mt-2 mb-2">Pick both dates.</p>}
 
-      {err && <p className="text-sm text-red-600 mb-2">{err}</p>}
-      <div className="overflow-x-auto border border-gray-100 rounded">
+      {err && <p className="text-sm text-bad mb-2">{err}</p>}
+      <div className="overflow-x-auto border border-line-soft rounded">
         <table className="w-full">
-          <thead className="bg-gray-50"><tr>
+          <thead className="bg-surface-alt"><tr>
             <th className={th}></th>
             <th className={th}>PO</th><th className={th}>Client</th><th className={th}>Status</th>
             <th className={`${th} text-right`}>Ordered</th><th className={`${th} text-right`}>Dispatched</th>
@@ -178,18 +178,18 @@ export default function DispatchHistoryPage() {
               const k = rowKey(r)
               return (
               <Fragment key={k}>
-                <tr className="border-t border-gray-100">
+                <tr className="border-t border-line-soft">
                   <td className={td}>
-                    <button type="button" className="text-gray-500 hover:text-gray-800 w-4" onClick={() => toggle(r)}>
+                    <button type="button" className="text-ink-soft hover:text-ink w-4" onClick={() => toggle(r)}>
                       {open[k] ? '▾' : '▸'}
                     </button>
                   </td>
-                  <td className={td}>{r.challanIds[0] ? <Link className="text-blue-600" to={`/dispatch/${r.challanIds[0]}`}>{r.poNumber}</Link> : r.poNumber}</td>
+                  <td className={td}>{r.challanIds[0] ? <Link className="text-accent" to={`/dispatch/${r.challanIds[0]}`}>{r.poNumber}</Link> : r.poNumber}</td>
                   <td className={td} title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>{r.clientShortName ?? r.clientName ?? '—'}</td>
                   <td className={td}>
-                    <span className={`px-2 py-0.5 rounded text-xs ${r.status === 'closed' ? 'bg-gray-200 text-gray-700' : 'bg-green-100 text-green-700'}`}>{r.status}{r.closeReason === 'expired' ? ' · expired' : ''}</span>
+                    <span className={`px-2 py-0.5 rounded text-xs ${r.status === 'closed' ? 'bg-line text-ink-soft' : 'bg-good-soft text-good'}`}>{r.status}{r.closeReason === 'expired' ? ' · expired' : ''}</span>
                     {r.status === 'open' && (
-                      <button type="button" className="ml-2 text-xs text-red-600 hover:underline disabled:opacity-50 disabled:no-underline"
+                      <button type="button" className="ml-2 text-xs text-bad hover:underline disabled:opacity-50 disabled:no-underline"
                         disabled={closingKey === k}
                         onClick={() => { const opening = closeReasonKey !== k; setCloseReasonKey(opening ? k : null); setCloseReason('') }}>
                         {closingKey === k ? '…' : closeReasonKey === k ? 'close' : 'Close'}
@@ -199,38 +199,38 @@ export default function DispatchHistoryPage() {
                   <td className={`${td} text-right`}>{inr(r.orderedValue)}</td>
                   <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
                   <td className={`${td} text-right`}>{inr(r.receivedValue)}</td>
-                  <td className={`${td} text-right ${r.mlotTotal ? (r.mlotProvisional ? 'text-amber-600' : 'text-red-600') : ''}`}
+                  <td className={`${td} text-right ${r.mlotTotal ? (r.mlotProvisional ? 'text-warn' : 'text-bad') : ''}`}
                     title={r.mlotProvisional ? 'Provisional — reconciliation gap so far on an open PO (dispatched − received). May change as more ships; finalises when the PO closes.' : undefined}>
                     {r.mlotProvisional && r.mlotTotal != null ? '~' : ''}{inr(r.mlotTotal)}{r.mlotProvisional && r.mlotTotal != null ? '*' : ''}
                   </td>
                   <td className={`${td} font-medium`}>{r.dispatchedAt ? fmtDate(r.dispatchedAt) : '—'}</td>
-                  <td className={`${td} text-gray-500`}>{fmtDate(r.dispatchTargetDate)}</td>
+                  <td className={`${td} text-ink-soft`}>{fmtDate(r.dispatchTargetDate)}</td>
                 </tr>
                 {closeReasonKey === k && (
-                  <tr className="border-t border-gray-50 bg-red-50/50">
+                  <tr className="border-t border-line-soft bg-bad-soft/50">
                     <td className={td} colSpan={10}>
-                      <p className="text-xs text-gray-600 mb-1">Close {r.poNumber}? Any undispatched balance becomes MLOT. A reason is required.</p>
+                      <p className="text-xs text-ink-soft mb-1">Close {r.poNumber}? Any undispatched balance becomes MLOT. A reason is required.</p>
                       <div className="flex items-center gap-2">
                         <input value={closeReason} onChange={e => setCloseReason(e.target.value)} placeholder="Reason (e.g. client cancelled the balance)"
-                          className="flex-1 max-w-sm border border-gray-200 rounded px-2 py-1 text-sm" autoFocus />
+                          className="flex-1 max-w-sm border border-line rounded px-2 py-1 text-sm" autoFocus />
                         <button type="button" disabled={!closeReason.trim() || closingKey === k} onClick={() => closePo(r)}
-                          className="bg-red-600 text-white rounded px-3 py-1 text-xs font-semibold disabled:opacity-40">
+                          className="bg-bad text-white rounded px-3 py-1 text-xs font-semibold disabled:opacity-40">
                           {closingKey === k ? 'Closing…' : 'Confirm close'}
                         </button>
-                        <button type="button" onClick={() => { setCloseReasonKey(null); setCloseReason('') }} className="text-xs text-gray-500">Cancel</button>
+                        <button type="button" onClick={() => { setCloseReasonKey(null); setCloseReason('') }} className="text-xs text-ink-soft">Cancel</button>
                       </div>
                     </td>
                   </tr>
                 )}
                 {open[k] && (
                   kids[k] == null
-                    ? <tr key={`${k}-loading`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={10}>Loading…</td></tr>
+                    ? <tr key={`${k}-loading`} className="border-t border-line-soft bg-surface-alt/50"><td className={td} colSpan={10}>Loading…</td></tr>
                     : kids[k].length === 0
-                      ? <tr key={`${k}-empty`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={10}>No dispatch events.</td></tr>
+                      ? <tr key={`${k}-empty`} className="border-t border-line-soft bg-surface-alt/50"><td className={td} colSpan={10}>No dispatch events.</td></tr>
                       : kids[k].map(d => (
-                        <tr key={d.challanId} className="border-t border-gray-50 bg-gray-50/50">
+                        <tr key={d.challanId} className="border-t border-line-soft bg-surface-alt/50">
                           <td className={td}></td>
-                          <td className={td}><Link className="text-blue-600" to={`/dispatch/${d.challanId}`}>{d.challanNo ?? d.invoiceNo ?? '—'}</Link></td>
+                          <td className={td}><Link className="text-accent" to={`/dispatch/${d.challanId}`}>{d.challanNo ?? d.invoiceNo ?? '—'}</Link></td>
                           <td className={td} colSpan={3}></td>
                           <td className={`${td} text-right`}>{inr(d.dispatchedValue)}</td>
                           <td className={td}></td>{/* received (GRN) is PO-level — shown on the parent row */}
@@ -247,8 +247,8 @@ export default function DispatchHistoryPage() {
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-gray-400 mt-2">
-        <span className="text-amber-600">~₹ *</span> = provisional MLOT — the reconciliation gap so far on an <b>open</b> PO
+      <p className="text-xs text-ink-faint mt-2">
+        <span className="text-warn">~₹ *</span> = provisional MLOT — the reconciliation gap so far on an <b>open</b> PO
         (dispatched − received). It excludes any undispatched balance and finalises when the PO is closed.
       </p>
     </div>

@@ -28,12 +28,12 @@ export default function MillingProgressBar({ jobId, targetQty, variety }: { jobI
 
   return (
     <div className="mt-2">
-      <div className="flex justify-between text-[11px] text-gray-500 mb-0.5">
+      <div className="flex justify-between text-[11px] text-ink-soft mb-0.5">
         <span>Milling: {loadedKg} / {target} kg grain</span>
         <span>{pct.toFixed(0)}%</span>
       </div>
-      <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
-        <div className={`h-full ${over ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${pct}%` }} />
+      <div className="h-1.5 bg-surface-alt rounded-full overflow-hidden">
+        <div className={`h-full ${over ? 'bg-warn' : 'bg-good'}`} style={{ width: `${pct}%` }} />
       </div>
     </div>
   )

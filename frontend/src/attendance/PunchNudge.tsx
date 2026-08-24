@@ -88,10 +88,10 @@ export default function PunchNudge() {
 
   if (done) {
     return (
-      <div className="flex items-center gap-2 border-b border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
+      <div className="flex items-center gap-2 border-b border-good bg-good-soft px-3 py-2 text-sm text-good">
         <CheckCircle2 className="h-4 w-4 shrink-0" />
         <span>Punched in at {done}.</span>
-        <button onClick={() => setDismissed(true)} aria-label="Dismiss" className="ml-auto text-green-600">
+        <button onClick={() => setDismissed(true)} aria-label="Dismiss" className="ml-auto text-good">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -99,14 +99,14 @@ export default function PunchNudge() {
   }
 
   return (
-    <div className="border-b border-amber-200 bg-amber-50 px-3 py-2">
+    <div className="border-b border-warn bg-warn-soft px-3 py-2">
       <div className="flex items-center gap-2">
-        <Fingerprint className="h-4 w-4 shrink-0 text-amber-700" />
+        <Fingerprint className="h-4 w-4 shrink-0 text-warn" />
         {/* Say which situation this is. Someone still showing as punched in from a previous shift
             needs to know why they're being asked again, or the app looks broken to them. Punching
             in is still the right action: pairSessions keeps the old session open and flagged for a
             supervisor to close, and starts a clean one for today. */}
-        <p className="text-sm font-medium text-amber-900">
+        <p className="text-sm font-medium text-warn">
           {stale && data.openSince
             ? `You're still punched in from ${new Date(data.openSince).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}. Punch in again to start today.`
             : "You haven't punched in today."}
@@ -114,16 +114,16 @@ export default function PunchNudge() {
         <button
           onClick={doPunch}
           disabled={busy}
-          className="ml-auto rounded bg-amber-600 px-3 py-1 text-sm font-semibold text-white disabled:opacity-60"
+          className="ml-auto rounded bg-warn px-3 py-1 text-sm font-semibold text-white disabled:opacity-60"
         >
           {busy ? 'Punching in…' : 'Punch In'}
         </button>
-        <button onClick={() => setDismissed(true)} aria-label="Dismiss" className="text-amber-500">
+        <button onClick={() => setDismissed(true)} aria-label="Dismiss" className="text-warn">
           <X className="h-4 w-4" />
         </button>
       </div>
       {error && (
-        <p className="mt-1 flex items-start gap-1 text-xs text-amber-900">
+        <p className="mt-1 flex items-start gap-1 text-xs text-warn">
           <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
           <span>{error} <Link to="/attendance" className="underline">Open the punch screen</Link></span>
         </p>

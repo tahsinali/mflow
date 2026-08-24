@@ -58,8 +58,8 @@ export default function PayoutPage() {
     finally { setBusy(false) }
   }
 
-  if (loading) return <div className="p-4 text-sm text-gray-500">Loading…</div>
-  if (!payout) return <div className="p-4 text-sm text-red-600">{err || 'Failed to load.'}</div>
+  if (loading) return <div className="p-4 text-sm text-ink-soft">Loading…</div>
+  if (!payout) return <div className="p-4 text-sm text-bad">{err || 'Failed to load.'}</div>
 
   const closed = payout.status === 'closed'
   const b = payout.blockers
@@ -69,22 +69,22 @@ export default function PayoutPage() {
     (s, l) => s + l.netPayable - (closed ? 0 : Number(recoveries[l.userId]) || 0), 0)
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 print:bg-white">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 print:bg-surface">
       <div className="flex flex-wrap items-center gap-3 print:hidden">
-        <Wallet className="h-5 w-5 text-gray-500" />
-        <h1 className="font-semibold text-gray-900">Payout</h1>
+        <Wallet className="h-5 w-5 text-ink-soft" />
+        <h1 className="font-semibold text-ink">Payout</h1>
         <input type="month" value={month} onChange={e => setParams({ month: e.target.value })}
-          className="rounded-lg border border-gray-200 px-2 py-1 text-sm" />
-        <Link to={`/payroll/month?month=${month}`} className="text-sm text-gray-500 hover:underline">← Month grid</Link>
-        <button onClick={() => window.print()} className="ml-auto rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-700">
+          className="rounded-lg border border-line px-2 py-1 text-sm" />
+        <Link to={`/payroll/month?month=${month}`} className="text-sm text-ink-soft hover:underline">← Month grid</Link>
+        <button onClick={() => window.print()} className="ml-auto rounded-lg border border-line px-3 py-1.5 text-sm text-ink-soft">
           Print
         </button>
       </div>
 
-      {err && <p className="text-sm text-red-600 print:hidden">{err}</p>}
+      {err && <p className="text-sm text-bad print:hidden">{err}</p>}
 
       {closed && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-teal-200 bg-teal-50 p-3 text-xs text-teal-900">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-good bg-good-soft p-3 text-xs text-good">
           <Lock className="h-4 w-4" />
           <span>
             Closed{payout.closedByName && <> by {payout.closedByName}</>}
@@ -93,14 +93,14 @@ export default function PayoutPage() {
             These numbers are frozen and no longer track changes to wages or settings.
           </span>
           <button onClick={doReopen} disabled={busy}
-            className="ml-auto rounded-lg border border-teal-300 px-2.5 py-1 text-teal-800 disabled:opacity-40 print:hidden">
+            className="ml-auto rounded-lg border border-good px-2.5 py-1 text-good disabled:opacity-40 print:hidden">
             Reopen
           </button>
         </div>
       )}
 
       {blocked && b && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 print:hidden">
+        <div className="rounded-lg border border-warn bg-warn-soft p-3 text-xs text-warn print:hidden">
           <p className="font-medium">This month cannot be closed yet.</p>
           <ul className="mt-1 space-y-0.5">
             {b.unresolvedDays > 0 && <li>{b.unresolvedDays} day{b.unresolvedDays > 1 ? 's' : ''} with no decision — <Link className="underline" to={`/payroll/month?month=${month}`}>month grid</Link>.</li>}
@@ -118,16 +118,16 @@ export default function PayoutPage() {
           ['Overtime', payout.totals.otPay],
           ['Net payable', closed ? payout.totals.netPayable : previewNet],
         ].map(([label, v]) => (
-          <div key={label as string} className="rounded-lg bg-white p-3 shadow-sm">
-            <p className="text-[11px] text-gray-400">{label as string}</p>
-            <p className="text-base font-semibold tabular-nums text-gray-900">{rupees(v as number)}</p>
+          <div key={label as string} className="rounded-lg bg-surface p-3 shadow-sm">
+            <p className="text-[11px] text-ink-faint">{label as string}</p>
+            <p className="text-base font-semibold tabular-nums text-ink">{rupees(v as number)}</p>
           </div>
         ))}
       </div>
 
-      <div className="overflow-x-auto rounded-lg bg-white shadow-sm">
+      <div className="overflow-x-auto rounded-lg bg-surface shadow-sm">
         <table className="min-w-max w-full text-xs">
-          <thead className="border-b border-gray-100 text-gray-500">
+          <thead className="border-b border-line-soft text-ink-soft">
             <tr>
               <th className="px-3 py-2 text-left font-medium">Worker</th>
               <th className="px-3 py-2 text-right font-medium">Wage</th>
@@ -145,28 +145,28 @@ export default function PayoutPage() {
               const owed = payout.outstanding[l.userId] ?? 0
               const typed = Number(recoveries[l.userId]) || 0
               return (
-                <tr key={l.userId} className="border-b border-gray-50">
+                <tr key={l.userId} className="border-b border-line-soft">
                   <td className="px-3 py-2">
-                    <span className="font-medium text-gray-800">{l.userName}</span>
-                    {l.partialMonth && <span className="ml-1.5 text-[10px] text-gray-400">part month</span>}
-                    {l.missingWage && <span className="ml-1.5 text-[10px] text-red-600">no wage</span>}
+                    <span className="font-medium text-ink">{l.userName}</span>
+                    {l.partialMonth && <span className="ml-1.5 text-[10px] text-ink-faint">part month</span>}
+                    {l.missingWage && <span className="ml-1.5 text-[10px] text-bad">no wage</span>}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums text-gray-600">
+                  <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
                     {l.wageType === 'daily' ? `${rupees(l.dailyRate ?? 0)}/day` : rupees(l.monthlyWage)}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums text-gray-600">
+                  <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
                     {l.wageType === 'daily' ? (l.presentDays ?? 0) : l.payableDays}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums text-gray-600">{l.unauthorisedDays || '—'}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-gray-800">{rupees(l.earned)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-amber-700">{l.deduction ? `−${rupees(l.deduction)}` : '—'}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-teal-700">
+                  <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{l.unauthorisedDays || '—'}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-ink">{rupees(l.earned)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-warn">{l.deduction ? `−${rupees(l.deduction)}` : '—'}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-good">
                     {l.otPay ? `+${rupees(l.otPay)}` : '—'}
-                    {l.approvedOtMinutes > 0 && <span className="ml-1 text-[10px] text-gray-400">{fmtHours(l.approvedOtMinutes)}</span>}
+                    {l.approvedOtMinutes > 0 && <span className="ml-1 text-[10px] text-ink-faint">{fmtHours(l.approvedOtMinutes)}</span>}
                   </td>
                   <td className="px-3 py-2 text-right">
                     {closed
-                      ? (l.advanceRecovered ? <span className="tabular-nums text-amber-700">−{rupees(l.advanceRecovered)}</span> : '—')
+                      ? (l.advanceRecovered ? <span className="tabular-nums text-warn">−{rupees(l.advanceRecovered)}</span> : '—')
                       : owed > 0
                         ? (
                           <div className="flex items-center justify-end gap-1">
@@ -174,21 +174,21 @@ export default function PayoutPage() {
                               type="number" min={0} max={Math.min(owed, l.netPayable)} value={recoveries[l.userId] ?? ''}
                               onChange={e => setRecoveries(r => ({ ...r, [l.userId]: e.target.value }))}
                               placeholder="0"
-                              className="w-20 rounded-lg border border-gray-200 px-2 py-1 text-right text-xs tabular-nums print:hidden"
+                              className="w-20 rounded-lg border border-line px-2 py-1 text-right text-xs tabular-nums print:hidden"
                             />
-                            <span className="text-[10px] text-gray-400" title="Outstanding advance">/{rupees(owed)}</span>
+                            <span className="text-[10px] text-ink-faint" title="Outstanding advance">/{rupees(owed)}</span>
                           </div>
                         )
-                        : <span className="text-gray-300">—</span>}
+                        : <span className="text-ink-faint">—</span>}
                   </td>
-                  <td className="px-3 py-2 text-right font-semibold tabular-nums text-gray-900">
+                  <td className="px-3 py-2 text-right font-semibold tabular-nums text-ink">
                     {rupees(l.netPayable - (closed ? 0 : typed))}
                   </td>
                 </tr>
               )
             })}
             {payout.lines.length === 0 && (
-              <tr><td colSpan={9} className="px-3 py-6 text-center text-gray-400">
+              <tr><td colSpan={9} className="px-3 py-6 text-center text-ink-faint">
                 No workers enrolled in payroll for {month}. Set a wage on the Worker Wages page first.
               </td></tr>
             )}
@@ -199,10 +199,10 @@ export default function PayoutPage() {
       {!closed && payout.lines.length > 0 && (
         <div className="flex items-center gap-3 print:hidden">
           <button onClick={doClose} disabled={busy || blocked}
-            className="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40">
+            className="rounded-lg bg-ink px-4 py-2 text-sm font-medium text-white disabled:opacity-40">
             {busy ? 'Closing…' : `Close ${month} and freeze these numbers`}
           </button>
-          <p className="text-[11px] text-gray-400">
+          <p className="text-[11px] text-ink-faint">
             Once closed, later changes to wages, settings or punches will not alter this sheet.
           </p>
         </div>

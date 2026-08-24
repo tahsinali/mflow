@@ -5,9 +5,9 @@ import { TASK_DISPLAY } from '../tasks/TaskCard'
 const taskTitle = (tt: string) => TASK_DISPLAY[tt] ?? tt.replace(/_/g, ' ')
 
 const attnColor = (s: JobAssessment['attentionState']) =>
-  s === 'slow' ? 'bg-red-100 text-red-800 border-red-300'
-  : s === 'idle' ? 'bg-amber-100 text-amber-800 border-amber-300'
-  : 'bg-green-50 text-green-700 border-green-200'
+  s === 'slow' ? 'bg-bad-soft text-bad border-bad'
+  : s === 'idle' ? 'bg-warn-soft text-warn border-warn'
+  : 'bg-good-soft text-good border-good'
 
 // "90m" → "1h 30m"
 const fmtMins = (m: number) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`)
@@ -20,7 +20,7 @@ export function ConstraintCallout({ c }: { c: ConstraintInfo | null }) {
   if (!c || c.waiting === 0) return null
   const age = c.oldestReadyMinutes >= 60 ? `${Math.floor(c.oldestReadyMinutes / 60)}h ${c.oldestReadyMinutes % 60}m` : `${c.oldestReadyMinutes}m`
   return (
-    <div className="rounded-lg bg-orange-600 text-white px-4 py-3">
+    <div className="rounded-lg bg-warn text-white px-4 py-3">
       <div className="font-semibold">
         Busiest stage (all open jobs): {c.stage.toUpperCase()} — {c.waiting} {c.waiting === 1 ? 'task' : 'tasks'} queued, oldest waiting {age}
       </div>
@@ -46,13 +46,13 @@ export function HorizonStrip({ threats }: { threats: JobAssessment[] }) {
   }
   return (
     <section>
-      <h2 className="text-sm font-semibold text-gray-600 mb-1">Deliveries due — open Sales Orders, by deadline</h2>
+      <h2 className="text-sm font-semibold text-ink-soft mb-1">Deliveries due — open Sales Orders, by deadline</h2>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         {Object.entries(buckets).map(([label, set]) => (
-          <div key={label} className="rounded-lg border border-gray-200 p-3">
-            <div className="text-xs uppercase text-gray-500">{label}</div>
-            <div className="text-2xl font-bold text-gray-800">{set.size}</div>
-            <div className="text-[11px] text-gray-400">{set.size === 1 ? 'Sales Order' : 'Sales Orders'}</div>
+          <div key={label} className="rounded-lg border border-line p-3">
+            <div className="text-xs uppercase text-ink-soft">{label}</div>
+            <div className="text-2xl font-bold text-ink">{set.size}</div>
+            <div className="text-[11px] text-ink-faint">{set.size === 1 ? 'Sales Order' : 'Sales Orders'}</div>
           </div>
         ))}
       </div>
@@ -65,10 +65,10 @@ export function AttentionBoard({ jobs, onPick }: { jobs: JobAssessment[]; onPick
   if (needing.length === 0) return null
   return (
     <section className="space-y-1">
-      <h2 className="text-sm font-semibold text-gray-600">
+      <h2 className="text-sm font-semibold text-ink-soft">
         Needs attention — {needing.length} of {jobs.length} open jobs are sitting · tap a row for its timeline
       </h2>
-      <div className="rounded-lg border border-gray-200 divide-y">
+      <div className="rounded-lg border border-line divide-y">
         {needing.map(t => (
           <button key={t.jobId} onClick={() => onPick(t.jobId)}
             className={`w-full text-left px-4 py-3 flex items-center justify-between border-l-4 ${attnColor(t.attentionState)}`}>
@@ -101,10 +101,10 @@ export function PulsePane({ threats }: { threats: JobAssessment[] }) {
   return (
     <div className="grid grid-cols-4 gap-2">
       {STAGES.map(s => (
-        <div key={s} className="rounded-lg border border-gray-200 p-3 text-center">
-          <div className="text-xs uppercase text-gray-500">{s}</div>
-          <div className={`text-2xl font-bold ${wip[s] >= 3 ? 'text-orange-600' : 'text-gray-800'}`}>{wip[s]}</div>
-          <div className="text-[11px] text-gray-400">{wip[s] === 1 ? 'job' : 'jobs'}</div>
+        <div key={s} className="rounded-lg border border-line p-3 text-center">
+          <div className="text-xs uppercase text-ink-soft">{s}</div>
+          <div className={`text-2xl font-bold ${wip[s] >= 3 ? 'text-warn' : 'text-ink'}`}>{wip[s]}</div>
+          <div className="text-[11px] text-ink-faint">{wip[s] === 1 ? 'job' : 'jobs'}</div>
         </div>
       ))}
     </div>
@@ -112,12 +112,12 @@ export function PulsePane({ threats }: { threats: JobAssessment[] }) {
 }
 
 export function FreshnessPane({ stale }: { stale: StaleTask[] }) {
-  if (stale.length === 0) return <div className="text-sm text-green-700">All tasks reporting.</div>
+  if (stale.length === 0) return <div className="text-sm text-good">All tasks reporting.</div>
   return (
-    <div className="rounded-lg border border-amber-300 bg-amber-50 divide-y divide-amber-200">
-      <div className="px-4 py-2 text-xs uppercase text-amber-700 font-semibold">Gone quiet — go check</div>
+    <div className="rounded-lg border border-warn bg-warn-soft divide-y divide-warn">
+      <div className="px-4 py-2 text-xs uppercase text-warn font-semibold">Gone quiet — go check</div>
       {stale.map(s => (
-        <div key={`${s.jobId}:${s.taskType}`} className="px-4 py-2 text-sm text-amber-900">
+        <div key={`${s.jobId}:${s.taskType}`} className="px-4 py-2 text-sm text-warn">
           {s.poNumber ?? 'Job'} · {taskTitle(s.taskType)} — no update {s.quietMinutes}m ({s.owner ?? 'unassigned'})
         </div>
       ))}

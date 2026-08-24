@@ -100,51 +100,51 @@ export default function AllTasksPage() {
   const workersFor = (uids: string[]) => workers.filter(w => uids.includes(w.uid))
   const AssignSelect = ({ id, eligible, onPick }: { id: string; eligible: Worker[]; onPick: (id: string, uid: string) => void }) => (
     <select disabled={busy === id || eligible.length === 0} value="" onChange={e => onPick(id, e.target.value)}
-      className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white shrink-0 max-w-[9rem] disabled:opacity-50">
+      className="text-xs border border-line rounded-lg px-2 py-1 bg-surface shrink-0 max-w-[9rem] disabled:opacity-50">
       <option value="">{eligible.length ? 'Assign…' : 'No eligible worker'}</option>
       {eligible.map(w => <option key={w.uid} value={w.uid}>{w.displayName}</option>)}
     </select>
   )
   const AssignedPill = ({ name, onRelease, id, label }: { name: string | null; onRelease: () => void; id: string; label: string }) => (
     <div className="flex items-center gap-2 shrink-0">
-      <span className="text-xs bg-blue-100 text-blue-700 rounded-full px-2 py-0.5 max-w-[8rem] truncate">{name ?? 'assigned'}</span>
-      <button onClick={onRelease} disabled={busy === id} className="text-xs text-red-600 disabled:opacity-40">{label}</button>
+      <span className="text-xs bg-accent-soft text-accent rounded-full px-2 py-0.5 max-w-[8rem] truncate">{name ?? 'assigned'}</span>
+      <button onClick={onRelease} disabled={busy === id} className="text-xs text-bad disabled:opacity-40">{label}</button>
     </div>
   )
 
-  if (err && tasks.length === 0) return <div className="p-4 text-sm text-red-600">{err}</div>
+  if (err && tasks.length === 0) return <div className="p-4 text-sm text-bad">{err}</div>
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-2xl mx-auto space-y-4">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">All Tasks</h1>
-        <a href="/admin" className="text-sm text-blue-600">← Admin</a>
+        <h1 className="font-semibold text-ink">All Tasks</h1>
+        <a href="/admin" className="text-sm text-accent">← Admin</a>
       </div>
-      <p className="text-xs text-gray-400">Every active task across the floor. Assign an available task to a worker, or release an in-progress one. Mill &amp; sieve tasks are grouped into runs — assign/release act on the whole run.</p>
+      <p className="text-xs text-ink-faint">Every active task across the floor. Assign an available task to a worker, or release an in-progress one. Mill &amp; sieve tasks are grouped into runs — assign/release act on the whole run.</p>
       {(clients.length > 0 || products.length >= 2 || dispatchDays.length >= 2) && (
         <div className="flex items-center gap-2 flex-wrap">
           {clients.length > 0 && (
-            <label className="flex items-center gap-1 text-xs text-gray-500">
+            <label className="flex items-center gap-1 text-xs text-ink-soft">
               Client
               <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
-                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
+                className="text-xs border border-line rounded-lg px-2 py-1 bg-surface max-w-[9rem]">
                 <option value="">All clients</option>
                 {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientShortName ?? c.clientName}</option>)}
               </select>
             </label>
           )}
           {products.length >= 2 && (
-            <label className="flex items-center gap-1 text-xs text-gray-500">
+            <label className="flex items-center gap-1 text-xs text-ink-soft">
               Product
               <select value={productFilter} onChange={e => setProductFilter(e.target.value)}
-                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
+                className="text-xs border border-line rounded-lg px-2 py-1 bg-surface max-w-[9rem]">
                 <option value="">All products</option>
                 {products.map(p => <option key={p} value={p}>{p}</option>)}
               </select>
             </label>
           )}
           {dispatchDays.length >= 2 && (
-            <label className="flex items-center gap-1 text-xs text-gray-500">
+            <label className="flex items-center gap-1 text-xs text-ink-soft">
               Dispatch
               <input
                 type="date"
@@ -153,25 +153,25 @@ export default function AllTasksPage() {
                 max={dispatchDays[dispatchDays.length - 1]}
                 onChange={e => setDispatchFilter(e.target.value)}
                 aria-label="Filter by dispatch date"
-                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white text-gray-700"
+                className="text-xs border border-line rounded-lg px-2 py-1 bg-surface text-ink-soft"
               />
               {dispatchFilter && (
                 <button onClick={() => setDispatchFilter('')} aria-label="Clear dispatch date"
-                  className="text-gray-400 hover:text-gray-600 px-1 leading-none">✕</button>
+                  className="text-ink-faint hover:text-ink-soft px-1 leading-none">✕</button>
               )}
             </label>
           )}
         </div>
       )}
-      {err && <p className="text-xs text-red-600">{err}</p>}
-      {groupKeys.length === 0 && !err && <p className="text-sm text-gray-400">No active tasks right now.</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
+      {groupKeys.length === 0 && !err && <p className="text-sm text-ink-faint">No active tasks right now.</p>}
 
       {groupKeys.map(tt => {
         const rows = groups.get(tt)!
         return (
-          <div key={tt} className="bg-white rounded-lg shadow-sm">
-            <p className="text-xs font-bold text-gray-700 uppercase tracking-wide px-4 pt-3 pb-1">{humanType(tt)} ({rows.length})</p>
-            <div className="divide-y divide-gray-100">
+          <div key={tt} className="bg-surface rounded-lg shadow-sm">
+            <p className="text-xs font-bold text-ink-soft uppercase tracking-wide px-4 pt-3 pb-1">{humanType(tt)} ({rows.length})</p>
+            <div className="divide-y divide-line">
               {RUN_TYPES.has(tt)
                 ? byVariety(rows).map(([variety, runRows]) => {
                     const inProg = runRows.find(t => t.status === 'in_progress')
@@ -180,8 +180,8 @@ export default function AllTasksPage() {
                     return (
                       <div key={variety} className="px-4 py-2 flex items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="text-sm text-gray-800 truncate"><span className="capitalize font-medium">{variety}</span> · run of {runRows.length}</p>
-                          <p className="text-[11px] text-gray-400 capitalize">{role.replace(/_/g, ' ')} run</p>
+                          <p className="text-sm text-ink truncate"><span className="capitalize font-medium">{variety}</span> · run of {runRows.length}</p>
+                          <p className="text-[11px] text-ink-faint capitalize">{role.replace(/_/g, ' ')} run</p>
                         </div>
                         {inProg
                           ? <AssignedPill id={inProg._id} name={inProg.assignedToName} label="release run" onRelease={() => releaseRun(inProg._id)} />
@@ -194,11 +194,11 @@ export default function AllTasksPage() {
                 : rows.map(t => (
                     <div key={t._id} className="px-4 py-2 flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="text-sm text-gray-800 truncate">
+                        <p className="text-sm text-ink truncate">
                           {t.job?.shortId && <span className="font-medium">{t.job.shortId}</span>}
                           {t.job?.shortId ? ' · ' : ''}<span className="capitalize">{t.job?.skuLabel ?? t.job?.product ?? t.job?.grainVariety ?? '—'}</span>
                         </p>
-                        <p className="text-[11px] text-gray-400 capitalize">{t.roleRequired.replace(/_/g, ' ')}{t.job?.deliveryDeadline ? ` · 🚚 ${fmtDate(t.job.deliveryDeadline)}` : ''}</p>
+                        <p className="text-[11px] text-ink-faint capitalize">{t.roleRequired.replace(/_/g, ' ')}{t.job?.deliveryDeadline ? ` · 🚚 ${fmtDate(t.job.deliveryDeadline)}` : ''}</p>
                       </div>
                       {t.status === 'in_progress'
                         ? <AssignedPill id={t._id} name={t.assignedToName} label="release" onRelease={() => release(t._id)} />

@@ -76,83 +76,83 @@ export default function PoUploadPage() {
   const totalUnits = (run?.lines ?? []).reduce((s, l) => s + (l.qty || 0), 0)
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-4">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Ingest Sales Order</h1>
-        <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
+        <h1 className="font-semibold text-ink">Ingest Sales Order</h1>
+        <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
       </div>
 
       {!run && (
-        <div className="bg-white rounded-lg p-6 shadow-sm text-center">
-          <p className="text-sm text-gray-600 mb-3">Upload a purchase-order PDF. Claude parses it (any format) and proposes a mapping for each line — you review before jobs are created.</p>
-          <label className={`inline-block rounded-lg px-5 py-2.5 text-sm font-semibold cursor-pointer ${busy ? 'bg-gray-200 text-gray-400' : 'bg-gray-900 text-white'}`}>
+        <div className="bg-surface rounded-lg p-6 shadow-sm text-center">
+          <p className="text-sm text-ink-soft mb-3">Upload a purchase-order PDF. Claude parses it (any format) and proposes a mapping for each line — you review before jobs are created.</p>
+          <label className={`inline-block rounded-lg px-5 py-2.5 text-sm font-semibold cursor-pointer ${busy ? 'bg-line text-ink-faint' : 'bg-ink text-canvas'}`}>
             {busy ? 'Parsing PO with Claude…' : 'Choose PDF'}
             <input type="file" accept="application/pdf" className="hidden" disabled={busy}
               onChange={e => e.target.files?.[0] && onFirstFile(e.target.files[0])} />
           </label>
-          {err && <p className="text-xs text-red-600 mt-3">{err}</p>}
+          {err && <p className="text-xs text-bad mt-3">{err}</p>}
         </div>
       )}
 
       {blocked && (
-        <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 text-sm">
-          <p className="text-amber-900 font-semibold">Already ingested</p>
-          <p className="text-xs text-amber-800 mt-1">
+        <div className="bg-warn-soft border border-warn rounded-lg p-4 text-sm">
+          <p className="text-warn font-semibold">Already ingested</p>
+          <p className="text-xs text-warn mt-1">
             <b>{blocked.poNumber}</b> was already ingested and {blocked.jobCount} job{blocked.jobCount === 1 ? '' : 's'} created.
             Re-ingesting will <b>erase {blocked.jobCount === 1 ? 'that job' : `those ${blocked.jobCount} jobs`} and their progress</b>, then replace this Sales Order with the new upload.
           </p>
           <button onClick={() => pending && upload(pending, true)} disabled={busy}
-            className="mt-2 text-xs font-semibold text-white bg-amber-600 rounded px-3 py-1.5 disabled:opacity-50">
+            className="mt-2 text-xs font-semibold text-white bg-warn rounded px-3 py-1.5 disabled:opacity-50">
             Overwrite (erase progress)</button>
         </div>
       )}
 
       {run && (
-        <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+        <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
           <div>
-            <p className="font-semibold text-gray-900 text-sm">{run.clientName ?? 'Run'}</p>
-            <p className="text-xs text-gray-500">
+            <p className="font-semibold text-ink text-sm">{run.clientName ?? 'Run'}</p>
+            <p className="text-xs text-ink-soft">
               {memberCount} PO{memberCount === 1 ? '' : 's'} in this run · combined into {run.lines?.length ?? 0} production line{(run.lines?.length ?? 0) === 1 ? '' : 's'} ({totalUnits} units)
             </p>
           </div>
 
           {/* Member POs — each warehouse's PO, kept distinct for the dispatch split. */}
-          <ul className="text-xs text-gray-700 space-y-1">
+          <ul className="text-xs text-ink-soft space-y-1">
             {(run.sourcePos ?? []).map((s, i) => (
-              <li key={i} className="flex justify-between border-b border-gray-100 pb-1">
+              <li key={i} className="flex justify-between border-b border-line-soft pb-1">
                 <span className="font-medium">{s.poNumber ?? '—'}</span>
-                <span className="text-gray-500">{s.lines?.length ?? 0} lines · {(s.lines ?? []).reduce((a, l) => a + (l.qty || 0), 0)} units</span>
+                <span className="text-ink-soft">{s.lines?.length ?? 0} lines · {(s.lines ?? []).reduce((a, l) => a + (l.qty || 0), 0)} units</span>
               </li>
             ))}
           </ul>
 
           {/* Aggregated production set — what the floor makes ONCE. */}
           {memberCount > 1 && (
-            <div className="bg-gray-50 rounded p-2 text-xs text-gray-700">
-              <p className="font-semibold text-gray-600 mb-1">Combined production</p>
+            <div className="bg-surface-alt rounded p-2 text-xs text-ink-soft">
+              <p className="font-semibold text-ink-soft mb-1">Combined production</p>
               {(run.lines ?? []).map((l, i) => (
                 <div key={i} className="flex justify-between">
                   <span>{skuName(l)}</span>
-                  <span className="text-gray-500">{l.qty} units</span>
+                  <span className="text-ink-soft">{l.qty} units</span>
                 </div>
               ))}
             </div>
           )}
 
-          {addErr && <p className="text-xs text-red-600">{addErr}</p>}
+          {addErr && <p className="text-xs text-bad">{addErr}</p>}
 
           <div className="flex gap-2">
-            <label className={`flex-1 text-center rounded-lg px-3 py-2 text-sm font-semibold cursor-pointer border ${busy ? 'bg-gray-100 text-gray-400 border-gray-200' : 'bg-white text-gray-900 border-gray-300'}`}>
+            <label className={`flex-1 text-center rounded-lg px-3 py-2 text-sm font-semibold cursor-pointer border ${busy ? 'bg-surface-alt text-ink-faint border-line' : 'bg-surface text-ink border-line'}`}>
               {busy ? 'Parsing…' : '+ Add another PO'}
               <input type="file" accept="application/pdf" className="hidden" disabled={busy}
                 onChange={e => e.target.files?.[0] && onAddFile(e.target.files[0])} />
             </label>
             <button onClick={() => nav(`/po/review/${run._id}`)} disabled={busy}
-              className="flex-1 rounded-lg px-3 py-2 text-sm font-semibold text-white bg-gray-900 disabled:opacity-50">
+              className="flex-1 rounded-lg px-3 py-2 text-sm font-semibold text-canvas bg-ink disabled:opacity-50">
               Review &amp; create jobs →
             </button>
           </div>
-          <p className="text-[11px] text-gray-400">Add every warehouse's PO for this dispatch date now — you can't attach more once you leave to review.</p>
+          <p className="text-[11px] text-ink-faint">Add every warehouse's PO for this dispatch date now — you can't attach more once you leave to review.</p>
         </div>
       )}
     </div>

@@ -127,72 +127,72 @@ export default function LabReportsPage() {
     setChosen(prev => prev.includes(p) ? prev.filter(x => x !== p) : [...prev, p])
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-3xl mx-auto">
-      <h1 className="font-semibold text-gray-900">Independent Lab Reports</h1>
-      <p className="text-xs text-gray-500">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-3xl mx-auto">
+      <h1 className="font-semibold text-ink">Independent Lab Reports</h1>
+      <p className="text-xs text-ink-soft">
         The full report is attached to the traceability document for every batch of the products you
         select, for {validityMonths} months from the test date. We publish it as issued — no summary,
         no verdict. Once it lapses, traceability reports tell customers to write in and ask for a new one.
       </p>
 
-      {err && <p className="text-xs text-red-600">{err}</p>}
-      {msg && <p className="text-xs text-green-700">{msg}</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
+      {msg && <p className="text-xs text-good">{msg}</p>}
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-        <p className="text-xs font-semibold text-gray-600">Upload a report</p>
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
+        <p className="text-xs font-semibold text-ink-soft">Upload a report</p>
         <div className="grid grid-cols-2 gap-2">
-          <label className="block text-xs text-gray-600">Laboratory
+          <label className="block text-xs text-ink-soft">Laboratory
             <input value={form.lab} onChange={e => setForm({ ...form, lab: e.target.value })}
               placeholder="e.g. Eurofins India"
-              className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" />
+              className="mt-1 w-full border border-line rounded-lg px-2 py-2 text-sm" />
           </label>
-          <label className="block text-xs text-gray-600">Certificate no. (optional)
+          <label className="block text-xs text-ink-soft">Certificate no. (optional)
             <input value={form.certificateNo} onChange={e => setForm({ ...form, certificateNo: e.target.value })}
-              className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" />
+              className="mt-1 w-full border border-line rounded-lg px-2 py-2 text-sm" />
           </label>
-          <label className="block text-xs text-gray-600">Test date
+          <label className="block text-xs text-ink-soft">Test date
             <input type="date" value={form.testedAt} onChange={e => setForm({ ...form, testedAt: e.target.value })}
-              className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" />
+              className="mt-1 w-full border border-line rounded-lg px-2 py-2 text-sm" />
           </label>
-          <label className="block text-xs text-gray-600">Grain lot sampled (internal)
+          <label className="block text-xs text-ink-soft">Grain lot sampled (internal)
             <input list="lotopts" value={form.grainLotId} onChange={e => setForm({ ...form, grainLotId: e.target.value })}
               placeholder="e.g. GRN-SH-002"
-              className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" />
+              className="mt-1 w-full border border-line rounded-lg px-2 py-2 text-sm" />
             <datalist id="lotopts">{lots.map(l => <option key={l} value={l} />)}</datalist>
           </label>
         </div>
 
         <div>
-          <p className="text-xs text-gray-600 mb-1">Covers these finished goods</p>
+          <p className="text-xs text-ink-soft mb-1">Covers these finished goods</p>
           <div className="flex flex-wrap gap-1.5">
             {products.map(p => (
               <button key={p} type="button" onClick={() => toggle(p)}
                 className={`text-xs px-2 py-1 rounded-full border ${
-                  chosen.includes(p) ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-700'}`}>
+                  chosen.includes(p) ? 'bg-ink text-canvas border-ink' : 'border-line text-ink-soft'}`}>
                 {p}
               </button>
             ))}
-            {!products.length && <span className="text-xs text-gray-400">No products configured.</span>}
+            {!products.length && <span className="text-xs text-ink-faint">No products configured.</span>}
           </div>
         </div>
 
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 flex-wrap">
-            <label className={`rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 ${uploading || files.length >= MAX_PHOTOS ? 'opacity-40' : 'cursor-pointer'}`}>
+            <label className={`rounded-lg border border-line bg-surface-alt px-3 py-2 text-xs text-ink-soft ${uploading || files.length >= MAX_PHOTOS ? 'opacity-40' : 'cursor-pointer'}`}>
               {files.length ? 'Add another file' : 'Attach report (PDF / image)'}
               <input type="file" accept="application/pdf,image/*" multiple hidden disabled={uploading || files.length >= MAX_PHOTOS}
                 onChange={e => { void addFiles(Array.from(e.target.files ?? [])); e.target.value = '' }} />
             </label>
-            {uploading && <span className="text-xs text-gray-500">Uploading…</span>}
-            {files.length >= MAX_PHOTOS && <span className="text-[11px] text-gray-400">Up to {MAX_PHOTOS} files</span>}
+            {uploading && <span className="text-xs text-ink-soft">Uploading…</span>}
+            {files.length >= MAX_PHOTOS && <span className="text-[11px] text-ink-faint">Up to {MAX_PHOTOS} files</span>}
           </div>
           {files.length > 0 && (
             <ul className="space-y-1">
               {files.map((f, i) => (
                 <li key={f.url} className="flex items-center gap-2 text-xs">
-                  <a href={f.url} target="_blank" rel="noreferrer" className="text-green-700 truncate max-w-[16rem]">✓ {f.name || 'document'}</a>
+                  <a href={f.url} target="_blank" rel="noreferrer" className="text-good truncate max-w-[16rem]">✓ {f.name || 'document'}</a>
                   <button type="button" onClick={() => removeFile(i)} aria-label="Remove file"
-                    className="text-red-600 shrink-0">Remove</button>
+                    className="text-bad shrink-0">Remove</button>
                 </li>
               ))}
             </ul>
@@ -200,36 +200,36 @@ export default function LabReportsPage() {
         </div>
 
         <button onClick={submit} disabled={busy || uploading}
-          className="w-full bg-green-600 text-white rounded-lg py-2.5 text-sm font-medium disabled:opacity-50">
+          className="w-full bg-good text-white rounded-lg py-2.5 text-sm font-medium disabled:opacity-50">
           {busy ? 'Saving…' : 'Save report'}
         </button>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-semibold text-gray-600">Test cadence &amp; what's due</p>
-          <Link to="/quality/lab-orders" className="text-xs font-medium text-indigo-600">Order lab reports →</Link>
+          <p className="text-xs font-semibold text-ink-soft">Test cadence &amp; what's due</p>
+          <Link to="/quality/lab-orders" className="text-xs font-medium text-accent">Order lab reports →</Link>
         </div>
-        <p className="text-[11px] text-gray-400">
+        <p className="text-[11px] text-ink-faint">
           Pick how often each product should be tested. This is a guide, not a rule — “due” just flags products past their
           chosen interval (default every {defaultCadence} months). Set “Never” to opt a product out.
         </p>
         {dueProducts.length > 0 && (
-          <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
+          <div className="text-[11px] text-warn bg-warn-soft border border-warn rounded p-2">
             Due for a report: {dueProducts.join(', ')}
           </div>
         )}
-        <div className="divide-y divide-gray-100">
+        <div className="divide-y divide-line">
           {products.map(p => {
             const eff = effectiveCadence(p)
             const due = isDue(p)
             return (
               <div key={p} className="flex items-center gap-2 py-1.5">
-                <span className="text-sm text-gray-800 flex-1 truncate">{p}</span>
-                {due && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 shrink-0">Due</span>}
+                <span className="text-sm text-ink flex-1 truncate">{p}</span>
+                {due && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-warn-soft text-warn shrink-0">Due</span>}
                 <select value={eff === null ? 'never' : String(eff)}
                   onChange={e => setProductCadence(p, e.target.value === 'never' ? null : Number(e.target.value))}
-                  className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white shrink-0">
+                  className="text-xs border border-line rounded-lg px-2 py-1 bg-surface shrink-0">
                   <option value="3">Every 3 months</option>
                   <option value="6">Every 6 months</option>
                   <option value="never">Never</option>
@@ -237,34 +237,34 @@ export default function LabReportsPage() {
               </div>
             )
           })}
-          {!products.length && <p className="text-xs text-gray-400 py-2">No products configured.</p>}
+          {!products.length && <p className="text-xs text-ink-faint py-2">No products configured.</p>}
         </div>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm">
-        <p className="text-xs font-semibold text-gray-600 mb-2">Reports on file</p>
-        {!tests.length && <p className="text-sm text-gray-400">None yet.</p>}
+      <div className="bg-surface rounded-lg p-4 shadow-sm">
+        <p className="text-xs font-semibold text-ink-soft mb-2">Reports on file</p>
+        {!tests.length && <p className="text-sm text-ink-faint">None yet.</p>}
         {tests.map(t => (
-          <div key={t._id} className="border-t border-gray-100 py-2 first:border-t-0">
+          <div key={t._id} className="border-t border-line-soft py-2 first:border-t-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm font-medium text-gray-800">{t.lab}</span>
+              <span className="text-sm font-medium text-ink">{t.lab}</span>
               <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
-                t.expired ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
+                t.expired ? 'bg-bad-soft text-bad' : 'bg-good-soft text-good'}`}>
                 {t.expired ? 'Expired' : 'Current'}
               </span>
               {testFiles(t).map((f, i) => (
-                <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="text-xs text-blue-600">
+                <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="text-xs text-accent">
                   {testFiles(t).length > 1 ? `Report ${i + 1}` : 'Open report'}
                 </a>
               ))}
-              <button onClick={() => remove(t)} disabled={busy} className="text-xs text-red-600 ml-auto disabled:opacity-40">Delete</button>
+              <button onClick={() => remove(t)} disabled={busy} className="text-xs text-bad ml-auto disabled:opacity-40">Delete</button>
             </div>
-            <p className="text-[11px] text-gray-500">
+            <p className="text-[11px] text-ink-soft">
               Tested {fmt(t.testedAt)} · valid to {fmt(t.validUntil)}
               {t.certificateNo ? ` · cert ${t.certificateNo}` : ''}
               {t.grainLotId ? ` · lot ${t.grainLotId}` : ''}
             </p>
-            <p className="text-[11px] text-gray-500">Covers: {t.appliesToProducts.join(', ')}</p>
+            <p className="text-[11px] text-ink-soft">Covers: {t.appliesToProducts.join(', ')}</p>
           </div>
         ))}
       </div>

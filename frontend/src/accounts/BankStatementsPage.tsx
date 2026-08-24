@@ -73,23 +73,23 @@ export default function BankStatementsPage() {
 
   if (!isMoney) {
     return (
-      <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto">
-        <h1 className="font-semibold text-gray-900">Bank Statements</h1>
-        <p className="mt-3 text-sm text-red-600">Bank Statements are visible to the plant manager and accountant only.</p>
+      <div className="min-h-screen bg-surface-alt p-4 max-w-3xl mx-auto">
+        <h1 className="font-semibold text-ink">Bank Statements</h1>
+        <p className="mt-3 text-sm text-bad">Bank Statements are visible to the plant manager and accountant only.</p>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-4xl mx-auto space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-4xl mx-auto space-y-4">
       <div>
-        <h1 className="font-semibold text-gray-900 text-xl">Bank Statements</h1>
-        <p className="text-sm text-gray-500 mt-0.5">
+        <h1 className="font-semibold text-ink text-xl">Bank Statements</h1>
+        <p className="text-sm text-ink-soft mt-0.5">
           Upload a monthly statement, tag each line against the category chart, then reconcile against MFlow's own books.
         </p>
       </div>
       {catsErr && (
-        <p className="text-xs text-amber-600">
+        <p className="text-xs text-warn">
           Could not load the category list — lines can still be committed untagged and tagged later.
         </p>
       )}
@@ -219,83 +219,83 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-        <label className="inline-flex items-center gap-1.5 text-gray-600">
+        <label className="inline-flex items-center gap-1.5 text-ink-soft">
           <input type="checkbox" checked={untaggedOnly} onChange={e => { setUntaggedOnly(e.target.checked); setPage(0); setSelected(new Set()) }} />
           Show untagged only{untaggedCount > 0 ? ` (${untaggedCount})` : ''}
         </label>
         {selected.size > 0 && (
           <div className="inline-flex items-center gap-2">
-            <span className="text-gray-500">{selected.size} selected — tag as</span>
-            <select value="" onChange={e => applyToSelected(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1 text-xs bg-white">
+            <span className="text-ink-soft">{selected.size} selected — tag as</span>
+            <select value="" onChange={e => applyToSelected(e.target.value)} className="border border-line rounded-lg px-2 py-1 text-xs bg-surface">
               <option value="">choose…</option>
               <optgroup label="Money in">{incomeCats.map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}</optgroup>
               <optgroup label="Money out">{expenseCats.map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}</optgroup>
             </select>
-            <button type="button" onClick={() => setSelected(new Set())} className="text-xs text-gray-400 hover:text-gray-600">clear</button>
+            <button type="button" onClick={() => setSelected(new Set())} className="text-xs text-ink-faint hover:text-ink-soft">clear</button>
           </div>
         )}
       </div>
 
       <div className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-col text-xs text-gray-500">Search counterparty
-          <input value={cpSearch} onChange={e => { setCpSearch(e.target.value); setPage(0) }} placeholder="name or description" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-44" /></label>
-        <label className="flex flex-col text-xs text-gray-500">Search category
-          <input value={catSearch} onChange={e => { setCatSearch(e.target.value); setPage(0) }} placeholder="e.g. Delivery or untagged" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-40" /></label>
-        <label className="flex flex-col text-xs text-gray-500">Min amount
-          <input value={minAmt} onChange={e => { setMinAmt(e.target.value); setPage(0) }} placeholder="e.g. 1L" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-24 tabular-nums" /></label>
-        <label className="flex flex-col text-xs text-gray-500">Max amount
-          <input value={maxAmt} onChange={e => { setMaxAmt(e.target.value); setPage(0) }} placeholder="e.g. 5L" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-24 tabular-nums" /></label>
-        <label className="flex flex-col text-xs text-gray-500">From date
-          <input type="date" value={fromDate} onChange={e => { setFromDate(e.target.value); setPage(0) }} className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm" /></label>
-        <label className="flex flex-col text-xs text-gray-500">To date
-          <input type="date" value={toDate} onChange={e => { setToDate(e.target.value); setPage(0) }} className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm" /></label>
-        {filtersActive && <button type="button" onClick={clearFilters} className="text-xs text-gray-500 hover:text-gray-800 underline pb-1.5">Clear filters</button>}
+        <label className="flex flex-col text-xs text-ink-soft">Search counterparty
+          <input value={cpSearch} onChange={e => { setCpSearch(e.target.value); setPage(0) }} placeholder="name or description" className="mt-0.5 border border-line rounded-lg px-2 py-1 text-sm w-44" /></label>
+        <label className="flex flex-col text-xs text-ink-soft">Search category
+          <input value={catSearch} onChange={e => { setCatSearch(e.target.value); setPage(0) }} placeholder="e.g. Delivery or untagged" className="mt-0.5 border border-line rounded-lg px-2 py-1 text-sm w-40" /></label>
+        <label className="flex flex-col text-xs text-ink-soft">Min amount
+          <input value={minAmt} onChange={e => { setMinAmt(e.target.value); setPage(0) }} placeholder="e.g. 1L" className="mt-0.5 border border-line rounded-lg px-2 py-1 text-sm w-24 tabular-nums" /></label>
+        <label className="flex flex-col text-xs text-ink-soft">Max amount
+          <input value={maxAmt} onChange={e => { setMaxAmt(e.target.value); setPage(0) }} placeholder="e.g. 5L" className="mt-0.5 border border-line rounded-lg px-2 py-1 text-sm w-24 tabular-nums" /></label>
+        <label className="flex flex-col text-xs text-ink-soft">From date
+          <input type="date" value={fromDate} onChange={e => { setFromDate(e.target.value); setPage(0) }} className="mt-0.5 border border-line rounded-lg px-2 py-1 text-sm" /></label>
+        <label className="flex flex-col text-xs text-ink-soft">To date
+          <input type="date" value={toDate} onChange={e => { setToDate(e.target.value); setPage(0) }} className="mt-0.5 border border-line rounded-lg px-2 py-1 text-sm" /></label>
+        {filtersActive && <button type="button" onClick={clearFilters} className="text-xs text-ink-soft hover:text-ink underline pb-1.5">Clear filters</button>}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm bg-gray-50 rounded-lg px-3 py-2">
-        <span className="text-gray-500 tabular-nums">{displayLines.length} shown</span>
-        {shownIn > 0 && <span className="text-green-700 font-medium tabular-nums">+{rupees(shownIn)} in</span>}
-        {shownOut > 0 && <span className="text-red-700 font-medium tabular-nums">−{rupees(shownOut)} out</span>}
-        {shownIn > 0 && shownOut > 0 && <span className="text-gray-600 tabular-nums">net {rupees(shownIn - shownOut)}</span>}
-        {displayLines.length === 0 && <span className="text-gray-400">nothing matches these filters</span>}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm bg-surface-alt rounded-lg px-3 py-2">
+        <span className="text-ink-soft tabular-nums">{displayLines.length} shown</span>
+        {shownIn > 0 && <span className="text-good font-medium tabular-nums">+{rupees(shownIn)} in</span>}
+        {shownOut > 0 && <span className="text-bad font-medium tabular-nums">−{rupees(shownOut)} out</span>}
+        {shownIn > 0 && shownOut > 0 && <span className="text-ink-soft tabular-nums">net {rupees(shownIn - shownOut)}</span>}
+        {displayLines.length === 0 && <span className="text-ink-faint">nothing matches these filters</span>}
       </div>
 
-      <div className="overflow-x-auto border border-gray-100 rounded-lg">
+      <div className="overflow-x-auto border border-line-soft rounded-lg">
         <table className="w-full text-sm">
-          <thead className="bg-gray-50">
+          <thead className="bg-surface-alt">
             <tr>
               <th className="px-2 py-2 w-8"><input type="checkbox" aria-label="Select all on page" checked={pageAllSelected} onChange={togglePage} /></th>
-              <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Date</th>
-              <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Description</th>
-              <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Counterparty</th>
-              <th className="text-right text-xs font-medium text-gray-500 px-2 py-2">
-                <button type="button" onClick={cycleAmountSort} className="inline-flex items-center gap-1 hover:text-gray-800" title="Sort by amount">
+              <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Date</th>
+              <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Description</th>
+              <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Counterparty</th>
+              <th className="text-right text-xs font-medium text-ink-soft px-2 py-2">
+                <button type="button" onClick={cycleAmountSort} className="inline-flex items-center gap-1 hover:text-ink" title="Sort by amount">
                   Amount{amountSort === 'desc' ? ' ▼' : amountSort === 'asc' ? ' ▲' : ''}</button></th>
-              <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Category</th>
+              <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Category</th>
               <th className="px-2 py-2"></th>
             </tr>
           </thead>
           <tbody>
             {visibleLines.map(l => (
-              <tr key={l.index} className={`border-t border-gray-100 align-top ${selected.has(l.index) ? 'bg-blue-50/50' : ''}`}>
+              <tr key={l.index} className={`border-t border-line-soft align-top ${selected.has(l.index) ? 'bg-accent-soft/50' : ''}`}>
                 <td className="px-2 py-1.5"><input type="checkbox" aria-label="Select row" checked={selected.has(l.index)} onChange={() => toggleRow(l.index)} /></td>
-                <td className="px-2 py-1.5 whitespace-nowrap text-gray-600">{fmtDate(l.date)}</td>
-                <td className="px-2 py-1.5 text-gray-700 max-w-[220px] truncate" title={l.description}>{l.description}</td>
-                <td className="px-2 py-1.5 text-gray-500 max-w-[140px] truncate" title={l.counterparty ?? ''}>{l.counterparty ?? '—'}</td>
-                <td className={`px-2 py-1.5 text-right tabular-nums font-medium whitespace-nowrap ${l.direction === 'in' ? 'text-green-700' : 'text-red-700'}`}>
+                <td className="px-2 py-1.5 whitespace-nowrap text-ink-soft">{fmtDate(l.date)}</td>
+                <td className="px-2 py-1.5 text-ink-soft max-w-[220px] truncate" title={l.description}>{l.description}</td>
+                <td className="px-2 py-1.5 text-ink-soft max-w-[140px] truncate" title={l.counterparty ?? ''}>{l.counterparty ?? '—'}</td>
+                <td className={`px-2 py-1.5 text-right tabular-nums font-medium whitespace-nowrap ${l.direction === 'in' ? 'text-good' : 'text-bad'}`}>
                   {l.direction === 'in' ? '+' : '−'}{rupees(l.amount)}</td>
                 <td className="px-2 py-1.5">
-                  <select value={l.categoryKey ?? ''} onChange={e => onTag([l.index], e.target.value || null)} className="border border-gray-200 rounded-lg px-2 py-1 text-xs bg-white">
+                  <select value={l.categoryKey ?? ''} onChange={e => onTag([l.index], e.target.value || null)} className="border border-line rounded-lg px-2 py-1 text-xs bg-surface">
                     <option value="">— untagged —</option>
                     {catsFor(l.direction).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
                   </select></td>
                 <td className="px-2 py-1.5 whitespace-nowrap">
                   {groupKeyOf(l) && l.categoryKey && (
-                    <button type="button" onClick={() => tagAllFromCounterparty(l)} className="text-[11px] text-blue-600 hover:text-blue-800">tag all "{groupLabelOf(l)}"</button>)}
+                    <button type="button" onClick={() => tagAllFromCounterparty(l)} className="text-[11px] text-accent hover:text-accent">tag all "{groupLabelOf(l)}"</button>)}
                   {(() => {
                     const s = suggestedTagFor(l)
                     return s && (
-                      <button type="button" onClick={() => tagAllAsSuggested(l, s.key)} className="text-[11px] text-blue-600 hover:text-blue-800">
+                      <button type="button" onClick={() => tagAllAsSuggested(l, s.key)} className="text-[11px] text-accent hover:text-accent">
                         tag all "{groupLabelOf(l)}" as {s.label}</button>
                     )
                   })()}
@@ -308,10 +308,10 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
 
       {pageCount > 1 && (
         <div className="flex items-center justify-center gap-3 text-sm">
-          <button type="button" onClick={() => setPage(p => Math.max(0, p - 1))} disabled={safePage === 0} className="border border-gray-200 rounded-lg px-3 py-1 disabled:opacity-40">Prev</button>
-          <span className="text-gray-500 tabular-nums">Page {safePage + 1} of {pageCount}
-            <span className="text-gray-400"> · rows {safePage * GRID_PAGE_SIZE + 1}–{Math.min(displayLines.length, safePage * GRID_PAGE_SIZE + GRID_PAGE_SIZE)} of {displayLines.length}</span></span>
-          <button type="button" onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))} disabled={safePage >= pageCount - 1} className="border border-gray-200 rounded-lg px-3 py-1 disabled:opacity-40">Next</button>
+          <button type="button" onClick={() => setPage(p => Math.max(0, p - 1))} disabled={safePage === 0} className="border border-line rounded-lg px-3 py-1 disabled:opacity-40">Prev</button>
+          <span className="text-ink-soft tabular-nums">Page {safePage + 1} of {pageCount}
+            <span className="text-ink-faint"> · rows {safePage * GRID_PAGE_SIZE + 1}–{Math.min(displayLines.length, safePage * GRID_PAGE_SIZE + GRID_PAGE_SIZE)} of {displayLines.length}</span></span>
+          <button type="button" onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))} disabled={safePage >= pageCount - 1} className="border border-line rounded-lg px-3 py-1 disabled:opacity-40">Next</button>
         </div>
       )}
     </div>
@@ -440,34 +440,34 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
   }
 
   return (
-    <div className="bg-white rounded-lg shadow-sm p-4 space-y-3">
-      <p className="text-sm font-medium text-gray-700">Upload a Bank Statement</p>
+    <div className="bg-surface rounded-lg shadow-sm p-4 space-y-3">
+      <p className="text-sm font-medium text-ink-soft">Upload a Bank Statement</p>
 
       {/* Account is chosen FIRST, above the file picker — the operator picks it deliberately (default
           empty) so each CSV lands in the right bank account. Tagging is not done here: rows commit
           untagged (except what the system has already learned) and are tagged in the "View and Tag
           Records" section below. There's no Month field — each row is filed under its own date. */}
       <label className="block text-sm max-w-sm">
-        <span className="text-gray-600">Bank account</span>
+        <span className="text-ink-soft">Bank account</span>
         {declaredAccounts.length === 0 ? (
-          <p className="mt-1 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-2">
+          <p className="mt-1 text-xs text-warn bg-warn-soft border border-warn rounded-lg px-2 py-2">
             No bank accounts declared yet. Add them under System Admin → Bank accounts, then reload this page.
           </p>
         ) : (
           <>
             <select value={accountLabel} onChange={e => { setAccountLabel(e.target.value); setCommitMsg('') }}
-              className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+              className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm bg-surface">
               <option value="">Select account…</option>
               {declaredAccounts.map(l => <option key={l} value={l}>{l}</option>)}
             </select>
             {detectedLabel && !accountLabel && (
-              <span className="mt-1 block text-xs text-gray-400">Detected on statement: "{detectedLabel}"</span>
+              <span className="mt-1 block text-xs text-ink-faint">Detected on statement: "{detectedLabel}"</span>
             )}
           </>
         )}
       </label>
 
-      <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-900 text-white text-sm font-medium ${busy ? 'opacity-60' : 'cursor-pointer'}`}>
+      <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-ink text-canvas text-sm font-medium ${busy ? 'opacity-60' : 'cursor-pointer'}`}>
         {busy ? `Reading… ${elapsed}s` : 'Upload CSV'}
         <input
           type="file" accept=".csv,text/csv" className="hidden" disabled={busy}
@@ -475,51 +475,51 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
         />
       </label>
       {busy && (
-        <p className="text-sm text-gray-500">
+        <p className="text-sm text-ink-soft">
           Reading the statement with AI — a full month can take up to ~90 seconds. Please keep this tab open.
         </p>
       )}
-      {err && <p className="text-sm text-red-600">{err}</p>}
+      {err && <p className="text-sm text-bad">{err}</p>}
 
       {restored && resolved && (
-        <div className="flex items-center justify-between gap-2 text-sm bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
-          <span className="text-blue-800">Restored your in-progress upload — no re-parse needed. Confirm the account and Commit, or discard to start over.</span>
-          <button type="button" onClick={discardDraft} className="text-xs text-blue-700 underline hover:text-blue-900 whitespace-nowrap">Discard</button>
+        <div className="flex items-center justify-between gap-2 text-sm bg-accent-soft border border-accent rounded-lg px-3 py-2">
+          <span className="text-accent">Restored your in-progress upload — no re-parse needed. Confirm the account and Commit, or discard to start over.</span>
+          <button type="button" onClick={discardDraft} className="text-xs text-accent underline hover:text-accent whitespace-nowrap">Discard</button>
         </div>
       )}
 
       {resolved && (
-        <div className="space-y-3 pt-3 border-t border-gray-100">
+        <div className="space-y-3 pt-3 border-t border-line-soft">
           {resolved.cached && (
-            <p className="text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg px-3 py-1.5">
+            <p className="text-xs text-ink-soft bg-surface-alt border border-line-soft rounded-lg px-3 py-1.5">
               Recognised this file — reused its saved data, so no AI re-read (and no cost). If it's already committed, Commit again to update it, or just tag it in View and Tag Records below.
             </p>
           )}
           <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
             <div>
-              <span className="text-gray-500">Rows parsed</span>
+              <span className="text-ink-soft">Rows parsed</span>
               <div className="mt-1 font-semibold tabular-nums">{lines.length}</div>
             </div>
             <div>
-              <span className="text-gray-500">Opening balance</span>
+              <span className="text-ink-soft">Opening balance</span>
               <div className="mt-1 font-semibold tabular-nums">{rupees(resolved.openingBalance ?? 0)}</div>
             </div>
             <div>
-              <span className="text-gray-500">Closing balance</span>
+              <span className="text-ink-soft">Closing balance</span>
               <div className="mt-1 font-semibold tabular-nums">{rupees(resolved.closingBalance ?? 0)}</div>
             </div>
           </div>
 
           {monthCounts.length > 0 && (
             <div className="text-xs">
-              <span className="text-gray-500">Rows by month: </span>
+              <span className="text-ink-soft">Rows by month: </span>
               {monthCounts.map(([m, c]) => (
-                <span key={m} className={`inline-block mr-1.5 mb-1 px-1.5 py-0.5 rounded ${monthCounts.length > 1 ? 'bg-amber-50 text-amber-700' : 'bg-gray-50 text-gray-600'}`}>
+                <span key={m} className={`inline-block mr-1.5 mb-1 px-1.5 py-0.5 rounded ${monthCounts.length > 1 ? 'bg-warn-soft text-warn' : 'bg-surface-alt text-ink-soft'}`}>
                   {m}: {c}
                 </span>
               ))}
               {monthCounts.length > 1 && (
-                <span className="block mt-0.5 text-amber-600">
+                <span className="block mt-0.5 text-warn">
                   ⚠ This file spans multiple months — each row is filed under its own month automatically. If a month here looks wrong, check the file before committing.
                 </span>
               )}
@@ -528,22 +528,22 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
 
           <div className="flex items-center justify-between pt-1 gap-3">
             <button type="button" onClick={discardDraft}
-              className="text-xs text-gray-400 hover:text-red-600 underline whitespace-nowrap">Discard upload</button>
+              className="text-xs text-ink-faint hover:text-bad underline whitespace-nowrap">Discard upload</button>
             <div className="flex items-center gap-3">
               <span className="text-xs">
                 {committed
-                  ? <span className="text-emerald-600 font-medium">Committed — upload a new file or Discard to start another</span>
+                  ? <span className="text-good font-medium">Committed — upload a new file or Discard to start another</span>
                   : !accountLabel.trim()
-                    ? <span className="text-amber-600 font-medium">Pick Bank account above to enable Commit</span>
-                    : <span className="text-gray-400">{lines.length === 0 ? 'No lines parsed.' : 'Commit to save, then tag below.'}</span>}
+                    ? <span className="text-warn font-medium">Pick Bank account above to enable Commit</span>
+                    : <span className="text-ink-faint">{lines.length === 0 ? 'No lines parsed.' : 'Commit to save, then tag below.'}</span>}
               </span>
               <button onClick={commit} disabled={!canCommit}
-                className="bg-emerald-600 text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40 whitespace-nowrap">
+                className="bg-good text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40 whitespace-nowrap">
                 {committing ? 'Committing…' : committed ? 'Committed ✓' : 'Commit'}
               </button>
             </div>
           </div>
-          {commitMsg && <p className="text-sm text-emerald-700">{commitMsg}</p>}
+          {commitMsg && <p className="text-sm text-good">{commitMsg}</p>}
         </div>
       )}
     </div>
@@ -622,32 +622,32 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
   }
 
   return (
-    <div className="bg-white rounded-lg shadow-sm p-4 space-y-3">
+    <div className="bg-surface rounded-lg shadow-sm p-4 space-y-3">
       <div className="flex items-center justify-between">
-        <p className="text-sm font-medium text-gray-700">View and Tag Records</p>
+        <p className="text-sm font-medium text-ink-soft">View and Tag Records</p>
         <div className="flex items-center gap-1">
-          <button onClick={() => shift(-1)} className="text-gray-400 hover:text-gray-700 px-2 text-lg leading-none">‹</button>
+          <button onClick={() => shift(-1)} className="text-ink-faint hover:text-ink-soft px-2 text-lg leading-none">‹</button>
           <input type="month" value={month} onChange={e => onMonthChange(e.target.value)}
-            className="border border-gray-200 rounded-lg px-2 py-1 text-sm" />
-          <button onClick={() => shift(1)} className="text-gray-400 hover:text-gray-700 px-2 text-lg leading-none">›</button>
+            className="border border-line rounded-lg px-2 py-1 text-sm" />
+          <button onClick={() => shift(1)} className="text-ink-faint hover:text-ink-soft px-2 text-lg leading-none">›</button>
         </div>
       </div>
 
-      {loading && <p className="text-sm text-gray-400">Loading…</p>}
-      {!loading && err && <p className="text-sm text-red-600">{err}</p>}
+      {loading && <p className="text-sm text-ink-faint">Loading…</p>}
+      {!loading && err && <p className="text-sm text-bad">{err}</p>}
 
       {!loading && !err && agg && (
         <>
           {agg.accounts.length === 0 ? (
-            <p className="text-sm text-gray-400">No committed statements for this month yet.</p>
+            <p className="text-sm text-ink-faint">No committed statements for this month yet.</p>
           ) : (
-            <div className="border border-gray-100 rounded-lg">
+            <div className="border border-line-soft rounded-lg">
               <table className="w-full text-sm">
-                <thead className="bg-gray-50">
+                <thead className="bg-surface-alt">
                   <tr>
-                    <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">Account</th>
-                    <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Opening</th>
-                    <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Closing</th>
+                    <th className="text-left text-xs font-medium text-ink-soft px-3 py-2">Account</th>
+                    <th className="text-right text-xs font-medium text-ink-soft px-3 py-2">Opening</th>
+                    <th className="text-right text-xs font-medium text-ink-soft px-3 py-2">Closing</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -655,12 +655,12 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
                     const open = expandedId === a.id
                     return (
                       <Fragment key={a.id}>
-                        <tr className="border-t border-gray-100 cursor-pointer hover:bg-gray-50"
+                        <tr className="border-t border-line-soft cursor-pointer hover:bg-surface-alt"
                           onClick={() => setExpandedId(open ? null : a.id)}>
                           <td className="px-3 py-1.5">
-                            <span className="mr-1.5 inline-block w-3 text-gray-400">{open ? '▾' : '▸'}</span>
+                            <span className="mr-1.5 inline-block w-3 text-ink-faint">{open ? '▾' : '▸'}</span>
                             {a.accountLabel}
-                            <span className="ml-2 text-xs text-gray-400">{a.lineCount} row{a.lineCount === 1 ? '' : 's'}</span>
+                            <span className="ml-2 text-xs text-ink-faint">{a.lineCount} row{a.lineCount === 1 ? '' : 's'}</span>
                           </td>
                           <td className="px-3 py-1.5 text-right tabular-nums">{rupees(a.openingBalance)}</td>
                           <td className="px-3 py-1.5 text-right tabular-nums">{rupees(a.closingBalance)}</td>
@@ -685,34 +685,34 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
             <CategoryTotals title="Money out" tone="red" data={agg.byCategory.out} sum={agg.outSum} untagged={agg.untagged.out} />
           </div>
 
-          <div className={`rounded-lg p-3 flex items-center justify-between ${agg.match ? 'bg-emerald-50' : 'bg-amber-50'}`}>
-            <span className="text-sm text-gray-700">
+          <div className={`rounded-lg p-3 flex items-center justify-between ${agg.match ? 'bg-good-soft' : 'bg-warn-soft'}`}>
+            <span className="text-sm text-ink-soft">
               MFlow {rupees(agg.mflowNet)} · Bank {rupees(agg.bankNet)} · Δ {rupees(agg.delta)}
             </span>
-            <span className={`text-base font-semibold ${agg.match ? 'text-emerald-700' : 'text-amber-700'}`}>
+            <span className={`text-base font-semibold ${agg.match ? 'text-good' : 'text-warn'}`}>
               {agg.match ? '✓' : '⚠'}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button onClick={handshake} disabled={handshakeBusy || agg.accounts.length === 0}
-              className="border border-gray-300 text-gray-700 rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-40">
+              className="border border-line text-ink-soft rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-40">
               {handshakeBusy ? 'Re-zeroing…' : 'Re-zero cash on hand'}
             </button>
-            <span className="text-gray-300 hidden sm:inline">|</span>
+            <span className="text-ink-faint hidden sm:inline">|</span>
             {(['summary', 'ledger'] as const).flatMap(kind =>
               (['csv', 'pdf'] as const).map(format => {
                 const key = `${kind}-${format}`
                 return (
                   <button key={key} onClick={() => download(kind, format)} disabled={downloadBusy === key}
-                    className="text-xs font-medium text-gray-600 border border-gray-200 rounded-lg px-2.5 py-1.5 hover:bg-gray-50 disabled:opacity-40">
+                    className="text-xs font-medium text-ink-soft border border-line rounded-lg px-2.5 py-1.5 hover:bg-surface-alt disabled:opacity-40">
                     {downloadBusy === key ? '…' : `${kind === 'summary' ? 'Summary' : 'Ledger'} ${format.toUpperCase()}`}
                   </button>
                 )
               }),
             )}
           </div>
-          <p className="text-xs text-gray-500">
+          <p className="text-xs text-ink-soft">
             Re-zero cash on hand sets MFlow's cash to the bank's month-end balance — do this once the month's statements are all committed (Δ badge green).
           </p>
         </>
@@ -791,48 +791,48 @@ function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
     } catch (e) { setErr(apiErrorMessage(e)) } finally { setSaving(false) }
   }
 
-  if (err) return <p className="px-3 py-2 text-xs text-red-600">{err}</p>
-  if (!lines) return <p className="px-3 py-2 text-xs text-gray-400">Loading rows…</p>
-  if (!lines.length) return <p className="px-3 py-2 text-xs text-gray-400">No rows in this statement.</p>
+  if (err) return <p className="px-3 py-2 text-xs text-bad">{err}</p>
+  if (!lines) return <p className="px-3 py-2 text-xs text-ink-faint">Loading rows…</p>
+  if (!lines.length) return <p className="px-3 py-2 text-xs text-ink-faint">No rows in this statement.</p>
   const untagged = lines.filter(l => !l.categoryKey).length
   return (
-    <div className="bg-gray-50 border-t border-gray-200 p-3 space-y-3">
+    <div className="bg-surface-alt border-t border-line p-3 space-y-3">
       {/* Opening/closing balance — read from the upload by default. The editable form is a fallback
           for a genuine parser miss, not a step every statement needs, so it stays collapsed. */}
       {editingBal ? (
-        <div className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2">
-          <label className="text-xs text-gray-500">Opening balance
+        <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface px-3 py-2">
+          <label className="text-xs text-ink-soft">Opening balance
             <input type="number" inputMode="decimal" value={opening} onChange={e => setOpening(e.target.value)} disabled={savingBal}
-              className="mt-0.5 block w-36 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
+              className="mt-0.5 block w-36 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" />
           </label>
-          <label className="text-xs text-gray-500">Closing balance
+          <label className="text-xs text-ink-soft">Closing balance
             <input type="number" inputMode="decimal" value={closing} onChange={e => setClosing(e.target.value)} disabled={savingBal}
-              className="mt-0.5 block w-36 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
+              className="mt-0.5 block w-36 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" />
           </label>
           <button type="button" onClick={saveBalances} disabled={!balDirty || !balValid || savingBal}
-            className="border border-emerald-600 text-emerald-700 rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-40">
+            className="border border-good text-good rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-40">
             {savingBal ? 'Saving…' : 'Save balances'}
           </button>
           <button type="button" onClick={() => { setOpening(String(balBase.opening)); setClosing(String(balBase.closing)); setBalMsg(''); setEditingBal(false) }}
-            className="text-xs text-gray-400 hover:text-gray-600">Cancel</button>
-          {balMsg && <span className="text-xs text-emerald-700">{balMsg}</span>}
-          <span className="basis-full text-[11px] text-gray-400">Correct these if the upload mis-read them (e.g. opening balance parsed as ₹0). Only the balances change — transaction rows are untouched.</span>
+            className="text-xs text-ink-faint hover:text-ink-soft">Cancel</button>
+          {balMsg && <span className="text-xs text-good">{balMsg}</span>}
+          <span className="basis-full text-[11px] text-ink-faint">Correct these if the upload mis-read them (e.g. opening balance parsed as ₹0). Only the balances change — transaction rows are untouched.</span>
         </div>
       ) : (
-        <div className="flex items-center gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm">
-          <span className="text-gray-500">Opening <span className="font-semibold text-gray-800 tabular-nums">{rupees(balBase.opening)}</span></span>
-          <span className="text-gray-500">Closing <span className="font-semibold text-gray-800 tabular-nums">{rupees(balBase.closing)}</span></span>
-          <button type="button" onClick={() => setEditingBal(true)} className="ml-auto text-xs text-blue-600 hover:text-blue-800">Correct this</button>
-          {balMsg && <span className="text-xs text-emerald-700">{balMsg}</span>}
+        <div className="flex items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
+          <span className="text-ink-soft">Opening <span className="font-semibold text-ink tabular-nums">{rupees(balBase.opening)}</span></span>
+          <span className="text-ink-soft">Closing <span className="font-semibold text-ink tabular-nums">{rupees(balBase.closing)}</span></span>
+          <button type="button" onClick={() => setEditingBal(true)} className="ml-auto text-xs text-accent hover:text-accent">Correct this</button>
+          {balMsg && <span className="text-xs text-good">{balMsg}</span>}
         </div>
       )}
       <LineGridEditor lines={lines} onTag={applyTag} incomeCats={incomeCats} expenseCats={expenseCats} />
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-xs text-gray-400">{untagged > 0 ? `${untagged} untagged` : 'All rows tagged'}</span>
-        {msg && <span className="text-xs text-emerald-700">{msg}</span>}
-        {err && <span className="text-xs text-red-600">{err}</span>}
+        <span className="text-xs text-ink-faint">{untagged > 0 ? `${untagged} untagged` : 'All rows tagged'}</span>
+        {msg && <span className="text-xs text-good">{msg}</span>}
+        {err && <span className="text-xs text-bad">{err}</span>}
         <button type="button" onClick={save} disabled={!dirty || saving}
-          className="ml-auto bg-emerald-600 text-white rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-40">
+          className="ml-auto bg-good text-white rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-40">
           {saving ? 'Saving…' : 'Save changes'}
         </button>
       </div>
@@ -846,17 +846,17 @@ function CategoryTotals({ title, tone, data, sum, untagged }: {
 }) {
   const rows = Object.values(data).sort((a, b) => b.amount - a.amount)
   return (
-    <div className="border border-gray-100 rounded-lg p-3">
+    <div className="border border-line-soft rounded-lg p-3">
       <div className="flex justify-between text-sm font-semibold mb-1.5">
         <span>{title}</span>
-        <span className={`tabular-nums ${tone === 'green' ? 'text-green-700' : 'text-red-700'}`}>{rupees(sum)}</span>
+        <span className={`tabular-nums ${tone === 'green' ? 'text-good' : 'text-bad'}`}>{rupees(sum)}</span>
       </div>
       {rows.length === 0 && untagged.count === 0 ? (
-        <p className="text-xs text-gray-400">No lines.</p>
+        <p className="text-xs text-ink-faint">No lines.</p>
       ) : (
         <div className="space-y-1">
           {rows.map((r, i) => (
-            <div key={i} className="flex justify-between text-xs text-gray-600">
+            <div key={i} className="flex justify-between text-xs text-ink-soft">
               <span className="truncate">{r.label}</span>
               <span className="tabular-nums">{rupees(r.amount)}</span>
             </div>
@@ -864,7 +864,7 @@ function CategoryTotals({ title, tone, data, sum, untagged }: {
           {/* Untagged remainder — makes the section reconcile (categories + untagged = total) and
               flags money that still needs a category. Expand the account below to tag those rows. */}
           {untagged.count > 0 && (
-            <div className="flex justify-between text-xs text-amber-700 border-t border-amber-100 pt-1 mt-1">
+            <div className="flex justify-between text-xs text-warn border-t border-warn pt-1 mt-1">
               <span className="truncate">⚠ Untagged · {untagged.count} line{untagged.count === 1 ? '' : 's'}</span>
               <span className="tabular-nums">{rupees(untagged.amount)}</span>
             </div>

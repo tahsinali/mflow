@@ -24,24 +24,24 @@ export default function MaterialsEditor({
         <div key={i} className="flex gap-1.5 items-start">
           <input value={m.item} disabled={disabled} placeholder="Item / part"
             onChange={e => set(i, { item: e.target.value })}
-            className="flex-1 border border-gray-200 rounded-lg px-2.5 py-2 text-sm" />
+            className="flex-1 border border-line rounded-lg px-2.5 py-2 text-sm" />
           <input value={m.qty ?? ''} disabled={disabled} type="number" min={0} placeholder="Qty"
             onChange={e => set(i, { qty: num(e.target.value) })}
-            className="w-16 border border-gray-200 rounded-lg px-2 py-2 text-sm tabular-nums" />
+            className="w-16 border border-line rounded-lg px-2 py-2 text-sm tabular-nums" />
           <input value={m.unit ?? ''} disabled={disabled} placeholder="Unit"
             onChange={e => set(i, { unit: e.target.value })}
-            className="w-16 border border-gray-200 rounded-lg px-2 py-2 text-sm" />
+            className="w-16 border border-line rounded-lg px-2 py-2 text-sm" />
           {showCost && (
             <input value={m.cost ?? ''} disabled={disabled} type="number" min={0} placeholder="₹"
               onChange={e => set(i, { cost: num(e.target.value) })}
-              className="w-20 border border-gray-200 rounded-lg px-2 py-2 text-sm tabular-nums" />
+              className="w-20 border border-line rounded-lg px-2 py-2 text-sm tabular-nums" />
           )}
           <button type="button" onClick={() => remove(i)} disabled={disabled}
-            className="p-2 text-gray-400 hover:text-red-600 shrink-0"><X className="w-4 h-4" /></button>
+            className="p-2 text-ink-faint hover:text-bad shrink-0"><X className="w-4 h-4" /></button>
         </div>
       ))}
       <button type="button" onClick={add} disabled={disabled}
-        className="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-1">
+        className="text-xs text-accent hover:text-accent flex items-center gap-1">
         <Plus className="w-3.5 h-3.5" /> Add material
       </button>
     </div>

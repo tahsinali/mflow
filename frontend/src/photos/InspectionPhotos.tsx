@@ -63,13 +63,13 @@ export function ReadingPhotoButton({ tag, photos, onChange, upload, disabled }: 
     <span className="inline-flex items-center gap-1">
       <CameraCapture onCapture={f => void add([f])} disabled={disabled || busy || full}
         namePrefix={`insp-${tag}`} label={busy ? '⏳' : '📷'} />
-      <label className={`rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-[11px] text-gray-600 ${disabled || busy || full ? 'opacity-40' : 'cursor-pointer'}`}>
+      <label className={`rounded-lg border border-line bg-surface-alt px-2 py-1.5 text-[11px] text-ink-soft ${disabled || busy || full ? 'opacity-40' : 'cursor-pointer'}`}>
         File
         <input type="file" accept="image/*" multiple hidden disabled={disabled || busy || full}
           onChange={ev => { void add(Array.from(ev.target.files ?? []), true); ev.target.value = '' }} />
       </label>
-      {mine.length > 0 && <span className="text-[11px] font-medium text-green-700">{mine.length} ✓</span>}
-      {err && <span className="text-[11px] text-red-600">{err}</span>}
+      {mine.length > 0 && <span className="text-[11px] font-medium text-good">{mine.length} ✓</span>}
+      {err && <span className="text-[11px] text-bad">{err}</span>}
     </span>
   )
 }
@@ -88,18 +88,18 @@ export function InspectionPhotoGallery(
     <div className="space-y-1.5">
       {Object.entries(groups).map(([tag, list]) => (
         <div key={tag} className="flex items-center gap-2">
-          <span className="w-24 shrink-0 text-[11px] text-gray-500">{tagLabel(tag)}</span>
+          <span className="w-24 shrink-0 text-[11px] text-ink-soft">{tagLabel(tag)}</span>
           <div className="flex flex-wrap gap-1.5">
             {list.map(p => (
               <span key={p.url} className="relative">
                 <a href={p.url} target="_blank" rel="noreferrer">
                   <img src={p.url} alt={tagLabel(tag)} loading="lazy"
-                    className={`size-22 rounded-lg border object-cover ${p.dateUnverified ? 'border-amber-400' : 'border-gray-200'}`}
+                    className={`size-22 rounded-lg border object-cover ${p.dateUnverified ? 'border-warn' : 'border-line'}`}
                     onError={ev => { (ev.currentTarget as HTMLImageElement).style.display = 'none' }} />
                 </a>
                 {p.dateUnverified && (
                   <span title="Capture date could not be verified from the file"
-                    className="absolute bottom-0.5 left-0.5 rounded bg-amber-500 px-1 text-[9px] font-medium leading-tight text-white">⚠ date?</span>
+                    className="absolute bottom-0.5 left-0.5 rounded bg-warn px-1 text-[9px] font-medium leading-tight text-white">⚠ date?</span>
                 )}
                 {onChange && !disabled && (
                   <button type="button" aria-label={`Remove ${tagLabel(tag)} photo`}
@@ -107,7 +107,7 @@ export function InspectionPhotoGallery(
                     // from Storage — not just the URL from the form. Fire-and-forget: the form updates
                     // immediately; a failed delete leaves an orphan, never a stuck reference.
                     onClick={() => { void deletePhoto(p.url); onChange(photos.filter(x => x.url !== p.url)) }}
-                    className="absolute -right-1.5 -top-1.5 size-5 rounded-full bg-gray-700 text-[11px] leading-none text-white">×</button>
+                    className="absolute -right-1.5 -top-1.5 size-5 rounded-full bg-ink-soft text-[11px] leading-none text-white">×</button>
                 )}
               </span>
             ))}

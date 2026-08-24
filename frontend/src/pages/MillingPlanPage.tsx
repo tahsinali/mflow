@@ -18,12 +18,12 @@ export default function MillingPlanPage() {
   const [tab, setTab] = useState<Tab>('plan')
   return (
     <div>
-      <div className="bg-gray-50 px-4 pt-4">
-        <div className="max-w-4xl mx-auto flex gap-1 border-b border-gray-200">
+      <div className="bg-surface-alt px-4 pt-4">
+        <div className="max-w-4xl mx-auto flex gap-1 border-b border-line">
           {TABS.map(t => (
             <button key={t.key} onClick={() => setTab(t.key)}
               className={`px-4 py-2 text-sm font-semibold rounded-t-lg -mb-px border-b-2 ${
-                tab === t.key ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-400 hover:text-gray-600'
+                tab === t.key ? 'border-ink text-ink' : 'border-transparent text-ink-faint hover:text-ink-soft'
               }`}>
               {t.label}
             </button>

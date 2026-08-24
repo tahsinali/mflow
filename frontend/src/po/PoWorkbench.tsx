@@ -68,8 +68,8 @@ interface Vendor { _id: string; name: string }
 // One editable row in the multi-item PO builder.
 interface CartRow { itemId: string; vendorId: string; qty: string; cost: string; gst: string }
 const STOCK_PILL: Record<string, string> = {
-  ok: 'bg-gray-100 text-gray-500', amber: 'bg-amber-100 text-amber-700',
-  red: 'bg-red-100 text-red-700', out: 'bg-red-100 text-red-700 font-bold',
+  ok: 'bg-surface-alt text-ink-soft', amber: 'bg-warn-soft text-warn',
+  red: 'bg-bad-soft text-bad', out: 'bg-bad-soft text-bad font-bold',
 }
 
 export interface PoWorkbenchConfig {
@@ -123,13 +123,13 @@ function rangeFor(preset: Preset, from: string, to: string): { from?: string; to
 }
 
 const STATUS_PILL: Record<PoStatus, { cls: string; label: string }> = {
-  draft: { cls: 'bg-amber-100 text-amber-700', label: 'draft' },
-  pending_approval: { cls: 'bg-purple-100 text-purple-700', label: 'awaiting approval' },
-  approved: { cls: 'bg-blue-100 text-blue-700', label: 'approved' },
-  sent: { cls: 'bg-green-100 text-green-700', label: 'sent' },
-  partially_received: { cls: 'bg-orange-100 text-orange-700', label: 'partial' },
-  received: { cls: 'bg-teal-100 text-teal-700', label: 'received' },
-  closed: { cls: 'bg-gray-100 text-gray-600', label: 'closed' },
+  draft: { cls: 'bg-warn-soft text-warn', label: 'draft' },
+  pending_approval: { cls: 'bg-accent-soft text-accent', label: 'awaiting approval' },
+  approved: { cls: 'bg-accent-soft text-accent', label: 'approved' },
+  sent: { cls: 'bg-good-soft text-good', label: 'sent' },
+  partially_received: { cls: 'bg-warn-soft text-warn', label: 'partial' },
+  received: { cls: 'bg-good-soft text-good', label: 'received' },
+  closed: { cls: 'bg-surface-alt text-ink-soft', label: 'closed' },
 }
 
 async function downloadPdf(apiBase: string, poId: string, poNumber: string) {
@@ -266,26 +266,26 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone,
   }
 
   return (
-    <div className="border border-gray-100 rounded-lg p-3 space-y-3 mt-1">
-      <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Record receipt</p>
+    <div className="border border-line-soft rounded-lg p-3 space-y-3 mt-1">
+      <p className="text-xs font-semibold text-ink-soft uppercase tracking-wide">Record receipt</p>
       <div className="space-y-2">
         {(po.lines ?? []).map((line, idx) => (
           <div key={idx} className="space-y-1">
             <div className="flex items-center gap-2">
-              <span className="flex-1 text-xs text-gray-700 truncate">{nameMap.get(line.materialId) ?? line.materialId}</span>
-              <span className="text-xs text-gray-400 tabular-nums whitespace-nowrap">{line.qtyReceived}/{line.qtyOrdered}</span>
+              <span className="flex-1 text-xs text-ink-soft truncate">{nameMap.get(line.materialId) ?? line.materialId}</span>
+              <span className="text-xs text-ink-faint tabular-nums whitespace-nowrap">{line.qtyReceived}/{line.qtyOrdered}</span>
               <input type="number" min={0} placeholder="qty" value={qtys[idx] ?? ''}
                 onChange={e => setQtys(p => ({ ...p, [idx]: e.target.value }))}
-                className="w-16 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
+                className="w-16 border border-line rounded px-2 py-0.5 text-sm text-right tabular-nums" />
               <input type="number" min={0} step="0.01" placeholder="₹/unit"
                 value={costs[idx] ?? ''} onChange={e => setCosts(p => ({ ...p, [idx]: e.target.value }))}
                 title="Actual cost ₹/unit"
-                className="w-24 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
+                className="w-24 border border-line rounded px-2 py-0.5 text-sm text-right tabular-nums" />
             </div>
             {mode === 'whitelabel' && (Number(qtys[idx]) || 0) > 0 && (
               <input value={batches[idx] ?? ''} onChange={e => setBatches(p => ({ ...p, [idx]: e.target.value }))}
                 placeholder="Batch code on the incoming goods"
-                className="w-full border border-gray-200 rounded px-2 py-1 text-xs" />
+                className="w-full border border-line rounded px-2 py-1 text-xs" />
             )}
           </div>
         ))}
@@ -297,19 +297,19 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone,
           const cost = costs[idx] !== undefined && costs[idx] !== '' ? Number(costs[idx]) : Number(line.estUnitCost) || 0
           return s + q * cost
         }, 0)
-        return total > 0 ? <p className="text-xs text-gray-600 text-right font-medium">Receipt cost: {rupees(total)}</p> : null
+        return total > 0 ? <p className="text-xs text-ink-soft text-right font-medium">Receipt cost: {rupees(total)}</p> : null
       })()}
       {/* Receipt photo(s) — at least one required. Take live photos (camera) or choose files. */}
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-gray-600">Receipt photo <span className="text-red-500">*</span></label>
+        <label className="block text-xs font-medium text-ink-soft">Receipt photo <span className="text-bad">*</span></label>
         <LocalPhotoPicker files={photos} onChange={p => { setPhotos(p); setErr(null) }} disabled={busy} />
-        {!photos.length && <p className="text-[11px] text-gray-400">Take a photo of the physical receipt, or attach one, to record.</p>}
+        {!photos.length && <p className="text-[11px] text-ink-faint">Take a photo of the physical receipt, or attach one, to record.</p>}
       </div>
-      {err && <p className="text-xs text-red-600">{err}</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
       <button onClick={record} disabled={busy || !photos.length}
-        className="w-full bg-teal-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+        className="w-full bg-good text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
         {busy ? 'Recording…' : 'Record receipt'}</button>
-      {hint && <p className="text-[11px] text-gray-400">{hint}</p>}
+      {hint && <p className="text-[11px] text-ink-faint">{hint}</p>}
     </div>
   )
 }
@@ -554,61 +554,61 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
     } finally { setReceiptBusy(null) }
   }
 
-  if (loading) return <div className="p-4 text-sm text-gray-500">Loading POs…</div>
+  if (loading) return <div className="p-4 text-sm text-ink-soft">Loading POs…</div>
 
   return (
-    <div className={embedded ? 'space-y-4' : 'min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto'}>
+    <div className={embedded ? 'space-y-4' : 'min-h-screen bg-surface-alt p-4 space-y-4 max-w-2xl mx-auto'}>
       {embedded
-        ? <h2 className="font-semibold text-gray-900 pt-2 border-t border-gray-200">{config.title}</h2>
-        : <h1 className="font-semibold text-gray-900">{config.title}</h1>}
+        ? <h2 className="font-semibold text-ink pt-2 border-t border-line">{config.title}</h2>
+        : <h1 className="font-semibold text-ink">{config.title}</h1>}
       {!embedded && config.links && config.links.length > 0 && (
         <div className="flex flex-wrap gap-3">
           {config.links.map(l => (
-            <a key={l.href} href={l.href} className={`text-sm ${l.primary ? 'font-medium ' : ''}text-blue-600`}>{l.label}</a>
+            <a key={l.href} href={l.href} className={`text-sm ${l.primary ? 'font-medium ' : ''}text-accent`}>{l.label}</a>
           ))}
         </div>
       )}
-      {err && <p className="text-sm text-red-600">{err}</p>}
+      {err && <p className="text-sm text-bad">{err}</p>}
       {banner && (
-        <div className="rounded-lg bg-purple-50 border border-purple-200 px-3 py-2 text-sm text-purple-800">{banner}</div>
+        <div className="rounded-lg bg-accent-soft border border-accent px-3 py-2 text-sm text-accent">{banner}</div>
       )}
       {flash && (
-        <div className="rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-800">✓ {flash}</div>
+        <div className="rounded-lg bg-good-soft border border-good px-3 py-2 text-sm text-good">✓ {flash}</div>
       )}
 
       {/* Generate drafts (raw + packing only) */}
       {config.generateDraftsEndpoint && (
-        <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-          <p className="text-sm font-medium text-gray-700">Generate draft POs from low-stock {noun}s</p>
-          <p className="text-xs text-gray-400">One PO per vendor for {noun}s below par level that have a preferred vendor.</p>
-          {genErr && <p className="text-xs text-red-600">{genErr}</p>}
+        <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
+          <p className="text-sm font-medium text-ink-soft">Generate draft POs from low-stock {noun}s</p>
+          <p className="text-xs text-ink-faint">One PO per vendor for {noun}s below par level that have a preferred vendor.</p>
+          {genErr && <p className="text-xs text-bad">{genErr}</p>}
           <button onClick={generateDrafts} disabled={generating}
-            className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+            className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
             {generating ? 'Generating…' : 'Generate drafts from low stock'}</button>
         </div>
       )}
 
       {/* Multi-item PO builder — add several items, create one draft PO per vendor */}
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-        <p className="text-sm font-medium text-gray-700">Build purchase orders — add {noun}s, grouped by vendor</p>
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
+        <p className="text-sm font-medium text-ink-soft">Build purchase orders — add {noun}s, grouped by vendor</p>
 
         {/* Search / combobox to add items */}
         <div className="relative">
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder={`Search ${noun}s to add…`}
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            className="w-full border border-line rounded-lg px-3 py-2 text-sm" />
           {searchMatches.length > 0 && (
-            <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-60 overflow-auto">
+            <div className="absolute z-10 left-0 right-0 mt-1 bg-surface border border-line rounded-lg shadow-lg max-h-60 overflow-auto">
               {searchMatches.map(it => {
                 const sug = toOrder(it)
                 return (
                   <button key={it.id} onClick={() => addToCart(it)}
-                    className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center justify-between gap-2">
+                    className="w-full text-left px-3 py-2 text-sm hover:bg-surface-alt flex items-center justify-between gap-2">
                     <span className="truncate">{it.name}</span>
                     {config.richStock && it.status && (
                       <span className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-[11px] text-gray-400 tabular-nums">{it.onHand ?? 0}{it.unit ? ` ${it.unit}` : ''}</span>
+                        <span className="text-[11px] text-ink-faint tabular-nums">{it.onHand ?? 0}{it.unit ? ` ${it.unit}` : ''}</span>
                         <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${STOCK_PILL[it.status] ?? ''}`}>{it.status}</span>
-                        {sug != null && <span className={`text-[11px] tabular-nums ${sug > 0 ? 'text-gray-600' : 'text-gray-300'}`}>order {sug}</span>}
+                        {sug != null && <span className={`text-[11px] tabular-nums ${sug > 0 ? 'text-ink-soft' : 'text-ink-faint'}`}>order {sug}</span>}
                       </span>
                     )}
                   </button>
@@ -623,33 +623,33 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
           const it = itemById.get(r.itemId)
           const sug = toOrder(it)
           return (
-            <div key={i} className="border border-gray-100 rounded-lg p-2 space-y-1.5">
+            <div key={i} className="border border-line-soft rounded-lg p-2 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-gray-800 truncate">{it?.name ?? r.itemId}</span>
-                <button onClick={() => removeRow(i)} className="text-gray-300 hover:text-red-600 shrink-0" title="Remove">✕</button>
+                <span className="text-sm font-medium text-ink truncate">{it?.name ?? r.itemId}</span>
+                <button onClick={() => removeRow(i)} className="text-ink-faint hover:text-bad shrink-0" title="Remove">✕</button>
               </div>
               {config.richStock && it?.status && (
                 <div className="flex items-center gap-2 text-[11px]">
-                  <span className="text-gray-400 tabular-nums">on hand {it.onHand ?? 0}{it.unit ? ` ${it.unit}` : ''}</span>
+                  <span className="text-ink-faint tabular-nums">on hand {it.onHand ?? 0}{it.unit ? ` ${it.unit}` : ''}</span>
                   <span className={`px-1.5 py-0.5 rounded-full ${STOCK_PILL[it.status] ?? ''}`}>{it.status}</span>
-                  {sug != null && <span className={`tabular-nums ${sug > 0 ? 'text-gray-600' : 'text-red-500'}`}>to order {sug}{it.unit ? ` ${it.unit}` : ''}</span>}
+                  {sug != null && <span className={`tabular-nums ${sug > 0 ? 'text-ink-soft' : 'text-bad'}`}>to order {sug}{it.unit ? ` ${it.unit}` : ''}</span>}
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-1.5">
                 <select value={r.vendorId} onChange={e => setRow(i, { vendorId: e.target.value })}
-                  className={`flex-1 min-w-[8rem] border rounded px-2 py-1 text-sm bg-white ${r.vendorId ? 'border-gray-200' : 'border-amber-300'}`}>
+                  className={`flex-1 min-w-[8rem] border rounded px-2 py-1 text-sm bg-surface ${r.vendorId ? 'border-line' : 'border-warn'}`}>
                   <option value="">— vendor —</option>
                   {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
                 </select>
                 <input type="number" min={1} placeholder={qtyLabel} value={r.qty} onChange={e => setRow(i, { qty: e.target.value })}
-                  className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
+                  className="w-16 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" />
                 <input type="number" min={0} step="0.01" placeholder="₹/unit" value={r.cost} onChange={e => setRow(i, { cost: e.target.value })}
-                  className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${Number(r.cost) > 0 ? 'border-gray-200' : 'border-amber-300'}`} />
+                  className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${Number(r.cost) > 0 ? 'border-line' : 'border-warn'}`} />
                 <input type="number" min={0} max={100} step="0.5" placeholder="GST%" value={r.gst} onChange={e => setRow(i, { gst: e.target.value })}
-                  className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
+                  className="w-16 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" />
               </div>
               {lastPrices[r.itemId] && (
-                <p className="text-[10px] text-gray-400">
+                <p className="text-[10px] text-ink-faint">
                   Prefilled from last PO: ₹{lastPrices[r.itemId].cost}{lastPrices[r.itemId].gst ? ` + ${lastPrices[r.itemId].gst}% GST` : ''} — edit if it changed
                 </p>
               )}
@@ -658,40 +658,40 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
         })}
 
         {cart.length > 0 && (
-          <p className="text-[11px] text-gray-400">
+          <p className="text-[11px] text-ink-faint">
             {(() => { const nv = new Set(cart.filter(r => r.vendorId).map(r => r.vendorId)).size
               return `${cart.length} ${noun}${cart.length === 1 ? '' : 's'} → ${nv} draft PO${nv === 1 ? '' : 's'} by vendor` })()}
           </p>
         )}
-        {cartErr && <p className="text-xs text-red-600">{cartErr}</p>}
+        {cartErr && <p className="text-xs text-bad">{cartErr}</p>}
         <button onClick={createPos} disabled={cartBusy || cart.length === 0}
-          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+          className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
           {cartBusy ? 'Creating…' : 'Create Draft PO(s)'}</button>
       </div>
 
       {/* Date-range filter over PO history */}
-      <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
+      <div className="bg-surface rounded-lg p-3 shadow-sm space-y-2">
         <div className="flex flex-wrap gap-1.5">
           {PRESETS.map(p => (
             <button key={p.key} onClick={() => setPreset(p.key)}
               className={`text-xs px-2.5 py-1 rounded-full border ${preset === p.key
-                ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200'}`}>
+                ? 'bg-ink text-canvas border-ink' : 'bg-surface text-ink-soft border-line'}`}>
               {p.label}</button>
           ))}
         </div>
         {preset === 'custom' && (
-          <div className="flex items-center gap-2 text-xs text-gray-500">
+          <div className="flex items-center gap-2 text-xs text-ink-soft">
             <input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)}
-              className="border border-gray-200 rounded-lg px-2 py-1 text-sm" />
+              className="border border-line rounded-lg px-2 py-1 text-sm" />
             <span>to</span>
             <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)}
-              className="border border-gray-200 rounded-lg px-2 py-1 text-sm" />
+              className="border border-line rounded-lg px-2 py-1 text-sm" />
           </div>
         )}
-        <p className="text-[11px] text-gray-400">Open POs (draft, awaiting approval, approved) always show, whatever the date range.</p>
+        <p className="text-[11px] text-ink-faint">Open POs (draft, awaiting approval, approved) always show, whatever the date range.</p>
       </div>
 
-      {pos.length === 0 && <p className="text-sm text-gray-400">No purchase orders in this range.</p>}
+      {pos.length === 0 && <p className="text-sm text-ink-faint">No purchase orders in this range.</p>}
 
       {pos.map(po => {
         const editable = po.status === 'draft' || (po.status === 'pending_approval' && isApprover)
@@ -701,65 +701,65 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
         const allPriced = rows.length > 0 && rows.every(l => Number(l.estUnitCost) > 0)
         const pill = STATUS_PILL[po.status]
         return (
-          <div key={po._id} className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+          <div key={po._id} className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
             <div className="flex justify-between items-start">
               <div>
-                <p className="text-sm font-semibold text-gray-900">{po.poNumber}</p>
-                <p className="text-xs text-gray-500">{po.vendorId?.name ?? '—'} · {fmtDate(po.createdAt)}</p>
+                <p className="text-sm font-semibold text-ink">{po.poNumber}</p>
+                <p className="text-xs text-ink-soft">{po.vendorId?.name ?? '—'} · {fmtDate(po.createdAt)}</p>
               </div>
               <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${pill.cls}`}>{pill.label}</span>
             </div>
 
             {rows.length > 0 ? (
-              <div className="border border-gray-100 rounded-lg overflow-hidden">
+              <div className="border border-line-soft rounded-lg overflow-hidden">
                 <table className="w-full text-sm">
-                  <thead><tr className="bg-gray-50 border-b border-gray-100">
-                    <th className="text-left px-3 py-2 text-xs font-medium text-gray-500">{noun[0].toUpperCase() + noun.slice(1)}</th>
-                    <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">To Order</th>
-                    <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">₹/unit</th>
-                    <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">GST %</th>
+                  <thead><tr className="bg-surface-alt border-b border-line-soft">
+                    <th className="text-left px-3 py-2 text-xs font-medium text-ink-soft">{noun[0].toUpperCase() + noun.slice(1)}</th>
+                    <th className="text-right px-2 py-2 text-xs font-medium text-ink-soft">To Order</th>
+                    <th className="text-right px-2 py-2 text-xs font-medium text-ink-soft">₹/unit</th>
+                    <th className="text-right px-2 py-2 text-xs font-medium text-ink-soft">GST %</th>
                   </tr></thead>
                   <tbody>
                     {rows.map((line, idx) => (
-                      <tr key={idx} className="border-t border-gray-50">
-                        <td className="px-3 py-2 text-gray-700 text-xs">{nameMap.get(line.materialId) ?? line.materialId}</td>
+                      <tr key={idx} className="border-t border-line-soft">
+                        <td className="px-3 py-2 text-ink-soft text-xs">{nameMap.get(line.materialId) ?? line.materialId}</td>
                         <td className="px-3 py-2 text-right">
                           {editable
                             ? <input type="number" min={0} value={draftLines[po._id]?.[idx]?.qtyOrdered ?? line.qtyOrdered}
                                 onChange={e => updateLineQty(po._id, idx, Number(e.target.value))}
-                                className="w-20 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
-                            : <span className="tabular-nums text-gray-900">{line.qtyOrdered}</span>}
+                                className="w-20 border border-line rounded px-2 py-0.5 text-sm text-right tabular-nums" />
+                            : <span className="tabular-nums text-ink">{line.qtyOrdered}</span>}
                         </td>
                         <td className="px-2 py-2 text-right">
                           {editable
                             ? <input type="number" min={0} step="0.01" placeholder="—"
                                 value={draftLines[po._id]?.[idx]?.estUnitCost ?? line.estUnitCost ?? ''}
                                 onChange={e => updateLineCost(po._id, idx, Number(e.target.value))}
-                                className={`w-16 border rounded px-2 py-0.5 text-sm text-right tabular-nums ${Number(draftLines[po._id]?.[idx]?.estUnitCost ?? line.estUnitCost) > 0 ? 'border-gray-200' : 'border-amber-300'}`} />
-                            : <span className="tabular-nums text-gray-900">{line.unitCost ?? line.estUnitCost ?? '—'}</span>}
+                                className={`w-16 border rounded px-2 py-0.5 text-sm text-right tabular-nums ${Number(draftLines[po._id]?.[idx]?.estUnitCost ?? line.estUnitCost) > 0 ? 'border-line' : 'border-warn'}`} />
+                            : <span className="tabular-nums text-ink">{line.unitCost ?? line.estUnitCost ?? '—'}</span>}
                         </td>
                         <td className="px-2 py-2 text-right">
                           {editable
                             ? <input type="number" min={0} max={100} step="0.5" placeholder="0"
                                 value={draftLines[po._id]?.[idx]?.gstRate ?? line.gstRate ?? ''}
                                 onChange={e => updateLineGst(po._id, idx, Number(e.target.value))}
-                                className="w-14 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
-                            : <span className="tabular-nums text-gray-500">{line.gstRate ?? 0}</span>}
+                                className="w-14 border border-line rounded px-2 py-0.5 text-sm text-right tabular-nums" />
+                            : <span className="tabular-nums text-ink-soft">{line.gstRate ?? 0}</span>}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            ) : <p className="text-xs text-gray-400">No lines on this PO.</p>}
+            ) : <p className="text-xs text-ink-faint">No lines on this PO.</p>}
             {rows.length > 0 && (
-              <p className="text-xs text-gray-600 text-right font-medium">
+              <p className="text-xs text-ink-soft text-right font-medium">
                 Total (incl. GST): {rupees(rows.reduce((s, l) => s + lineValue(l), 0))}
               </p>
             )}
 
             {/* Approval trail */}
-            <p className="text-[11px] text-gray-400">
+            <p className="text-[11px] text-ink-faint">
               {po.createdByName ? `Raised by ${po.createdByName}` : 'Raised'}
               {po.approvedByName && po.approvedAt ? ` · Approved by ${po.approvedByName} on ${fmtDate(po.approvedAt)}` : ''}
               {po.receivedByName && po.receivedAt ? ` · Received by ${po.receivedByName} on ${fmtDate(po.receivedAt)}` : ''}
@@ -774,7 +774,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                 carry no actions. */}
             {po.receipts && po.receipts.length > 0 && (
               <div className="space-y-1">
-                <span className="text-[11px] text-gray-400">Receipts:</span>
+                <span className="text-[11px] text-ink-faint">Receipts:</span>
                 {po.receipts.map((r, i) => {
                   // Pre-feature receipts carry an _id but no per-line detail — the backend refuses to
                   // reverse those (`receipt_not_reversible`), so only show the actions for receipts
@@ -782,64 +782,64 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                   const canAct = !!config.receiveMode && isStockManager && !!r._id && !!r.lines?.length
                   return (
                     <div key={r._id ?? i} className="flex flex-wrap items-center gap-2 text-[11px]">
-                      <a href={r.photoUrl} target="_blank" rel="noreferrer" className="text-blue-600 underline">📄 {i + 1}</a>
+                      <a href={r.photoUrl} target="_blank" rel="noreferrer" className="text-accent underline">📄 {i + 1}</a>
                       {(r.receivedByName || r.receivedAt) && (
-                        <span className="text-gray-400">
+                        <span className="text-ink-faint">
                           {r.receivedByName ?? 'Received'}{r.receivedAt ? ` · ${fmtDate(r.receivedAt)}` : ''}
                         </span>
                       )}
                       {r.reversedAt ? (
                         // reversedBy is a Firebase UID (no name is stored) — not worth surfacing raw.
-                        <span className="text-gray-400 italic line-through">Reversed</span>
+                        <span className="text-ink-faint italic line-through">Reversed</span>
                       ) : canAct ? (
                         <>
                           <button onClick={() => reverseReceipt(po._id, r._id!)}
                             disabled={receiptBusy === `reverse:${r._id}`}
-                            className="text-red-600 underline disabled:opacity-40">
+                            className="text-bad underline disabled:opacity-40">
                             {receiptBusy === `reverse:${r._id}` ? 'Reversing…' : 'Reverse'}</button>
                           <button
                             onClick={() => reverseReceipt(po._id, r._id!,
                               (r.lines ?? []).map(l => ({ index: l.index, qty: l.qty, unitCost: l.unitCost })))}
                             disabled={receiptBusy === `reverse:${r._id}`}
-                            className="text-blue-600 underline disabled:opacity-40">
+                            className="text-accent underline disabled:opacity-40">
                             Edit</button>
                         </>
                       ) : null}
-                      {r._id && receiptErr[r._id] && <span className="w-full text-red-600">{receiptErr[r._id]}</span>}
+                      {r._id && receiptErr[r._id] && <span className="w-full text-bad">{receiptErr[r._id]}</span>}
                     </div>
                   )
                 })}
               </div>
             )}
 
-            {rowErr[po._id] && <p className="text-xs text-red-600">{rowErr[po._id]}</p>}
+            {rowErr[po._id] && <p className="text-xs text-bad">{rowErr[po._id]}</p>}
 
             {/* Draft / pending actions */}
             {(po.status === 'draft' || po.status === 'pending_approval') && (
               <div className="space-y-2">
                 {editable && (
                   <button onClick={() => saveLines(po._id)} disabled={busy === `save:${po._id}`}
-                    className="w-full border border-gray-200 text-gray-700 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                    className="w-full border border-line text-ink-soft rounded-lg py-2 text-sm font-medium disabled:opacity-40">
                     {busy === `save:${po._id}` ? 'Saving…' : 'Save quantities'}</button>
                 )}
                 {isApprover ? (
                   // Managers approve outright (from draft or a pending queue item) — needs all lines priced.
                   <>
                     <button onClick={() => approvePo(po._id)} disabled={busy === `approve:${po._id}` || !allPriced}
-                      className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+                      className="w-full bg-accent text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
                       {busy === `approve:${po._id}` ? 'Approving…' : 'Approve'}</button>
-                    {!allPriced && <p className="text-[11px] text-amber-600">Enter a ₹/unit on every line to approve.</p>}
+                    {!allPriced && <p className="text-[11px] text-warn">Enter a ₹/unit on every line to approve.</p>}
                   </>
                 ) : po.status === 'draft' ? (
                   <button onClick={() => submitPo(po._id)} disabled={busy === `submit:${po._id}`}
-                    className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+                    className="w-full bg-accent text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
                     {busy === `submit:${po._id}` ? 'Submitting…' : 'Submit for approval'}</button>
                 ) : (
-                  <p className="text-xs text-purple-700 text-center">Submitted — awaiting the plant manager.</p>
+                  <p className="text-xs text-accent text-center">Submitted — awaiting the plant manager.</p>
                 )}
                 {canReject && (
                   <button onClick={() => rejectPo(po._id)} disabled={busy === `reject:${po._id}`}
-                    className="w-full border border-red-200 text-red-600 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                    className="w-full border border-bad text-bad rounded-lg py-2 text-sm font-medium disabled:opacity-40">
                     {busy === `reject:${po._id}` ? 'Rejecting…' : 'Reject'}</button>
                 )}
               </div>
@@ -851,10 +851,10 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                 {isStockManager && (
                   <div className="flex gap-2">
                     <button onClick={() => download(po)} disabled={busy === `download:${po._id}`}
-                      className="flex-1 border border-blue-200 text-blue-600 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                      className="flex-1 border border-accent text-accent rounded-lg py-2 text-sm font-medium disabled:opacity-40">
                       {busy === `download:${po._id}` ? 'Downloading…' : 'Download PDF'}</button>
                     <button onClick={() => copyText(po)}
-                      className="flex-1 border border-gray-200 text-gray-700 rounded-lg py-2 text-sm font-medium">
+                      className="flex-1 border border-line text-ink-soft rounded-lg py-2 text-sm font-medium">
                       Copy as text</button>
                   </div>
                 )}
@@ -870,7 +870,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                 {isStockManager && (
                   <button onClick={() => closeWithConfirm(po, outstandingOf(po), false)}
                     disabled={busy === `close:${po._id}`}
-                    className="w-full border border-gray-300 text-gray-600 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                    className="w-full border border-line text-ink-soft rounded-lg py-2 text-sm font-medium disabled:opacity-40">
                     {busy === `close:${po._id}` ? 'Closing…' : 'Close PO'}</button>
                 )}
               </div>

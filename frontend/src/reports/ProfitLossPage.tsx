@@ -181,10 +181,10 @@ export default function ProfitLossPage() {
   // after each keystroke. Returning JSX from a function keeps the same element type, so inputs persist.
   const bpsEl = (pct: number, k: string, goodUp: boolean) => {
     const d = bpsFor(pct, k)
-    if (d === null) return <span className="text-gray-400">—</span>
-    if (d === 0) return <span className="text-gray-400">±0 bps</span>
+    if (d === null) return <span className="text-ink-faint">—</span>
+    if (d === 0) return <span className="text-ink-faint">±0 bps</span>
     const favorable = goodUp ? d > 0 : d < 0
-    return <span className={favorable ? 'text-emerald-600' : 'text-rose-600'}>{d > 0 ? '▲ +' : '▼ '}{d} bps</span>
+    return <span className={favorable ? 'text-good' : 'text-bad'}>{d > 0 ? '▲ +' : '▼ '}{d} bps</span>
   }
 
   const moneyCell = (lineKey: string, ch: string, editable: boolean) => {
@@ -205,15 +205,15 @@ export default function ProfitLossPage() {
               onFocus={() => { setFocusKey(moneyKey); setBuffer(String(Math.round(v))) }}
               onBlur={() => setFocusKey(k => k === moneyKey ? null : k)}
               onChange={e => { const raw = e.target.value.replace(/[^0-9]/g, ''); setBuffer(raw); setCell(lineKey, ch, raw) }}
-              className={`w-24 text-right tabular-nums rounded border px-1.5 py-1 text-sm ${isEdited ? 'border-amber-400 bg-amber-50' : 'border-amber-300 bg-amber-50/60'} focus:outline focus:outline-2 focus:outline-emerald-600 focus:bg-white`} />
+              className={`w-24 text-right tabular-nums rounded border px-1.5 py-1 text-sm ${isEdited ? 'border-warn bg-warn-soft' : 'border-warn bg-warn-soft/60'} focus:outline focus:outline-2 focus:outline-emerald-600 focus:bg-surface`} />
           : <div className="p-1 tabular-nums">{rupees(v)}</div>}
         {showPct && (pctEditable
           ? <input value={pctShown} inputMode="decimal"
               onFocus={() => { setFocusKey(pctKey); setBuffer(pctVal.toFixed(1)) }}
               onBlur={() => setFocusKey(k => k === pctKey ? null : k)}
               onChange={e => { const raw = e.target.value.replace(/[^0-9.]/g, ''); setBuffer(raw); setPct(lineKey, ch, raw) }}
-              className="mt-0.5 w-24 text-right tabular-nums rounded border border-sky-300 bg-sky-50/60 px-1.5 py-0.5 text-[11px] focus:outline focus:outline-2 focus:outline-sky-600 focus:bg-white" />
-          : <div className="mt-0.5 text-[10px] text-gray-400 tabular-nums">{pctVal.toFixed(1)}%</div>)}
+              className="mt-0.5 w-24 text-right tabular-nums rounded border border-accent bg-accent-soft/60 px-1.5 py-0.5 text-[11px] focus:outline focus:outline-2 focus:outline-sky-600 focus:bg-surface" />
+          : <div className="mt-0.5 text-[10px] text-ink-faint tabular-nums">{pctVal.toFixed(1)}%</div>)}
       </td>
     )
   }
@@ -222,43 +222,43 @@ export default function ProfitLossPage() {
     <div className="p-4">
       <div className="flex flex-wrap items-center gap-3 mb-1">
         <h1 className="text-xl font-semibold">MIS</h1>
-        <label className="text-sm text-gray-500 flex items-center gap-1">Month
+        <label className="text-sm text-ink-soft flex items-center gap-1">Month
           <input type="month" value={month} onChange={e => { setMonth(e.target.value); setCompare(prevMonthOf(e.target.value)) }} className="border rounded px-2 py-1" /></label>
-        <label className="text-sm text-gray-500 flex items-center gap-1">Compare
+        <label className="text-sm text-ink-soft flex items-center gap-1">Compare
           <input type="month" value={compare} onChange={e => setCompare(e.target.value)} className="border rounded px-2 py-1" /></label>
-        <div className="inline-flex bg-gray-100 rounded-lg p-0.5">
+        <div className="inline-flex bg-surface-alt rounded-lg p-0.5">
           {(['actuals', 'whatif'] as Mode[]).map(m => (
             <button key={m} onClick={() => switchMode(m)}
-              className={`text-sm font-medium px-3 py-1 rounded-md ${mode === m ? 'bg-emerald-700 text-white' : 'text-gray-500'}`}>
+              className={`text-sm font-medium px-3 py-1 rounded-md ${mode === m ? 'bg-good text-white' : 'text-ink-soft'}`}>
               {m === 'actuals' ? 'Actuals' : 'What-if analysis'}
             </button>
           ))}
         </div>
         <div className="ml-auto flex items-center gap-2">
           <button onClick={exportCsv} className="text-sm border rounded px-3 py-1">Export CSV</button>
-          <button onClick={addChannel} className="text-sm border border-dashed border-emerald-600 text-emerald-700 rounded px-3 py-1">+ Add channel</button>
+          <button onClick={addChannel} className="text-sm border border-dashed border-good text-good rounded px-3 py-1">+ Add channel</button>
           {mode === 'actuals' ? (
             <>
               <button onClick={() => { setEdits({}); setAddedChannels([]) }} disabled={!dirty} className="text-sm border rounded px-3 py-1 disabled:opacity-40">Revert</button>
-              <button onClick={save} disabled={!dirty || saving} className="text-sm bg-emerald-700 text-white rounded px-3 py-1 disabled:opacity-40">{savedFlash ? 'Saved ✓' : 'Save figures'}</button>
+              <button onClick={save} disabled={!dirty || saving} className="text-sm bg-good text-white rounded px-3 py-1 disabled:opacity-40">{savedFlash ? 'Saved ✓' : 'Save figures'}</button>
             </>
           ) : (
             <>
-              <button onClick={saveScenario} className="text-sm border border-emerald-600 text-emerald-700 rounded px-3 py-1">📌 Save scenario</button>
+              <button onClick={saveScenario} className="text-sm border border-good text-good rounded px-3 py-1">📌 Save scenario</button>
               <button onClick={() => { setEdits({}); setAddedChannels([]) }} disabled={!dirty && !addedChannels.length} className="text-sm border rounded px-3 py-1 disabled:opacity-40">Discard scenario</button>
             </>
           )}
         </div>
       </div>
-      <p className="text-sm text-gray-500 mb-3">Per-channel columns sum into Combined. Each Combined line as ₹, % of revenue, and Δ vs {report?.compareMonth ? monthLabel(report.compareMonth) : 'the comparison month'} in basis points.</p>
+      <p className="text-sm text-ink-soft mb-3">Per-channel columns sum into Combined. Each Combined line as ₹, % of revenue, and Δ vs {report?.compareMonth ? monthLabel(report.compareMonth) : 'the comparison month'} in basis points.</p>
 
-      {err && <div className="text-amber-700 bg-amber-50 border border-amber-200 rounded p-3 mb-3">{err}</div>}
+      {err && <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">{err}</div>}
 
       {mode === 'whatif' && scenario && (
-        <div className="flex flex-wrap items-center gap-4 mb-3 rounded-lg border border-emerald-600 bg-emerald-50 px-4 py-3">
-          <span className="text-xs font-bold tracking-wider uppercase text-emerald-800">◆ What-if analysis</span>
-          <span className="text-sm text-gray-600">Scenario EBITDA <b className="text-lg text-gray-900 tabular-nums">{lakh(scenario.eb)}</b> · {scenario.pct.toFixed(1)}% of revenue</span>
-          <span className={`text-sm font-bold tabular-nums ${scenario.deltaBps > 0 ? 'text-emerald-600' : scenario.deltaBps < 0 ? 'text-rose-600' : 'text-gray-400'}`}>
+        <div className="flex flex-wrap items-center gap-4 mb-3 rounded-lg border border-good bg-good-soft px-4 py-3">
+          <span className="text-xs font-bold tracking-wider uppercase text-good">◆ What-if analysis</span>
+          <span className="text-sm text-ink-soft">Scenario EBITDA <b className="text-lg text-ink tabular-nums">{lakh(scenario.eb)}</b> · {scenario.pct.toFixed(1)}% of revenue</span>
+          <span className={`text-sm font-bold tabular-nums ${scenario.deltaBps > 0 ? 'text-good' : scenario.deltaBps < 0 ? 'text-bad' : 'text-ink-faint'}`}>
             {scenario.deltaBps > 0 ? '▲ +' : scenario.deltaBps < 0 ? '▼ ' : '±'}{scenario.deltaBps} bps vs actual
           </span>
         </div>
@@ -279,24 +279,24 @@ export default function ProfitLossPage() {
         const metrics = [{ key: 'cm1' as const, label: 'CM1' }, { key: 'cm2' as const, label: 'CM2' }, { key: 'ebitda' as const, label: 'EBITDA' }]
         const basePct = { cm1: pctOf(base.cm1, base.rev), cm2: pctOf(base.cm2, base.rev), ebitda: pctOf(base.ebitda, base.rev) }
         return (
-          <div className="mb-4 rounded-lg border border-gray-200 overflow-x-auto">
-            <div className="px-3 py-2 bg-gray-50 flex flex-wrap items-baseline gap-x-2">
-              <span className="text-[11px] font-bold uppercase tracking-wide text-gray-500">◆ Scenario comparison — saved What-if snapshots vs Actual</span>
-              <span className="text-[11px] text-amber-600">⚠ Temporary — these snapshots clear when you reload the page.</span>
+          <div className="mb-4 rounded-lg border border-line overflow-x-auto">
+            <div className="px-3 py-2 bg-surface-alt flex flex-wrap items-baseline gap-x-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-ink-soft">◆ Scenario comparison — saved What-if snapshots vs Actual</span>
+              <span className="text-[11px] text-warn">⚠ Temporary — these snapshots clear when you reload the page.</span>
             </div>
             <table className="min-w-full text-sm">
               <thead>
-                <tr className="text-gray-500 text-[11px] uppercase align-bottom">
+                <tr className="text-ink-soft text-[11px] uppercase align-bottom">
                   <th className="text-left p-2">Metric</th>
                   {cols.map(c => (
                     <th key={c.id} className="text-right p-2">
                       {!c.scenario
-                        ? <span className="font-semibold text-gray-700">Actual</span>
+                        ? <span className="font-semibold text-ink-soft">Actual</span>
                         : <div className="flex flex-col items-end gap-1">
                             <input value={c.name} onChange={e => renameScenario(c.id, e.target.value)} className="w-28 text-right border rounded px-1 py-0.5 text-xs normal-case" />
                             <div className="flex gap-1">
-                              <button onClick={() => restoreScenario(c.scenario!)} className="text-[10px] text-emerald-700 border border-emerald-300 rounded px-1.5 py-0.5 normal-case">Restore</button>
-                              <button onClick={() => removeScenario(c.id)} className="text-[10px] text-gray-400 hover:text-rose-600 border rounded px-1.5 py-0.5">✕</button>
+                              <button onClick={() => restoreScenario(c.scenario!)} className="text-[10px] text-good border border-good rounded px-1.5 py-0.5 normal-case">Restore</button>
+                              <button onClick={() => removeScenario(c.id)} className="text-[10px] text-ink-faint hover:text-bad border rounded px-1.5 py-0.5">✕</button>
                             </div>
                           </div>}
                     </th>
@@ -305,20 +305,20 @@ export default function ProfitLossPage() {
               </thead>
               <tbody>
                 <tr className="border-t">
-                  <td className="p-2 text-gray-500">Revenue</td>
+                  <td className="p-2 text-ink-soft">Revenue</td>
                   {cols.map(c => <td key={c.id} className="text-right p-2 tabular-nums">{rupees(c.rev)}</td>)}
                 </tr>
                 {metrics.map(m => (
                   <tr key={m.key} className="border-t">
-                    <td className="p-2 text-gray-500">{m.label}</td>
+                    <td className="p-2 text-ink-soft">{m.label}</td>
                     {cols.map(c => {
                       const val = c[m.key]
                       const pct = pctOf(val, c.rev)
                       const dBps = Math.round((pct - basePct[m.key]) * 100)
                       return (
                         <td key={c.id} className="text-right p-2 tabular-nums">
-                          <div className={m.key === 'ebitda' ? 'font-semibold text-gray-900' : 'text-gray-800'}>{rupees(val)}</div>
-                          <div className="text-[11px] text-gray-500">{pct.toFixed(1)}%{c.scenario && dBps !== 0 && <span className={dBps > 0 ? 'text-emerald-600' : 'text-rose-600'}> {dBps > 0 ? '+' : ''}{dBps}bps</span>}</div>
+                          <div className={m.key === 'ebitda' ? 'font-semibold text-ink' : 'text-ink'}>{rupees(val)}</div>
+                          <div className="text-[11px] text-ink-soft">{pct.toFixed(1)}%{c.scenario && dBps !== 0 && <span className={dBps > 0 ? 'text-good' : 'text-bad'}> {dBps > 0 ? '+' : ''}{dBps}bps</span>}</div>
                         </td>
                       )
                     })}
@@ -331,20 +331,20 @@ export default function ProfitLossPage() {
       })()}
 
       {report?.labourSource === 'estimate' && (
-        <div className="mb-3 rounded border border-gray-200 bg-gray-50 p-2.5 text-xs text-gray-600">
+        <div className="mb-3 rounded border border-line bg-surface-alt p-2.5 text-xs text-ink-soft">
           Wage lines are an <b>estimate</b> from the wage register{report.wageProRata ? <> — <b>pro-rated to day {report.wageProRata.day} of {report.wageProRata.days}</b> ({Math.round(report.wageProRata.day / report.wageProRata.days * 100)}% of the month) so they compare like-for-like with month-to-date revenue</> : ''}. They become the full actual payable once payroll for {monthLabel(month)} is closed.
         </div>
       )}
 
       {report?.costGapFlags && report.costGapFlags.length > 0 && (
-        <div className="text-amber-900 bg-amber-50 border border-amber-300 rounded p-3 mb-3">
+        <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">
           <p className="font-semibold">
             ⚠ Some dispatch lines are excluded from this P&amp;L — missing price or cost data (complete the SKU price / product config to include them).
           </p>
           <div className="overflow-x-auto mt-2">
             <table className="min-w-full text-sm">
               <thead>
-                <tr className="text-left text-amber-800">
+                <tr className="text-left text-warn">
                   <th className="p-1 pr-4">Client</th>
                   <th className="p-1 pr-4">SKU</th>
                   <th className="p-1 pr-4 text-right">Units</th>
@@ -369,14 +369,14 @@ export default function ProfitLossPage() {
       )}
 
       {report?.costWarnings && report.costWarnings.length > 0 && (
-        <div className="text-sky-900 bg-sky-50 border border-sky-300 rounded p-3 mb-3">
+        <div className="text-accent bg-accent-soft border border-accent rounded p-3 mb-3">
           <p className="font-semibold">
             ⓘ Some lines are counted, but their packing cost is ₹0 — set the SKU's packing BOM / price its packing materials so COGS is complete.
           </p>
           <div className="overflow-x-auto mt-2">
             <table className="min-w-full text-sm">
               <thead>
-                <tr className="text-left text-sky-800">
+                <tr className="text-left text-accent">
                   <th className="p-1 pr-4">Client</th>
                   <th className="p-1 pr-4">SKU</th>
                   <th className="p-1 pr-4 text-right">Units</th>
@@ -399,14 +399,14 @@ export default function ProfitLossPage() {
       )}
 
       {report?.unmappedExpenses && report.unmappedExpenses.length > 0 && (
-        <div className="text-rose-900 bg-rose-50 border border-rose-300 rounded p-3 mb-3">
+        <div className="text-bad bg-bad-soft border border-bad rounded p-3 mb-3">
           <p className="font-semibold">
             ⚠ Some logged expenses/reimbursements are <b>dropped from this P&amp;L</b> — they reach no MIS line. Map the category to a P&amp;L line (System Admin → Expenses &amp; Reimbursement Categories), or re-tag the entry to a live category.
           </p>
           <div className="overflow-x-auto mt-2">
             <table className="min-w-full text-sm">
               <thead>
-                <tr className="text-left text-rose-800">
+                <tr className="text-left text-bad">
                   <th className="p-1 pr-4">Category</th>
                   <th className="p-1 pr-4">Problem</th>
                   <th className="p-1 pr-4 text-right">Lines</th>
@@ -416,7 +416,7 @@ export default function ProfitLossPage() {
               <tbody>
                 {report.unmappedExpenses.map((u, i) => (
                   <tr key={`${u.categoryKey}-${i}`}>
-                    <td className="p-1 pr-4">{u.categoryLabel} <span className="text-rose-500">({u.categoryKey})</span></td>
+                    <td className="p-1 pr-4">{u.categoryLabel} <span className="text-bad">({u.categoryKey})</span></td>
                     <td className="p-1 pr-4">{u.reason === 'unknown_category' ? 'Category no longer exists' : 'No MIS line chosen'}</td>
                     <td className="p-1 pr-4 text-right tabular-nums">{u.count}</td>
                     <td className="p-1 pr-4 text-right tabular-nums">{rupees(u.amount)}</td>
@@ -432,14 +432,14 @@ export default function ProfitLossPage() {
         <div className="overflow-x-auto border rounded-lg">
           <table className="min-w-full text-sm border-collapse">
             <thead>
-              <tr className="text-gray-400 text-[11px] uppercase tracking-wide">
-                <th className="text-left p-2 sticky left-0 bg-white">Line</th>
+              <tr className="text-ink-faint text-[11px] uppercase tracking-wide">
+                <th className="text-left p-2 sticky left-0 bg-surface">Line</th>
                 {channels.map(c => (
                   <th key={c.key} className="text-right p-2 whitespace-nowrap">
-                    {c.name}{c.key.startsWith('__new_') && <button onClick={() => removeChannel(c.key)} className="ml-1 text-gray-400 hover:text-rose-600">✕</button>}
+                    {c.name}{c.key.startsWith('__new_') && <button onClick={() => removeChannel(c.key)} className="ml-1 text-ink-faint hover:text-bad">✕</button>}
                   </th>
                 ))}
-                <th className="text-right p-2 text-emerald-700 border-l">Combined</th>
+                <th className="text-right p-2 text-good border-l">Combined</th>
                 <th className="text-right p-2">% rev</th>
                 <th className="text-right p-2">Δ vs {report.compareMonth ? monthLabel(report.compareMonth) : '—'}</th>
               </tr>
@@ -447,10 +447,10 @@ export default function ProfitLossPage() {
             <tbody>
               {/* Net Revenue */}
               <tr className="font-semibold">
-                <td className="p-2 sticky left-0 bg-white">Net Revenue</td>
+                <td className="p-2 sticky left-0 bg-surface">Net Revenue</td>
                 {channels.map(c => moneyCell(REV, c.key, mode === "whatif"))}
-                <td className="text-right p-2 border-l tabular-nums bg-emerald-50/40">{rupees(rev)}</td>
-                <td className="text-right p-2 text-gray-500">100.0%</td>
+                <td className="text-right p-2 border-l tabular-nums bg-good-soft/40">{rupees(rev)}</td>
+                <td className="text-right p-2 text-ink-soft">100.0%</td>
                 <td className="text-right p-2">{bpsEl(100, "__revenue__stub", true)}</td>
               </tr>
 
@@ -462,34 +462,34 @@ export default function ProfitLossPage() {
                 const subPct = rev > 0 ? subComb / rev * 100 : 0
                 return (
                   <Fragment key={tier}>
-                    <tr className="bg-gray-50">
-                      <td className="p-2 sticky left-0 bg-gray-50 text-[11px] font-bold uppercase tracking-wide text-emerald-700" colSpan={channels.length + 4}>{tierLabel[tier]}</td>
+                    <tr className="bg-surface-alt">
+                      <td className="p-2 sticky left-0 bg-surface-alt text-[11px] font-bold uppercase tracking-wide text-good" colSpan={channels.length + 4}>{tierLabel[tier]}</td>
                     </tr>
                     {defs.map(l => {
                       const comb = combinedLine(l.key)
                       const pct = rev > 0 ? comb / rev * 100 : 0
                       return (
                         <tr key={l.key}>
-                          <td className="p-2 sticky left-0 bg-white">{l.label}{l.credit && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-emerald-700 bg-emerald-50 rounded px-1.5 py-0.5">+ income</span>}{l.manual && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-emerald-700 bg-emerald-50 rounded px-1.5 py-0.5">Manual</span>}</td>
+                          <td className="p-2 sticky left-0 bg-surface">{l.label}{l.credit && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-good bg-good-soft rounded px-1.5 py-0.5">+ income</span>}{l.manual && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-good bg-good-soft rounded px-1.5 py-0.5">Manual</span>}</td>
                           {channels.map(c => moneyCell(l.key, c.key, canEdit(l.manual)))}
-                          <td className="text-right p-2 border-l tabular-nums font-medium bg-emerald-50/40">{rupees(comb)}</td>
-                          <td className="text-right p-2 text-gray-500 tabular-nums">{pct.toFixed(1)}%</td>
+                          <td className="text-right p-2 border-l tabular-nums font-medium bg-good-soft/40">{rupees(comb)}</td>
+                          <td className="text-right p-2 text-ink-soft tabular-nums">{pct.toFixed(1)}%</td>
                           <td className="text-right p-2 tabular-nums">{bpsEl(pct, l.key, false)}</td>
                         </tr>
                       )
                     })}
-                    <tr className={subKey === 'ebitda' ? 'bg-emerald-50 font-semibold' : 'bg-gray-50 font-semibold'}>
-                      <td className={`p-2 sticky left-0 ${subKey === 'ebitda' ? 'bg-emerald-50 text-emerald-800' : 'bg-gray-50'}`}>{subLabel}</td>
+                    <tr className={subKey === 'ebitda' ? 'bg-good-soft font-semibold' : 'bg-surface-alt font-semibold'}>
+                      <td className={`p-2 sticky left-0 ${subKey === 'ebitda' ? 'bg-good-soft text-good' : 'bg-surface-alt'}`}>{subLabel}</td>
                       {channels.map(c => {
                         const sv = subCh(subKey, c.key), cr = cellVal(REV, c.key)
                         return (
                           <td key={c.key} className="text-right p-2 tabular-nums align-top">{rupees(sv)}
-                            <div className="text-[10px] text-gray-500">{cr > 0 ? (sv / cr * 100).toFixed(1) : '0.0'}%</div>
+                            <div className="text-[10px] text-ink-soft">{cr > 0 ? (sv / cr * 100).toFixed(1) : '0.0'}%</div>
                           </td>
                         )
                       })}
-                      <td className={`text-right p-2 border-l tabular-nums ${subKey === 'ebitda' ? 'text-emerald-800' : ''}`}>{rupees(subComb)}</td>
-                      <td className="text-right p-2 text-gray-500 tabular-nums">{subPct.toFixed(1)}%</td>
+                      <td className={`text-right p-2 border-l tabular-nums ${subKey === 'ebitda' ? 'text-good' : ''}`}>{rupees(subComb)}</td>
+                      <td className="text-right p-2 text-ink-soft tabular-nums">{subPct.toFixed(1)}%</td>
                       <td className="text-right p-2 tabular-nums">{bpsEl(subPct, subKey, true)}</td>
                     </tr>
                   </Fragment>

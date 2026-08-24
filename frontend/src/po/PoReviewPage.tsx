@@ -36,11 +36,11 @@ function PoMixCharts({ lines }: { lines: Line[] }) {
 
   return (
     <div className="space-y-3">
-      <div className="bg-white rounded-lg p-3 shadow-sm flex justify-around text-center">
-        <div><p className="text-lg font-semibold text-gray-900">{skuCount.toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">SKUs</p></div>
-        <div><p className="text-lg font-semibold text-gray-900">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">units</p></div>
-        <div><p className="text-lg font-semibold text-gray-900">{Math.round(totalWeightKg).toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">kg</p></div>
-        <div><p className="text-lg font-semibold text-gray-900">{inr(totalRevenue)}</p><p className="text-[11px] text-gray-400">value</p></div>
+      <div className="bg-surface rounded-lg p-3 shadow-sm flex justify-around text-center">
+        <div><p className="text-lg font-semibold text-ink">{skuCount.toLocaleString('en-IN')}</p><p className="text-[11px] text-ink-faint">SKUs</p></div>
+        <div><p className="text-lg font-semibold text-ink">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-ink-faint">units</p></div>
+        <div><p className="text-lg font-semibold text-ink">{Math.round(totalWeightKg).toLocaleString('en-IN')}</p><p className="text-[11px] text-ink-faint">kg</p></div>
+        <div><p className="text-lg font-semibold text-ink">{inr(totalRevenue)}</p><p className="text-[11px] text-ink-faint">value</p></div>
       </div>
       <ChartCard title="By units (SKU mix)" data={unitsData} fmt={v => `${v.toLocaleString('en-IN')} units`} />
       <ChartCard title="By selling value" data={revenueData} fmt={v => inr(v)}
@@ -82,8 +82,8 @@ const dateVal = (d?: string) => (d ? d.slice(0, 10) : '')
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <span className="block text-[10px] font-medium text-gray-500 mb-0.5">
-        {label}{hint && <span className="text-gray-400 font-normal"> · {hint}</span>}
+      <span className="block text-[10px] font-medium text-ink-soft mb-0.5">
+        {label}{hint && <span className="text-ink-faint font-normal"> · {hint}</span>}
       </span>
       {children}
     </label>
@@ -242,8 +242,8 @@ export default function PoReviewPage() {
     } finally { setBusy(false) }
   }
 
-  if (!d) return <div className="p-4 text-sm text-gray-500">Loading Sales Order…</div>
-  const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
+  if (!d) return <div className="p-4 text-sm text-ink-soft">Loading Sales Order…</div>
+  const inp = 'border border-line rounded px-2 py-1 text-sm'
   const created = d.status === 'created'
   const buffering = d.status === 'buffering'
   const multiPo = (d.sourcePos?.length ?? 0) > 1   // structural line edits (qty/SKU/add/remove) are disabled
@@ -252,18 +252,18 @@ export default function PoReviewPage() {
   const missingMrp = d.lines.filter(l => l.skuMrp == null).length
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Sales Order {d.poNumber || '(no PO number)'}</h1>
-        <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
+        <h1 className="font-semibold text-ink">Sales Order {d.poNumber || '(no PO number)'}</h1>
+        <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
       </div>
-      <p className="text-xs text-gray-400" title={d.clientShortName ? (d.clientName ?? undefined) : undefined}>
+      <p className="text-xs text-ink-faint" title={d.clientShortName ? (d.clientName ?? undefined) : undefined}>
         {d.clientShortName || d.clientName || '(no client)'} · {d.lines.length} lines{created && ' · jobs created'}
         {d.source === 'inbound_email' && ' · auto-ingested from email'}{d.source === 'manual' && ' · entered manually'}
       </p>
 
       {buffering && (
-        <div className="bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 text-xs text-indigo-900">
+        <div className="bg-accent-soft border border-accent rounded-lg px-3 py-2 text-xs text-accent">
           <span className="font-semibold">Grouping window open</span> — more POs from this client for the same delivery day
           will join this run{d.bufferUntil ? ` until ${new Date(d.bufferUntil).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}` : ''},
           then jobs are created automatically. Use <b>Create</b> below to skip the wait.
@@ -272,7 +272,7 @@ export default function PoReviewPage() {
 
       {/* Editable header — fix a misread PO number / client before jobs are built. */}
       {!created && (
-        <div className="bg-white rounded-lg p-3 shadow-sm grid grid-cols-2 gap-2">
+        <div className="bg-surface rounded-lg p-3 shadow-sm grid grid-cols-2 gap-2">
           <Field label="PO number" hint={multiPo ? 'joined run — not editable' : 'client’s PO ref'}>
             <input className={`${inp} w-full`} value={d.poNumber ?? ''} disabled={multiPo}
               onChange={e => editHeader({ poNumber: e.target.value })}
@@ -294,39 +294,39 @@ export default function PoReviewPage() {
       )}
 
       {multiPo && (
-        <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-900">
+        <div className="bg-accent-soft border border-accent rounded-lg px-3 py-2 text-xs text-accent">
           <span className="font-semibold">Run of {d.sourcePos!.length} POs</span> — {d.sourcePos!.map(s => s.poNumber ?? '—').join(', ')}.
           Lines below are the <b>combined</b> quantities, produced once and dispatched per PO. Quantities and SKUs must be
           fixed on the individual POs (not here); mapping fields are still editable.
         </div>
       )}
 
-      {d.rush && <div className="bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-xs text-red-800 font-semibold">⚠ RUSH — dispatch today/tomorrow; upstream stages will clamp to today.</div>}
+      {d.rush && <div className="bg-bad-soft border border-bad rounded-lg px-3 py-2 text-xs text-bad font-semibold">⚠ RUSH — dispatch today/tomorrow; upstream stages will clamp to today.</div>}
 
       <PoMixCharts lines={d.lines} />
 
-      <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
-        <p className="text-xs font-medium text-gray-500">Dates — dispatch target required; expiry optional{d.source === 'inbound_email' ? ' (dispatch pre-filled from the PO)' : ''}</p>
+      <div className="bg-surface rounded-lg p-3 shadow-sm space-y-2">
+        <p className="text-xs font-medium text-ink-soft">Dates — dispatch target required; expiry optional{d.source === 'inbound_email' ? ' (dispatch pre-filled from the PO)' : ''}</p>
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs font-medium text-gray-700">Dispatch target
+          <label className="text-xs font-medium text-ink-soft">Dispatch target
             <input type="date" className={`${inp} w-full`} value={dateVal(d.dispatchTargetDate)}
               onChange={e => saveDates({ dispatchTargetDate: e.target.value })} /></label>
-          <label className="text-xs font-medium text-gray-700">Sales Order expiry
+          <label className="text-xs font-medium text-ink-soft">Sales Order expiry
             <input type="date" className={`${inp} w-full`} value={dateVal(d.poExpiryDate)}
               onChange={e => saveDates({ poExpiryDate: e.target.value })} /></label>
         </div>
-        <p className="text-[10px] text-gray-400">
+        <p className="text-[10px] text-ink-faint">
           Scheduling works backward from the dispatch target date; Sales Order expiry drives the auto-expiry sweep.
           {created && ' Editable after creation to fix mistakes — changing the dispatch date reschedules the created jobs.'}
         </p>
       </div>
 
       {missingMrp > 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
-          <p className="text-xs font-medium text-amber-800">
+        <div className="bg-warn-soft border border-warn rounded-lg p-3">
+          <p className="text-xs font-medium text-warn">
             {missingMrp} of {d.lines.length} SKUs have no MRP set
           </p>
-          <p className="text-[10px] text-amber-700 mt-0.5">
+          <p className="text-[10px] text-warn mt-0.5">
             MRP is printed on the pack and pre-fills batch coding. Without it the QM gets a blank box at
             release and has to type it by hand. Set them in Finished Goods Config — this doesn't block
             creating the order.
@@ -335,12 +335,12 @@ export default function PoReviewPage() {
       )}
 
       {d.lines.map((l, i) => { const pending = isPending(l); return (
-        <div key={i} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${pending ? 'border-l-amber-400' : 'border-l-gray-200'}`}>
+        <div key={i} className={`bg-surface rounded-lg p-3 shadow-sm border-l-4 ${pending ? 'border-l-warn' : 'border-l-line'}`}>
           <div className="flex justify-between items-baseline">
-            <p className="text-[11px] text-gray-400 font-mono">Line {i + 1}{typeof l.unitPrice === 'number' ? ` · ₹${l.unitPrice}/unit` : ''}</p>
+            <p className="text-[11px] text-ink-faint font-mono">Line {i + 1}{typeof l.unitPrice === 'number' ? ` · ₹${l.unitPrice}/unit` : ''}</p>
             <div className="flex items-center gap-2">
-              {pending && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW · CONFIRM</span>}
-              {!created && !multiPo && <button onClick={() => removeLine(i)} disabled={busy} className="text-[11px] text-gray-400 hover:text-red-600 disabled:opacity-40">Remove</button>}
+              {pending && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-warn-soft text-warn">NEW · CONFIRM</span>}
+              {!created && !multiPo && <button onClick={() => removeLine(i)} disabled={busy} className="text-[11px] text-ink-faint hover:text-bad disabled:opacity-40">Remove</button>}
             </div>
           </div>
           {/* Raw PO fields — editable so a misread SKU / qty / description is fixable (single-PO runs). */}
@@ -359,16 +359,16 @@ export default function PoReviewPage() {
             </Field>
           </div>
           {pending && !created && (
-            <div className="mt-1.5 bg-amber-50 border border-amber-300 rounded px-2 py-1.5">
-              <p className="text-[10px] font-semibold text-amber-800">⚠ New SKU — Claude guessed this classification</p>
-              <p className="text-[10px] text-amber-700 mt-0.5">
+            <div className="mt-1.5 bg-warn-soft border border-warn rounded px-2 py-1.5">
+              <p className="text-[10px] font-semibold text-warn">⚠ New SKU — Claude guessed this classification</p>
+              <p className="text-[10px] text-warn mt-0.5">
                 Proposed <b>{l.productionMode}</b>{l.grainVariety ? <> · <b>{l.grainVariety}</b></> : ''} from the PO text.
                 Check the fields below, then tap <b>Save line + confirm SKU</b>. Jobs can't be created until every new SKU is confirmed.
               </p>
             </div>
           )}
           {l.skuMrp == null && (
-            <p className="text-[10px] text-amber-700 bg-amber-50 rounded px-1.5 py-1 mt-1">
+            <p className="text-[10px] text-warn bg-warn-soft rounded px-1.5 py-1 mt-1">
               No MRP in the price master — the batch-coding card will open blank for this SKU. Set it in Finished Goods Config.
             </p>
           )}
@@ -413,9 +413,9 @@ export default function PoReviewPage() {
           {!created && (
             <div className="flex items-center gap-2 mt-1">
               <button onClick={() => saveLine(i, l)} disabled={savingIdx === i}
-                className="text-xs text-blue-600 disabled:opacity-50">
+                className="text-xs text-accent disabled:opacity-50">
                 {savingIdx === i ? 'Saving…' : 'Save line + confirm SKU'}</button>
-              {savedIdx === i && savingIdx === null && <span className="text-xs text-green-600">✓ Saved & SKU confirmed</span>}
+              {savedIdx === i && savingIdx === null && <span className="text-xs text-good">✓ Saved & SKU confirmed</span>}
             </div>
           )}
         </div>
@@ -423,81 +423,81 @@ export default function PoReviewPage() {
 
       {/* Add a line — for a misread PO with a missing item, or building a manual PO from scratch. */}
       {!created && !multiPo && (
-        <div className="bg-white rounded-lg p-3 shadow-sm">
-          <p className="text-[11px] font-medium text-gray-500 mb-1.5">Add a line</p>
+        <div className="bg-surface rounded-lg p-3 shadow-sm">
+          <p className="text-[11px] font-medium text-ink-soft mb-1.5">Add a line</p>
           <div className="grid grid-cols-3 gap-2">
             <Field label="SKU code"><input className={`${inp} w-full`} value={newSku} onChange={e => setNewSku(e.target.value)} placeholder="ATTA-1KG" /></Field>
             <Field label="Qty"><input className={`${inp} w-full`} type="number" value={newQty} onChange={e => setNewQty(e.target.value)} /></Field>
             <Field label="Description"><input className={`${inp} w-full`} value={newDesc} onChange={e => setNewDesc(e.target.value)} placeholder="Sharbati Atta 1kg" /></Field>
           </div>
           <button onClick={addLine} disabled={busy || !newSku.trim()}
-            className="mt-2 text-xs text-blue-600 disabled:opacity-40">+ Add line (then set its product below)</button>
+            className="mt-2 text-xs text-accent disabled:opacity-40">+ Add line (then set its product below)</button>
         </div>
       )}
 
       {/* Grouping — combine several POs into this one run so the floor produces them once. */}
       {!created && !readOnly && (
-        <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
-          <p className="text-[11px] font-medium text-gray-500">Group more POs into this run</p>
+        <div className="bg-surface rounded-lg p-3 shadow-sm space-y-2">
+          <p className="text-[11px] font-medium text-ink-soft">Group more POs into this run</p>
           <div className="flex gap-2">
-            <label className={`flex-1 text-center rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer border ${busy ? 'bg-gray-100 text-gray-400 border-gray-200' : 'bg-white text-gray-900 border-gray-300'}`}>
+            <label className={`flex-1 text-center rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer border ${busy ? 'bg-surface-alt text-ink-faint border-line' : 'bg-surface text-ink border-line'}`}>
               {busy ? '…' : '+ Add PO PDF'}
               <input type="file" accept="application/pdf" className="hidden" disabled={busy}
                 onChange={e => e.target.files?.[0] && addPdfToRun(e.target.files[0])} />
             </label>
             <button onClick={openMerge} disabled={busy}
-              className="flex-1 rounded-lg px-3 py-2 text-xs font-semibold border border-gray-300 text-gray-900 disabled:opacity-50">
+              className="flex-1 rounded-lg px-3 py-2 text-xs font-semibold border border-line text-ink disabled:opacity-50">
               Merge existing Sales Orders…
             </button>
           </div>
           {mergeOpen && (
-            <div className="border border-gray-200 rounded-lg p-2 space-y-1.5">
+            <div className="border border-line rounded-lg p-2 space-y-1.5">
               {mergeable.length === 0
-                ? <p className="text-xs text-gray-400">No other open Sales Orders for {d.clientShortName || d.clientName || 'this client'}.</p>
+                ? <p className="text-xs text-ink-faint">No other open Sales Orders for {d.clientShortName || d.clientName || 'this client'}.</p>
                 : mergeable.map(m => (
                   <label key={m._id} className="flex items-center gap-2 text-xs">
                     <input type="checkbox" checked={mergePick.has(m._id)}
                       onChange={e => setMergePick(prev => { const n = new Set(prev); e.target.checked ? n.add(m._id) : n.delete(m._id); return n })} />
                     <span className="font-medium">{m.poNumber || '(no PO#)'}</span>
-                    <span className="text-gray-400">· {m.lines.length} lines · {m.status}</span>
+                    <span className="text-ink-faint">· {m.lines.length} lines · {m.status}</span>
                   </label>
                 ))}
               <div className="flex gap-2 pt-1">
                 <button onClick={doMerge} disabled={busy || mergePick.size === 0}
-                  className="text-xs font-semibold text-white bg-gray-900 rounded px-3 py-1.5 disabled:opacity-40">
+                  className="text-xs font-semibold text-canvas bg-ink rounded px-3 py-1.5 disabled:opacity-40">
                   Merge {mergePick.size || ''} into this run</button>
-                <button onClick={() => setMergeOpen(false)} className="text-xs text-gray-500">Cancel</button>
+                <button onClick={() => setMergeOpen(false)} className="text-xs text-ink-soft">Cancel</button>
               </div>
             </div>
           )}
-          <p className="text-[10px] text-gray-400">Merging combines same-client POs into one production run; the merged Sales Orders are absorbed here.</p>
+          <p className="text-[10px] text-ink-faint">Merging combines same-client POs into one production run; the merged Sales Orders are absorbed here.</p>
         </div>
       )}
 
-      {err && <p className="text-xs text-red-600">{err}</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
       <div className="space-y-2">
         {!created && !readOnly && (
           <>
             <button onClick={() => create()} disabled={busy || !canCreate}
-              className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
+              className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
               {busy ? 'Working…' : `Create Sales Order + ${d.lines.length} job${d.lines.length === 1 ? '' : 's'}`}</button>
             {mergeBlock && (
               <button onClick={() => create(true)} disabled={busy || !canCreate}
-                className="w-full text-xs text-gray-500 underline disabled:opacity-50">
+                className="w-full text-xs text-ink-soft underline disabled:opacity-50">
                 Create anyway — keep separate from {mergeable.length === 1 ? 'that Sales Order' : 'those Sales Orders'}
               </button>
             )}
             {unconfirmed.length > 0
-              ? <p className="text-[10px] text-amber-600 text-center">{unconfirmed.length} new SKU(s) need confirming before jobs can be created — review the amber lines above.</p>
+              ? <p className="text-[10px] text-warn text-center">{unconfirmed.length} new SKU(s) need confirming before jobs can be created — review the amber lines above.</p>
               : d.lines.length === 0
-                ? <p className="text-[10px] text-amber-600 text-center">Add at least one line before creating jobs.</p>
-                : !canCreate && <p className="text-[10px] text-amber-600 text-center">Set the dispatch target date above before creating jobs.</p>}
-            {canCreate && !d.poExpiryDate && <p className="text-[10px] text-gray-400 text-center">Tip: set a Sales Order expiry too (optional) so the auto-expiry sweep can track it.</p>}
+                ? <p className="text-[10px] text-warn text-center">Add at least one line before creating jobs.</p>
+                : !canCreate && <p className="text-[10px] text-warn text-center">Set the dispatch target date above before creating jobs.</p>}
+            {canCreate && !d.poExpiryDate && <p className="text-[10px] text-ink-faint text-center">Tip: set a Sales Order expiry too (optional) so the auto-expiry sweep can track it.</p>}
           </>
         )}
         {!readOnly && (
           <button onClick={del} disabled={busy}
-            className="w-full border border-red-300 text-red-700 rounded-lg py-2 text-sm font-medium disabled:opacity-50">
+            className="w-full border border-bad text-bad rounded-lg py-2 text-sm font-medium disabled:opacity-50">
             {busy ? 'Working…' : created ? 'Delete Sales Order + jobs' : 'Delete Sales Order'}</button>
         )}
       </div>

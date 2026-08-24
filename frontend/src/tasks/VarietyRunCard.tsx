@@ -29,12 +29,12 @@ interface ShipBadge {
 // Ship-timing badge + matching left-border tint from days-from-today.
 function shipBadge(days: number): ShipBadge {
   if (days <= 0) {
-    return { text: 'Ships today', badge: 'bg-red-100 text-red-700', border: 'border-l-red-500' }
+    return { text: 'Ships today', badge: 'bg-bad-soft text-bad', border: 'border-l-bad' }
   }
   if (days === 1) {
-    return { text: 'Ships tomorrow', badge: 'bg-amber-100 text-amber-700', border: 'border-l-amber-500' }
+    return { text: 'Ships tomorrow', badge: 'bg-warn-soft text-warn', border: 'border-l-warn' }
   }
-  return { text: `In ${days} days`, badge: 'bg-gray-100 text-gray-600', border: 'border-l-gray-300' }
+  return { text: `In ${days} days`, badge: 'bg-surface-alt text-ink-soft', border: 'border-l-line' }
 }
 
 export default function VarietyRunCard({ run, role, onComplete, onRelease }: { run: VarietyRun; role: string; onComplete: () => void; onRelease?: () => void }) {
@@ -86,17 +86,17 @@ export default function VarietyRunCard({ run, role, onComplete, onRelease }: { r
       opacity: phase === 'removing' ? 0 : 1,
       backgroundColor: phase === 'idle' ? '#fff' : '#ecfdf5',
     }}>
-      {phase !== 'idle' && <p className="text-sm font-extrabold text-emerald-700 mb-1">Done ✓</p>}
+      {phase !== 'idle' && <p className="text-sm font-extrabold text-good mb-1">Done ✓</p>}
       {/* Header */}
       <div className="flex items-start justify-between">
-        <p className="font-semibold text-gray-900 flex items-center gap-2">
+        <p className="font-semibold text-ink flex items-center gap-2">
           <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{code}</span>
           {titleCase(run.variety)}
-          <span className="text-xs font-normal text-gray-400">· {runLabel}</span>
+          <span className="text-xs font-normal text-ink-faint">· {runLabel}</span>
         </p>
         <div className="flex items-center gap-1.5">
           {isRush && (
-            <span className="text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-red-600 text-white">RUSH</span>
+            <span className="text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-bad text-white">RUSH</span>
           )}
           <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${ship.badge}`}>{ship.text}</span>
         </div>
@@ -104,15 +104,15 @@ export default function VarietyRunCard({ run, role, onComplete, onRelease }: { r
 
       {/* Headline quantity */}
       <div className="mt-2 flex items-baseline gap-2">
-        <span className="text-3xl font-bold text-gray-900">{kg1(run.toNowKg)}</span>
-        <span className="text-xs text-gray-400">kg {nowVerb}</span>
+        <span className="text-3xl font-bold text-ink">{kg1(run.toNowKg)}</span>
+        <span className="text-xs text-ink-faint">kg {nowVerb}</span>
       </div>
 
       {/* Day-split chips */}
       {run.daySplit.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {run.daySplit.map((d) => (
-            <span key={d.label} className="text-xs bg-gray-50 border border-gray-200 rounded-md px-2 py-0.5 text-gray-700">
+            <span key={d.label} className="text-xs bg-surface-alt border border-line rounded-md px-2 py-0.5 text-ink-soft">
               {d.label} · {kg1(d.kg)}
             </span>
           ))}
@@ -121,32 +121,32 @@ export default function VarietyRunCard({ run, role, onComplete, onRelease }: { r
 
       {/* Siever supply gate */}
       {isSiever && (
-        <div className="mt-3 bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
-          <div className="flex justify-between text-xs text-blue-900">
+        <div className="mt-3 bg-accent-soft border border-accent rounded-lg px-3 py-2">
+          <div className="flex justify-between text-xs text-accent">
             <span>Milled &amp; ready to sieve</span>
             <span><b>{kg1(ready)}</b> / {kg1(target)} kg</span>
           </div>
-          <div className="mt-1.5 h-1.5 bg-blue-100 rounded-full overflow-hidden">
-            <div className="h-full bg-blue-500" style={{ width: `${supplyPct}%` }} />
+          <div className="mt-1.5 h-1.5 bg-accent-soft rounded-full overflow-hidden">
+            <div className="h-full bg-accent" style={{ width: `${supplyPct}%` }} />
           </div>
         </div>
       )}
 
       {/* Expandable orders */}
       <details className="mt-3">
-        <summary className="text-xs text-blue-600 cursor-pointer list-none">
+        <summary className="text-xs text-accent cursor-pointer list-none">
           {run.orders.length} {run.orders.length === 1 ? 'order' : 'orders'} ▾
         </summary>
         <div className="mt-2 text-xs">
           {run.orders.map((o, i) => {
             const od = o.deadline === Infinity ? 'later' : dayLabel(daysFromToday(o.deadline, Date.now()))
             return (
-              <div key={i} className="flex justify-between py-1 border-b border-gray-100 last:border-0">
-                <span className="text-gray-700">
+              <div key={i} className="flex justify-between py-1 border-b border-line-soft last:border-0">
+                <span className="text-ink-soft">
                   {o.shortId && <span className="font-mono font-bold mr-1" style={{ color: vs.idText }}>{o.shortId}</span>}
                   {o.skuShortLabel || o.product}{o.clientName ? ` ${o.clientName}` : ''}
                 </span>
-                <span className="text-gray-400">{kg1(o.qty)} kg · {od}</span>
+                <span className="text-ink-faint">{kg1(o.qty)} kg · {od}</span>
               </div>
             )
           })}
@@ -155,7 +155,7 @@ export default function VarietyRunCard({ run, role, onComplete, onRelease }: { r
 
       {/* Coming up (muted) */}
       {run.laterKg > 0 && (
-        <div className="mt-2 pt-2 border-t border-dashed border-gray-200 text-xs text-gray-400 flex justify-between">
+        <div className="mt-2 pt-2 border-t border-dashed border-line text-xs text-ink-faint flex justify-between">
           <span>Coming up</span>
           <span>{kg1(run.laterKg)} kg</span>
         </div>
@@ -167,7 +167,7 @@ export default function VarietyRunCard({ run, role, onComplete, onRelease }: { r
       {/* One-tap release for a claimed run — hands the whole run back to the pool for peers. */}
       {run.leadTask.status === 'in_progress' && onRelease && (
         <div className="mt-2 text-right">
-          <button onClick={onRelease} className="text-xs font-medium text-gray-500 hover:text-red-600 underline decoration-dotted">
+          <button onClick={onRelease} className="text-xs font-medium text-ink-soft hover:text-bad underline decoration-dotted">
             Release run
           </button>
         </div>

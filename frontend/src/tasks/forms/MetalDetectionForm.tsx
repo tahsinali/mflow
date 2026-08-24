@@ -18,16 +18,16 @@ export default function MetalDetectionForm({ task, onSubmit, loading }: TaskForm
 
   return (
     <div className="space-y-3 mt-2">
-      <p className="text-xs font-medium text-gray-500">Metal detection (CCP)</p>
+      <p className="text-xs font-medium text-ink-soft">Metal detection (CCP)</p>
       <PassFailToggle value={result} onChange={setResult} passLabel="✓ Pass" failLabel="✕ Fail" />
-      {result === 'fail' && <p className="text-xs text-red-600">A fail will quarantine the job (qc_hold).</p>}
-      <label className={`block text-xs ${needsNote ? 'text-amber-700' : 'text-gray-600'}`}>
+      {result === 'fail' && <p className="text-xs text-bad">A fail will quarantine the job (qc_hold).</p>}
+      <label className={`block text-xs ${needsNote ? 'text-warn' : 'text-ink-soft'}`}>
         {needsNote ? 'Reason (required)' : 'Notes (optional)'}
         <input value={note} onChange={e => setNote(e.target.value)}
-          className={`mt-1 w-full border rounded-lg px-3 py-2 text-sm ${needsNote ? 'border-amber-300' : 'border-gray-200'}`} />
+          className={`mt-1 w-full border rounded-lg px-3 py-2 text-sm ${needsNote ? 'border-warn' : 'border-line'}`} />
       </label>
       <button onClick={submit} disabled={loading || !canSubmit}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Submit Metal Detection'}
       </button>
     </div>

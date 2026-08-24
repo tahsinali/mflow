@@ -34,7 +34,7 @@ export default function PackForm(props: TaskFormProps) {
     return () => { alive = false }
   }, [jobId])
 
-  if (mode === 'loading') return <div className="mt-2 text-xs text-gray-400">Loading…</div>
+  if (mode === 'loading') return <div className="mt-2 text-xs text-ink-faint">Loading…</div>
   if (mode === 'legacy') return <BoxCartonForm {...props} />
   return <PackWizard {...props} />
 }
@@ -89,7 +89,7 @@ function PackWizard({ task, onSubmit, loading }: TaskFormProps) {
   }
 
   const chip = (n: number, label: string) =>
-    <span className={`px-2 py-0.5 rounded-full ${step === n ? 'bg-green-600 text-white' : step > n ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-400'}`}>
+    <span className={`px-2 py-0.5 rounded-full ${step === n ? 'bg-good text-white' : step > n ? 'bg-good-soft text-good' : 'bg-surface-alt text-ink-faint'}`}>
       {step > n ? '✓ ' : ''}{label}
     </span>
 
@@ -99,62 +99,62 @@ function PackWizard({ task, onSubmit, loading }: TaskFormProps) {
       <div className="flex gap-1.5 text-[11px] font-medium">{chip(1, '1 Verify')}{chip(2, '2 Fill')}{chip(3, '3 QC')}</div>
 
       {step === 1 && (
-        <div className="bg-white rounded-lg p-3 shadow-sm space-y-3">
-          <p className="text-sm text-gray-700">Check the batch code printed on the pouches matches the code shown above.</p>
+        <div className="bg-surface rounded-lg p-3 shadow-sm space-y-3">
+          <p className="text-sm text-ink-soft">Check the batch code printed on the pouches matches the code shown above.</p>
           <button onClick={() => setStep(2)}
-            className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium">Verified — code is correct</button>
+            className="w-full bg-good text-white rounded-lg py-2.5 font-medium">Verified — code is correct</button>
         </div>
       )}
 
       {step === 2 && (
         <div className="space-y-3">
           {/* Machine option first — tick it BEFORE filling, since it changes how the fill is measured. */}
-          <label className={`flex items-center gap-2 text-sm rounded-lg border px-3 py-2 ${hasMachineSkill ? 'text-gray-700 border-gray-200' : 'text-gray-400 border-gray-100 cursor-not-allowed'}`}>
+          <label className={`flex items-center gap-2 text-sm rounded-lg border px-3 py-2 ${hasMachineSkill ? 'text-ink-soft border-line' : 'text-ink-faint border-line-soft cursor-not-allowed'}`}>
             <input type="checkbox" checked={machine} disabled={!hasMachineSkill} onChange={e => setMachine(e.target.checked)} />
             <span>Machine fill — tick before you start filling</span>
-            {!hasMachineSkill && <span className="text-[11px] text-amber-600 ml-auto">needs machine-fill skill</span>}
+            {!hasMachineSkill && <span className="text-[11px] text-warn ml-auto">needs machine-fill skill</span>}
           </label>
-          <p className="text-xs font-medium text-gray-500">Fill &amp; seal — log filled pouches (can't exceed what's been coded &amp; labelled)</p>
+          <p className="text-xs font-medium text-ink-soft">Fill &amp; seal — log filled pouches (can't exceed what's been coded &amp; labelled)</p>
           <IncrementalCountLogger jobId={jobId} taskType="packer_box_and_carton" target={target}
             upstreamTaskType="packer_code_all_pouches" onTotalChange={setFilled}
             productSku={productSku} categories={['blank_pouch', 'jar']} />
-          <label className="flex items-center gap-2 text-sm text-gray-700 rounded-lg border border-gray-200 px-3 py-2">
+          <label className="flex items-center gap-2 text-sm text-ink-soft rounded-lg border border-line px-3 py-2">
             <input type="checkbox" checked={sealOk} onChange={e => setSealOk(e.target.checked)} />
             <span>Seal integrity OK — intact, no leaks</span>
           </label>
           <button onClick={() => setStep(3)} disabled={filled <= 0 || !sealOk}
-            className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+            className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
             Continue to QC
           </button>
-          {filled > 0 && !sealOk && <p className="text-[11px] text-amber-600">Confirm the seal integrity check to continue.</p>}
-          <button onClick={() => setStep(1)} className="w-full text-xs text-gray-500 py-1">← Back to verify</button>
+          {filled > 0 && !sealOk && <p className="text-[11px] text-warn">Confirm the seal integrity check to continue.</p>}
+          <button onClick={() => setStep(1)} className="w-full text-xs text-ink-soft py-1">← Back to verify</button>
         </div>
       )}
 
       {step === 3 && (
-        <div className="bg-white rounded-lg p-3 shadow-sm space-y-3">
-          <p className="text-xs font-medium text-gray-500">Final QC — {filled.toLocaleString()} packets · {totalKg.toFixed(0)} kg</p>
-          <p className="text-sm text-gray-700">Confirm the release checks, then run metal detection.</p>
+        <div className="bg-surface rounded-lg p-3 shadow-sm space-y-3">
+          <p className="text-xs font-medium text-ink-soft">Final QC — {filled.toLocaleString()} packets · {totalKg.toFixed(0)} kg</p>
+          <p className="text-sm text-ink-soft">Confirm the release checks, then run metal detection.</p>
           <ChecklistField items={RELEASE_CHECKS} checked={checks} onChange={setChecks} />
           {/* Metal detection — discrete HACCP CCP. A fail quarantines the job. */}
-          <div className="border-t border-gray-100 pt-2">
-            <p className="text-xs font-medium text-gray-600 mb-1">Metal detection <span className="text-[10px] font-bold text-purple-700 bg-purple-100 px-1.5 py-0.5 rounded-full">CCP</span></p>
+          <div className="border-t border-line-soft pt-2">
+            <p className="text-xs font-medium text-ink-soft mb-1">Metal detection <span className="text-[10px] font-bold text-accent bg-accent-soft px-1.5 py-0.5 rounded-full">CCP</span></p>
             <PassFailToggle value={metalDetection} onChange={setMetalDetection} passLabel="✓ Pass" failLabel="✕ Fail" />
-            {willHold && <p className="text-xs text-red-600 mt-1">A metal-detection fail will quarantine the job (qc_hold) — no finished goods are booked.</p>}
+            {willHold && <p className="text-xs text-bad mt-1">A metal-detection fail will quarantine the job (qc_hold) — no finished goods are booked.</p>}
           </div>
           {willHold && (
-            <label className="block text-xs text-amber-700">Reason (required)
+            <label className="block text-xs text-warn">Reason (required)
               <input value={note} onChange={e => setNote(e.target.value)}
-                className="mt-1 w-full border border-amber-300 rounded-lg px-3 py-2 text-sm" />
+                className="mt-1 w-full border border-warn rounded-lg px-3 py-2 text-sm" />
             </label>
           )}
-          {mdChosen && !willHold && !releaseAllChecked && <p className="text-[11px] text-amber-600">Tick all release checks to complete.</p>}
-          {!mdChosen && <p className="text-[11px] text-gray-400">Record the metal-detection result to finish.</p>}
+          {mdChosen && !willHold && !releaseAllChecked && <p className="text-[11px] text-warn">Tick all release checks to complete.</p>}
+          {!mdChosen && <p className="text-[11px] text-ink-faint">Record the metal-detection result to finish.</p>}
           <button onClick={complete} disabled={loading || !canComplete}
-            className={`w-full text-white rounded-lg py-2.5 font-medium disabled:opacity-50 ${willHold ? 'bg-red-600' : 'bg-green-600'}`}>
+            className={`w-full text-white rounded-lg py-2.5 font-medium disabled:opacity-50 ${willHold ? 'bg-bad' : 'bg-good'}`}>
             {loading ? 'Saving…' : willHold ? 'Hold — quarantine job' : 'Complete Pack'}
           </button>
-          <button onClick={() => setStep(2)} className="w-full text-xs text-gray-500 py-1">← Back to fill</button>
+          <button onClick={() => setStep(2)} className="w-full text-xs text-ink-soft py-1">← Back to fill</button>
         </div>
       )}
     </div>

@@ -12,15 +12,15 @@ import type { ReconcileItem } from '../stock/reconcile'
 
 function StatusPill({ status }: { status: StockStatus }) {
   const map: Record<StockStatus, string> = {
-    ok: 'bg-gray-100 text-gray-600', amber: 'bg-amber-100 text-amber-700',
-    red: 'bg-red-100 text-red-700', out: 'bg-red-100 text-red-700 font-bold',
+    ok: 'bg-surface-alt text-ink-soft', amber: 'bg-warn-soft text-warn',
+    red: 'bg-bad-soft text-bad', out: 'bg-bad-soft text-bad font-bold',
   }
   return <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${map[status]}`}>{status}</span>
 }
 function LotPill({ status }: { status: LotStatus }) {
   const map: Record<LotStatus, string> = {
-    open: 'bg-green-100 text-green-700', exhausted: 'bg-gray-100 text-gray-500',
-    closed: 'bg-gray-100 text-gray-400', quarantined: 'bg-amber-100 text-amber-700',
+    open: 'bg-good-soft text-good', exhausted: 'bg-surface-alt text-ink-soft',
+    closed: 'bg-surface-alt text-ink-faint', quarantined: 'bg-warn-soft text-warn',
   }
   return <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${map[status]}`}>{status}</span>
 }
@@ -86,53 +86,53 @@ export default function RawMaterialsStockPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-2xl mx-auto">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Raw Materials Stock</h1>
+        <h1 className="font-semibold text-ink">Raw Materials Stock</h1>
         <div className="flex items-center gap-2">
           <CsvButton onClick={exportStockCsv} label="Stock CSV" disabled={materials.length === 0} />
           <CsvButton onClick={exportLotsCsv} label="Lots CSV" disabled={lots.length === 0} />
         </div>
       </div>
-      {err && <p className="text-xs text-red-600">{err}</p>}
-      <p className="text-xs text-gray-500">Stock comes in by receiving a purchase order on the <a href="/purchasing?type=raw" className="text-blue-600">Add/Update Stock</a> page — each receipt creates a lot here. Use the forms below to correct counts.</p>
+      {err && <p className="text-xs text-bad">{err}</p>}
+      <p className="text-xs text-ink-soft">Stock comes in by receiving a purchase order on the <a href="/purchasing?type=raw" className="text-accent">Add/Update Stock</a> page — each receipt creates a lot here. Use the forms below to correct counts.</p>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <p className="text-xs font-medium text-gray-500">On hand</p>
-        {materials.length === 0 && <p className="text-sm text-gray-400">No raw materials yet.</p>}
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
+        <p className="text-xs font-medium text-ink-soft">On hand</p>
+        {materials.length === 0 && <p className="text-sm text-ink-faint">No raw materials yet.</p>}
         {materials.map(m => (
           <div key={m._id} className="flex justify-between items-center py-2 border-t first:border-t-0">
             <div>
-              <p className="text-sm font-medium text-gray-900">{m.name} <span className="text-xs text-gray-400">{m.varietyKey}</span></p>
-              <p className="text-[11px] text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold}</p>
+              <p className="text-sm font-medium text-ink">{m.name} <span className="text-xs text-ink-faint">{m.varietyKey}</span></p>
+              <p className="text-[11px] text-ink-faint">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold}</p>
             </div>
             <div className="flex items-center gap-2">
-              <span className={`text-lg font-bold ${m.onHand < 0 ? 'text-red-600' : ''}`}>{Math.round(m.onHand)}</span>
-              <span className="text-xs text-gray-400">{m.unit}</span>
+              <span className={`text-lg font-bold ${m.onHand < 0 ? 'text-bad' : ''}`}>{Math.round(m.onHand)}</span>
+              <span className="text-xs text-ink-faint">{m.unit}</span>
               <StatusPill status={m.status} />
             </div>
           </div>
         ))}
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <p className="text-xs font-medium text-gray-500">Lots</p>
-        {lots.length === 0 && <p className="text-sm text-gray-400">No lots yet.</p>}
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
+        <p className="text-xs font-medium text-ink-soft">Lots</p>
+        {lots.length === 0 && <p className="text-sm text-ink-faint">No lots yet.</p>}
         {lots.map(l => {
           const exLevel = expiryLevel(l.expiresAt, warnDays)
           return (
           <div key={l._id} className="py-2 border-t first:border-t-0">
             <div className="flex justify-between items-center">
               <div>
-                <p className="text-sm font-medium text-gray-900">{l.lotId} <span className="text-xs text-gray-400">{l.materialName}</span></p>
-                <p className="text-[11px] text-gray-400">
+                <p className="text-sm font-medium text-ink">{l.lotId} <span className="text-xs text-ink-faint">{l.materialName}</span></p>
+                <p className="text-[11px] text-ink-faint">
                   recv {Math.round(l.qtyReceived)} · remaining {Math.round(l.remaining)}
                   {l.supplierBatchRef ? ` · ${l.supplierBatchRef}` : ''}
                   {l.qc?.moisture != null ? ` · moist ${l.qc.moisture}` : ''}
                   {l.qc?.foreignMatter != null ? ` · foreign ${l.qc.foreignMatter}` : ''}
                 </p>
                 {/* Provenance the original /raw-materials page never surfaced despite shipping it. */}
-                <p className="text-[11px] text-gray-400">
+                <p className="text-[11px] text-ink-faint">
                   {l.vendorName ? `vendor ${l.vendorName}` : 'vendor —'}
                   {l.receivedAt ? ` · inwarded ${l.receivedAt.slice(0, 10)}` : ''}
                   {l.inspectedAt ? ` · inspected ${l.inspectedAt.slice(0, 10)}${l.inspectedByName ? ` by ${l.inspectedByName}` : ''}` : ''}
@@ -145,7 +145,7 @@ export default function RawMaterialsStockPage() {
                 )}
                 <LotPill status={l.status} />
                 {l.status === 'open' && (
-                  <button onClick={() => onClose(l._id)} disabled={saving} className="text-xs text-red-600 disabled:opacity-40">Close</button>
+                  <button onClick={() => onClose(l._id)} disabled={saving} className="text-xs text-bad disabled:opacity-40">Close</button>
                 )}
               </div>
             </div>

@@ -121,22 +121,22 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
     // width for the label. The quick-action button stops propagation so it still fires on its own.
     <div role="button" tabIndex={0} onClick={onOpen}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen() } }}
-      className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 cursor-pointer active:bg-amber-100">
+      className="flex items-center gap-2 rounded-lg border border-warn bg-warn-soft px-2.5 py-1.5 cursor-pointer active:bg-warn-soft">
       <span title={badgeTitle} aria-label={badgeTitle} className="shrink-0 flex items-center">
         {released
-          ? <RotateCcw className="w-4 h-4 text-gray-400" />
+          ? <RotateCcw className="w-4 h-4 text-ink-faint" />
           : <Zap className="w-5 h-5 animate-pulse" strokeWidth={2} style={{ color: '#1e90ff', filter: 'drop-shadow(0 0 4px rgba(30,144,255,0.9))' }} />}
       </span>
-      {isUrgent && <span className="text-[10px] font-bold uppercase tracking-wide bg-red-600 text-white rounded-full px-2 py-0.5 whitespace-nowrap">Urgent</span>}
-      {isMakeup && <span title="Partial order makeup batch" className="text-[10px] font-bold uppercase tracking-wide bg-orange-500 text-white rounded-full px-2 py-0.5 whitespace-nowrap">Makeup</span>}
-      <span className="flex-1 min-w-0 truncate text-xs text-gray-700">
+      {isUrgent && <span className="text-[10px] font-bold uppercase tracking-wide bg-bad text-white rounded-full px-2 py-0.5 whitespace-nowrap">Urgent</span>}
+      {isMakeup && <span title="Partial order makeup batch" className="text-[10px] font-bold uppercase tracking-wide bg-warn text-white rounded-full px-2 py-0.5 whitespace-nowrap">Makeup</span>}
+      <span className="flex-1 min-w-0 truncate text-xs text-ink-soft">
         {job?.shortId && <><b className="font-mono" style={{ color: vs.idText }}>{job.shortId}</b>{' · '}</>}
-        {dispatchBy && <><span className="text-gray-400">🚚 {fmtDate(dispatchBy)}</span>{' · '}</>}
+        {dispatchBy && <><span className="text-ink-faint">🚚 {fmtDate(dispatchBy)}</span>{' · '}</>}
         {label}
       </span>
       {canQuickPass && (
         <button onClick={e => { e.stopPropagation(); handleQuickPass() }} disabled={busy}
-          className="text-xs font-semibold text-slate-700 border border-slate-300 bg-white rounded-md px-3 py-1 whitespace-nowrap active:bg-slate-100 disabled:opacity-50">
+          className="text-xs font-semibold text-ink-soft border border-line bg-surface rounded-md px-3 py-1 whitespace-nowrap active:bg-surface-alt disabled:opacity-50">
           {busy ? '…' : quickLabel}
         </button>
       )}

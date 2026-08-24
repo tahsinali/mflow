@@ -43,28 +43,28 @@ export default function HelpButton({ jobId, context }: { jobId?: string; context
   return (
     <>
       <button type="button" onClick={() => { reset(); setOpen(true) }}
-        className="w-full mt-2 text-sm font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg py-2">
+        className="w-full mt-2 text-sm font-medium text-warn bg-warn-soft border border-warn rounded-lg py-2">
         🆘 Need help? Send a message
       </button>
 
       {open && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-4"
           onClick={() => !busy && !sent && setOpen(false)}>
-          <div className="bg-white rounded-xl w-full max-w-sm p-4 space-y-3 shadow-xl" onClick={e => e.stopPropagation()}>
+          <div className="bg-surface-solid rounded-xl w-full max-w-sm p-4 space-y-3 shadow-xl" onClick={e => e.stopPropagation()}>
             <div>
-              <p className="font-semibold text-gray-900">Need help?</p>
-              {context && <p className="text-xs text-gray-500 mt-0.5">{context}</p>}
+              <p className="font-semibold text-ink">Need help?</p>
+              {context && <p className="text-xs text-ink-soft mt-0.5">{context}</p>}
             </div>
             {sent ? (
               <div className="space-y-3 py-2 text-center">
-                <p className="text-sm font-semibold text-green-700">SOS message sent ✓</p>
-                <p className="text-xs text-gray-600">Please contact your supervisor directly if you haven’t received help within 10 minutes.</p>
-                <button onClick={close} className="w-full bg-gray-800 text-white rounded-lg py-2 text-sm font-medium">Done</button>
+                <p className="text-sm font-semibold text-good">SOS message sent ✓</p>
+                <p className="text-xs text-ink-soft">Please contact your supervisor directly if you haven’t received help within 10 minutes.</p>
+                <button onClick={close} className="w-full bg-ink text-canvas rounded-lg py-2 text-sm font-medium">Done</button>
               </div>
             ) : (
               <>
                 <select value={category} onChange={e => setCategory(e.target.value)}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+                  className="w-full border border-line rounded-lg px-3 py-2 text-sm bg-surface">
                   <option value="" disabled>What do you need?</option>
                   {CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
                 </select>
@@ -72,15 +72,15 @@ export default function HelpButton({ jobId, context }: { jobId?: string; context
                   placeholder={category === 'other'
                     ? 'Describe what you need help with'
                     : 'Add detail (optional) — e.g. which material, how much left'}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-                {err && <p className="text-xs text-red-600">Couldn’t send — check your connection and try again.</p>}
+                  className="w-full border border-line rounded-lg px-3 py-2 text-sm" />
+                {err && <p className="text-xs text-bad">Couldn’t send — check your connection and try again.</p>}
                 <div className="flex gap-2">
                   <button onClick={send} disabled={busy || !ready}
-                    className="flex-1 bg-amber-600 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                    className="flex-1 bg-warn text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
                     {busy ? 'Sending…' : 'Send to supervisor'}
                   </button>
                   <button onClick={() => setOpen(false)} disabled={busy}
-                    className="px-4 border border-gray-300 rounded-lg py-2 text-sm">Cancel</button>
+                    className="px-4 border border-line rounded-lg py-2 text-sm">Cancel</button>
                 </div>
               </>
             )}

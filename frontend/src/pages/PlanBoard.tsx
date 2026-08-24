@@ -32,10 +32,10 @@ const fmt = (n: number) => Math.round(n).toLocaleString('en-IN')
 const nowHM = () => new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
 
 const URGENCY: Record<Urgency, { label: string; chip: string; stripe: string }> = {
-  slipping: { label: 'Slipping', chip: 'bg-red-50 text-red-700 ring-red-200', stripe: 'bg-red-500' },
-  run_now:  { label: 'Run now',  chip: 'bg-amber-50 text-amber-700 ring-amber-200', stripe: 'bg-amber-500' },
-  on_track: { label: 'On track', chip: 'bg-emerald-50 text-emerald-700 ring-emerald-200', stripe: 'bg-emerald-500' },
-  queue:    { label: 'Queue',    chip: 'bg-gray-100 text-gray-600 ring-gray-200', stripe: 'bg-gray-400' },
+  slipping: { label: 'Slipping', chip: 'bg-bad-soft text-bad ring-bad', stripe: 'bg-bad' },
+  run_now:  { label: 'Run now',  chip: 'bg-warn-soft text-warn ring-warn', stripe: 'bg-warn' },
+  on_track: { label: 'On track', chip: 'bg-good-soft text-good ring-good', stripe: 'bg-good' },
+  queue:    { label: 'Queue',    chip: 'bg-surface-alt text-ink-soft ring-line', stripe: 'bg-ink-faint' },
 }
 
 interface Warn { level: 'warn' | 'crit'; msg: string }
@@ -219,35 +219,35 @@ export default function PlanBoard() {
     try { await navigator.clipboard.writeText(shareText); setCopied(true); setTimeout(() => setCopied(false), 1800) } catch { /* clipboard blocked; textarea is selectable */ }
   }
 
-  if (loading) return <div className="p-6 text-gray-500">Loading…</div>
+  if (loading) return <div className="p-6 text-ink-soft">Loading…</div>
 
   const doneKg = done.reduce((s, c) => s + c.producedKg, 0)
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-4xl mx-auto pb-24">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-4xl mx-auto pb-24">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="font-semibold text-gray-900 text-lg">Milling Planner</h1>
-          <p className="text-xs text-gray-400 mt-0.5">{data?.day} · proposals from open orders, netted against stock</p>
+          <h1 className="font-semibold text-ink text-lg">Milling Planner</h1>
+          <p className="text-xs text-ink-faint mt-0.5">{data?.day} · proposals from open orders, netted against stock</p>
         </div>
         <div className="flex items-center gap-3">
-          <button onClick={() => load(horizon ?? undefined)} className="text-xs text-gray-500 inline-flex items-center gap-1.5 hover:text-gray-700">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" /> as of {asOf} · refresh
+          <button onClick={() => load(horizon ?? undefined)} className="text-xs text-ink-soft inline-flex items-center gap-1.5 hover:text-ink-soft">
+            <span className="w-1.5 h-1.5 rounded-full bg-good inline-block" /> as of {asOf} · refresh
           </button>
-          <div className="inline-flex items-center gap-1.5 text-xs text-gray-500 border border-gray-200 rounded-full pl-3 pr-1.5 py-1">
+          <div className="inline-flex items-center gap-1.5 text-xs text-ink-soft border border-line rounded-full pl-3 pr-1.5 py-1">
             Horizon
-            <button onClick={() => changeHorizon(-1)} aria-label="shorter horizon" className="w-5 h-5 rounded bg-gray-100 hover:bg-gray-200 text-gray-600 leading-none">−</button>
-            <span className="font-semibold text-gray-800 tabular-nums">{data?.horizonDays ?? 5}d</span>
-            <button onClick={() => changeHorizon(1)} aria-label="longer horizon" className="w-5 h-5 rounded bg-gray-100 hover:bg-gray-200 text-gray-600 leading-none">+</button>
+            <button onClick={() => changeHorizon(-1)} aria-label="shorter horizon" className="w-5 h-5 rounded bg-surface-alt hover:bg-line text-ink-soft leading-none">−</button>
+            <span className="font-semibold text-ink tabular-nums">{data?.horizonDays ?? 5}d</span>
+            <button onClick={() => changeHorizon(1)} aria-label="longer horizon" className="w-5 h-5 rounded bg-surface-alt hover:bg-line text-ink-soft leading-none">+</button>
           </div>
         </div>
       </div>
 
-      {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{error}</div>}
+      {error && <div className="bg-bad-soft text-bad text-sm rounded-lg px-3 py-2">{error}</div>}
 
       {/* workload trend */}
       {data && (
-        <div className="grid grid-cols-3 gap-px bg-gray-200 rounded-lg overflow-hidden text-center">
+        <div className="grid grid-cols-3 gap-px bg-line rounded-lg overflow-hidden text-center">
           <Trend k="Milled today" v={`${fmt(data.trend.todayKg)} kg`} />
           <Trend k="vs yesterday" v={deltaLabel(data.trend.todayKg, data.trend.yesterdayKg)} sub={`${fmt(data.trend.yesterdayKg)} kg`} />
           <Trend k="vs 7-day avg" v={deltaLabel(data.trend.todayKg, data.trend.avg7Kg)} sub={`${fmt(data.trend.avg7Kg)} kg`} />
@@ -256,14 +256,14 @@ export default function PlanBoard() {
 
       {/* at-risk banner */}
       {data && data.atRisk.length > 0 && (
-        <div className="bg-red-50 ring-1 ring-red-200 rounded-lg px-4 py-3 text-sm text-gray-800">
-          <span className="font-semibold text-red-700">{data.atRisk.length} order{data.atRisk.length > 1 ? 's' : ''} at risk.</span>{' '}
+        <div className="bg-bad-soft ring-1 ring-bad rounded-lg px-4 py-3 text-sm text-ink">
+          <span className="font-semibold text-bad">{data.atRisk.length} order{data.atRisk.length > 1 ? 's' : ''} at risk.</span>{' '}
           {data.atRisk.slice(0, 3).map(o => `${o.clientName || o.poNumber} (${o.variety}, ${fmt(o.flourKg)} kg, due ${o.dueDate})`).join('; ')}
           {' '}— past the last-millable day; short-close, expedite, or call the client.
         </div>
       )}
 
-      {active.length === 0 && <div className="bg-white rounded-lg p-6 text-sm text-gray-400 text-center shadow-sm">Nothing to mill in the next {data?.horizonDays} days.</div>}
+      {active.length === 0 && <div className="bg-surface rounded-lg p-6 text-sm text-ink-faint text-center shadow-sm">Nothing to mill in the next {data?.horizonDays} days.</div>}
 
       {/* cards (mobile) */}
       <div className="md:hidden space-y-3">
@@ -276,10 +276,10 @@ export default function PlanBoard() {
 
       {/* table (desktop) */}
       {active.length > 0 && (
-        <div className="hidden md:block bg-white rounded-lg shadow-sm overflow-hidden">
+        <div className="hidden md:block bg-surface rounded-lg shadow-sm overflow-hidden">
           <table className="w-full text-sm">
             <thead>
-              <tr className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-400">
+              <tr className="bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
                 <th className="text-left font-semibold px-4 py-3">Variety</th>
                 <th className="text-left font-semibold px-4 py-3">Status</th>
                 <th className="text-right font-semibold px-4 py-3">Demand</th>
@@ -302,18 +302,18 @@ export default function PlanBoard() {
 
       {/* done today */}
       {done.length > 0 && (
-        <details className="bg-white rounded-lg shadow-sm">
-          <summary className="px-4 py-3 text-sm text-gray-600 cursor-pointer flex items-center gap-2 list-none">
-            <span className="w-5 h-5 rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200 inline-flex items-center justify-center text-xs">✓</span>
-            <span className="text-gray-800">Done today — <b>{done.length} varieties</b> · <b>{fmt(doneKg)} kg</b> milled</span>
-            <span className="text-gray-400 text-xs">nothing left in the window · reappears if demand rises</span>
+        <details className="bg-surface rounded-lg shadow-sm">
+          <summary className="px-4 py-3 text-sm text-ink-soft cursor-pointer flex items-center gap-2 list-none">
+            <span className="w-5 h-5 rounded-full bg-good-soft text-good ring-1 ring-good inline-flex items-center justify-center text-xs">✓</span>
+            <span className="text-ink">Done today — <b>{done.length} varieties</b> · <b>{fmt(doneKg)} kg</b> milled</span>
+            <span className="text-ink-faint text-xs">nothing left in the window · reappears if demand rises</span>
           </summary>
           <div className="px-4 pb-3">
             {done.map(c => (
-              <div key={c.variety} className="flex items-center gap-2 py-2 border-t border-gray-100 text-sm">
-                <span className="font-medium text-gray-800">{c.variety}</span>
-                <span className="text-gray-400 text-xs">demand {fmt(c.demandKg)} kg covered by stock + production</span>
-                <span className="ml-auto text-gray-500 tabular-nums">{fmt(c.producedKg)} kg today</span>
+              <div key={c.variety} className="flex items-center gap-2 py-2 border-t border-line-soft text-sm">
+                <span className="font-medium text-ink">{c.variety}</span>
+                <span className="text-ink-faint text-xs">demand {fmt(c.demandKg)} kg covered by stock + production</span>
+                <span className="ml-auto text-ink-soft tabular-nums">{fmt(c.producedKg)} kg today</span>
               </div>
             ))}
           </div>
@@ -329,19 +329,19 @@ export default function PlanBoard() {
         if (toStockCount) parts.push(`${toStockCount} milling to stock`)
         const summary = parts.length ? parts.join(' · ') : 'build stock beyond current orders'
         return (
-          <details className="bg-white rounded-lg shadow-sm">
+          <details className="bg-surface rounded-lg shadow-sm">
             <summary className="px-4 py-3 text-sm cursor-pointer flex items-center gap-2 list-none">
-              <span className="w-5 h-5 rounded-full bg-indigo-50 text-indigo-600 ring-1 ring-indigo-200 inline-flex items-center justify-center text-xs">＋</span>
-              <span className="text-gray-800 font-medium">Mill to stock</span>
-              <span className="text-gray-400 text-xs">— {summary}</span>
-              <span className="ml-auto text-gray-300">▾</span>
+              <span className="w-5 h-5 rounded-full bg-accent-soft text-accent ring-1 ring-accent inline-flex items-center justify-center text-xs">＋</span>
+              <span className="text-ink font-medium">Mill to stock</span>
+              <span className="text-ink-faint text-xs">— {summary}</span>
+              <span className="ml-auto text-ink-faint">▾</span>
             </summary>
             <div className="px-4 pb-4">
-              <p className="text-[11px] text-indigo-700 bg-indigo-50 ring-1 ring-indigo-200 rounded-lg px-3 py-2 my-2 inline-block">
+              <p className="text-[11px] text-accent bg-accent-soft ring-1 ring-accent rounded-lg px-3 py-2 my-2 inline-block">
                 A target here mills fungible stock — it isn't tied to any order. The floor picks it up in the milling queue and it burns down like any other target.
               </p>
               {stockRows.length > 0 && (
-                <div className="divide-y divide-gray-100">
+                <div className="divide-y divide-line">
                   {stockRows.map(r => (
                     <StockRowView key={r.variety} row={r}
                       target={targets[r.variety] ?? 0} setTarget={kg => setTarget(r.variety, kg)} />
@@ -349,16 +349,16 @@ export default function PlanBoard() {
                 </div>
               )}
               {pickerOptions.length > 0 && (
-                <div className="flex items-center gap-2 flex-wrap pt-3 mt-1 border-t border-dashed border-gray-200">
-                  <span className="text-xs text-gray-500">Mill another variety to stock:</span>
+                <div className="flex items-center gap-2 flex-wrap pt-3 mt-1 border-t border-dashed border-line">
+                  <span className="text-xs text-ink-soft">Mill another variety to stock:</span>
                   <select value={picker} onChange={e => setPicker(e.target.value)}
-                    className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white">
+                    className="border border-line rounded-lg px-2 py-1.5 text-sm bg-surface">
                     <option value="">Choose a variety…</option>
                     {pickerOptions.map(v => <option key={v} value={v}>{v}</option>)}
                   </select>
                   <button onClick={() => addVariety(picker)} disabled={!picker}
-                    className="border border-gray-300 text-gray-700 rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">＋ Add</button>
-                  <span className="text-[11px] text-gray-400 ml-auto">milled varieties only · blends are assembled, not milled</span>
+                    className="border border-line text-ink-soft rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">＋ Add</button>
+                  <span className="text-[11px] text-ink-faint ml-auto">milled varieties only · blends are assembled, not milled</span>
                 </div>
               )}
             </div>
@@ -368,25 +368,25 @@ export default function PlanBoard() {
 
       {/* share to miller */}
       {showShare && (
-        <div className="bg-white rounded-lg shadow-sm p-4 space-y-2">
+        <div className="bg-surface rounded-lg shadow-sm p-4 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-gray-800">Share to miller</span>
-            <button onClick={() => setShowShare(false)} className="text-gray-400 hover:text-gray-600 text-lg leading-none">×</button>
+            <span className="text-sm font-semibold text-ink">Share to miller</span>
+            <button onClick={() => setShowShare(false)} className="text-ink-faint hover:text-ink-soft text-lg leading-none">×</button>
           </div>
           <textarea readOnly value={shareText} rows={Math.min(12, active.length + shareStockRows.length + 1)}
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm font-mono text-gray-800 bg-gray-50" onFocus={e => e.currentTarget.select()} />
-          <button onClick={copyShare} className="bg-gray-900 text-white rounded px-3 py-1.5 text-xs font-semibold">
+            className="w-full border border-line rounded-lg px-3 py-2 text-sm font-mono text-ink bg-surface-alt" onFocus={e => e.currentTarget.select()} />
+          <button onClick={copyShare} className="bg-ink text-canvas rounded px-3 py-1.5 text-xs font-semibold">
             {copied ? 'Copied ✓' : 'Copy for WhatsApp'}
           </button>
         </div>
       )}
 
       {/* action bar */}
-      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-gray-200 p-3">
+      <div className="fixed bottom-0 inset-x-0 bg-surface border-t border-line p-3">
         <div className="max-w-4xl mx-auto flex items-center gap-3">
-          <button onClick={() => setShowShare(s => !s)} className="border border-gray-300 text-gray-700 rounded px-3 py-2 text-sm font-semibold">Share to miller</button>
+          <button onClick={() => setShowShare(s => !s)} className="border border-line text-ink-soft rounded px-3 py-2 text-sm font-semibold">Share to miller</button>
           <div className="flex-1" />
-          <button onClick={save} disabled={saving} className="bg-gray-900 text-white rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
+          <button onClick={save} disabled={saving} className="bg-ink text-canvas rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
             {saving ? 'Saving…' : 'Commit targets'}
           </button>
         </div>
@@ -403,10 +403,10 @@ function deltaLabel(today: number, base: number): string {
 
 function Trend({ k, v, sub }: { k: string; v: string; sub?: string }) {
   return (
-    <div className="bg-white px-3 py-3">
-      <div className="text-[10px] uppercase tracking-wide text-gray-400">{k}</div>
-      <div className="text-lg font-semibold text-gray-900 tabular-nums">{v}</div>
-      {sub && <div className="text-[11px] text-gray-400 tabular-nums">{sub}</div>}
+    <div className="bg-surface px-3 py-3">
+      <div className="text-[10px] uppercase tracking-wide text-ink-faint">{k}</div>
+      <div className="text-lg font-semibold text-ink tabular-nums">{v}</div>
+      {sub && <div className="text-[11px] text-ink-faint tabular-nums">{sub}</div>}
     </div>
   )
 }
@@ -423,11 +423,11 @@ function CampaignCard({ c, horizon, target, setTarget, drift, onUpdateDrift }: R
   const warn = evalWarn(c, target, horizon)
   const pct = c.demandKg > 0 ? Math.min(100, Math.round(c.producedKg / c.demandKg * 100)) : 0
   return (
-    <div className="bg-white rounded-lg shadow-sm overflow-hidden flex">
+    <div className="bg-surface rounded-lg shadow-sm overflow-hidden flex">
       <div className={`w-1.5 ${u.stripe}`} />
       <div className="p-4 flex-1">
         <div className="flex items-start justify-between gap-3">
-          <div className="font-semibold text-gray-900">{c.variety}</div>
+          <div className="font-semibold text-ink">{c.variety}</div>
           <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ring-1 ${u.chip}`}>{u.label}</span>
         </div>
         <div className="flex gap-5 flex-wrap mt-3">
@@ -435,40 +435,40 @@ function CampaignCard({ c, horizon, target, setTarget, drift, onUpdateDrift }: R
           <Metric k="Stock" v={`${fmt(c.poolKg)} kg`} />
           <Metric k="To Mill Total" v={`${fmt(c.proposedKg)} kg`} big />
         </div>
-        <div className="h-1.5 bg-gray-100 rounded mt-3 overflow-hidden"><div className="h-full bg-gray-800" style={{ width: `${pct}%` }} /></div>
+        <div className="h-1.5 bg-surface-alt rounded mt-3 overflow-hidden"><div className="h-full bg-ink" style={{ width: `${pct}%` }} /></div>
 
-        <div className="flex items-center gap-2 flex-wrap mt-3 pt-3 border-t border-dashed border-gray-200">
-          <span className="text-[11px] uppercase tracking-wide text-gray-400">Today's Target</span>
+        <div className="flex items-center gap-2 flex-wrap mt-3 pt-3 border-t border-dashed border-line">
+          <span className="text-[11px] uppercase tracking-wide text-ink-faint">Today's Target</span>
           <input type="number" min={0} step={50} value={target} onChange={e => setTarget(Number(e.target.value))}
-            className={`w-24 border rounded-lg px-2 py-1.5 text-sm text-right font-semibold tabular-nums ${warn ? (warn.level === 'crit' ? 'border-red-400' : 'border-amber-400') : 'border-gray-200'}`} /> <span className="text-xs text-gray-400">kg</span>
-          <span className="text-xs text-gray-400">proposed {fmt(c.proposedKg)}</span>
+            className={`w-24 border rounded-lg px-2 py-1.5 text-sm text-right font-semibold tabular-nums ${warn ? (warn.level === 'crit' ? 'border-bad' : 'border-warn') : 'border-line'}`} /> <span className="text-xs text-ink-faint">kg</span>
+          <span className="text-xs text-ink-faint">proposed {fmt(c.proposedKg)}</span>
           <div className="flex-1" />
-          <button onClick={() => setTarget(0)} className="text-xs text-gray-500 border border-gray-200 rounded px-2 py-1 hover:text-gray-800">Not milling today → 0</button>
+          <button onClick={() => setTarget(0)} className="text-xs text-ink-soft border border-line rounded px-2 py-1 hover:text-ink">Not milling today → 0</button>
         </div>
 
         <div className="mt-3"><Metric k="Milled" v={`${fmt(c.producedKg)} kg`} /></div>
 
         {warn && (
-          <div className={`mt-2 text-xs rounded-lg px-3 py-2 flex gap-2 ${warn.level === 'crit' ? 'bg-red-50 text-gray-800 ring-1 ring-red-200' : 'bg-amber-50 text-gray-800 ring-1 ring-amber-200'}`}>
-            <span className={warn.level === 'crit' ? 'text-red-600 font-bold' : 'text-amber-600 font-bold'}>!</span>{warn.msg}
+          <div className={`mt-2 text-xs rounded-lg px-3 py-2 flex gap-2 ${warn.level === 'crit' ? 'bg-bad-soft text-ink ring-1 ring-bad' : 'bg-warn-soft text-ink ring-1 ring-warn'}`}>
+            <span className={warn.level === 'crit' ? 'text-bad font-bold' : 'text-warn font-bold'}>!</span>{warn.msg}
           </div>
         )}
         {drift && (
-          <div className="mt-2 text-xs rounded-lg px-3 py-2 flex items-center gap-2 bg-indigo-50 text-gray-800 ring-1 ring-indigo-200">
-            <span className="text-indigo-600 font-bold">⟲</span>
+          <div className="mt-2 text-xs rounded-lg px-3 py-2 flex items-center gap-2 bg-accent-soft text-ink ring-1 ring-accent">
+            <span className="text-accent font-bold">⟲</span>
             Demand {drift.dir === 'up' ? 'rose' : 'fell'} to <b>{fmt(drift.to)} kg</b> since you set {fmt(c.committedKg ?? 0)}.
-            <button onClick={() => onUpdateDrift(drift.to)} className="ml-auto text-indigo-700 font-semibold border border-indigo-200 rounded px-2 py-0.5">Update → {fmt(drift.to)}</button>
+            <button onClick={() => onUpdateDrift(drift.to)} className="ml-auto text-accent font-semibold border border-accent rounded px-2 py-0.5">Update → {fmt(drift.to)}</button>
           </div>
         )}
 
         {c.drivers.length > 0 && (
-          <button onClick={() => setOpen(o => !o)} className="mt-3 text-xs text-indigo-600 font-medium">{open ? '▾' : '▸'} Orders driving this ({c.drivers.length})</button>
+          <button onClick={() => setOpen(o => !o)} className="mt-3 text-xs text-accent font-medium">{open ? '▾' : '▸'} Orders driving this ({c.drivers.length})</button>
         )}
         {open && (
-          <div className="mt-2 text-xs text-gray-600 space-y-1">
+          <div className="mt-2 text-xs text-ink-soft space-y-1">
             {c.drivers.map((d, i) => (
               <div key={i} className="flex justify-between gap-3">
-                <span>{d.clientName || d.poNumber}{d.fromBlend && <span className="ml-1 text-indigo-500">(blend)</span>} · due {d.dueDate}</span>
+                <span>{d.clientName || d.poNumber}{d.fromBlend && <span className="ml-1 text-accent">(blend)</span>} · due {d.dueDate}</span>
                 <span className="tabular-nums">{fmt(d.flourKg)} kg</span>
               </div>
             ))}
@@ -485,49 +485,49 @@ function PlanRow({ c, horizon, target, setTarget, drift, onUpdateDrift }: RowPro
   const warn = evalWarn(c, target, horizon)
   return (
     <>
-      <tr className={`border-t border-gray-100 ${warn?.level === 'crit' ? 'bg-red-50' : warn?.level === 'warn' ? 'bg-amber-50' : ''}`}>
+      <tr className={`border-t border-line-soft ${warn?.level === 'crit' ? 'bg-bad-soft' : warn?.level === 'warn' ? 'bg-warn-soft' : ''}`}>
         <td className="px-4 py-3">
           <div className="flex items-center gap-2">
             <span className={`w-1 h-6 rounded ${u.stripe}`} />
-            <span className="font-medium text-gray-800">{c.variety}</span>
+            <span className="font-medium text-ink">{c.variety}</span>
           </div>
           {c.drivers.length > 0 && (
-            <button onClick={() => setOpen(o => !o)} className="mt-1 ml-3 text-xs text-indigo-600 font-medium">
+            <button onClick={() => setOpen(o => !o)} className="mt-1 ml-3 text-xs text-accent font-medium">
               {open ? '▾' : '▸'} {c.drivers.length} order{c.drivers.length > 1 ? 's' : ''} driving this
             </button>
           )}
         </td>
         <td className="px-4 py-3"><span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ring-1 ${u.chip}`}>{u.label}</span></td>
-        <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(c.demandKg)}</td>
-        <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(c.poolKg)}</td>
+        <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(c.demandKg)}</td>
+        <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(c.poolKg)}</td>
         <td className="px-4 py-3 text-right font-semibold tabular-nums">{fmt(c.proposedKg)}</td>
         <td className="px-4 py-3 text-right">
           <div className="inline-flex items-center gap-1">
             <input type="number" min={0} step={50} value={target} onChange={e => setTarget(Number(e.target.value))}
-              className={`w-20 border rounded-lg px-2 py-1 text-sm text-right font-semibold tabular-nums ${warn ? (warn.level === 'crit' ? 'border-red-400' : 'border-amber-400') : 'border-gray-200'}`} />
-            <span className="text-[11px] text-gray-400">kg</span>
+              className={`w-20 border rounded-lg px-2 py-1 text-sm text-right font-semibold tabular-nums ${warn ? (warn.level === 'crit' ? 'border-bad' : 'border-warn') : 'border-line'}`} />
+            <span className="text-[11px] text-ink-faint">kg</span>
           </div>
-          <div className="text-[11px] text-gray-400 mt-1">
-            proposed {fmt(c.proposedKg)} · <button onClick={() => setTarget(0)} className="text-indigo-600">skip →0</button>
+          <div className="text-[11px] text-ink-faint mt-1">
+            proposed {fmt(c.proposedKg)} · <button onClick={() => setTarget(0)} className="text-accent">skip →0</button>
           </div>
         </td>
-        <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(c.producedKg)}</td>
+        <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(c.producedKg)}</td>
       </tr>
       {(warn || drift || open) && (
-        <tr className={warn?.level === 'crit' ? 'bg-red-50' : warn?.level === 'warn' ? 'bg-amber-50' : 'bg-gray-50'}>
+        <tr className={warn?.level === 'crit' ? 'bg-bad-soft' : warn?.level === 'warn' ? 'bg-warn-soft' : 'bg-surface-alt'}>
           <td colSpan={7} className="px-4 pb-3 pt-0">
-            {warn && <div className="text-xs text-gray-800 mb-1"><span className={warn.level === 'crit' ? 'text-red-600 font-bold' : 'text-amber-600 font-bold'}>! </span>{warn.msg}</div>}
+            {warn && <div className="text-xs text-ink mb-1"><span className={warn.level === 'crit' ? 'text-bad font-bold' : 'text-warn font-bold'}>! </span>{warn.msg}</div>}
             {drift && (
-              <div className="text-xs text-gray-800 mb-1 flex items-center gap-2">
-                <span className="text-indigo-600 font-bold">⟲</span>
+              <div className="text-xs text-ink mb-1 flex items-center gap-2">
+                <span className="text-accent font-bold">⟲</span>
                 Demand {drift.dir === 'up' ? 'rose' : 'fell'} to {fmt(drift.to)} kg since you set {fmt(c.committedKg ?? 0)}.
-                <button onClick={() => onUpdateDrift(drift.to)} className="text-indigo-700 font-semibold underline">Update → {fmt(drift.to)}</button>
+                <button onClick={() => onUpdateDrift(drift.to)} className="text-accent font-semibold underline">Update → {fmt(drift.to)}</button>
               </div>
             )}
             {open && (
-              <div className="text-xs text-gray-600 space-y-1 mt-1">
+              <div className="text-xs text-ink-soft space-y-1 mt-1">
                 {c.drivers.map((d, i) => (
-                  <div key={i} className="flex gap-3"><span className="flex-1">{d.clientName || d.poNumber}{d.fromBlend && <span className="ml-1 text-indigo-500">(blend)</span>} · due {d.dueDate}</span><span className="tabular-nums">{fmt(d.flourKg)} kg</span></div>
+                  <div key={i} className="flex gap-3"><span className="flex-1">{d.clientName || d.poNumber}{d.fromBlend && <span className="ml-1 text-accent">(blend)</span>} · due {d.dueDate}</span><span className="tabular-nums">{fmt(d.flourKg)} kg</span></div>
                 ))}
               </div>
             )}
@@ -544,34 +544,34 @@ function StockRowView({ row, target, setTarget }: { row: StockRow; target: numbe
   return (
     <div className="py-3">
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="font-medium text-gray-800">{row.variety}</span>
+        <span className="font-medium text-ink">{row.variety}</span>
         {row.hasDemand
-          ? <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full ring-1 bg-indigo-50 text-indigo-700 ring-indigo-200">covered</span>
-          : <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full ring-1 bg-gray-100 text-gray-500 ring-gray-200">no orders</span>}
-        <span className="text-xs text-gray-400">
+          ? <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full ring-1 bg-accent-soft text-accent ring-accent">covered</span>
+          : <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full ring-1 bg-surface-alt text-ink-soft ring-line">no orders</span>}
+        <span className="text-xs text-ink-faint">
           {row.hasDemand
             ? `${fmt(row.demandKg)} kg ordered · covered by ${fmt(row.poolKg)} kg stock`
             : `making to stock · ${fmt(row.poolKg)} kg in stock`}
         </span>
         {row.drivers.length > 0 && (
-          <button onClick={() => setOpen(o => !o)} className="text-xs text-indigo-600">{open ? 'hide' : `${row.drivers.length} order${row.drivers.length > 1 ? 's' : ''}`}</button>
+          <button onClick={() => setOpen(o => !o)} className="text-xs text-accent">{open ? 'hide' : `${row.drivers.length} order${row.drivers.length > 1 ? 's' : ''}`}</button>
         )}
         <div className="ml-auto flex items-center gap-1">
           <input type="number" min={0} step={50} value={target} onChange={e => setTarget(Number(e.target.value))}
-            className={`w-20 border rounded-lg px-2 py-1.5 text-sm text-right font-semibold tabular-nums ${warn ? 'border-amber-400' : 'border-gray-200'}`} />
-          <span className="text-[11px] text-gray-400">kg</span>
+            className={`w-20 border rounded-lg px-2 py-1.5 text-sm text-right font-semibold tabular-nums ${warn ? 'border-warn' : 'border-line'}`} />
+          <span className="text-[11px] text-ink-faint">kg</span>
         </div>
       </div>
       {warn && (
-        <div className="mt-2 text-xs rounded-lg px-3 py-2 bg-amber-50 text-gray-800 ring-1 ring-amber-200">
-          <span className="text-amber-600 font-bold">! </span>{warn.msg}
+        <div className="mt-2 text-xs rounded-lg px-3 py-2 bg-warn-soft text-ink ring-1 ring-warn">
+          <span className="text-warn font-bold">! </span>{warn.msg}
         </div>
       )}
       {open && row.drivers.length > 0 && (
-        <div className="mt-2 text-xs text-gray-600 space-y-1">
+        <div className="mt-2 text-xs text-ink-soft space-y-1">
           {row.drivers.map((d, i) => (
             <div key={i} className="flex justify-between gap-3">
-              <span>{d.clientName || d.poNumber}{d.fromBlend && <span className="ml-1 text-indigo-500">(blend)</span>} · due {d.dueDate}</span>
+              <span>{d.clientName || d.poNumber}{d.fromBlend && <span className="ml-1 text-accent">(blend)</span>} · due {d.dueDate}</span>
               <span className="tabular-nums">{fmt(d.flourKg)} kg</span>
             </div>
           ))}
@@ -584,8 +584,8 @@ function StockRowView({ row, target, setTarget }: { row: StockRow; target: numbe
 function Metric({ k, v, big }: { k: string; v: string; big?: boolean }) {
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-wide text-gray-400">{k}</div>
-      <div className={`${big ? 'text-xl' : 'text-sm'} font-semibold text-gray-900 tabular-nums`}>{v}</div>
+      <div className="text-[10px] uppercase tracking-wide text-ink-faint">{k}</div>
+      <div className={`${big ? 'text-xl' : 'text-sm'} font-semibold text-ink tabular-nums`}>{v}</div>
     </div>
   )
 }

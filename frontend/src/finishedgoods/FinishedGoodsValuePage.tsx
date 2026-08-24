@@ -12,13 +12,13 @@ type GstMode = 'ex' | 'incl'
 function NlcPieCard({ title, empty, data }: { title: string; empty: string; data: { name: string; value: number }[] }) {
   const total = data.reduce((s, d) => s + d.value, 0)
   return (
-    <div className="bg-white rounded-lg shadow-sm p-4">
+    <div className="bg-surface rounded-lg shadow-sm p-4">
       <div className="flex justify-between items-baseline gap-2">
-        <h2 className="font-semibold text-gray-900 text-sm">{title}</h2>
-        <span className="text-xs text-gray-400 shrink-0">at NLC · {rupee(total)}</span>
+        <h2 className="font-semibold text-ink text-sm">{title}</h2>
+        <span className="text-xs text-ink-faint shrink-0">at NLC · {rupee(total)}</span>
       </div>
       {data.length === 0 ? (
-        <p className="text-xs text-gray-400 py-8 text-center">{empty}</p>
+        <p className="text-xs text-ink-faint py-8 text-center">{empty}</p>
       ) : (
         <>
           <ResponsiveContainer width="100%" height={220}>
@@ -33,9 +33,9 @@ function NlcPieCard({ title, empty, data }: { title: string; empty: string; data
             {data.map((d, i) => (
               <li key={d.name} className="flex items-center gap-2 text-xs">
                 <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: COLORS[i % COLORS.length] }} />
-                <span className="text-gray-700 truncate">{d.name}</span>
-                <span className="ml-auto tabular-nums text-gray-500 shrink-0">{rupee(d.value)}</span>
-                <span className="tabular-nums text-gray-400 w-9 text-right shrink-0">{total > 0 ? `${Math.round((d.value / total) * 100)}%` : '—'}</span>
+                <span className="text-ink-soft truncate">{d.name}</span>
+                <span className="ml-auto tabular-nums text-ink-soft shrink-0">{rupee(d.value)}</span>
+                <span className="tabular-nums text-ink-faint w-9 text-right shrink-0">{total > 0 ? `${Math.round((d.value / total) * 100)}%` : '—'}</span>
               </li>
             ))}
           </ul>
@@ -72,15 +72,15 @@ export default function FinishedGoodsValuePage() {
     rows.filter(p => p.nlc > 0).map(p => ({ name: p.product, value: p.nlc }))
 
   const flowTable = (title: string, subtitle: string, pick: (w: FgValueReport['windows'][number]) => FlowValue) => (
-    <div className="bg-white rounded-lg shadow-sm overflow-hidden">
-      <div className="px-4 pt-3 pb-2 border-b border-gray-100">
-        <h2 className="font-semibold text-gray-900 text-sm">{title}</h2>
-        <p className="text-xs text-gray-400">{subtitle}</p>
+    <div className="bg-surface rounded-lg shadow-sm overflow-hidden">
+      <div className="px-4 pt-3 pb-2 border-b border-line-soft">
+        <h2 className="font-semibold text-ink text-sm">{title}</h2>
+        <p className="text-xs text-ink-faint">{subtitle}</p>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-[11px] uppercase tracking-wide text-gray-400 text-right">
+            <tr className="text-[11px] uppercase tracking-wide text-ink-faint text-right">
               <th className="text-left font-medium px-4 py-2">Period</th>
               <th className="font-medium px-3 py-2">Units</th>
               <th className="font-medium px-3 py-2">NLC</th>
@@ -93,13 +93,13 @@ export default function FinishedGoodsValuePage() {
             {report!.windows.map(w => {
               const f = pick(w)
               return (
-                <tr key={w.key} className="border-t border-gray-50 text-right">
-                  <td className="text-left px-4 py-2 text-gray-700">{w.label}</td>
-                  <td className="px-3 py-2 tabular-nums text-gray-500">{inr.format(f.units)}</td>
+                <tr key={w.key} className="border-t border-line-soft text-right">
+                  <td className="text-left px-4 py-2 text-ink-soft">{w.label}</td>
+                  <td className="px-3 py-2 tabular-nums text-ink-soft">{inr.format(f.units)}</td>
                   <td className="px-3 py-2 tabular-nums">{rupee(at(f.nlc, f.gstNlc))}</td>
-                  <td className="px-3 py-2 tabular-nums font-medium text-gray-900">{rupee(at(f.selling, f.gstSelling))}</td>
+                  <td className="px-3 py-2 tabular-nums font-medium text-ink">{rupee(at(f.selling, f.gstSelling))}</td>
                   <td className="px-3 py-2 tabular-nums">{rupee(at(f.mrp, f.gstMrp))}</td>
-                  <td className="px-4 py-2 tabular-nums text-gray-500">{rupee(f.gstSelling)}</td>
+                  <td className="px-4 py-2 tabular-nums text-ink-soft">{rupee(f.gstSelling)}</td>
                 </tr>
               )
             })}
@@ -110,42 +110,42 @@ export default function FinishedGoodsValuePage() {
   )
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-3xl mx-auto space-y-4">
       <div className="flex justify-between items-start gap-3 flex-wrap">
         <div>
-          <h1 className="font-semibold text-gray-900 text-lg">Finished Goods Value</h1>
-          <p className="text-xs text-gray-400">Value sealed (produced) and dispatched, at NLC / MRP / Selling. Prices are GST-exclusive.</p>
+          <h1 className="font-semibold text-ink text-lg">Finished Goods Value</h1>
+          <p className="text-xs text-ink-faint">Value sealed (produced) and dispatched, at NLC / MRP / Selling. Prices are GST-exclusive.</p>
         </div>
         {/* Ex- vs incl-GST toggle */}
-        <div className="inline-flex rounded-md border border-gray-200 overflow-hidden text-xs">
+        <div className="inline-flex rounded-md border border-line overflow-hidden text-xs">
           {(['ex', 'incl'] as const).map(mode => (
             <button key={mode} onClick={() => setGstMode(mode)}
-              className={`px-3 py-1.5 font-medium ${gstMode === mode ? 'bg-blue-600 text-white' : 'bg-white text-gray-600'}`}>
+              className={`px-3 py-1.5 font-medium ${gstMode === mode ? 'bg-accent text-white' : 'bg-surface text-ink-soft'}`}>
               {mode === 'ex' ? 'Ex-GST' : 'Incl. GST'}</button>
           ))}
         </div>
       </div>
 
-      {err && <p className="text-sm text-red-600">{err}</p>}
-      {loading && !report && <p className="text-sm text-gray-400">Loading…</p>}
+      {err && <p className="text-sm text-bad">{err}</p>}
+      {loading && !report && <p className="text-sm text-ink-faint">Loading…</p>}
 
       {report && (
         <>
           {/* On-hand snapshot */}
-          <div className="bg-white rounded-lg shadow-sm p-4">
+          <div className="bg-surface rounded-lg shadow-sm p-4">
             <div className="flex justify-between items-baseline">
-              <h2 className="font-semibold text-gray-900 text-sm">On hand now (sealed, not dispatched)</h2>
-              <span className="text-xs text-gray-400">{inr.format(report.onHand.units)} units</span>
+              <h2 className="font-semibold text-ink text-sm">On hand now (sealed, not dispatched)</h2>
+              <span className="text-xs text-ink-faint">{inr.format(report.onHand.units)} units</span>
             </div>
             <div className="grid grid-cols-3 gap-3 mt-3">
               {([['NLC', report.onHand.nlc, report.onHand.gstNlc], ['Selling', report.onHand.selling, report.onHand.gstSelling], ['MRP', report.onHand.mrp, report.onHand.gstMrp]] as const).map(([lbl, base, gst]) => (
-                <div key={lbl} className="bg-gray-50 rounded-md p-3">
-                  <p className="text-[11px] uppercase tracking-wide text-gray-400">{lbl}</p>
-                  <p className="text-lg font-semibold text-gray-900 tabular-nums">{rupee(at(base, gst))}</p>
+                <div key={lbl} className="bg-surface-alt rounded-md p-3">
+                  <p className="text-[11px] uppercase tracking-wide text-ink-faint">{lbl}</p>
+                  <p className="text-lg font-semibold text-ink tabular-nums">{rupee(at(base, gst))}</p>
                 </div>
               ))}
             </div>
-            <p className="text-[11px] text-gray-400 mt-2">Output GST (5%) on selling value: {rupee(report.onHand.gstSelling)}</p>
+            <p className="text-[11px] text-ink-faint mt-2">Output GST (5%) on selling value: {rupee(report.onHand.gstSelling)}</p>
           </div>
 
           {/* On-hand value distribution by product (NLC) */}
@@ -159,20 +159,20 @@ export default function FinishedGoodsValuePage() {
               {report.windows.map(w => (
                 <button key={w.key} onClick={() => setPieWin(w.key)}
                   className={`px-2.5 py-1 rounded-full text-xs font-medium border ${selWin?.key === w.key
-                    ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-200'}`}>
+                    ? 'bg-accent text-white border-accent' : 'bg-surface text-ink-soft border-line'}`}>
                   {w.label}</button>
               ))}
-              <span className="mx-1 h-5 w-px bg-gray-200 shrink-0" />
+              <span className="mx-1 h-5 w-px bg-line shrink-0" />
               <input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="From date"
-                className="border border-gray-200 rounded px-2 py-1 text-xs" />
-              <span className="text-xs text-gray-400">–</span>
+                className="border border-line rounded px-2 py-1 text-xs" />
+              <span className="text-xs text-ink-faint">–</span>
               <input type="date" value={to} onChange={e => setTo(e.target.value)} aria-label="To date"
-                className="border border-gray-200 rounded px-2 py-1 text-xs" />
+                className="border border-line rounded px-2 py-1 text-xs" />
               <button onClick={applyCustom} disabled={!from || !to || loading}
-                className="px-2.5 py-1 rounded-full text-xs font-semibold text-white bg-blue-600 disabled:opacity-40">
+                className="px-2.5 py-1 rounded-full text-xs font-semibold text-white bg-accent disabled:opacity-40">
                 {loading ? '…' : 'Apply'}</button>
             </div>
-            <p className="text-[11px] text-gray-400">Windows are IST calendar days; “Today” runs from midnight, “Last 7 days” covers today plus the previous 6. A custom range is inclusive of both end days. Charts value stock at NLC; the GST column in the tables below is output GST on the selling value.</p>
+            <p className="text-[11px] text-ink-faint">Windows are IST calendar days; “Today” runs from midnight, “Last 7 days” covers today plus the previous 6. A custom range is inclusive of both end days. Charts value stock at NLC; the GST column in the tables below is output GST on the selling value.</p>
             <div className="grid gap-3 sm:grid-cols-2">
               <NlcPieCard title={`Value sealed · ${selWin?.label ?? ''}`} empty="Nothing sealed in this period (with an NLC price)."
                 data={pieData(selWin?.sealedByProduct)} />
@@ -185,11 +185,11 @@ export default function FinishedGoodsValuePage() {
           {flowTable('Value dispatched', 'Goods shipped on challans in each window', w => w.dispatched)}
 
           {report.missingPrices.length > 0 && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
-              <p className="text-xs font-semibold text-amber-800">Missing prices — set these in Finished Goods Config so values are complete:</p>
+            <div className="bg-warn-soft border border-warn rounded-lg p-3">
+              <p className="text-xs font-semibold text-warn">Missing prices — set these in Finished Goods Config so values are complete:</p>
               <ul className="mt-1 space-y-0.5">
                 {report.missingPrices.map(m => (
-                  <li key={m.clientSku} className="text-xs text-amber-700">
+                  <li key={m.clientSku} className="text-xs text-warn">
                     <span className="font-mono">{m.clientSku}</span> · {m.productLabel} — missing {m.missing.map(x => x.toUpperCase()).join(', ')}
                   </li>
                 ))}

@@ -53,17 +53,17 @@ export default function CreateJobPage() {
     finally { setBusy(false) }
   }
 
-  const field = 'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm'
-  const label = 'block text-xs font-medium text-gray-500 mb-1'
+  const field = 'w-full border border-line rounded-lg px-3 py-2 text-sm'
+  const label = 'block text-xs font-medium text-ink-soft mb-1'
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-3">
       <div className="flex items-center justify-between">
-        <h1 className="font-semibold text-gray-900">Create Job</h1>
-        <button onClick={() => nav('/admin')} className="text-sm text-gray-500">Cancel</button>
+        <h1 className="font-semibold text-ink">Create Job</h1>
+        <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">Cancel</button>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
         <div><label className={label}>Product name</label>
           <input className={field} value={product} onChange={e => setProduct(e.target.value)} placeholder="e.g. Sharbati Atta 1kg" /></div>
 
@@ -96,8 +96,8 @@ export default function CreateJobPage() {
         </div>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-        <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Packing (SKU)</p>
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
+        <p className="text-xs font-medium text-ink-soft uppercase tracking-wide">Packing (SKU)</p>
         <div className="grid grid-cols-3 gap-3">
           <div><label className={label}>Form</label>
             <select className={field} value={packForm} onChange={e => setPackForm(e.target.value as 'pouch' | 'jar')}>
@@ -108,11 +108,11 @@ export default function CreateJobPage() {
           <div><label className={label}>Units</label>
             <input type="number" className={field} value={targetUnits} onChange={e => setUnits(e.target.value)} placeholder="100" /></div>
         </div>
-        <p className="text-xs text-gray-400">Flour needed: <span className="font-semibold text-gray-700">{qty || '—'} kg</span> (units × size)</p>
+        <p className="text-xs text-ink-faint">Flour needed: <span className="font-semibold text-ink-soft">{qty || '—'} kg</span> (units × size)</p>
       </div>
 
-      <div className="rounded-lg p-4 shadow-sm bg-white space-y-2">
-        <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Production mode</p>
+      <div className="rounded-lg p-4 shadow-sm bg-surface space-y-2">
+        <p className="text-xs font-medium text-ink-soft uppercase tracking-wide">Production mode</p>
         <div className="grid grid-cols-3 gap-2">
           {([
             ['in_house', 'In-house', 'mill → sieve → pack'],
@@ -121,14 +121,14 @@ export default function CreateJobPage() {
           ] as const).map(([m, label, sub]) => (
             <button key={m} type="button" onClick={() => { setModeTouched(true); setProdMode(m) }}
               className={`rounded-lg border p-2 text-center ${productionMode === m
-                ? (m === 'in_house' ? 'bg-green-50 border-green-300' : m === 'outsourced' ? 'bg-purple-50 border-purple-300' : 'bg-indigo-50 border-indigo-300')
-                : 'bg-white border-gray-200'}`}>
-              <span className="block text-sm font-medium text-gray-900">{label}</span>
-              <span className="block text-[10px] text-gray-500">{sub}</span>
+                ? (m === 'in_house' ? 'bg-good-soft border-good' : m === 'outsourced' ? 'bg-accent-soft border-accent' : 'bg-accent-soft border-accent')
+                : 'bg-surface border-line'}`}>
+              <span className="block text-sm font-medium text-ink">{label}</span>
+              <span className="block text-[10px] text-ink-soft">{sub}</span>
             </button>
           ))}
         </div>
-        <p className="text-xs text-gray-500">
+        <p className="text-xs text-ink-soft">
           {productionMode === 'in_house' && 'Full in-house milling → sieving → packing → dispatch.'}
           {productionMode === 'outsourced' && 'Vendor delivers sealed finished goods; floor does receive → incoming QC → QC Gate 2 → carton → dispatch.'}
           {productionMode === 'repack' && 'Vendor delivers bulk goods; floor does receive → incoming QC → full packing line (batch code → fill → seal → … ) → dispatch.'}
@@ -136,9 +136,9 @@ export default function CreateJobPage() {
         </p>
       </div>
 
-      {err && <p className="text-xs text-red-600">{err}</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
       <button onClick={submit} disabled={busy || !valid}
-        className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
+        className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
         {busy ? 'Creating…' : 'Create job'}</button>
     </div>
   )

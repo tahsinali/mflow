@@ -84,7 +84,7 @@ export default function PunchPage() {
     }
   }
 
-  if (loading) return <div className="p-6 text-sm text-gray-500">Loading…</div>
+  if (loading) return <div className="p-6 text-sm text-ink-soft">Loading…</div>
 
   const isIn = data?.state === 'in'
   const since = isIn && data?.lastPunch ? fmtTime(data.lastPunch.at) : null
@@ -92,17 +92,17 @@ export default function PunchPage() {
   return (
     <div className="mx-auto max-w-md p-4 sm:p-6">
       <div className="mb-6 text-center">
-        <div className="text-lg font-semibold text-gray-900">{user?.displayName || 'Welcome'}</div>
-        <div className="mt-1 text-4xl font-bold tabular-nums tracking-tight text-gray-900">
+        <div className="text-lg font-semibold text-ink">{user?.displayName || 'Welcome'}</div>
+        <div className="mt-1 text-4xl font-bold tabular-nums tracking-tight text-ink">
           {now.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })}
         </div>
-        <div className="text-sm text-gray-500">
+        <div className="text-sm text-ink-soft">
           {now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}
         </div>
       </div>
 
-      <div className={`mb-6 rounded-xl border p-4 text-center ${isIn ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
-        <div className={`text-base font-semibold ${isIn ? 'text-green-800' : 'text-gray-700'}`}>
+      <div className={`mb-6 rounded-xl border p-4 text-center ${isIn ? 'border-good bg-good-soft' : 'border-line bg-surface-alt'}`}>
+        <div className={`text-base font-semibold ${isIn ? 'text-good' : 'text-ink-soft'}`}>
           {isIn ? `Punched in since ${since}` : 'Not punched in'}
         </div>
       </div>
@@ -111,7 +111,7 @@ export default function PunchPage() {
         onClick={doPunch}
         disabled={!!busy}
         className={`flex w-full items-center justify-center gap-3 rounded-2xl px-6 py-10 text-2xl font-bold text-white shadow-lg transition active:scale-[0.98] disabled:opacity-60 ${
-          next === 'in' ? 'bg-green-600 hover:bg-green-700' : 'bg-amber-600 hover:bg-amber-700'
+          next === 'in' ? 'bg-good hover:bg-good' : 'bg-warn hover:bg-warn'
         }`}
       >
         <Fingerprint size={36} />
@@ -119,16 +119,16 @@ export default function PunchPage() {
       </button>
 
       {busy === 'locating' && (
-        <p className="mt-3 text-center text-sm text-gray-500">
+        <p className="mt-3 text-center text-sm text-ink-soft">
           Checking your location. This never blocks your punch.
         </p>
       )}
 
       {result && (() => {
         const v = verdictLine(result)
-        const tone = v.icon === 'ok' ? 'border-green-200 bg-green-50 text-green-800'
-          : v.icon === 'warn' ? 'border-amber-200 bg-amber-50 text-amber-900'
-          : 'border-gray-200 bg-gray-50 text-gray-700'
+        const tone = v.icon === 'ok' ? 'border-good bg-good-soft text-good'
+          : v.icon === 'warn' ? 'border-warn bg-warn-soft text-warn'
+          : 'border-line bg-surface-alt text-ink-soft'
         const Icon = v.icon === 'ok' ? CheckCircle2 : v.icon === 'warn' ? AlertCircle : MapPinOff
         return (
           <div className={`mt-4 flex items-start gap-2 rounded-lg border p-3 text-sm ${tone}`}>
@@ -144,7 +144,7 @@ export default function PunchPage() {
       })()}
 
       {refused && (
-        <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+        <div className="mt-4 rounded-lg border border-bad bg-bad-soft p-3 text-sm text-bad">
           <div className="flex items-start gap-2">
             <AlertCircle size={18} className="mt-0.5 shrink-0" />
             <div>
@@ -157,7 +157,7 @@ export default function PunchPage() {
                   </p>
                 )
                 : <p className="mt-0.5">Your location could not be read, and it is required to punch. Turn on location for this site and try again.</p>}
-              <p className="mt-1.5 text-red-700">
+              <p className="mt-1.5 text-bad">
                 If you really are at work, ask your supervisor — they can mark you in.
               </p>
             </div>
@@ -166,11 +166,11 @@ export default function PunchPage() {
       )}
 
       {error && (
-        <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>
+        <div className="mt-4 rounded-lg border border-bad bg-bad-soft p-3 text-sm text-bad">{error}</div>
       )}
 
       {data?.fence.configured === false && (
-        <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-600">
+        <div className="mt-4 rounded-lg border border-line bg-surface-alt p-3 text-sm text-ink-soft">
           The mill location has not been set up yet, so punches are recorded without a location check.
           Tell the office — they can set it on the System Admin page.
         </div>
@@ -178,18 +178,18 @@ export default function PunchPage() {
 
       {!!data?.todayPunches.length && (
         <div className="mt-8">
-          <h2 className="mb-2 text-sm font-semibold text-gray-700">Today</h2>
-          <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200">
+          <h2 className="mb-2 text-sm font-semibold text-ink-soft">Today</h2>
+          <ul className="divide-y divide-line rounded-lg border border-line">
             {data.todayPunches.map(p => (
               <li key={p._id} className="flex items-center justify-between px-3 py-2 text-sm">
-                <span className="font-medium text-gray-900">
+                <span className="font-medium text-ink">
                   {p.type === 'in' ? 'In' : 'Out'} · {fmtTime(p.at)}
                 </span>
-                <span className="flex items-center gap-1 text-xs text-gray-500">
+                <span className="flex items-center gap-1 text-xs text-ink-soft">
                   {p.verdict === 'inside'
                     ? <><MapPin size={13} /> At the mill</>
                     : p.verdict === 'outside'
-                      ? <><MapPin size={13} className="text-amber-600" /> {p.distanceM} m away</>
+                      ? <><MapPin size={13} className="text-warn" /> {p.distanceM} m away</>
                       : <><MapPinOff size={13} /> No location</>}
                 </span>
               </li>

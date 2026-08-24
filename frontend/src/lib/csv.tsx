@@ -48,7 +48,7 @@ export const kg1 = (n: number | null | undefined) =>
 export function CsvButton({ onClick, label = 'Download CSV', disabled }: { onClick: () => void; label?: string; disabled?: boolean }) {
   return (
     <button onClick={onClick} disabled={disabled}
-      className="inline-flex items-center gap-1 text-xs font-medium text-gray-600 border border-gray-200 rounded-lg px-2.5 py-1.5 hover:bg-gray-50 disabled:opacity-40">
+      className="inline-flex items-center gap-1 text-xs font-medium text-ink-soft border border-line rounded-lg px-2.5 py-1.5 hover:bg-surface-alt disabled:opacity-40">
       <Download size={13} /> {label}
     </button>
   )

@@ -35,22 +35,22 @@ export default function ExpiredPosPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Expired Sales Orders</h1>
-        <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
+        <h1 className="font-semibold text-ink">Expired Sales Orders</h1>
+        <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
       </div>
-      {err && <p className="text-xs text-red-600">{err}</p>}
-      {items.length === 0 && <p className="text-sm text-gray-400">No expired Sales Orders.</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
+      {items.length === 0 && <p className="text-sm text-ink-faint">No expired Sales Orders.</p>}
       {items.map(po => (
-        <div key={po._id} className="bg-white rounded-lg p-3 shadow-sm border-l-4 border-l-red-400 space-y-1">
+        <div key={po._id} className="bg-surface rounded-lg p-3 shadow-sm border-l-4 border-l-bad space-y-1">
           <div className="flex justify-between items-baseline">
-            <p className="font-medium text-gray-900 text-sm">{po.poNumber || '(no PO#)'}</p>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">EXPIRED</span>
+            <p className="font-medium text-ink text-sm">{po.poNumber || '(no PO#)'}</p>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-bad-soft text-bad">EXPIRED</span>
           </div>
-          <p className="text-xs text-gray-400">{po.clientName} · expiry {dateVal(po.poExpiryDate)} · expired {dateVal(po.expiredAt)}</p>
-          <p className="text-xs text-gray-600">Left behind: <b>{po.producedKg} kg</b> flour (now in pool) · <b>{po.strandedPackedUnits}</b> packed units</p>
-          <ul className="text-[11px] text-gray-500">
+          <p className="text-xs text-ink-faint">{po.clientName} · expiry {dateVal(po.poExpiryDate)} · expired {dateVal(po.expiredAt)}</p>
+          <p className="text-xs text-ink-soft">Left behind: <b>{po.producedKg} kg</b> flour (now in pool) · <b>{po.strandedPackedUnits}</b> packed units</p>
+          <ul className="text-[11px] text-ink-soft">
             {po.jobs.map(j => (
               <li key={j.jobId}>{j.variety ?? '—'} · was {j.statusBeforeExpiry ?? 'n/a'} · {j.haltedTaskCount} tasks halted</li>
             ))}
@@ -59,14 +59,14 @@ export default function ExpiredPosPage() {
             <div className="flex items-center gap-2 pt-1">
               <input type="date" min={todayStr()} value={newDate[po._id] ?? ''}
                 onChange={e => setNewDate(s => ({ ...s, [po._id]: e.target.value }))}
-                className="border border-gray-200 rounded px-2 py-1 text-sm" />
+                className="border border-line rounded px-2 py-1 text-sm" />
               <button onClick={() => reopen(po._id)} disabled={busy === po._id}
-                className="text-xs font-semibold text-white bg-green-600 rounded px-3 py-1 disabled:opacity-50">
+                className="text-xs font-semibold text-white bg-good rounded px-3 py-1 disabled:opacity-50">
                 {busy === po._id ? 'Reopening…' : 'Confirm reopen'}</button>
-              <button onClick={() => setReopening(null)} className="text-xs text-gray-500">Cancel</button>
+              <button onClick={() => setReopening(null)} className="text-xs text-ink-soft">Cancel</button>
             </div>
           ) : (
-            <button onClick={() => setReopening(po._id)} className="text-xs text-blue-600 pt-1">Reopen with new expiry date</button>
+            <button onClick={() => setReopening(po._id)} className="text-xs text-accent pt-1">Reopen with new expiry date</button>
           ))}
         </div>
       ))}

@@ -20,12 +20,12 @@ export default function RunRibbon({ run, role, onClaim }: { run: VarietyRun; rol
   return (
     <div role="button" tabIndex={0} onClick={onClaim}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClaim() } }}
-      className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 cursor-pointer active:bg-amber-100">
+      className="flex items-center gap-2 rounded-lg border border-warn bg-warn-soft px-2.5 py-1.5 cursor-pointer active:bg-warn-soft">
       <Zap className="w-5 h-5 animate-pulse shrink-0" strokeWidth={2}
         style={{ color: '#1e90ff', filter: 'drop-shadow(0 0 4px rgba(30,144,255,0.9))' }} />
-      <span className="flex-1 min-w-0 truncate text-xs text-gray-700">
+      <span className="flex-1 min-w-0 truncate text-xs text-ink-soft">
         <b className="font-mono" style={{ color: vs.idText }}>{code}</b>
-        {ship !== Infinity && <span className="text-gray-400"> · 🚚 {fmtDate(ship)}</span>}
+        {ship !== Infinity && <span className="text-ink-faint"> · 🚚 {fmtDate(ship)}</span>}
         {' · '}{runLabel} · {titleCase(run.variety)} · {n} {n === 1 ? 'order' : 'orders'}
       </span>
     </div>

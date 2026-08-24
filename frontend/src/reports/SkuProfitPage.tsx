@@ -65,10 +65,10 @@ function TreemapTooltip({ active, payload }: any) {
   if (!active || !payload?.length) return null
   const d = payload[0].payload
   return (
-    <div className="bg-white border border-gray-200 rounded-lg shadow-sm px-2.5 py-1.5 text-xs max-w-xs">
-      <p className="font-medium text-gray-800 truncate">{d.name}</p>
-      <p className="text-gray-500">{rupees(d.revenue)} revenue · {rupees(d.profit)} profit · {pct(d.marginPct)} margin</p>
-      <p className="text-gray-400">{d.units.toLocaleString('en-IN')} units — {namesOf(d.clients)}</p>
+    <div className="bg-surface border border-line rounded-lg shadow-sm px-2.5 py-1.5 text-xs max-w-xs">
+      <p className="font-medium text-ink truncate">{d.name}</p>
+      <p className="text-ink-soft">{rupees(d.revenue)} revenue · {rupees(d.profit)} profit · {pct(d.marginPct)} margin</p>
+      <p className="text-ink-faint">{d.units.toLocaleString('en-IN')} units — {namesOf(d.clients)}</p>
     </div>
   )
 }
@@ -112,21 +112,21 @@ function SkuProfitChart({ skus }: { skus: SkuProfitRow[] }) {
   if (skus.length === 0) return null
 
   return (
-    <div className="border border-gray-200 rounded-lg p-3 mb-3 bg-white">
+    <div className="border border-line rounded-lg p-3 mb-3 bg-surface">
       <div className="flex items-center justify-between mb-2">
-        <p className="text-xs font-medium text-gray-500">{VIEW_CAPTIONS[view as ChartView]}</p>
+        <p className="text-xs font-medium text-ink-soft">{VIEW_CAPTIONS[view as ChartView]}</p>
         <div className="flex items-center gap-2">
           {view !== 'bar' && (
-            <div className="flex items-center gap-1.5 text-[10px] text-gray-400">
+            <div className="flex items-center gap-1.5 text-[10px] text-ink-faint">
               <span>{pct(domainMin)}</span>
               <span className="w-16 h-2 rounded-sm" style={{ background: `linear-gradient(90deg, ${MARGIN_RED}, ${MARGIN_NEUTRAL}, ${MARGIN_GREEN})` }} />
               <span>{pct(domainMax)}</span>
             </div>
           )}
-          <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs">
+          <div className="inline-flex rounded-lg border border-line overflow-hidden text-xs">
             {(['revenue', 'profit', 'bar'] as ChartView[]).map(v => (
               <button key={v} onClick={() => setView(v)}
-                className={`px-2 py-1 ${view === v ? 'bg-gray-800 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>
+                className={`px-2 py-1 ${view === v ? 'bg-ink text-canvas' : 'bg-surface text-ink-soft hover:bg-surface-alt'}`}>
                 {VIEW_LABELS[v]}
               </button>
             ))}
@@ -218,50 +218,50 @@ export default function SkuProfitPage() {
         <h1 className="text-lg font-semibold">Profit Opportunity</h1>
         <div className="flex items-center gap-2">
           <CsvButton onClick={exportCsv} label="Export CSV" disabled={!report || sortedSkus.length === 0} />
-          <button onClick={load} disabled={loading} className="text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50">↻ Refresh</button>
+          <button onClick={load} disabled={loading} className="text-xs text-ink-soft hover:text-ink disabled:opacity-50">↻ Refresh</button>
         </div>
       </div>
-      <p className="text-xs text-gray-400 mb-3">
+      <p className="text-xs text-ink-faint mb-3">
         Profit ₹ each SKU represents from client orders with a dispatch target in this window (revenue − raw material − packing) — order-book demand, not yet-dispatched actuals. Use this to decide what to drop or promote.
       </p>
 
       <div className="flex items-center gap-2 flex-wrap mb-3">
-        <label className="flex items-center gap-1 text-xs text-gray-500">
+        <label className="flex items-center gap-1 text-xs text-ink-soft">
           Range
-          <select value={range} onChange={e => setRange(e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
+          <select value={range} onChange={e => setRange(e.target.value)} className="text-xs border border-line rounded-lg px-2 py-1 bg-surface">
             {(Object.keys(RANGE_LABELS) as RangeKey[]).map(k => <option key={k} value={k}>{RANGE_LABELS[k]}</option>)}
           </select>
         </label>
         {range === 'custom' && (
-          <label className="flex items-center gap-1 text-xs text-gray-500">
-            <input type="date" value={customFrom} max={customTo || undefined} onChange={e => setCustomFrom(e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" />
-            <span className="text-gray-400">→</span>
-            <input type="date" value={customTo} min={customFrom || undefined} onChange={e => setCustomTo(e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" />
+          <label className="flex items-center gap-1 text-xs text-ink-soft">
+            <input type="date" value={customFrom} max={customTo || undefined} onChange={e => setCustomFrom(e.target.value)} className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" />
+            <span className="text-ink-faint">→</span>
+            <input type="date" value={customTo} min={customFrom || undefined} onChange={e => setCustomTo(e.target.value)} className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" />
           </label>
         )}
-        {range === 'custom' && !customReady && <span className="text-xs text-amber-500">Pick both dates.</span>}
-        <span className="text-gray-300">·</span>
-        <label className="flex items-center gap-1 text-xs text-gray-500">
+        {range === 'custom' && !customReady && <span className="text-xs text-warn">Pick both dates.</span>}
+        <span className="text-ink-faint">·</span>
+        <label className="flex items-center gap-1 text-xs text-ink-soft">
           Client
-          <select value={clientGstin} onChange={e => setClientGstin(e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[12rem]">
+          <select value={clientGstin} onChange={e => setClientGstin(e.target.value)} className="text-xs border border-line rounded-lg px-2 py-1 bg-surface max-w-[12rem]">
             <option value="">All clients</option>
             {(report?.clients ?? []).map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientShortName || c.clientName}</option>)}
           </select>
         </label>
-        {report && <span className="text-xs text-gray-400">{fmtDate(report.from)} – {fmtDate(report.to)}</span>}
+        {report && <span className="text-xs text-ink-faint">{fmtDate(report.from)} – {fmtDate(report.to)}</span>}
       </div>
 
-      {err && <p className="text-sm text-red-600 mb-2">{err}</p>}
-      {loading && <p className="text-sm text-gray-500">Loading…</p>}
+      {err && <p className="text-sm text-bad mb-2">{err}</p>}
+      {loading && <p className="text-sm text-ink-soft">Loading…</p>}
 
       {report && report.costGapFlags.length > 0 && (
-        <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
+        <p className="text-xs text-warn bg-warn-soft border border-warn rounded-lg px-3 py-2 mb-3">
           ⚠ {report.costGapFlags.length} line{report.costGapFlags.length === 1 ? '' : 's'} excluded — missing price or cost master ({[...new Set(report.costGapFlags.map(f => f.sku))].join(', ')}).
         </p>
       )}
 
       {report && report.costWarnings.length > 0 && (
-        <p className="text-xs text-sky-700 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2 mb-3">
+        <p className="text-xs text-accent bg-accent-soft border border-accent rounded-lg px-3 py-2 mb-3">
           ⓘ {report.costWarnings.length} SKU{report.costWarnings.length === 1 ? '' : 's'} show ₹0 packing cost — no packing-material BOM mapped ({[...new Set(report.costWarnings.map(f => f.sku))].join(', ')}).
         </p>
       )}
@@ -269,48 +269,48 @@ export default function SkuProfitPage() {
       {report && <SkuProfitChart skus={report.skus} />}
 
       {report && (
-        <div className="border border-gray-200 rounded-lg overflow-hidden">
-          <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 bg-gray-50 text-[11px] font-medium text-gray-500 uppercase">
+        <div className="border border-line rounded-lg overflow-hidden">
+          <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 bg-surface-alt text-[11px] font-medium text-ink-soft uppercase">
             <span>SKU</span>
             {(['units', 'revenue', 'marginPct', 'profit'] as SortKey[]).map(k => (
-              <button key={k} onClick={() => sortBy(k)} className="text-right hover:text-gray-800">
+              <button key={k} onClick={() => sortBy(k)} className="text-right hover:text-ink">
                 {SORT_LABELS[k]}{sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}
               </button>
             ))}
             <span className="text-right">Contribution %</span>
           </div>
           {sortedSkus.map(row => (
-            <div key={row.clientSku} className="border-t border-gray-100">
+            <div key={row.clientSku} className="border-t border-line-soft">
               <button onClick={() => toggle(row.clientSku)}
-                className="w-full grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 text-sm text-left hover:bg-gray-50">
+                className="w-full grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 text-sm text-left hover:bg-surface-alt">
                 <span className="truncate">
                   {skuName(row)}
-                  <span className="text-gray-400"> — {namesOf(row.clients)}</span>
+                  <span className="text-ink-faint"> — {namesOf(row.clients)}</span>
                 </span>
                 <span className="text-right">{row.units.toLocaleString('en-IN')}</span>
                 <span className="text-right">{rupees(row.revenue)}</span>
-                <span className={`text-right ${row.marginPct < 0 ? 'text-red-600' : 'text-gray-700'}`}>{pct(row.marginPct)}</span>
-                <span className={`text-right font-medium ${row.profit < 0 ? 'text-red-600' : 'text-green-700'}`}>{rupees(row.profit)}</span>
-                <span className={`text-right ${row.profit < 0 ? 'text-red-600' : 'text-gray-700'}`}>{pct(contribution(row.profit, report.totals.profit))}</span>
+                <span className={`text-right ${row.marginPct < 0 ? 'text-bad' : 'text-ink-soft'}`}>{pct(row.marginPct)}</span>
+                <span className={`text-right font-medium ${row.profit < 0 ? 'text-bad' : 'text-good'}`}>{rupees(row.profit)}</span>
+                <span className={`text-right ${row.profit < 0 ? 'text-bad' : 'text-ink-soft'}`}>{pct(contribution(row.profit, report.totals.profit))}</span>
               </button>
               {expanded[row.clientSku] && (
-                <div className="bg-gray-50 px-3 pb-2">
+                <div className="bg-surface-alt px-3 pb-2">
                   {[...row.clients].sort((a, b) => b.profit - a.profit).map(c => (
-                    <div key={c.clientGstin} className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 py-1 text-xs text-gray-600">
+                    <div key={c.clientGstin} className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 py-1 text-xs text-ink-soft">
                       <span className="pl-4" title={c.clientShortName ? c.clientName : undefined}>{c.clientShortName || c.clientName}</span>
                       <span className="text-right">{c.units.toLocaleString('en-IN')}</span>
                       <span className="text-right">{rupees(c.revenue)}</span>
-                      <span className={`text-right ${c.marginPct < 0 ? 'text-red-600' : ''}`}>{pct(c.marginPct)}</span>
-                      <span className={`text-right ${c.profit < 0 ? 'text-red-600' : ''}`}>{rupees(c.profit)}</span>
-                      <span className={`text-right ${c.profit < 0 ? 'text-red-600' : ''}`}>{pct(contribution(c.profit, report.totals.profit))}</span>
+                      <span className={`text-right ${c.marginPct < 0 ? 'text-bad' : ''}`}>{pct(c.marginPct)}</span>
+                      <span className={`text-right ${c.profit < 0 ? 'text-bad' : ''}`}>{rupees(c.profit)}</span>
+                      <span className={`text-right ${c.profit < 0 ? 'text-bad' : ''}`}>{pct(contribution(c.profit, report.totals.profit))}</span>
                     </div>
                   ))}
                 </div>
               )}
             </div>
           ))}
-          {sortedSkus.length === 0 && <p className="px-3 py-4 text-sm text-gray-400">No priced, costed demand in this range.</p>}
-          <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 border-t border-gray-200 bg-gray-50 text-sm font-medium">
+          {sortedSkus.length === 0 && <p className="px-3 py-4 text-sm text-ink-faint">No priced, costed demand in this range.</p>}
+          <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 border-t border-line bg-surface-alt text-sm font-medium">
             <span>Total</span>
             <span className="text-right">{report.totals.units.toLocaleString('en-IN')}</span>
             <span className="text-right">{rupees(report.totals.revenue)}</span>

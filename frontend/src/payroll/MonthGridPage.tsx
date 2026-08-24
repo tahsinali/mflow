@@ -73,26 +73,26 @@ export default function MonthGridPage() {
     } catch (e) { setErr(apiErrorMessage(e)) }
   }
 
-  if (loading) return <div className="p-4 text-sm text-gray-500">Loading…</div>
+  if (loading) return <div className="p-4 text-sm text-ink-soft">Loading…</div>
 
   const b = grid?.blockers
   const totalUnresolved = grid?.rows.reduce((s, r) => s + r.unresolved, 0) ?? 0
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Grid3x3 className="h-5 w-5 text-gray-500" />
-        <h1 className="font-semibold text-gray-900">Attendance Month</h1>
+        <Grid3x3 className="h-5 w-5 text-ink-soft" />
+        <h1 className="font-semibold text-ink">Attendance Month</h1>
         <input type="month" value={month} onChange={e => setMonth(e.target.value)}
-          className="rounded-lg border border-gray-200 px-2 py-1 text-sm" />
+          className="rounded-lg border border-line px-2 py-1 text-sm" />
         {/* No link to the payout sheet: that is plant_manager-only, and this page is open to ops. */}
       </div>
 
-      {err && <p className="text-sm text-red-600">{err}</p>}
+      {err && <p className="text-sm text-bad">{err}</p>}
 
       {b && (
         <div className={`rounded-lg p-3 text-xs ${totalUnresolved || b.pendingOt || b.openIrregularities || b.workersWithoutWage.length
-          ? 'border border-amber-200 bg-amber-50 text-amber-900' : 'border border-teal-200 bg-teal-50 text-teal-900'}`}>
+          ? 'border border-warn bg-warn-soft text-warn' : 'border border-good bg-good-soft text-good'}`}>
           {totalUnresolved === 0 && !b.pendingOt && !b.openIrregularities && !b.workersWithoutWage.length
             ? 'Every day is accounted for. This month is ready to close.'
             : (
@@ -107,14 +107,14 @@ export default function MonthGridPage() {
       )}
 
       {/* Wide content scrolls inside its own container so the page body never scrolls sideways. */}
-      <div className="overflow-x-auto rounded-lg bg-white shadow-sm">
+      <div className="overflow-x-auto rounded-lg bg-surface shadow-sm">
         <table className="min-w-max text-xs">
           <thead>
-            <tr className="border-b border-gray-100">
-              <th className="sticky left-0 z-10 bg-white px-3 py-2 text-left font-medium text-gray-600">Worker</th>
+            <tr className="border-b border-line-soft">
+              <th className="sticky left-0 z-10 bg-surface px-3 py-2 text-left font-medium text-ink-soft">Worker</th>
               {grid?.dates.map(d => (
-                <th key={d} className="px-1 py-2 font-normal text-gray-400">
-                  <button onClick={() => setBulk({ date: d })} className="hover:text-gray-900" title="Apply to this day for everyone">
+                <th key={d} className="px-1 py-2 font-normal text-ink-faint">
+                  <button onClick={() => setBulk({ date: d })} className="hover:text-ink" title="Apply to this day for everyone">
                     {dayNum(d)}
                   </button>
                 </th>
@@ -125,18 +125,18 @@ export default function MonthGridPage() {
             {grid?.rows.map(row => {
               const byDate = new Map(row.cells.map(c => [c.date, c]))
               return (
-                <tr key={row.userId} className="border-b border-gray-50">
-                  <td className="sticky left-0 z-10 bg-white px-3 py-1.5 whitespace-nowrap">
-                    <button onClick={() => setBulk({ userId: row.userId })} className="font-medium text-gray-800 hover:underline">
+                <tr key={row.userId} className="border-b border-line-soft">
+                  <td className="sticky left-0 z-10 bg-surface px-3 py-1.5 whitespace-nowrap">
+                    <button onClick={() => setBulk({ userId: row.userId })} className="font-medium text-ink hover:underline">
                       {row.userName}
                     </button>
-                    {row.unresolved > 0 && <span className="ml-2 text-[10px] text-red-600">{row.unresolved}</span>}
+                    {row.unresolved > 0 && <span className="ml-2 text-[10px] text-bad">{row.unresolved}</span>}
                   </td>
                   {grid.dates.map(d => {
                     const c = byDate.get(d)
                     if (!c) {
                       // Outside the employment window — not a gap in attendance.
-                      return <td key={d} className="px-1 py-1.5"><div className="h-6 w-6 rounded bg-gray-50" /></td>
+                      return <td key={d} className="px-1 py-1.5"><div className="h-6 w-6 rounded bg-surface-alt" /></td>
                     }
                     const key = c.disposition ?? 'unset'
                     return (
@@ -147,7 +147,7 @@ export default function MonthGridPage() {
                           className={`relative h-6 w-6 rounded text-[10px] font-medium ${CELL_STYLE[key]}`}
                         >
                           {CELL_ABBR[key]}
-                          {otUnsettled(c.otStatus) && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />}
+                          {otUnsettled(c.otStatus) && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-warn" />}
                         </button>
                       </td>
                     )
@@ -159,7 +159,7 @@ export default function MonthGridPage() {
         </table>
       </div>
 
-      <div className="flex flex-wrap gap-3 text-[11px] text-gray-500">
+      <div className="flex flex-wrap gap-3 text-[11px] text-ink-soft">
         {Object.entries(CELL_ABBR).map(([k, v]) => (
           <span key={k} className="flex items-center gap-1">
             <span className={`inline-flex h-4 w-4 items-center justify-center rounded ${CELL_STYLE[k]}`}>{v}</span>
@@ -221,17 +221,17 @@ function Picker({ title, subtitle, onPick, onClose, extra }: {
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/30 p-4 sm:items-center" onClick={onClose}>
-      <div className="w-full max-w-md rounded-lg bg-white p-4 shadow-lg" onClick={e => e.stopPropagation()}>
-        <p className="font-medium text-gray-900">{title}</p>
-        <p className="mt-0.5 text-[11px] text-gray-400">{subtitle}</p>
+      <div className="w-full max-w-md rounded-lg bg-surface-solid p-4 shadow-lg" onClick={e => e.stopPropagation()}>
+        <p className="font-medium text-ink">{title}</p>
+        <p className="mt-0.5 text-[11px] text-ink-faint">{subtitle}</p>
 
         {pending === 'unauthorised_leave' ? (
           <div className="mt-3 space-y-2">
-            <p className="text-xs text-gray-600">Reason — recorded for the record; the deduction is the same either way.</p>
+            <p className="text-xs text-ink-soft">Reason — recorded for the record; the deduction is the same either way.</p>
             <div className="flex flex-wrap gap-2">
               {REASONS.map(r => (
                 <button key={r} onClick={() => onPick('unauthorised_leave', r)}
-                  className="rounded-lg border border-amber-300 px-2.5 py-1 text-xs text-amber-900 hover:bg-amber-50">
+                  className="rounded-lg border border-warn px-2.5 py-1 text-xs text-warn hover:bg-warn-soft">
                   {REASON_LABELS[r]}
                 </button>
               ))}
@@ -242,7 +242,7 @@ function Picker({ title, subtitle, onPick, onClose, extra }: {
             {CHOICES.map(d => (
               <button key={d}
                 onClick={() => (d === 'unauthorised_leave' ? setPending(d) : onPick(d))}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">
+                className="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-ink-soft hover:bg-surface-alt">
                 {DISPOSITION_LABELS[d]}
               </button>
             ))}
@@ -251,7 +251,7 @@ function Picker({ title, subtitle, onPick, onClose, extra }: {
 
         {extra}
 
-        <button onClick={onClose} className="mt-4 text-xs text-gray-500 hover:underline">Cancel</button>
+        <button onClick={onClose} className="mt-4 text-xs text-ink-soft hover:underline">Cancel</button>
       </div>
     </div>
   )
@@ -281,39 +281,39 @@ function OtEditor({ cell, onChanged }: { cell: GridCell; onChanged: (day: Attend
   const locked = cell.otStatus === 'approved'
 
   return (
-    <div className="mt-4 border-t border-gray-100 pt-3">
-      <p className="text-xs font-medium text-gray-700">Overtime</p>
-      <p className="mt-0.5 text-[11px] text-gray-400">
+    <div className="mt-4 border-t border-line-soft pt-3">
+      <p className="text-xs font-medium text-ink-soft">Overtime</p>
+      <p className="mt-0.5 text-[11px] text-ink-faint">
         {cell.otMinutes > 0
           ? `${fmtDuration(cell.otMinutes)} recorded (${cell.otSource === 'human' ? 'typed in' : 'from punches'}) · ${OT_STATUS_LABELS[cell.otStatus]}`
           : 'No overtime recorded'}
       </p>
 
       {locked ? (
-        <p className="mt-1 text-[11px] text-amber-700">Already approved — revisit from the overtime approval screen.</p>
+        <p className="mt-1 text-[11px] text-warn">Already approved — revisit from the overtime approval screen.</p>
       ) : (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <input type="number" min={0} value={minutes} onChange={e => setMinutes(e.target.value)}
-            className="w-20 rounded-lg border border-gray-200 px-2 py-1 text-xs text-right tabular-nums" />
-          <span className="text-[11px] text-gray-400">minutes</span>
+            className="w-20 rounded-lg border border-line px-2 py-1 text-xs text-right tabular-nums" />
+          <span className="text-[11px] text-ink-faint">minutes</span>
           <input value={note} onChange={e => setNote(e.target.value)} placeholder="Note (optional)"
-            className="min-w-[8rem] flex-1 rounded-lg border border-gray-200 px-2 py-1 text-xs" />
+            className="min-w-[8rem] flex-1 rounded-lg border border-line px-2 py-1 text-xs" />
           <button
             onClick={() => { const m = Number(minutes); if (Number.isFinite(m) && m >= 0) void save(m) }}
             disabled={busy || !Number.isFinite(Number(minutes)) || Number(minutes) < 0}
-            className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+            className="rounded-lg bg-good px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
           >
             Save
           </button>
           {cell.otMinutes > 0 && (
             <button onClick={() => { setMinutes('0'); void save(0) }} disabled={busy}
-              className="text-[11px] text-gray-500 hover:underline disabled:opacity-40">
+              className="text-[11px] text-ink-soft hover:underline disabled:opacity-40">
               Clear
             </button>
           )}
         </div>
       )}
-      {err && <p className="mt-1 text-[11px] text-red-600">{err}</p>}
+      {err && <p className="mt-1 text-[11px] text-bad">{err}</p>}
     </div>
   )
 }

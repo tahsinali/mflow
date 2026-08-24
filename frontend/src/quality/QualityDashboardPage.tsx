@@ -28,9 +28,9 @@ const fmtDate = (iso: string | null) =>
 
 function Card({ title, right, children }: { title: string; right?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="bg-white rounded-lg p-4 shadow-sm">
+    <section className="bg-surface rounded-lg p-4 shadow-sm">
       <div className="flex items-baseline justify-between gap-2 mb-2">
-        <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">{title}</h2>
+        <h2 className="text-xs font-semibold text-ink-soft uppercase tracking-wide">{title}</h2>
         {right}
       </div>
       {children}
@@ -40,9 +40,9 @@ function Card({ title, right, children }: { title: string; right?: React.ReactNo
 
 function Kpi({ label, value, tone }: { label: string; value: string | number; tone?: 'bad' | 'good' }) {
   return (
-    <div className="border border-gray-200 rounded-lg px-2.5 py-2">
-      <p className={`text-lg font-bold tabular-nums ${tone === 'bad' ? 'text-red-600' : tone === 'good' ? 'text-green-700' : 'text-gray-900'}`}>{value}</p>
-      <p className="text-[10px] uppercase tracking-wide text-gray-500">{label}</p>
+    <div className="border border-line rounded-lg px-2.5 py-2">
+      <p className={`text-lg font-bold tabular-nums ${tone === 'bad' ? 'text-bad' : tone === 'good' ? 'text-good' : 'text-ink'}`}>{value}</p>
+      <p className="text-[10px] uppercase tracking-wide text-ink-soft">{label}</p>
     </div>
   )
 }
@@ -52,8 +52,8 @@ function ReadingChip({ r }: { r: Reading }) {
   const limit = r.min != null && r.max != null ? `${r.min}–${r.max}` : r.max != null ? `max ${r.max}` : r.min != null ? `min ${r.min}` : null
   return (
     <span className={`text-[11px] rounded px-1.5 py-0.5 border tabular-nums ${
-      out ? 'bg-red-50 border-red-300 text-red-700' : 'bg-white border-gray-200 text-gray-700'}`}>
-      <span className={out ? 'text-red-600/80' : 'text-gray-400'}>{r.label}</span>{' '}
+      out ? 'bg-bad-soft border-bad text-bad' : 'bg-surface border-line text-ink-soft'}`}>
+      <span className={out ? 'text-bad/80' : 'text-ink-faint'}>{r.label}</span>{' '}
       {r.value ?? '—'}{r.unit === '%' ? '%' : ''}
       {out && limit ? ` · ${limit}` : ''}
     </span>
@@ -63,48 +63,48 @@ function ReadingChip({ r }: { r: Reading }) {
 function BatchBlock({ b }: { b: Batch }) {
   const [open, setOpen] = useState(b.outOfSpecCount > 0 || b.status === 'qc_hold')
   return (
-    <div className="border border-gray-200 rounded-lg p-2.5 mb-2 last:mb-0 bg-gray-50">
+    <div className="border border-line rounded-lg p-2.5 mb-2 last:mb-0 bg-surface-alt">
       <button onClick={() => setOpen(o => !o)} className="w-full text-left">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-sm font-bold text-gray-900">{b.batchCode ?? b.shortId ?? 'unbatched'}</span>
+          <span className="text-sm font-bold text-ink">{b.batchCode ?? b.shortId ?? 'unbatched'}</span>
           {b.outOfSpecCount > 0
-            ? <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">Passed out of spec</span>
-            : <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-green-100 text-green-700">In spec</span>}
+            ? <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-bad-soft text-bad">Passed out of spec</span>
+            : <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-good-soft text-good">In spec</span>}
           {b.status === 'qc_hold' && (
-            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700">Held</span>
+            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-warn-soft text-warn">Held</span>
           )}
-          <span className="text-[11px] text-gray-500">
+          <span className="text-[11px] text-ink-soft">
             packed {fmtDate(b.mfgDate)} · {b.checkpoints.length} checkpoint{b.checkpoints.length === 1 ? '' : 's'}
           </span>
-          <span className="ml-auto text-[11px] text-blue-600">{open ? 'Hide' : 'Show'}</span>
+          <span className="ml-auto text-[11px] text-accent">{open ? 'Hide' : 'Show'}</span>
         </div>
       </button>
 
       {open && (
         <div className="mt-2 space-y-1.5">
           {b.checkpoints.map((c, i) => (
-            <div key={c.taskType} className="flex gap-2 items-baseline border-t border-dashed border-gray-200 pt-1.5 first:border-t-0 first:pt-0">
-              <span className="w-36 shrink-0 text-[11px] font-semibold text-gray-800">
+            <div key={c.taskType} className="flex gap-2 items-baseline border-t border-dashed border-line pt-1.5 first:border-t-0 first:pt-0">
+              <span className="w-36 shrink-0 text-[11px] font-semibold text-ink">
                 {i + 1} · {c.label}
-                {c.note && <span className="block font-normal text-[10px] text-gray-400">{c.note}</span>}
+                {c.note && <span className="block font-normal text-[10px] text-ink-faint">{c.note}</span>}
               </span>
               <span className="flex flex-wrap gap-1.5 items-center">
                 <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
-                  c.outOfSpecCount > 0 ? 'bg-red-100 text-red-700'
-                    : c.status === 'done' ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'}`}>
+                  c.outOfSpecCount > 0 ? 'bg-bad-soft text-bad'
+                    : c.status === 'done' ? 'bg-good-soft text-good' : 'bg-line text-ink-soft'}`}>
                   {c.outOfSpecCount > 0 ? 'Out of spec' : c.status === 'done' ? 'Pass' : c.status}
                 </span>
                 {c.readings.map(r => <ReadingChip key={r.parameter} r={r} />)}
-                <span className="text-[11px] text-gray-400">
+                <span className="text-[11px] text-ink-faint">
                   {c.performedByName ?? '—'}{c.completedAt ? ` · ${fmtDate(c.completedAt)}` : ''}
                 </span>
               </span>
             </div>
           ))}
           {b.checkpoints.filter(c => c.overrideNote).map(c => (
-            <p key={c.taskType} className="text-[11px] text-gray-600 border-t border-gray-200 pt-1.5">
+            <p key={c.taskType} className="text-[11px] text-ink-soft border-t border-line pt-1.5">
               <b>Override at {c.label}:</b> “{c.overrideNote}”
-              <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-600">internal only</span>
+              <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-line text-ink-soft">internal only</span>
             </p>
           ))}
         </div>
@@ -139,16 +139,16 @@ export default function QualityDashboardPage() {
   const awaiting = (d?.lots ?? []).filter(l => l.awaitingDays !== null)
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-4xl mx-auto">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-4xl mx-auto">
       <div className="flex items-baseline justify-between gap-2">
-        <h1 className="font-semibold text-gray-900">Quality</h1>
+        <h1 className="font-semibold text-ink">Quality</h1>
         <select value={days} onChange={e => setDays(Number(e.target.value))}
-          className="border border-gray-200 rounded-lg px-2 py-1 text-xs bg-white">
+          className="border border-line rounded-lg px-2 py-1 text-xs bg-surface">
           {[7, 30, 90].map(n => <option key={n} value={n}>Last {n} days</option>)}
         </select>
       </div>
-      {err && <p className="text-xs text-red-600">{err}</p>}
-      {!d && !err && <p className="text-sm text-gray-400">Loading…</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
+      {!d && !err && <p className="text-sm text-ink-faint">Loading…</p>}
 
       {d && (
         <>
@@ -167,10 +167,10 @@ export default function QualityDashboardPage() {
               {order && (
                 <div>
                   <div className="flex items-center gap-2 flex-wrap mb-2">
-                    <span className="text-sm font-bold text-gray-900">{order.soCode}</span>
-                    <span className="text-xs text-gray-500">{order.clientName} · {order.product}</span>
+                    <span className="text-sm font-bold text-ink">{order.soCode}</span>
+                    <span className="text-xs text-ink-soft">{order.clientName} · {order.product}</span>
                     {order.outOfSpecBatches > 0 && (
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-bad-soft text-bad">
                         {order.outOfSpecBatches} of {order.batches.length} out of spec
                       </span>
                     )}
@@ -180,34 +180,34 @@ export default function QualityDashboardPage() {
               )}
             </ChipCarousel>
           ) : (
-            <Card title="Orders"><p className="text-sm text-gray-400">No production in this window.</p></Card>
+            <Card title="Orders"><p className="text-sm text-ink-faint">No production in this window.</p></Card>
           )}
 
           <Card title="Grain lots — inspection status"
-            right={awaiting.length ? <span className="text-[11px] text-amber-700">{awaiting.length} awaiting</span> : undefined}>
-            {!d.lots.length && <p className="text-sm text-gray-400">No grain lots.</p>}
+            right={awaiting.length ? <span className="text-[11px] text-warn">{awaiting.length} awaiting</span> : undefined}>
+            {!d.lots.length && <p className="text-sm text-ink-faint">No grain lots.</p>}
             {!!d.lots.length && (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs tabular-nums">
-                  <thead><tr className="text-[10px] uppercase tracking-wide text-gray-500 text-left">
+                  <thead><tr className="text-[10px] uppercase tracking-wide text-ink-soft text-left">
                     <th className="pb-1">Lot</th><th className="pb-1">Material</th><th className="pb-1">Vendor</th>
                     <th className="pb-1">Received</th><th className="pb-1">Moisture</th><th className="pb-1">Foreign</th><th className="pb-1">Status</th>
                   </tr></thead>
                   <tbody>
                     {d.lots.slice(0, 25).map(l => (
-                      <tr key={l.lotId} className="border-t border-gray-100">
-                        <td className="py-1.5 font-semibold text-gray-800">{l.lotId}</td>
+                      <tr key={l.lotId} className="border-t border-line-soft">
+                        <td className="py-1.5 font-semibold text-ink">{l.lotId}</td>
                         <td className="py-1.5">{l.materialName}</td>
-                        <td className="py-1.5 text-gray-500">{l.vendorName ?? '—'}</td>
-                        <td className="py-1.5 text-gray-500">{fmtDate(l.receivedAt)}</td>
+                        <td className="py-1.5 text-ink-soft">{l.vendorName ?? '—'}</td>
+                        <td className="py-1.5 text-ink-soft">{fmtDate(l.receivedAt)}</td>
                         <td className="py-1.5">{l.moisture ?? '—'}</td>
                         <td className="py-1.5">{l.foreignMatter ?? '—'}</td>
                         <td className="py-1.5">
                           {l.awaitingDays !== null
-                            ? <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700">Awaiting · {l.awaitingDays}d</span>
+                            ? <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-warn-soft text-warn">Awaiting · {l.awaitingDays}d</span>
                             : l.status === 'closed'
-                              ? <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">Rejected</span>
-                              : <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-green-100 text-green-700">Released</span>}
+                              ? <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-bad-soft text-bad">Rejected</span>
+                              : <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-good-soft text-good">Released</span>}
                         </td>
                       </tr>
                     ))}
@@ -216,7 +216,7 @@ export default function QualityDashboardPage() {
               </div>
             )}
             {!!awaiting.length && (
-              <p className="mt-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
+              <p className="mt-2 text-[11px] text-warn bg-warn-soft border border-warn rounded-lg px-2 py-1.5">
                 Uninspected grain is not on-hand — it cannot be milled.{' '}
                 {(() => {
                   const oldest = Math.max(...awaiting.map(l => l.awaitingDays ?? 0))
@@ -231,57 +231,57 @@ export default function QualityDashboardPage() {
           <Card title="Quality team — expected vs done, on time">
             <div className="overflow-x-auto">
               <table className="w-full text-xs tabular-nums">
-                <thead><tr className="text-[10px] uppercase tracking-wide text-gray-500 text-left">
+                <thead><tr className="text-[10px] uppercase tracking-wide text-ink-soft text-left">
                   <th className="pb-1">Person</th><th className="pb-1">Expected</th><th className="pb-1">Done</th>
                   <th className="pb-1">Pending</th><th className="pb-1">Overdue</th><th className="pb-1">On time</th><th className="pb-1">To start</th>
                 </tr></thead>
                 <tbody>
                   {d.team.rows.map(r => (
-                    <tr key={r.person} className="border-t border-gray-100">
-                      <td className="py-1.5 text-gray-800">{r.person}</td>
+                    <tr key={r.person} className="border-t border-line-soft">
+                      <td className="py-1.5 text-ink">{r.person}</td>
                       <td className="py-1.5">{r.expected}</td>
                       <td className="py-1.5">{r.completed}</td>
                       <td className="py-1.5">{r.pending}</td>
-                      <td className={`py-1.5 ${r.overdue ? 'text-red-600 font-medium' : ''}`}>{r.overdue}</td>
+                      <td className={`py-1.5 ${r.overdue ? 'text-bad font-medium' : ''}`}>{r.overdue}</td>
                       <td className="py-1.5">{r.onTimePct == null ? '—' : `${r.onTimePct}%`}</td>
                       <td className="py-1.5">{r.medianStartMins == null ? '—' : `${r.medianStartMins}m`}</td>
                     </tr>
                   ))}
-                  {!d.team.rows.length && <tr><td colSpan={7} className="py-2 text-gray-400">No QC tasks in this window.</td></tr>}
+                  {!d.team.rows.length && <tr><td colSpan={7} className="py-2 text-ink-faint">No QC tasks in this window.</td></tr>}
                 </tbody>
               </table>
             </div>
           </Card>
 
           <Card title="Vendor drift — grain readings">
-            {!d.drift.length && <p className="text-sm text-gray-400">No grain received in this window.</p>}
+            {!d.drift.length && <p className="text-sm text-ink-faint">No grain received in this window.</p>}
             {d.drift.map(v => (
-              <div key={v.vendor} className="border-t border-gray-100 py-1.5 first:border-t-0">
+              <div key={v.vendor} className="border-t border-line-soft py-1.5 first:border-t-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm text-gray-800">{v.vendor}</span>
-                  <span className="text-[11px] text-gray-500">{v.lots} lot(s)</span>
+                  <span className="text-sm text-ink">{v.vendor}</span>
+                  <span className="text-[11px] text-ink-soft">{v.lots} lot(s)</span>
                   {v.rejected > 0 && (
-                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">{v.rejected} rejected</span>
+                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-bad-soft text-bad">{v.rejected} rejected</span>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1.5 mt-1">
                   {Object.entries(v.averages).map(([k, avg]) => (
-                    <span key={k} className="text-[11px] bg-gray-100 text-gray-700 rounded px-1.5 py-0.5 tabular-nums">
-                      <span className="text-gray-400">{k}</span> {avg}
+                    <span key={k} className="text-[11px] bg-surface-alt text-ink-soft rounded px-1.5 py-0.5 tabular-nums">
+                      <span className="text-ink-faint">{k}</span> {avg}
                     </span>
                   ))}
-                  {!Object.keys(v.averages).length && <span className="text-[11px] text-gray-400">no readings recorded</span>}
+                  {!Object.keys(v.averages).length && <span className="text-[11px] text-ink-faint">no readings recorded</span>}
                 </div>
               </div>
             ))}
           </Card>
 
           <Card title="Open quality flags">
-            {!d.flags.length && <p className="text-sm text-gray-400">None open.</p>}
+            {!d.flags.length && <p className="text-sm text-ink-faint">None open.</p>}
             {d.flags.map((f: any) => (
-              <p key={f._id} className="text-xs text-gray-700 border-t border-gray-100 py-1.5 first:border-t-0">
+              <p key={f._id} className="text-xs text-ink-soft border-t border-line-soft py-1.5 first:border-t-0">
                 <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full mr-1.5 ${
-                  f.severity === 'critical' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>
+                  f.severity === 'critical' ? 'bg-bad-soft text-bad' : 'bg-warn-soft text-warn'}`}>
                   {f.type}
                 </span>
                 {f.message}

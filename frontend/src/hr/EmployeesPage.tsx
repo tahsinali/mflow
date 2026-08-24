@@ -327,8 +327,8 @@ export default function EmployeesPage() {
     } finally { setSavingGrid(false) }
   }
 
-  if (loading) return <div className="p-4 text-sm text-gray-500">Loading…</div>
-  if (err) return <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto"><h1 className="font-semibold text-gray-900">Employees</h1><p className="mt-3 text-sm text-red-600">{err}</p></div>
+  if (loading) return <div className="p-4 text-sm text-ink-soft">Loading…</div>
+  if (err) return <div className="min-h-screen bg-surface-solid-alt p-4 max-w-2xl mx-auto"><h1 className="font-semibold text-ink">Employees</h1><p className="mt-3 text-sm text-bad">{err}</p></div>
 
   // "No rate on file" = genuinely never had one, employed or not — a real gap, not a monthly
   // re-confirmation nag. `rates` already resolves each worker's LATEST effective row regardless of
@@ -351,21 +351,21 @@ export default function EmployeesPage() {
   )
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4">
       <div className="max-w-2xl mx-auto space-y-4">
-        <h1 className="font-semibold text-gray-900">Employees</h1>
+        <h1 className="font-semibold text-ink">Employees</h1>
 
-        <div className="bg-white rounded-lg p-4 shadow-sm">
-          <p className="text-[11px] text-gray-400 leading-tight">Active labour pool for {month}</p>
-          <p className="text-lg font-semibold tabular-nums text-gray-900">{rupees(pool)}</p>
+        <div className="bg-surface rounded-lg p-4 shadow-sm">
+          <p className="text-[11px] text-ink-faint leading-tight">Active labour pool for {month}</p>
+          <p className="text-lg font-semibold tabular-nums text-ink">{rupees(pool)}</p>
         </div>
 
         {noOffDay.length > 0 && (
-          <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-            <p className="text-xs font-medium text-red-900">
+          <div className="bg-bad-soft border border-bad rounded-lg p-3">
+            <p className="text-xs font-medium text-bad">
               {noOffDay.length} employee{noOffDay.length > 1 ? 's have' : ' has'} no week off set
             </p>
-            <p className="text-[11px] text-red-800 mt-0.5">
+            <p className="text-[11px] text-bad mt-0.5">
               {noOffDay.map(m => m.displayName).join(', ')} — their working days can’t be counted, so they
               can’t be paid and the month can’t be closed. Set it in the rate grid below.
             </p>
@@ -373,11 +373,11 @@ export default function EmployeesPage() {
         )}
 
         {noRate.length > 0 && (
-          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
-            <p className="text-xs font-medium text-amber-900">
+          <div className="bg-warn-soft border border-warn rounded-lg p-3">
+            <p className="text-xs font-medium text-warn">
               {noRate.length} employee{noRate.length > 1 ? 's have' : ' has'} no rate on file
             </p>
-            <p className="text-[11px] text-amber-800 mt-0.5">
+            <p className="text-[11px] text-warn mt-0.5">
               {noRate.map(m => m.displayName).join(', ')} — they cannot be paid, and {month} cannot be closed,
               until a monthly salary is set. Everything else about them (week off, shift start, hours) saves
               without one.
@@ -386,11 +386,11 @@ export default function EmployeesPage() {
         )}
 
         {noShiftStart.length > 0 && (
-          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
-            <p className="text-xs font-medium text-amber-900">
+          <div className="bg-warn-soft border border-warn rounded-lg p-3">
+            <p className="text-xs font-medium text-warn">
               {noShiftStart.length} daily worker{noShiftStart.length > 1 ? 's have' : ' has'} no shift start set
             </p>
-            <p className="text-[11px] text-amber-800 mt-0.5">
+            <p className="text-[11px] text-warn mt-0.5">
               {noShiftStart.map(m => m.displayName).join(', ')} — they’re being measured against the mill’s
               default shift window, so late arrival may be wrong. Set it in the <span className="font-medium">Shift
               start</span> column below.
@@ -399,29 +399,29 @@ export default function EmployeesPage() {
         )}
 
         {msg && (
-          <div className={`sticky top-2 z-10 rounded-lg p-2 text-sm shadow ${msg.ok ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+          <div className={`sticky top-2 z-10 rounded-lg p-2 text-sm shadow ${msg.ok ? 'bg-good-soft text-good border border-good' : 'bg-bad-soft text-bad border border-bad'}`}>
             {msg.text}
           </div>
         )}
       </div>
 
       {/* ── rate grid ─────────────────────────────────────────────────────── */}
-      <div className="max-w-5xl mx-auto bg-white rounded-lg shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
+      <div className="max-w-5xl mx-auto bg-surface-solid rounded-lg shadow-sm overflow-hidden">
+        <div className="px-4 py-3 border-b border-line-soft flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-sm font-medium text-gray-700">Rates — {month}</p>
-            <p className="text-[11px] text-gray-400 mt-0.5">
+            <p className="text-sm font-medium text-ink-soft">Rates — {month}</p>
+            <p className="text-[11px] text-ink-faint mt-0.5">
               Everyone at once. A day is worth <span className="font-medium">salary ÷ that person’s working days</span>,
               which is the month minus their week off minus holidays.
             </p>
-            <p className="text-[11px] text-gray-400 mt-0.5">
+            <p className="text-[11px] text-ink-faint mt-0.5">
               <span className="font-medium">Shift start</span> is per person — set it for every daily worker, it is
               what late arrival is measured against. Only <span className="font-medium">Daily</span> workers earn
               overtime; monthly salary already covers the month.
             </p>
           </div>
           <button onClick={setAllMonthlyToSunday}
-            className="text-xs border border-gray-200 rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-50">
+            className="text-xs border border-line rounded-lg px-3 py-1.5 text-ink-soft hover:bg-surface-alt">
             Set all monthly to Sunday
           </button>
         </div>
@@ -429,7 +429,7 @@ export default function EmployeesPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-[11px] text-gray-400 text-left">
+              <tr className="text-[11px] text-ink-faint text-left">
                 <th className="px-3 py-2 font-normal">Worker</th>
                 <th className="px-3 py-2 font-normal">Type</th>
                 <th className="px-3 py-2 font-normal text-right">Monthly ₹</th>
@@ -440,9 +440,9 @@ export default function EmployeesPage() {
                 <th className="px-3 py-2 font-normal text-right">Per day</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-line">
               {employedRows.length === 0 && (
-                <tr><td colSpan={8} className="px-3 py-6 text-center text-sm text-gray-400">No employed workers.</td></tr>
+                <tr><td colSpan={8} className="px-3 py-6 text-center text-sm text-ink-faint">No employed workers.</td></tr>
               )}
               {employedRows.map(r => {
                 const g = grid.get(r.firebaseUid)
@@ -453,14 +453,14 @@ export default function EmployeesPage() {
                 const perDay = wd && wd > 0 && Number.isFinite(rate) && g.rate.trim() !== '' ? rate / wd : null
                 const dirty = !sameRow(initial.get(r.firebaseUid)!, g)
                 return (
-                  <tr key={r.id} className={failed.has(r.firebaseUid) ? 'bg-red-50' : dirty ? 'bg-amber-50/50' : ''}>
-                    <td className="px-3 py-2 text-gray-800 whitespace-nowrap">{r.displayName}</td>
+                  <tr key={r.id} className={failed.has(r.firebaseUid) ? 'bg-bad-soft' : dirty ? 'bg-warn-soft/50' : ''}>
+                    <td className="px-3 py-2 text-ink whitespace-nowrap">{r.displayName}</td>
                     <td className="px-3 py-2">
                       {/* This select is also the OVERTIME switch: only daily-wage workers can book
                           overtime at all (backend services/otApproval.ts otEligible). Re-typing
                           someone monthly→daily starts their overtime from the next punch; back
                           again and it stops. */}
-                      <select className="border border-gray-200 rounded-lg p-1 text-xs bg-white"
+                      <select className="border border-line rounded-lg p-1 text-xs bg-surface"
                         title="Daily-wage workers earn overtime past their daily hours. Monthly staff never do — the salary covers the month."
                         value={g.daily ? 'daily' : 'monthly'}
                         onChange={e => setCell(r.firebaseUid, { daily: e.target.value === 'daily' })}>
@@ -473,22 +473,22 @@ export default function EmployeesPage() {
                           explicitly unpriced (amber banner above, and the close stays blocked). */}
                       <input type="number" min="0" placeholder="—" value={g.rate}
                         onChange={e => setCell(r.firebaseUid, { rate: e.target.value })}
-                        className="w-24 border border-gray-200 rounded-lg p-1 text-sm text-right tabular-nums" />
+                        className="w-24 border border-line rounded-lg p-1 text-sm text-right tabular-nums" />
                     </td>
                     <td className="px-3 py-2">
                       <input type="number" step="0.5" min="1" max="24" value={g.dailyHours}
                         onChange={e => setCell(r.firebaseUid, { dailyHours: e.target.value })}
-                        className="w-14 border border-gray-200 rounded-lg p-1 text-sm text-right tabular-nums" />
+                        className="w-14 border border-line rounded-lg p-1 text-sm text-right tabular-nums" />
                     </td>
                     <td className="px-3 py-2">
                       <input type="time" value={g.shiftStart}
                         onChange={e => setCell(r.firebaseUid, { shiftStart: e.target.value })}
-                        className="w-28 border border-gray-200 rounded-lg p-1 text-sm" />
+                        className="w-28 border border-line rounded-lg p-1 text-sm" />
                     </td>
                     <td className="px-3 py-2">
                       <select value={g.weeklyOffDay}
                         onChange={e => setCell(r.firebaseUid, { weeklyOffDay: e.target.value })}
-                        className={`border rounded-lg p-1 text-xs bg-white ${g.weeklyOffDay === '' ? 'border-red-300 text-red-600' : 'border-gray-200'}`}>
+                        className={`border rounded-lg p-1 text-xs bg-surface ${g.weeklyOffDay === '' ? 'border-bad text-bad' : 'border-line'}`}>
                         <option value="">— set —</option>
                         {DAYS.map((d, i) => <option key={d} value={String(i)}>{d}</option>)}
                       </select>
@@ -498,12 +498,12 @@ export default function EmployeesPage() {
                           so an allowance there would mean paying for a day not worked. */}
                       <input type="number" min="0" max="31" value={g.daily ? '' : g.grace} disabled={g.daily}
                         onChange={e => setCell(r.firebaseUid, { grace: e.target.value })}
-                        className="w-14 border border-gray-200 rounded-lg p-1 text-sm text-right tabular-nums disabled:bg-gray-50 disabled:border-gray-100" />
+                        className="w-14 border border-line rounded-lg p-1 text-sm text-right tabular-nums disabled:bg-surface-alt disabled:border-line-soft" />
                     </td>
                     <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums text-xs">
                       {perDay == null
-                        ? <span className="text-red-500 italic">{offDay == null ? 'no week off' : 'no salary'}</span>
-                        : <span className="text-gray-700">{rupees(perDay)}<span className="text-gray-400"> · {wd}d</span></span>}
+                        ? <span className="text-bad italic">{offDay == null ? 'no week off' : 'no salary'}</span>
+                        : <span className="text-ink-soft">{rupees(perDay)}<span className="text-ink-faint"> · {wd}d</span></span>}
                     </td>
                   </tr>
                 )
@@ -512,15 +512,15 @@ export default function EmployeesPage() {
           </table>
         </div>
 
-        <div className="px-4 py-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-gray-400">
+        <div className="px-4 py-3 border-t border-line-soft flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-ink-faint">
             {changed.length === 0 ? 'No changes' : `${changed.length} employee${changed.length === 1 ? '' : 's'} changed`}
-            {enrolsUnpriced.length > 0 && <span className="text-amber-600"> · {enrolsUnpriced.length} with no salary</span>}
-            {invalid.length > 0 && <span className="text-red-600"> · {invalid.join(' · ')}</span>}
+            {enrolsUnpriced.length > 0 && <span className="text-warn"> · {enrolsUnpriced.length} with no salary</span>}
+            {invalid.length > 0 && <span className="text-bad"> · {invalid.join(' · ')}</span>}
           </p>
           <button onClick={() => setConfirming(true)}
             disabled={changed.length === 0 || invalid.length > 0 || savingGrid}
-            className="text-xs bg-gray-900 text-white rounded-lg px-3 py-1.5 font-medium disabled:opacity-40">
+            className="text-xs bg-ink text-canvas rounded-lg px-3 py-1.5 font-medium disabled:opacity-40">
             Review {changed.length} change{changed.length === 1 ? '' : 's'} →
           </button>
         </div>
@@ -531,10 +531,10 @@ export default function EmployeesPage() {
           window — so the change gets stated in words before it commits. */}
       {confirming && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-20">
-          <div className="bg-white rounded-lg shadow-lg max-w-lg w-full max-h-[80vh] overflow-y-auto">
-            <div className="px-4 py-3 border-b border-gray-100">
-              <p className="text-sm font-medium text-gray-800">Confirm {changed.length} change{changed.length === 1 ? '' : 's'}</p>
-              <p className="text-[11px] text-gray-400 mt-0.5">Effective {month}. This is what people will be paid on.</p>
+          <div className="bg-surface-solid rounded-lg shadow-lg max-w-lg w-full max-h-[80vh] overflow-y-auto">
+            <div className="px-4 py-3 border-b border-line-soft">
+              <p className="text-sm font-medium text-ink">Confirm {changed.length} change{changed.length === 1 ? '' : 's'}</p>
+              <p className="text-[11px] text-ink-faint mt-0.5">Effective {month}. This is what people will be paid on.</p>
             </div>
             {/* Saving a row with no salary is allowed and is often the point — you can set someone's
                 week off and shift before their rate is agreed. But it CREATES their pay record, and
@@ -542,11 +542,11 @@ export default function EmployeesPage() {
                 month cannot close until they are priced. Stated here because nothing else on the
                 screen would show it happening. */}
             {enrolsUnpriced.length > 0 && (
-              <div className="mx-4 mt-3 rounded-lg bg-amber-50 border border-amber-200 p-3">
-                <p className="text-[11px] font-medium text-amber-900">
+              <div className="mx-4 mt-3 rounded-lg bg-warn-soft border border-warn p-3">
+                <p className="text-[11px] font-medium text-warn">
                   {enrolsUnpriced.length} will join payroll with no salary
                 </p>
-                <p className="text-[11px] text-amber-800 mt-0.5">
+                <p className="text-[11px] text-warn mt-0.5">
                   {enrolsUnpriced.map(c => c.row.displayName).join(', ')} — their week off and shift will save, and
                   their attendance starts counting. They can’t be paid, and <span className="font-medium">{month} can’t
                   be closed</span>, until a salary is entered for them.
@@ -556,8 +556,8 @@ export default function EmployeesPage() {
             <div className="p-4 space-y-2">
               {changed.map(({ row, from, to }) => (
                 <div key={row.id} className="text-xs">
-                  <p className="font-medium text-gray-800">{row.displayName}</p>
-                  <ul className="text-[11px] text-gray-600 ml-3 list-disc">
+                  <p className="font-medium text-ink">{row.displayName}</p>
+                  <ul className="text-[11px] text-ink-soft ml-3 list-disc">
                     {/* Pay type is now also the overtime switch — spell out which way it moves,
                         because that consequence is invisible in the grid itself. */}
                     {from.daily !== to.daily && (
@@ -582,11 +582,11 @@ export default function EmployeesPage() {
                 </div>
               ))}
             </div>
-            <div className="px-4 py-3 border-t border-gray-100 flex gap-2 justify-end">
+            <div className="px-4 py-3 border-t border-line-soft flex gap-2 justify-end">
               <button onClick={() => setConfirming(false)} disabled={savingGrid}
-                className="text-xs border border-gray-200 rounded-lg px-3 py-1.5 text-gray-600">Cancel</button>
+                className="text-xs border border-line rounded-lg px-3 py-1.5 text-ink-soft">Cancel</button>
               <button onClick={saveGrid} disabled={savingGrid}
-                className="text-xs bg-gray-900 text-white rounded-lg px-3 py-1.5 font-medium disabled:opacity-40">
+                className="text-xs bg-ink text-canvas rounded-lg px-3 py-1.5 font-medium disabled:opacity-40">
                 {savingGrid ? 'Saving…' : 'Save all'}</button>
             </div>
           </div>
@@ -594,16 +594,16 @@ export default function EmployeesPage() {
       )}
 
       {/* ── per-worker record ─────────────────────────────────────────────── */}
-      <div className="max-w-2xl mx-auto bg-white rounded-lg shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-gray-100">
-          <p className="text-sm font-medium text-gray-700">Roster</p>
-          <p className="text-[11px] text-gray-400 mt-0.5">
+      <div className="max-w-2xl mx-auto bg-surface-solid rounded-lg shadow-sm overflow-hidden">
+        <div className="px-4 py-3 border-b border-line-soft">
+          <p className="text-sm font-medium text-ink-soft">Roster</p>
+          <p className="text-[11px] text-ink-faint mt-0.5">
             The full record — contact, bank, employment window. Use this to future-date a raise;
             the grid above edits the current month.
           </p>
         </div>
-        <div className="divide-y divide-gray-100">
-          {rows.length === 0 && <p className="px-4 py-6 text-sm text-gray-400 text-center">No users yet.</p>}
+        <div className="divide-y divide-line">
+          {rows.length === 0 && <p className="px-4 py-6 text-sm text-ink-faint text-center">No users yet.</p>}
           {rows.map(row => {
             const rate = rates.get(row.firebaseUid)
             const isEditing = editingId === row.id
@@ -612,139 +612,139 @@ export default function EmployeesPage() {
               <div key={row.id} className="px-4 py-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className={`text-sm truncate ${row.isActive ? 'text-gray-800' : 'text-gray-400 line-through'}`}>{row.displayName}</p>
+                    <p className={`text-sm truncate ${row.isActive ? 'text-ink' : 'text-ink-faint line-through'}`}>{row.displayName}</p>
                     <div className="mt-0.5 flex flex-wrap gap-1 items-center">
-                      {row.roles.map(r => <span key={r} className="text-[10px] rounded-full px-2 py-0.5 bg-gray-100 text-gray-600">{r}</span>)}
-                      <span className={`text-[10px] rounded-full px-2 py-0.5 ${daily ? 'bg-teal-50 text-teal-700' : 'bg-gray-100 text-gray-600'}`}>
+                      {row.roles.map(r => <span key={r} className="text-[10px] rounded-full px-2 py-0.5 bg-surface-alt text-ink-soft">{r}</span>)}
+                      <span className={`text-[10px] rounded-full px-2 py-0.5 ${daily ? 'bg-good-soft text-good' : 'bg-surface-alt text-ink-soft'}`}>
                         {daily ? 'Daily wage' : 'Monthly'}
                       </span>
                       {rate?.weeklyOffDay != null && (
-                        <span className="text-[10px] rounded-full px-2 py-0.5 bg-gray-100 text-gray-600">
+                        <span className="text-[10px] rounded-full px-2 py-0.5 bg-surface-alt text-ink-soft">
                           off {DAYS_SHORT[rate.weeklyOffDay]}
                         </span>
                       )}
                       {/* Shift start is only worth a chip for daily workers — they're the ones whose
                           start times differ, and the ones an unset value is a real omission for. */}
                       {daily && (
-                        <span className={`text-[10px] rounded-full px-2 py-0.5 ${rate?.shiftStart != null ? 'bg-gray-100 text-gray-600' : 'bg-amber-50 text-amber-700'}`}>
+                        <span className={`text-[10px] rounded-full px-2 py-0.5 ${rate?.shiftStart != null ? 'bg-surface-alt text-ink-soft' : 'bg-warn-soft text-warn'}`}>
                           {rate?.shiftStart != null ? `from ${minutesToClock(rate.shiftStart)}` : 'no shift start'}
                         </span>
                       )}
                     </div>
-                    <p className="mt-1 text-[11px] text-gray-400">
+                    <p className="mt-1 text-[11px] text-ink-faint">
                       {row.phone || <span className="italic">no phone on file</span>}
                       {' · '}
-                      joined {row.joinedOn ? asDateInput(row.joinedOn) : <span className="italic text-amber-700">not set</span>}
+                      joined {row.joinedOn ? asDateInput(row.joinedOn) : <span className="italic text-warn">not set</span>}
                       {row.leftOn && ` · left ${asDateInput(row.leftOn)}`}
                     </p>
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="text-xs font-medium tabular-nums text-gray-800">
+                    <p className="text-xs font-medium tabular-nums text-ink">
                       {rate?.monthlyWage != null
                         ? `${rupees(rate.monthlyWage)}/mo`
-                        : <span className="text-gray-400 font-normal italic">no rate</span>}
+                        : <span className="text-ink-faint font-normal italic">no rate</span>}
                     </p>
                     {!isEditing && (
                       <button onClick={() => startEdit(row)} disabled={busy === row.id}
-                        className="mt-1 text-xs rounded-lg px-3 py-1 border border-gray-200 text-gray-600 disabled:opacity-40">Edit</button>
+                        className="mt-1 text-xs rounded-lg px-3 py-1 border border-line text-ink-soft disabled:opacity-40">Edit</button>
                     )}
                   </div>
                 </div>
 
                 {isEditing && (
-                  <div className="mt-3 border-t border-gray-100 pt-3 space-y-2">
+                  <div className="mt-3 border-t border-line-soft pt-3 space-y-2">
                     {draftLoading ? (
-                      <p className="text-xs text-gray-400">Loading full profile…</p>
+                      <p className="text-xs text-ink-faint">Loading full profile…</p>
                     ) : !draftLoaded ? (
                       // The profile fetch failed. Do NOT show the (blank) draft fields — that's the
                       // shape of the data-loss bug this guards against: a blank bank/phone/address
                       // field next to a live Save button. Retry or back out instead.
                       <div className="space-y-2">
-                        <p className="text-xs text-red-600">
+                        <p className="text-xs text-bad">
                           Could not load {row.displayName}’s full profile — editing is disabled so a failed
                           load can’t overwrite their real bank/contact details with blanks.
                         </p>
                         <div className="flex gap-2">
-                          <button onClick={() => startEdit(row)} className="text-xs border border-gray-200 rounded-lg px-3 py-1.5 text-gray-600">Retry</button>
-                          <button onClick={cancelEdit} className="text-xs border border-gray-200 rounded-lg px-3 py-1.5 text-gray-600">Cancel</button>
+                          <button onClick={() => startEdit(row)} className="text-xs border border-line rounded-lg px-3 py-1.5 text-ink-soft">Retry</button>
+                          <button onClick={cancelEdit} className="text-xs border border-line rounded-lg px-3 py-1.5 text-ink-soft">Cancel</button>
                         </div>
                       </div>
                     ) : (
                       <>
                         <div className="grid grid-cols-2 gap-2">
-                          <label className="text-[11px] text-gray-500">Phone
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm" type="tel"
+                          <label className="text-[11px] text-ink-soft">Phone
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm" type="tel"
                               value={draft.phone} onChange={e => setDraft({ ...draft, phone: e.target.value })} />
                           </label>
-                          <label className="text-[11px] text-gray-500">Address
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm"
+                          <label className="text-[11px] text-ink-soft">Address
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm"
                               value={draft.address} onChange={e => setDraft({ ...draft, address: e.target.value })} />
                           </label>
                         </div>
 
                         <div className="grid grid-cols-3 gap-2">
-                          <label className="text-[11px] text-gray-500">Account number
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm"
+                          <label className="text-[11px] text-ink-soft">Account number
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm"
                               value={draft.accountNumber} onChange={e => setDraft({ ...draft, accountNumber: e.target.value })} />
                           </label>
-                          <label className="text-[11px] text-gray-500">IFSC
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm uppercase"
+                          <label className="text-[11px] text-ink-soft">IFSC
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm uppercase"
                               value={draft.ifsc} onChange={e => setDraft({ ...draft, ifsc: e.target.value })} />
                           </label>
-                          <label className="text-[11px] text-gray-500">Account holder
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm"
+                          <label className="text-[11px] text-ink-soft">Account holder
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm"
                               value={draft.holderName} onChange={e => setDraft({ ...draft, holderName: e.target.value })} />
                           </label>
                         </div>
 
                         <div className="grid grid-cols-2 gap-2">
-                          <label className="text-[11px] text-gray-500">Joined
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm" type="date"
+                          <label className="text-[11px] text-ink-soft">Joined
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm" type="date"
                               value={draft.joinedOn} onChange={e => setDraft({ ...draft, joinedOn: e.target.value })} />
                           </label>
-                          <label className="text-[11px] text-gray-500">Left (blank = still employed)
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm" type="date"
+                          <label className="text-[11px] text-ink-soft">Left (blank = still employed)
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm" type="date"
                               value={draft.leftOn} onChange={e => setDraft({ ...draft, leftOn: e.target.value })} />
                           </label>
                         </div>
 
-                        <label className="flex items-center gap-2 text-xs text-gray-600">
+                        <label className="flex items-center gap-2 text-xs text-ink-soft">
                           <input type="checkbox" checked={draft.daily} onChange={e => setDraft({ ...draft, daily: e.target.checked })} />
                           Daily wage (unchecked = monthly). Both take a monthly salary — daily divides it by working days.
                           Only daily-wage workers earn overtime.
                         </label>
 
-                        <div className="grid grid-cols-3 gap-2 items-end rounded-lg bg-gray-50 p-2">
-                          <label className="text-[11px] text-gray-500" title="Blank = no salary agreed yet. The week off and shift still save; they just can't be paid, and the month can't close, until this is filled in.">Monthly salary ₹
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" min="0"
+                        <div className="grid grid-cols-3 gap-2 items-end rounded-lg bg-surface-alt p-2">
+                          <label className="text-[11px] text-ink-soft" title="Blank = no salary agreed yet. The week off and shift still save; they just can't be paid, and the month can't close, until this is filled in.">Monthly salary ₹
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" min="0"
                               placeholder="0" value={draft.rate} onChange={e => setDraft({ ...draft, rate: e.target.value })} />
                           </label>
-                          <label className="text-[11px] text-gray-500" title="Standard shift length — the basis for the overtime hourly rate">
+                          <label className="text-[11px] text-ink-soft" title="Standard shift length — the basis for the overtime hourly rate">
                             Daily hours
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" step="0.5" min="1" max="24"
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" step="0.5" min="1" max="24"
                               value={draft.dailyHours} onChange={e => setDraft({ ...draft, dailyHours: e.target.value })} />
                           </label>
-                          <label className="text-[11px] text-gray-500" title="Applies from this month onward — never rewrites a month that's already elapsed">
+                          <label className="text-[11px] text-ink-soft" title="Applies from this month onward — never rewrites a month that's already elapsed">
                             Effective from
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm" type="month" min={month}
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm" type="month" min={month}
                               value={draft.effectiveMonth} onChange={e => setDraft({ ...draft, effectiveMonth: e.target.value })} />
                           </label>
-                          <label className="text-[11px] text-gray-500" title="Fixed shift start time — used for late-arrival detection. Blank = use the mill's default shift window">
-                            Shift start <span className="text-gray-400">(blank = mill default)</span>
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm" type="time"
+                          <label className="text-[11px] text-ink-soft" title="Fixed shift start time — used for late-arrival detection. Blank = use the mill's default shift window">
+                            Shift start <span className="text-ink-faint">(blank = mill default)</span>
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm" type="time"
                               value={draft.shiftStart} onChange={e => setDraft({ ...draft, shiftStart: e.target.value })} />
                           </label>
-                          <label className="text-[11px] text-gray-500" title="This worker's weekly off day. There is no mill-wide default — without it their working days can't be counted.">
+                          <label className="text-[11px] text-ink-soft" title="This worker's weekly off day. There is no mill-wide default — without it their working days can't be counted.">
                             Week off
-                            <select className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm bg-white"
+                            <select className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm bg-surface"
                               value={draft.weeklyOffDay} onChange={e => setDraft({ ...draft, weeklyOffDay: e.target.value })}>
                               <option value="">— set —</option>
                               {DAYS.map((d, i) => <option key={d} value={String(i)}>{d}</option>)}
                             </select>
                           </label>
-                          <label className="text-[11px] text-gray-500" title="Unauthorised days absorbed before pay is docked. Monthly workers only.">
+                          <label className="text-[11px] text-ink-soft" title="Unauthorised days absorbed before pay is docked. Monthly workers only.">
                             Grace days
-                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" min="0" max="31"
+                            <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" min="0" max="31"
                               disabled={draft.daily}
                               value={draft.daily ? '' : draft.grace} onChange={e => setDraft({ ...draft, grace: e.target.value })} />
                           </label>
@@ -752,9 +752,9 @@ export default function EmployeesPage() {
 
                         <div className="flex gap-2 pt-1">
                           <button onClick={() => save(row)} disabled={busy === row.id}
-                            className="text-xs bg-gray-900 text-white rounded-lg px-3 py-1.5 font-medium disabled:opacity-40">
+                            className="text-xs bg-ink text-canvas rounded-lg px-3 py-1.5 font-medium disabled:opacity-40">
                             {busy === row.id ? 'Saving…' : 'Save'}</button>
-                          <button onClick={cancelEdit} className="text-xs border border-gray-200 rounded-lg px-3 py-1.5 text-gray-600">Cancel</button>
+                          <button onClick={cancelEdit} className="text-xs border border-line rounded-lg px-3 py-1.5 text-ink-soft">Cancel</button>
                         </div>
                       </>
                     )}

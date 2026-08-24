@@ -112,10 +112,10 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
     const hasReports = !!lot.labReports?.length
     if (!hasPhotos && !hasReports) return null
     return (
-      <div className="mt-2 border-t border-gray-100 pt-2 space-y-2">
+      <div className="mt-2 border-t border-line-soft pt-2 space-y-2">
         {hasPhotos && (
           <div>
-            <p className="mb-1 text-[11px] text-gray-500">Inspection photos{lot.inspectedByName ? ` · ${lot.inspectedByName}` : ''}</p>
+            <p className="mb-1 text-[11px] text-ink-soft">Inspection photos{lot.inspectedByName ? ` · ${lot.inspectedByName}` : ''}</p>
             <InspectionPhotoGallery photos={lot.qc!.photos!.map(p => ({ url: p.url, tag: p.tag ?? 'other', ...((p as { dateUnverified?: boolean }).dateUnverified ? { dateUnverified: true } : {}) }))} disabled />
           </div>
         )}
@@ -126,36 +126,36 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
 
   // ── Active inspection form for a quarantined lot ────────────────────────────────────────────────
   const seg = (active: boolean, red?: boolean) =>
-    `border rounded-lg py-2 text-sm ${active ? (red ? 'bg-red-600 text-white border-red-600' : 'bg-green-600 text-white border-green-600') : 'border-gray-200 bg-white'}`
+    `border rounded-lg py-2 text-sm ${active ? (red ? 'bg-bad text-white border-bad' : 'bg-good text-white border-good') : 'border-line bg-surface'}`
   return (
-    <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2.5 space-y-3">
-      <p className="text-[11px] font-medium text-amber-800">Grain inward inspection — record the readings before releasing into stock.</p>
+    <div className="mt-2 bg-warn-soft border border-warn rounded-lg p-2.5 space-y-3">
+      <p className="text-[11px] font-medium text-warn">Grain inward inspection — record the readings before releasing into stock.</p>
 
       {/* Sensory + visual */}
       <div>
-        <p className="text-xs text-gray-600 mb-1">Odour</p>
+        <p className="text-xs text-ink-soft mb-1">Odour</p>
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => setOdour('normal')} className={seg(odour === 'normal')}>Normal</button>
           <button type="button" onClick={() => setOdour('musty')} className={seg(odour === 'musty', true)}>Musty</button>
         </div>
       </div>
       <div>
-        <p className="text-xs text-gray-600 mb-1">Visual inspection</p>
+        <p className="text-xs text-ink-soft mb-1">Visual inspection</p>
         <div className="space-y-1.5">
           {VISUAL.map(([k, label]) => (
             <div key={k} className="flex items-center justify-between gap-2">
-              <span className="text-sm text-gray-700">{label}</span>
+              <span className="text-sm text-ink-soft">{label}</span>
               <div className="grid grid-cols-2 gap-1 w-36 shrink-0">
                 <button type="button" onClick={() => setVis(k, false)}
-                  className={`border rounded-lg py-1 text-xs ${visual[k] === false ? 'bg-green-600 text-white border-green-600' : 'border-gray-200 bg-white'}`}>None</button>
+                  className={`border rounded-lg py-1 text-xs ${visual[k] === false ? 'bg-good text-white border-good' : 'border-line bg-surface'}`}>None</button>
                 <button type="button" onClick={() => setVis(k, true)}
-                  className={`border rounded-lg py-1 text-xs ${visual[k] === true ? 'bg-red-600 text-white border-red-600' : 'border-gray-200 bg-white'}`}>Present</button>
+                  className={`border rounded-lg py-1 text-xs ${visual[k] === true ? 'bg-bad text-white border-bad' : 'border-line bg-surface'}`}>Present</button>
               </div>
             </div>
           ))}
         </div>
         <div className="mt-1.5 flex items-center gap-2">
-          <span className="text-[11px] text-gray-500">Photo of what you observed</span>
+          <span className="text-[11px] text-ink-soft">Photo of what you observed</span>
           <ReadingPhotoButton tag="visual" photos={photos} onChange={setPhotos} disabled={saving}
             upload={f => uploadInspectionPhoto(f, orgId)} />
         </div>
@@ -163,7 +163,7 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
 
       {/* Grain size uniformity — yes/no judgement with its own photo, not a measured percent */}
       <div>
-        <p className="text-xs text-gray-600 mb-1">Grain size uniform?</p>
+        <p className="text-xs text-ink-soft mb-1">Grain size uniform?</p>
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => setSizeUniform(true)}
             className={seg(sizeUniform === true)}>Uniform</button>
@@ -171,7 +171,7 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
             className={seg(sizeUniform === false, true)}>Mixed sizes</button>
         </div>
         <div className="mt-1.5 flex items-center gap-2">
-          <span className="text-[11px] text-gray-500">Photo (optional)</span>
+          <span className="text-[11px] text-ink-soft">Photo (optional)</span>
           <ReadingPhotoButton tag="sizeUniformity" photos={photos} onChange={setPhotos} disabled={saving}
             upload={f => uploadInspectionPhoto(f, orgId)} />
         </div>
@@ -179,9 +179,9 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
 
       {/* Measured readings */}
       <div>
-        <p className="text-xs font-medium text-gray-500 mb-1">Measured readings</p>
+        <p className="text-xs font-medium text-ink-soft mb-1">Measured readings</p>
         {outOfSpec.length > 0 && (
-          <div className="mb-2 rounded-lg bg-red-50 border border-red-200 px-2.5 py-2 text-xs text-red-700">
+          <div className="mb-2 rounded-lg bg-bad-soft border border-bad px-2.5 py-2 text-xs text-bad">
             <b>{outOfSpec.length === 1 ? '1 reading is' : `${outOfSpec.length} readings are`} out of spec</b> for
             this grain. Rejecting is the normal outcome; releasing anyway needs a reason below.
           </div>
@@ -201,65 +201,65 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
 
       {/* CO₂ fumigation date (its own field) */}
       <div>
-        <label className="text-xs text-gray-600">CO₂ fumigation date (if applicable)
+        <label className="text-xs text-ink-soft">CO₂ fumigation date (if applicable)
           <input type="date" value={fumDate} onChange={e => setFumDate(e.target.value)}
-            className="mt-1 block border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white" />
+            className="mt-1 block border border-line rounded-lg px-2 py-1.5 text-sm bg-surface" />
         </label>
       </div>
 
       {/* Certificate of Analysis — attach when available */}
       <div className="flex flex-wrap items-center gap-2">
-        <label className={`text-xs rounded-lg border border-amber-300 bg-white px-2 py-1.5 cursor-pointer ${uploadingCoa || saving ? 'opacity-40 pointer-events-none' : ''}`}>
+        <label className={`text-xs rounded-lg border border-warn bg-surface px-2 py-1.5 cursor-pointer ${uploadingCoa || saving ? 'opacity-40 pointer-events-none' : ''}`}>
           {uploadingCoa ? 'Uploading…' : coa ? 'Replace COA' : '+ Attach COA (if available)'}
           <input type="file" accept="application/pdf,image/*" className="hidden" disabled={uploadingCoa || saving}
             onChange={e => { setCoaFile(e.target.files?.[0]); e.target.value = '' }} />
         </label>
         {coa && (
-          <span className="text-[11px] bg-white border border-amber-200 rounded px-2 py-1 flex items-center gap-1">
+          <span className="text-[11px] bg-surface border border-warn rounded px-2 py-1 flex items-center gap-1">
             📄 {coa.name || 'COA'}
-            <button onClick={() => setCoa(null)} className="text-red-500" disabled={saving}>✕</button>
+            <button onClick={() => setCoa(null)} className="text-bad" disabled={saving}>✕</button>
           </span>
         )}
       </div>
 
       {/* Photo evidence */}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] text-gray-600">Sample / bags</span>
+        <span className="text-[11px] text-ink-soft">Sample / bags</span>
         <ReadingPhotoButton tag="sample" photos={photos} disabled={saving}
           onChange={setPhotos} upload={f => uploadInspectionPhoto(f, orgId)} />
       </div>
       <InspectionPhotoGallery photos={photos} disabled={saving} onChange={setPhotos} />
-      {!photos.length && <p className="text-[11px] text-amber-800">At least one photo is required to record this inspection.</p>}
+      {!photos.length && <p className="text-[11px] text-warn">At least one photo is required to record this inspection.</p>}
 
       {/* Optional external lab-report PDF(s) — additive evidence, stored on the lot. */}
-      <div className="flex flex-wrap items-center gap-2 border-t border-amber-200 pt-2">
-        <label className={`text-xs rounded-lg border border-amber-300 bg-white px-2 py-1.5 cursor-pointer ${uploadingPdf || saving ? 'opacity-40 pointer-events-none' : ''}`}>
+      <div className="flex flex-wrap items-center gap-2 border-t border-warn pt-2">
+        <label className={`text-xs rounded-lg border border-warn bg-surface px-2 py-1.5 cursor-pointer ${uploadingPdf || saving ? 'opacity-40 pointer-events-none' : ''}`}>
           {uploadingPdf ? 'Uploading…' : '+ Lab report (PDF)'}
           <input type="file" accept="application/pdf" className="hidden" disabled={uploadingPdf || saving}
             onChange={e => { addLabReport(e.target.files?.[0]); e.target.value = '' }} />
         </label>
         {labReports.map((r, i) => (
-          <span key={i} className="text-[11px] bg-white border border-amber-200 rounded px-2 py-1 flex items-center gap-1">
+          <span key={i} className="text-[11px] bg-surface border border-warn rounded px-2 py-1 flex items-center gap-1">
             📄 {r.name || `report ${i + 1}`}
-            <button onClick={() => setLabReports(prev => prev.filter((_, j) => j !== i))} className="text-red-500" disabled={saving}>✕</button>
+            <button onClick={() => setLabReports(prev => prev.filter((_, j) => j !== i))} className="text-bad" disabled={saving}>✕</button>
           </span>
         ))}
       </div>
 
       {outOfSpec.length > 0 && (
-        <label className="block text-xs text-amber-800">
+        <label className="block text-xs text-warn">
           Reason for releasing this grain despite readings out of spec (required to release)
           <textarea value={overrideNote} onChange={ev => setOverrideNote(ev.target.value)} rows={2}
-            className="mt-1 w-full border border-amber-300 rounded-lg px-3 py-2 text-sm bg-white" />
+            className="mt-1 w-full border border-warn rounded-lg px-3 py-2 text-sm bg-surface" />
         </label>
       )}
 
-      {err && <p className="text-[11px] text-red-600">{err}</p>}
+      {err && <p className="text-[11px] text-bad">{err}</p>}
       <div className="flex gap-2">
         <button onClick={() => onDispose('release')} disabled={saving || uploadingPdf}
-          className="flex-1 bg-green-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">✓ Pass &amp; release</button>
+          className="flex-1 bg-good text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">✓ Pass &amp; release</button>
         <button onClick={() => onDispose('reject')} disabled={saving || uploadingPdf}
-          className="flex-1 bg-red-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">✕ Fail &amp; reject</button>
+          className="flex-1 bg-bad text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">✕ Fail &amp; reject</button>
       </div>
     </div>
   )
@@ -268,11 +268,11 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
 function LabReportLinks({ reports }: { reports: LabReport[] }) {
   return (
     <div>
-      <p className="mb-1 text-[11px] text-gray-500">Lab reports</p>
+      <p className="mb-1 text-[11px] text-ink-soft">Lab reports</p>
       <div className="flex flex-wrap gap-1">
         {reports.map((r, i) => (
           <a key={i} href={r.url} target="_blank" rel="noreferrer"
-            className="text-[11px] text-blue-600 bg-blue-50 border border-blue-100 rounded px-2 py-1">📄 {r.name || `report ${i + 1}`}</a>
+            className="text-[11px] text-accent bg-accent-soft border border-accent rounded px-2 py-1">📄 {r.name || `report ${i + 1}`}</a>
         ))}
       </div>
     </div>

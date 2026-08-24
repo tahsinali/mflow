@@ -136,7 +136,7 @@ export default function App() {
             <Route path="/finished-goods/config" element={<SkuCatalogPage />} />
             <Route path="/sku-catalog" element={<Navigate to="/finished-goods/config" replace />} />
             <Route path="/po" element={<PoUploadPage />} />
-            <Route path="/po/list" element={<Suspense fallback={<div className="p-4 text-sm text-gray-500">Loading…</div>}><PoListPage /></Suspense>} />
+            <Route path="/po/list" element={<Suspense fallback={<div className="p-4 text-sm text-ink-soft">Loading…</div>}><PoListPage /></Suspense>} />
             <Route path="/po/review/:id" element={<PoReviewPage />} />
             <Route path="/po/expired" element={<ExpiredPosPage />} />
             <Route path="/po/monitor" element={<PoMonitorPage />} />
@@ -145,7 +145,7 @@ export default function App() {
             <Route path="/materials" element={<MaterialsView />} />
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
             <Route path="/purchasing" element={<RaiseApprovePoPage />} />
-            <Route path="/materials-analytics" element={<Suspense fallback={<div className="p-4 text-sm text-gray-500">Loading…</div>}><MaterialsAnalyticsPage /></Suspense>} />
+            <Route path="/materials-analytics" element={<Suspense fallback={<div className="p-4 text-sm text-ink-soft">Loading…</div>}><MaterialsAnalyticsPage /></Suspense>} />
             <Route path="/consumables" element={<ConsumablesPage />} />
             <Route path="/compliance" element={<MyCompliancePage />} />
             <Route path="/compliance/mine" element={<MyCompliancePage />} />

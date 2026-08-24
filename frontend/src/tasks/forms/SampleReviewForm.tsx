@@ -11,15 +11,15 @@ export default function SampleReviewForm({ onSubmit, loading }: TaskFormProps) {
 
   return (
     <div className="space-y-3 mt-2">
-      <label className="flex items-start gap-2 text-sm text-gray-700 border border-gray-200 rounded-lg px-3 py-2">
+      <label className="flex items-start gap-2 text-sm text-ink-soft border border-line rounded-lg px-3 py-2">
         <input type="checkbox" checked={qmApproved} onChange={e => setQmApproved(e.target.checked)} className="mt-0.5" />
         <span>QM approved the batch code sample</span>
       </label>
       <button onClick={complete} disabled={loading || !qmApproved}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Verified'}
       </button>
-      {!qmApproved && <p className="text-[11px] text-amber-600">Confirm QM sign-off on the sample to complete.</p>}
+      {!qmApproved && <p className="text-[11px] text-warn">Confirm QM sign-off on the sample to complete.</p>}
     </div>
   )
 }

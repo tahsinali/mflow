@@ -44,45 +44,45 @@ export function ReconcilePanel(
   }
 
   return (
-    <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+    <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
       <p className="font-semibold text-sm">{title}</p>
-      <p className="text-xs text-gray-500">Count the physical stock, enter it, and truth the book to it. Shrinkage writes down oldest lots first; a higher count books the extra as found stock.</p>
+      <p className="text-xs text-ink-soft">Count the physical stock, enter it, and truth the book to it. Shrinkage writes down oldest lots first; a higher count books the extra as found stock.</p>
       <div className="flex gap-2">
-        <select value={itemId} onChange={e => { setItemId(e.target.value); setPlan(null) }} className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+        <select value={itemId} onChange={e => { setItemId(e.target.value); setPlan(null) }} className="flex-1 border border-line rounded-lg px-3 py-2 text-sm">
           <option value="">Select item…</option>
           {items.map(i => <option key={i.itemId} value={i.itemId}>{i.label} (on hand {n1(i.bookOnHand)} {i.unit})</option>)}
         </select>
-        <input type="number" value={physical} onChange={e => { setPhysical(e.target.value); setPlan(null) }} placeholder={`physical ${unit || 'qty'}`} className="w-32 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-        <button onClick={preview} className="bg-gray-200 rounded-lg px-3 py-2 text-sm font-semibold">Preview</button>
+        <input type="number" value={physical} onChange={e => { setPhysical(e.target.value); setPlan(null) }} placeholder={`physical ${unit || 'qty'}`} className="w-32 border border-line rounded-lg px-3 py-2 text-sm" />
+        <button onClick={preview} className="bg-line rounded-lg px-3 py-2 text-sm font-semibold">Preview</button>
       </div>
-      {err && <p className="text-xs text-red-600">{err}</p>}
-      {ok && <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-2 py-1.5">✓ {ok}</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
+      {ok && <p className="text-xs text-good bg-good-soft border border-good rounded-lg px-2 py-1.5">✓ {ok}</p>}
       {plan && (
-        <div className="border border-gray-200 rounded-lg p-3 text-sm space-y-1">
+        <div className="border border-line rounded-lg p-3 text-sm space-y-1">
           <div className="flex justify-between"><span>Book on-hand</span><span className="tabular-nums">{n1(plan.bookOnHand)} {plan.unit}</span></div>
           <div className="flex justify-between"><span>Physical count</span><span className="tabular-nums">{n1(plan.physicalQty)} {plan.unit}</span></div>
           {plan.gap > 0 && plan.writeOffs.length > 0 && (
             <>
-              <p className="text-xs text-gray-500 pt-1">Writing off {n1(plan.gap)} {plan.unit} from {plan.writeOffs.length} lot(s), oldest first:</p>
+              <p className="text-xs text-ink-soft pt-1">Writing off {n1(plan.gap)} {plan.unit} from {plan.writeOffs.length} lot(s), oldest first:</p>
               {plan.writeOffs.map(w => (
-                <div key={w.lotId} className="flex justify-between text-xs text-gray-600">
+                <div key={w.lotId} className="flex justify-between text-xs text-ink-soft">
                   <span>Lot {w.label}{w.expired ? ' (expired)' : ''}</span>
                   <span className="tabular-nums">−{n1(w.qty)} {plan.unit}</span>
                 </div>
               ))}
-              {plan.residual > 0 && <p className="text-xs text-amber-600">{n1(plan.residual)} {plan.unit} couldn't be tied to a lot (adjust manually).</p>}
+              {plan.residual > 0 && <p className="text-xs text-warn">{n1(plan.residual)} {plan.unit} couldn't be tied to a lot (adjust manually).</p>}
             </>
           )}
           {plan.gap > 0 && plan.writeOffs.length === 0 && (
-            <p className="text-xs text-gray-500 pt-1">Writing down {n1(plan.gap)} {plan.unit}.</p>
+            <p className="text-xs text-ink-soft pt-1">Writing down {n1(plan.gap)} {plan.unit}.</p>
           )}
           {plan.gap < 0 && (
-            <p className="text-xs text-gray-500 pt-1">Physical is {n1(-plan.gap)} {plan.unit} above book — booking the extra as found stock.</p>
+            <p className="text-xs text-ink-soft pt-1">Physical is {n1(-plan.gap)} {plan.unit} above book — booking the extra as found stock.</p>
           )}
-          {plan.gap === 0 && <p className="text-xs text-gray-500 pt-1">Book matches physical. Nothing to change.</p>}
+          {plan.gap === 0 && <p className="text-xs text-ink-soft pt-1">Book matches physical. Nothing to change.</p>}
           <div className="flex justify-between font-semibold pt-1"><span>Resulting on-hand</span><span className="tabular-nums">{n1(plan.resultingOnHand)} {plan.unit}</span></div>
           {plan.gap !== 0 && (
-            <button onClick={commit} disabled={busy} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold mt-1 disabled:opacity-50">{busy ? 'Committing…' : (plan.gap > 0 ? 'Commit write-down' : 'Commit found stock')}</button>
+            <button onClick={commit} disabled={busy} className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold mt-1 disabled:opacity-50">{busy ? 'Committing…' : (plan.gap > 0 ? 'Commit write-down' : 'Commit found stock')}</button>
           )}
         </div>
       )}

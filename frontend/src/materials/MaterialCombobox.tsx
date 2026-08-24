@@ -43,21 +43,21 @@ export function MaterialCombobox({ items, value, onChange, placeholder = 'Search
         onChange={e => { setQuery(e.target.value); setOpen(true) }}
         onFocus={() => { setQuery(''); setOpen(true) }}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
-        className={inputClassName ?? 'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white'}
+        className={inputClassName ?? 'w-full border border-line rounded-lg px-3 py-2 text-sm text-ink bg-surface'}
       />
       {open && (
-        <ul className="absolute z-10 mt-1 w-full max-h-60 overflow-auto bg-white border border-gray-200 rounded-lg shadow-lg text-sm">
+        <ul className="absolute z-10 mt-1 w-full max-h-60 overflow-auto bg-surface border border-line rounded-lg shadow-lg text-sm">
           {filtered.length === 0 && (
-            <li className="px-3 py-2 text-gray-400">No matches</li>
+            <li className="px-3 py-2 text-ink-faint">No matches</li>
           )}
           {filtered.map(m => (
             <li
               key={m._id}
               onMouseDown={() => { onChange(m._id); setQuery(''); setOpen(false) }}
-              className={`px-3 py-2 cursor-pointer flex justify-between gap-2 hover:bg-teal-50 ${m._id === value ? 'bg-teal-50 font-medium' : ''}`}
+              className={`px-3 py-2 cursor-pointer flex justify-between gap-2 hover:bg-good-soft ${m._id === value ? 'bg-good-soft font-medium' : ''}`}
             >
-              <span className="text-gray-900">{m.name}{m.size ? ` ${m.size}` : ''}</span>
-              <span className="text-xs text-gray-500 whitespace-nowrap">{categoryLabel(m)}</span>
+              <span className="text-ink">{m.name}{m.size ? ` ${m.size}` : ''}</span>
+              <span className="text-xs text-ink-soft whitespace-nowrap">{categoryLabel(m)}</span>
             </li>
           ))}
         </ul>

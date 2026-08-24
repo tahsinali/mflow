@@ -37,9 +37,9 @@ interface PsdRowState { open: boolean; values: PsdValues; notTested: boolean; re
 const emptyPsdRow = (): PsdRowState => ({ open: false, values: emptyPsdValues(), notTested: false, reason: '' })
 
 const PSD_BADGE: Record<'pass' | 'fail' | 'not_tested', string> = {
-  pass: 'bg-green-50 text-green-700 border-green-200',
-  fail: 'bg-red-50 text-red-700 border-red-200',
-  not_tested: 'bg-gray-100 text-gray-500 border-gray-200',
+  pass: 'bg-good-soft text-good border-good',
+  fail: 'bg-bad-soft text-bad border-bad',
+  not_tested: 'bg-surface-alt text-ink-soft border-line',
 }
 
 export default function FlourQcQueue() {
@@ -155,7 +155,7 @@ export default function FlourQcQueue() {
     }
   }
 
-  if (loading) return <div className="p-6 text-gray-500">Loading…</div>
+  if (loading) return <div className="p-6 text-ink-soft">Loading…</div>
 
   const pending = groups.filter(g => g.status === 'pending')
   const released = groups.filter(g => g.status === 'released')
@@ -170,7 +170,7 @@ export default function FlourQcQueue() {
     return (
       <div className="pl-1">
         <button onClick={() => toggleExpander(g)}
-          className="text-xs text-gray-500 flex items-center gap-1.5">
+          className="text-xs text-ink-soft flex items-center gap-1.5">
           <span>{row.open ? '▾' : '▸'}</span>
           PSD
           {g.psd && (
@@ -181,18 +181,18 @@ export default function FlourQcQueue() {
         </button>
 
         {row.open && (
-          <div className="mt-2 space-y-2 bg-gray-50 rounded-lg p-3">
+          <div className="mt-2 space-y-2 bg-surface-alt rounded-lg p-3">
             {spec === undefined ? (
-              <p className="text-xs text-gray-400">Loading spec…</p>
+              <p className="text-xs text-ink-faint">Loading spec…</p>
             ) : row.notTested ? null : spec ? (
               <PSDTable spec={spec} values={row.values} onChange={v => patchPsdRow(key, { values: v })} />
             ) : (
-              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              <p className="text-xs text-warn bg-warn-soft border border-warn rounded-lg px-3 py-2">
                 ⚠ PSD spec not configured for {g.variety}. Ask a manager to configure it, or proceed without test.
               </p>
             )}
 
-            <label className="flex items-center gap-2 text-xs text-gray-600">
+            <label className="flex items-center gap-2 text-xs text-ink-soft">
               <input type="checkbox" checked={row.notTested}
                 onChange={e => patchPsdRow(key, { notTested: e.target.checked })} />
               Proceed without test
@@ -200,11 +200,11 @@ export default function FlourQcQueue() {
             {row.notTested && (
               <input type="text" placeholder="Reason (optional)" value={row.reason}
                 onChange={e => patchPsdRow(key, { reason: e.target.value })}
-                className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm" />
+                className="w-full border border-line rounded px-2 py-1.5 text-sm" />
             )}
 
             <button onClick={() => savePsd(g)} disabled={psdBusy || !complete}
-              className="bg-gray-800 text-white rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
+              className="bg-ink text-canvas rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
               {psdBusy ? 'Saving…' : 'Save PSD'}
             </button>
           </div>
@@ -220,26 +220,26 @@ export default function FlourQcQueue() {
     return (
       <div key={key} className="border-t first:border-t-0 pt-3 first:pt-0 space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <span className="text-sm font-medium text-gray-900">{g.variety}</span>
-          <span className="text-xs text-gray-500">{g.day} · {g.lotCount} lot{g.lotCount === 1 ? '' : 's'} · {g.totalKg} kg</span>
+          <span className="text-sm font-medium text-ink">{g.variety}</span>
+          <span className="text-xs text-ink-soft">{g.day} · {g.lotCount} lot{g.lotCount === 1 ? '' : 's'} · {g.totalKg} kg</span>
         </div>
 
         {g.status === 'pending' && (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <label className="text-[11px] text-gray-500 flex items-center gap-1">
+              <label className="text-[11px] text-ink-soft flex items-center gap-1">
                 Moisture
                 <input type="number" min={0} step="0.1" value={row.moisturePct}
                   onChange={e => patchRow(key, { moisturePct: e.target.value })}
-                  className="w-20 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" /> %
+                  className="w-20 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" /> %
               </label>
               <button onClick={() => release(g)} disabled={busy}
-                className="bg-green-700 text-white rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
+                className="bg-good text-white rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
                 {busy ? 'Saving…' : 'Pass & release'}
               </button>
               {!row.holding && (
                 <button onClick={() => patchRow(key, { holding: true })} disabled={busy}
-                  className="bg-white border border-red-300 text-red-700 rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
+                  className="bg-surface border border-bad text-bad rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
                   Hold
                 </button>
               )}
@@ -249,13 +249,13 @@ export default function FlourQcQueue() {
               <div className="flex flex-wrap items-center gap-2 pl-1">
                 <input type="text" placeholder="Reason for hold (required)" value={row.reason}
                   onChange={e => patchRow(key, { reason: e.target.value })}
-                  className="flex-1 min-w-[10rem] border border-gray-200 rounded px-2 py-1.5 text-sm" />
+                  className="flex-1 min-w-[10rem] border border-line rounded px-2 py-1.5 text-sm" />
                 <button onClick={() => hold(g)} disabled={busy || !row.reason.trim()}
-                  className="bg-red-600 text-white rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
+                  className="bg-bad text-white rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
                   {busy ? 'Saving…' : 'Confirm hold'}
                 </button>
                 <button onClick={() => patchRow(key, { holding: false, reason: '' })} disabled={busy}
-                  className="border border-gray-300 text-gray-700 rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
+                  className="border border-line text-ink-soft rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
                   Cancel
                 </button>
               </div>
@@ -269,28 +269,28 @@ export default function FlourQcQueue() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-2xl mx-auto">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900 text-lg">Flour QC Queue</h1>
-        {pending.length > 0 && <span className="text-sm text-red-600 font-medium">{pending.length} awaiting</span>}
+        <h1 className="font-semibold text-ink text-lg">Flour QC Queue</h1>
+        {pending.length > 0 && <span className="text-sm text-bad font-medium">{pending.length} awaiting</span>}
       </div>
-      <p className="text-xs text-gray-400 -mt-2">
+      <p className="text-xs text-ink-faint -mt-2">
         Job-less flour, grouped by variety + day. One reading covers the whole group: pass & release
         makes it drawable, hold pulls it aside for disposition. PSD is optional and can be entered any
         time up to the flour's best-before, even after release.
       </p>
 
-      {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{error}</div>}
+      {error && <div className="bg-bad-soft text-bad text-sm rounded-lg px-3 py-2">{error}</div>}
 
       <div className="space-y-2">
-        <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Awaiting release</h2>
+        <h2 className="text-xs font-semibold text-ink-soft uppercase tracking-wide">Awaiting release</h2>
         {pending.length === 0 ? (
-          <div className="bg-white rounded-lg p-6 shadow-sm text-center">
-            <p className="text-sm text-gray-500">Nothing pending. 🎉</p>
-            <p className="text-[11px] text-gray-400 mt-1">New groups appear here as sievers record flour against the plan.</p>
+          <div className="bg-surface rounded-lg p-6 shadow-sm text-center">
+            <p className="text-sm text-ink-soft">Nothing pending. 🎉</p>
+            <p className="text-[11px] text-ink-faint mt-1">New groups appear here as sievers record flour against the plan.</p>
           </div>
         ) : (
-          <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+          <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
             {pending.map(renderGroup)}
           </div>
         )}
@@ -298,8 +298,8 @@ export default function FlourQcQueue() {
 
       {released.length > 0 && (
         <div className="space-y-2">
-          <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Released — PSD open</h2>
-          <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+          <h2 className="text-xs font-semibold text-ink-soft uppercase tracking-wide">Released — PSD open</h2>
+          <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
             {released.map(renderGroup)}
           </div>
         </div>

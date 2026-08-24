@@ -24,8 +24,8 @@ interface LogDetail {
 
 const WINDOWS = [{ d: 1, label: 'Today' }, { d: 7, label: 'Last 7 days' }, { d: 30, label: 'Last 30 days' }]
 const STATE_PILL: Record<string, string> = {
-  repeat_fail: 'bg-red-100 text-red-700', failed: 'bg-red-100 text-red-700',
-  awaiting: 'bg-amber-100 text-amber-700',
+  repeat_fail: 'bg-bad-soft text-bad', failed: 'bg-bad-soft text-bad',
+  awaiting: 'bg-warn-soft text-warn',
 }
 const STATE_LABEL: Record<string, string> = {
   repeat_fail: 'Failed twice+', failed: 'Failed', awaiting: 'Awaiting verify',
@@ -74,22 +74,22 @@ export default function ComplianceDashboardPage() {
   return (
     <div className="max-w-5xl mx-auto px-4 py-5">
       <h1 className="text-xl font-bold mb-1">Compliance</h1>
-      <p className="text-sm text-gray-500 mb-4">Completion, sign-off and incidents across the window.</p>
+      <p className="text-sm text-ink-soft mb-4">Completion, sign-off and incidents across the window.</p>
 
       <div className="flex flex-wrap gap-1.5 mb-5">
         {WINDOWS.map(w => (
           <button key={w.d} onClick={() => setDays(w.d)}
             className={`text-[12.5px] px-3 py-1.5 rounded-full border ${
-              days === w.d ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-600'}`}>
+              days === w.d ? 'bg-ink text-canvas border-ink' : 'bg-surface border-line text-ink-soft'}`}>
             {w.label}
           </button>
         ))}
       </div>
 
-      {loading && <div className="text-sm text-gray-400">Loading…</div>}
+      {loading && <div className="text-sm text-ink-faint">Loading…</div>}
 
       {!loading && err && (
-        <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>
+        <div className="text-sm text-ink-soft bg-surface border border-line rounded-lg p-4">{err}</div>
       )}
 
       {!loading && !err && s && data && (
@@ -98,39 +98,39 @@ export default function ComplianceDashboardPage() {
             {/* Completed and Not done are two separate facts, not a single percentage: one is a
                 windowed count of work recorded, the other a point-in-time count of overdue
                 schedules. A ratio of the two would flatter a longer look-back — see the service. */}
-            <div className="bg-white border border-emerald-500 rounded-lg p-3.5">
-              <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Completed</div>
-              <div className="text-3xl font-bold mt-1 tabular-nums text-emerald-600">{s.doneCount}</div>
-              <div className="text-xs text-gray-400">recorded in this window</div>
+            <div className="bg-surface border border-good rounded-lg p-3.5">
+              <div className="text-[11px] uppercase tracking-wide text-ink-faint font-semibold">Completed</div>
+              <div className="text-3xl font-bold mt-1 tabular-nums text-good">{s.doneCount}</div>
+              <div className="text-xs text-ink-faint">recorded in this window</div>
             </div>
 
             {/* Not done and Failed stay SEPARATE: one person skipped the work, the other did it
                 badly. Those are different conversations. Tile is a button — it opens the list of who
                 owes what, the thing that used to be an un-drillable number. */}
             <button onClick={() => { setShowOverdue(v => !v) }}
-              className={`text-left bg-white border rounded-lg p-3.5 transition ${
-                showOverdue ? 'border-red-600 ring-1 ring-red-200' : 'border-red-500 hover:bg-red-50'}`}>
-              <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Not done</div>
-              <div className="text-3xl font-bold mt-1 tabular-nums text-red-600">{overdueCount}</div>
-              <div className="text-xs text-red-500 font-medium">{showOverdue ? 'Hide list ▲' : 'Overdue — view list ▼'}</div>
+              className={`text-left bg-surface border rounded-lg p-3.5 transition ${
+                showOverdue ? 'border-bad ring-1 ring-bad' : 'border-bad hover:bg-bad-soft'}`}>
+              <div className="text-[11px] uppercase tracking-wide text-ink-faint font-semibold">Not done</div>
+              <div className="text-3xl font-bold mt-1 tabular-nums text-bad">{overdueCount}</div>
+              <div className="text-xs text-bad font-medium">{showOverdue ? 'Hide list ▲' : 'Overdue — view list ▼'}</div>
             </button>
 
             <button onClick={() => setShowAwaiting(v => !v)}
-              className={`text-left bg-white border rounded-lg p-3.5 transition ${
-                showAwaiting ? 'border-amber-600 ring-1 ring-amber-200' : 'border-amber-500 hover:bg-amber-50'}`}>
-              <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Awaiting verification</div>
-              <div className="text-3xl font-bold mt-1 tabular-nums text-amber-600">{s.awaiting}</div>
-              <div className="text-xs text-amber-600 font-medium">
+              className={`text-left bg-surface border rounded-lg p-3.5 transition ${
+                showAwaiting ? 'border-warn ring-1 ring-warn' : 'border-warn hover:bg-warn-soft'}`}>
+              <div className="text-[11px] uppercase tracking-wide text-ink-faint font-semibold">Awaiting verification</div>
+              <div className="text-3xl font-bold mt-1 tabular-nums text-warn">{s.awaiting}</div>
+              <div className="text-xs text-warn font-medium">
                 {showAwaiting ? 'Hide list ▲' : `${s.awaitingStale} over 24h old — view list ▼`}
               </div>
             </button>
 
             <button onClick={() => setShowFailed(v => !v)}
-              className={`text-left bg-white border rounded-lg p-3.5 transition ${
-                showFailed ? 'border-red-600 ring-1 ring-red-200' : 'border-red-500 hover:bg-red-50'}`}>
-              <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Failed → rework</div>
-              <div className="text-3xl font-bold mt-1 tabular-nums text-red-600">{s.failed}</div>
-              <div className="text-xs text-red-500 font-medium">
+              className={`text-left bg-surface border rounded-lg p-3.5 transition ${
+                showFailed ? 'border-bad ring-1 ring-bad' : 'border-bad hover:bg-bad-soft'}`}>
+              <div className="text-[11px] uppercase tracking-wide text-ink-faint font-semibold">Failed → rework</div>
+              <div className="text-3xl font-bold mt-1 tabular-nums text-bad">{s.failed}</div>
+              <div className="text-xs text-bad font-medium">
                 {showFailed ? 'Hide list ▲' : `${s.repeatFailed} failed twice+ — view list ▼`}
               </div>
             </button>
@@ -138,10 +138,10 @@ export default function ComplianceDashboardPage() {
             {/* Incidents already has a real destination — the manager register at /incidents, with
                 triage/reassign/nudge actions. Link there rather than building a third, read-only
                 copy of the same list inline on this page. */}
-            <Link to="/incidents" className="bg-white border border-gray-200 rounded-lg p-3.5 hover:bg-gray-50 transition block">
-              <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Incidents</div>
+            <Link to="/incidents" className="bg-surface border border-line rounded-lg p-3.5 hover:bg-surface-alt transition block">
+              <div className="text-[11px] uppercase tracking-wide text-ink-faint font-semibold">Incidents</div>
               <div className="text-3xl font-bold mt-1 tabular-nums">{s.incidents.total}</div>
-              <div className="text-xs text-gray-400">
+              <div className="text-xs text-ink-faint">
                 {s.incidents.byType.maintenance} repair · {s.incidents.byType.hygiene} spill · {s.incidents.byType.pest} pest
               </div>
             </Link>
@@ -151,15 +151,15 @@ export default function ComplianceDashboardPage() {
           {showAwaiting && <AttentionTable title="Awaiting verification" rows={awaitingRows} />}
           {showFailed && <AttentionTable title="Failed → rework" rows={failedRows} />}
 
-          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-gray-100 flex items-center">
+          <div className="bg-surface border border-line rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-line-soft flex items-center">
               <h3 className="text-sm font-semibold">By person</h3>
-              <span className="ml-auto text-xs text-gray-400">Within the window</span>
+              <span className="ml-auto text-xs text-ink-faint">Within the window</span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-[13.5px]" style={{ minWidth: 600 }}>
                 <thead>
-                  <tr className="text-[11px] uppercase tracking-wide text-gray-400">
+                  <tr className="text-[11px] uppercase tracking-wide text-ink-faint">
                     <th className="text-left px-4 py-2.5 font-semibold">Person</th>
                     <th className="text-left px-4 py-2.5 font-semibold">Recorded</th>
                     <th className="text-left px-4 py-2.5 font-semibold">Done</th>
@@ -169,10 +169,10 @@ export default function ComplianceDashboardPage() {
                 </thead>
                 <tbody>
                   {data.people.length === 0 && (
-                    <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-400 text-sm">Nothing recorded.</td></tr>
+                    <tr><td colSpan={5} className="px-4 py-6 text-center text-ink-faint text-sm">Nothing recorded.</td></tr>
                   )}
                   {data.people.map(p => (
-                    <tr key={p.uid} className="border-t border-gray-100">
+                    <tr key={p.uid} className="border-t border-line-soft">
                       <td className="px-4 py-2.5">{p.name}</td>
                       <td className="px-4 py-2.5 tabular-nums">{p.assigned}</td>
                       <td className="px-4 py-2.5 tabular-nums">{p.done}</td>
@@ -195,7 +195,7 @@ export default function ComplianceDashboardPage() {
 // manager who isn't that item's verifier is an expected, per-row outcome, not a page failure.
 function ExtendButton({ onExtend }: { onExtend: () => Promise<void> }) {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle')
-  if (state === 'done') return <span className="text-xs text-emerald-600">Extended +3d</span>
+  if (state === 'done') return <span className="text-xs text-good">Extended +3d</span>
   return (
     <button
       onClick={async () => {
@@ -203,7 +203,7 @@ function ExtendButton({ onExtend }: { onExtend: () => Promise<void> }) {
         try { await onExtend(); setState('done') } catch { setState('error') }
       }}
       disabled={state === 'busy'}
-      className="text-xs text-indigo-600 hover:underline disabled:opacity-50"
+      className="text-xs text-accent hover:underline disabled:opacity-50"
     >
       {state === 'busy' ? 'Extending…' : state === 'error' ? "Can't extend — not your item" : 'Extend +3d'}
     </button>
@@ -215,15 +215,15 @@ function ExtendButton({ onExtend }: { onExtend: () => Promise<void> }) {
 // extension directly from here — see services/complianceExpiry.ts for the mechanic.
 function OverdueTable({ rows }: { rows: OverdueRow[] }) {
   return (
-    <div className="bg-white border border-red-200 rounded-xl overflow-hidden mb-4">
-      <div className="px-4 py-3 border-b border-red-100 flex items-center bg-red-50/50">
-        <h3 className="text-sm font-semibold text-red-700">Overdue — not done</h3>
-        <span className="ml-auto text-xs text-gray-400">Most overdue first</span>
+    <div className="bg-surface border border-bad rounded-xl overflow-hidden mb-4">
+      <div className="px-4 py-3 border-b border-bad flex items-center bg-bad-soft/50">
+        <h3 className="text-sm font-semibold text-bad">Overdue — not done</h3>
+        <span className="ml-auto text-xs text-ink-faint">Most overdue first</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-[13.5px]" style={{ minWidth: 560 }}>
           <thead>
-            <tr className="text-[11px] uppercase tracking-wide text-gray-400">
+            <tr className="text-[11px] uppercase tracking-wide text-ink-faint">
               <th className="text-left px-4 py-2.5 font-semibold">Check</th>
               <th className="text-left px-4 py-2.5 font-semibold">Who owes it</th>
               <th className="text-left px-4 py-2.5 font-semibold">Type</th>
@@ -233,15 +233,15 @@ function OverdueTable({ rows }: { rows: OverdueRow[] }) {
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-400 text-sm">Nothing overdue. 🎉</td></tr>
+              <tr><td colSpan={5} className="px-4 py-6 text-center text-ink-faint text-sm">Nothing overdue. 🎉</td></tr>
             )}
             {rows.map((r, i) => (
-              <tr key={`${r.scheduleId}-${r.who}-${i}`} className="border-t border-gray-100">
+              <tr key={`${r.scheduleId}-${r.who}-${i}`} className="border-t border-line-soft">
                 <td className="px-4 py-2.5">{r.label}</td>
-                <td className="px-4 py-2.5 text-gray-600">{r.who}</td>
-                <td className="px-4 py-2.5 text-gray-500">{TYPE_LABEL[r.type] || r.type}</td>
+                <td className="px-4 py-2.5 text-ink-soft">{r.who}</td>
+                <td className="px-4 py-2.5 text-ink-soft">{TYPE_LABEL[r.type] || r.type}</td>
                 <td className="px-4 py-2.5 tabular-nums">
-                  <span className={r.overdueDays >= 3 ? 'text-red-600 font-semibold' : 'text-gray-600'}>{overdueLabel(r.overdueDays)}</span>
+                  <span className={r.overdueDays >= 3 ? 'text-bad font-semibold' : 'text-ink-soft'}>{overdueLabel(r.overdueDays)}</span>
                 </td>
                 <td className="px-4 py-2.5">
                   {r.uid && (
@@ -265,15 +265,15 @@ function AttentionTable({ title, rows }: { title: string; rows: AttentionRow[] }
   const [openId, setOpenId] = useState<string | null>(null)
 
   return (
-    <div className="bg-white border border-gray-200 rounded-xl overflow-hidden mb-4">
-      <div className="px-4 py-3 border-b border-gray-100 flex items-center">
+    <div className="bg-surface border border-line rounded-xl overflow-hidden mb-4">
+      <div className="px-4 py-3 border-b border-line-soft flex items-center">
         <h3 className="text-sm font-semibold">{title}</h3>
-        <span className="ml-auto text-xs text-gray-400">Oldest first · click a row for detail</span>
+        <span className="ml-auto text-xs text-ink-faint">Oldest first · click a row for detail</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-[13.5px]" style={{ minWidth: 560 }}>
           <thead>
-            <tr className="text-[11px] uppercase tracking-wide text-gray-400">
+            <tr className="text-[11px] uppercase tracking-wide text-ink-faint">
               <th className="text-left px-4 py-2.5 font-semibold">Item</th>
               <th className="text-left px-4 py-2.5 font-semibold">Who</th>
               <th className="text-left px-4 py-2.5 font-semibold">State</th>
@@ -283,7 +283,7 @@ function AttentionTable({ title, rows }: { title: string; rows: AttentionRow[] }
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-400 text-sm">Nothing outstanding.</td></tr>
+              <tr><td colSpan={5} className="px-4 py-6 text-center text-ink-faint text-sm">Nothing outstanding.</td></tr>
             )}
             {rows.map((r, i) => {
               const isOpen = !!r.logId && openId === r.logId
@@ -304,21 +304,21 @@ function ExpandableRow({ row, isOpen, onToggle }: { row: AttentionRow; isOpen: b
   return (
     <>
       <tr onClick={clickable ? onToggle : undefined}
-        className={`border-t border-gray-100 ${clickable ? 'cursor-pointer hover:bg-gray-50' : ''} ${isOpen ? 'bg-gray-50' : ''}`}>
+        className={`border-t border-line-soft ${clickable ? 'cursor-pointer hover:bg-surface-alt' : ''} ${isOpen ? 'bg-surface-alt' : ''}`}>
         <td className="px-4 py-2.5">
           <div className="flex items-center gap-1.5">
-            {clickable && <span className="text-gray-400 text-[11px]">{isOpen ? '▾' : '▸'}</span>}
+            {clickable && <span className="text-ink-faint text-[11px]">{isOpen ? '▾' : '▸'}</span>}
             <div>
               <div>{row.label}</div>
-              {row.reason && <div className="text-xs text-red-500 mt-0.5">{row.reason}</div>}
+              {row.reason && <div className="text-xs text-bad mt-0.5">{row.reason}</div>}
             </div>
           </div>
         </td>
-        <td className="px-4 py-2.5 text-gray-500">{row.who}</td>
+        <td className="px-4 py-2.5 text-ink-soft">{row.who}</td>
         <td className="px-4 py-2.5">
           <span className={`text-[11px] px-2 py-0.5 rounded-full ${STATE_PILL[row.state]}`}>{STATE_LABEL[row.state]}</span>
         </td>
-        <td className="px-4 py-2.5 tabular-nums text-gray-500">{age(row.ageHours)}</td>
+        <td className="px-4 py-2.5 tabular-nums text-ink-soft">{age(row.ageHours)}</td>
         <td className="px-4 py-2.5" onClick={e => e.stopPropagation()}>
           {(row.state === 'failed' || row.state === 'repeat_fail') && row.logId && (
             <ExtendButton onExtend={() => apiPost('/compliance/extend', { logId: row.logId })} />
@@ -326,7 +326,7 @@ function ExpandableRow({ row, isOpen, onToggle }: { row: AttentionRow; isOpen: b
         </td>
       </tr>
       {isOpen && row.logId && (
-        <tr className="bg-gray-50 border-t border-gray-100">
+        <tr className="bg-surface-alt border-t border-line-soft">
           <td colSpan={5} className="px-4 pb-4 pt-1"><LogDetailPanel logId={row.logId} /></td>
         </tr>
       )}
@@ -349,32 +349,32 @@ function LogDetailPanel({ logId }: { logId: string }) {
     return () => { live = false }
   }, [logId])
 
-  if (loading) return <div className="text-xs text-gray-400 py-2">Loading detail…</div>
-  if (err) return <div className="text-xs text-gray-500 py-2">{err}</div>
+  if (loading) return <div className="text-xs text-ink-faint py-2">Loading detail…</div>
+  if (err) return <div className="text-xs text-ink-soft py-2">{err}</div>
   if (!detail) return null
 
   const detailEntries = Object.entries(detail.details || {}).filter(([, v]) => v != null && v !== '')
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-3 text-[13px] space-y-2.5">
+    <div className="rounded-lg border border-line bg-surface p-3 text-[13px] space-y-2.5">
       {detail.failReason && (
         <div>
-          <div className="text-[11px] uppercase tracking-wide text-red-400 font-semibold">Why it failed</div>
-          <div className="text-red-700">{detail.failReason}</div>
+          <div className="text-[11px] uppercase tracking-wide text-bad font-semibold">Why it failed</div>
+          <div className="text-bad">{detail.failReason}</div>
         </div>
       )}
       {detail.notes && (
         <div>
-          <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Notes</div>
-          <div className="text-gray-700 whitespace-pre-wrap">{detail.notes}</div>
+          <div className="text-[11px] uppercase tracking-wide text-ink-faint font-semibold">Notes</div>
+          <div className="text-ink-soft whitespace-pre-wrap">{detail.notes}</div>
         </div>
       )}
       {!!detail.checklist?.length && (
         <div>
-          <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Checklist</div>
+          <div className="text-[11px] uppercase tracking-wide text-ink-faint font-semibold">Checklist</div>
           <ul className="mt-0.5">
             {detail.checklist.map((c, i) => (
-              <li key={i} className={c.checked ? 'text-gray-700' : 'text-gray-400'}>
+              <li key={i} className={c.checked ? 'text-ink-soft' : 'text-ink-faint'}>
                 {c.checked ? '☑' : '☐'} {c.label}
               </li>
             ))}
@@ -383,11 +383,11 @@ function LogDetailPanel({ logId }: { logId: string }) {
       )}
       {!!detail.answers?.length && (
         <div>
-          <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Questions</div>
+          <div className="text-[11px] uppercase tracking-wide text-ink-faint font-semibold">Questions</div>
           <ul className="mt-0.5">
             {detail.answers.map((a, i) => (
-              <li key={i} className="text-gray-700">
-                {a.label}: <span className={a.answer === 'no' ? 'text-red-600 font-medium' : 'text-gray-600'}>{a.answer || '—'}</span>
+              <li key={i} className="text-ink-soft">
+                {a.label}: <span className={a.answer === 'no' ? 'text-bad font-medium' : 'text-ink-soft'}>{a.answer || '—'}</span>
               </li>
             ))}
           </ul>
@@ -395,26 +395,26 @@ function LogDetailPanel({ logId }: { logId: string }) {
       )}
       {detailEntries.length > 0 && (
         <div>
-          <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Details</div>
-          <ul className="mt-0.5 text-gray-700">
-            {detailEntries.map(([k, v]) => <li key={k}><span className="text-gray-500">{k}:</span> {String(v)}</li>)}
+          <div className="text-[11px] uppercase tracking-wide text-ink-faint font-semibold">Details</div>
+          <ul className="mt-0.5 text-ink-soft">
+            {detailEntries.map(([k, v]) => <li key={k}><span className="text-ink-soft">{k}:</span> {String(v)}</li>)}
           </ul>
         </div>
       )}
       {!!detail.photos?.length && (
         <div>
-          <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold mb-1">Photos</div>
+          <div className="text-[11px] uppercase tracking-wide text-ink-faint font-semibold mb-1">Photos</div>
           <div className="flex flex-wrap gap-2">
             {detail.photos.map((p, i) => (
               <a key={i} href={p.url} target="_blank" rel="noreferrer">
-                <img src={p.url} alt="" className="h-16 w-16 object-cover rounded border border-gray-200" />
+                <img src={p.url} alt="" className="h-16 w-16 object-cover rounded border border-line" />
               </a>
             ))}
           </div>
         </div>
       )}
       {!detail.failReason && !detail.notes && !detail.checklist?.length && !detail.answers?.length && !detailEntries.length && !detail.photos?.length && (
-        <div className="text-gray-400 text-xs">No extra detail was recorded on this entry.</div>
+        <div className="text-ink-faint text-xs">No extra detail was recorded on this entry.</div>
       )}
     </div>
   )

@@ -57,73 +57,73 @@ export default function IncidentActionModal({ incident, onClose, onSaved }: {
   const isRedo = incident.status === 'rework'
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
-      <div className="bg-white w-full sm:max-w-md sm:rounded-xl rounded-t-xl max-h-[90vh] overflow-y-auto p-4" onClick={e => e.stopPropagation()}>
+      <div className="bg-surface-solid w-full sm:max-w-md sm:rounded-xl rounded-t-xl max-h-[90vh] overflow-y-auto p-4" onClick={e => e.stopPropagation()}>
         <h2 className="text-lg font-bold mb-1">{isRedo ? 'Redo' : 'Record what you did'}</h2>
-        <div className="text-sm text-gray-500 mb-3">{incident.location || TYPE_LABEL[incident.type]}</div>
+        <div className="text-sm text-ink-soft mb-3">{incident.location || TYPE_LABEL[incident.type]}</div>
         {isRedo && incident.reviewReason && (
-          <div className="text-[13px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2 mb-3">
+          <div className="text-[13px] text-warn bg-warn-soft border border-warn rounded-lg p-2 mb-3">
             Sent back: “{incident.reviewReason}”
           </div>
         )}
         {incident.materials && incident.materials.length > 0 && (
-          <div className="text-xs text-gray-500 mb-3">
+          <div className="text-xs text-ink-soft mb-3">
             Parts to use: {incident.materials.map(m => `${m.item}${m.qty ? ` ×${m.qty}` : ''}`).join(', ')}
           </div>
         )}
 
         <div className="space-y-3">
-          <label className="text-xs font-medium text-gray-500 block">What did you do? *
+          <label className="text-xs font-medium text-ink-soft block">What did you do? *
             <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-2.5 py-2 text-sm" />
+              className="mt-0.5 w-full border border-line rounded-lg px-2.5 py-2 text-sm" />
           </label>
 
           {canRepair && (
             <>
               <div className="grid grid-cols-2 gap-3">
-                <label className="text-xs font-medium text-gray-500 block">Cost (₹)
+                <label className="text-xs font-medium text-ink-soft block">Cost (₹)
                   <input type="number" min={0} value={cost} onChange={e => setCost(e.target.value === '' ? '' : Number(e.target.value))}
-                    className="mt-0.5 w-full border border-gray-200 rounded-lg px-2.5 py-2 text-sm tabular-nums" />
+                    className="mt-0.5 w-full border border-line rounded-lg px-2.5 py-2 text-sm tabular-nums" />
                 </label>
-                <label className="text-xs font-medium text-gray-500 block">Payment
+                <label className="text-xs font-medium text-ink-soft block">Payment
                   <select value={paymentTiming} onChange={e => setPaymentTiming(e.target.value as 'paid' | 'due')}
-                    className="mt-0.5 w-full border border-gray-200 rounded-lg px-2.5 py-2 text-sm bg-white">
+                    className="mt-0.5 w-full border border-line rounded-lg px-2.5 py-2 text-sm bg-surface">
                     <option value="paid">Already paid</option>
                     <option value="due">Owed (bill later)</option>
                   </select>
                 </label>
               </div>
-              <label className="text-xs font-medium text-gray-500 block">Vendor
+              <label className="text-xs font-medium text-ink-soft block">Vendor
                 <select value={vendorId} onChange={e => setVendorId(e.target.value)}
-                  className="mt-0.5 w-full border border-gray-200 rounded-lg px-2.5 py-2 text-sm bg-white">
+                  className="mt-0.5 w-full border border-line rounded-lg px-2.5 py-2 text-sm bg-surface">
                   <option value="">— none / in-house —</option>
                   {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
                 </select>
               </label>
               {!vendorId && (
-                <label className="text-xs font-medium text-gray-500 block">Done by (optional)
+                <label className="text-xs font-medium text-ink-soft block">Done by (optional)
                   <input value={performer} onChange={e => setPerformer(e.target.value)} placeholder="e.g. in-house / local technician"
-                    className="mt-0.5 w-full border border-gray-200 rounded-lg px-2.5 py-2 text-sm" />
+                    className="mt-0.5 w-full border border-line rounded-lg px-2.5 py-2 text-sm" />
                 </label>
               )}
-              <div className="text-[11px] text-gray-400">Any cost goes to the expense review after this is approved.</div>
+              <div className="text-[11px] text-ink-faint">Any cost goes to the expense review after this is approved.</div>
             </>
           )}
 
           <div>
-            <span className="text-xs font-medium text-gray-500 block">Parts / materials used</span>
+            <span className="text-xs font-medium text-ink-soft block">Parts / materials used</span>
             <div className="mt-1"><MaterialsEditor value={materials} onChange={setMaterials} showCost={canMoney} disabled={busy} /></div>
           </div>
 
           <div>
-            <span className="text-xs font-medium text-gray-500 block">Photo</span>
+            <span className="text-xs font-medium text-ink-soft block">Photo</span>
             <div className="mt-1"><LocalPhotoPicker files={files} onChange={setFiles} disabled={busy} allowFile={false} /></div>
           </div>
 
-          {err && <div className="text-sm text-red-600">{err}</div>}
+          {err && <div className="text-sm text-bad">{err}</div>}
           <div className="flex gap-2 pt-1">
-            <button onClick={onClose} className="flex-1 border border-gray-200 rounded-lg py-2.5 text-sm">Cancel</button>
+            <button onClick={onClose} className="flex-1 border border-line rounded-lg py-2.5 text-sm">Cancel</button>
             <button onClick={submit} disabled={busy}
-              className="flex-1 bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5">
+              className="flex-1 bg-good text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5">
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Submit
             </button>
           </div>

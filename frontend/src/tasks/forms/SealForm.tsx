@@ -24,12 +24,12 @@ export default function SealForm({ task, onSubmit, loading }: TaskFormProps) {
 
   return (
     <div className="space-y-3 mt-2">
-      <p className="text-xs font-medium text-gray-500">Seal integrity check</p>
+      <p className="text-xs font-medium text-ink-soft">Seal integrity check</p>
       <ChecklistField items={CHECKS} checked={checks} onChange={setChecks} />
       <IncrementalCountLogger jobId={jobId} taskType="packer_seal_pouches" target={target}
         upstreamTaskType="packer_fill_pouches" onTotalChange={setTotal} onTargetChange={setEffTarget} />
       <button onClick={complete} disabled={loading || total === 0}
-        className={`w-full text-white rounded-lg py-2.5 font-medium disabled:opacity-50 ${isPartial ? 'bg-amber-600' : 'bg-green-600'}`}>
+        className={`w-full text-white rounded-lg py-2.5 font-medium disabled:opacity-50 ${isPartial ? 'bg-warn' : 'bg-good'}`}>
         {loading ? 'Saving…' : label}
       </button>
     </div>

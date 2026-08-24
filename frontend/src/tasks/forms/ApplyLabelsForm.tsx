@@ -12,10 +12,10 @@ export default function ApplyLabelsForm({ task, onSubmit, loading }: TaskFormPro
 
   return (
     <div className="space-y-3 mt-2">
-      <p className="text-xs font-medium text-gray-500">Apply product labels to the pouches</p>
+      <p className="text-xs font-medium text-ink-soft">Apply product labels to the pouches</p>
       <IncrementalCountLogger jobId={jobId} taskType="packer_apply_labels" target={target} onTotalChange={setTotal} />
       <button onClick={complete} disabled={loading}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Labelling'}
       </button>
     </div>

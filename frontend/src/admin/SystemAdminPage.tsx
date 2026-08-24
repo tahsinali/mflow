@@ -287,103 +287,103 @@ export default function SystemAdminPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
-      <h1 className="font-semibold text-gray-900">System Admin (Plant Manager)</h1>
-      <p className="text-xs text-gray-400 -mt-2">{user?.email}</p>
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-md mx-auto">
+      <h1 className="font-semibold text-ink">System Admin (Plant Manager)</h1>
+      <p className="text-xs text-ink-faint -mt-2">{user?.email}</p>
 
       {isDemo && (
-        <div className="bg-indigo-50 border-l-4 border-l-indigo-400 rounded-lg p-4">
-          <p className="font-semibold text-indigo-800">Demo tenant</p>
-          <p className="text-xs text-gray-600 mt-1">
+        <div className="bg-accent-soft border-l-4 border-l-accent rounded-lg p-4">
+          <p className="font-semibold text-accent">Demo tenant</p>
+          <p className="text-xs text-ink-soft mt-1">
             Resets the demo to its scripted baseline — wipes everything you've clicked through and re-seeds the snapshot jobs, live jobs, challan and flags. Numbering restarts. Only affects the demo org.
           </p>
           <button onClick={() => setConfirm('resetdemo')} disabled={resetting}
-            className="mt-2 w-full bg-indigo-600 text-white rounded-lg py-2.5 text-sm font-medium disabled:opacity-50">
+            className="mt-2 w-full bg-accent text-white rounded-lg py-2.5 text-sm font-medium disabled:opacity-50">
             {resetting ? 'Resetting…' : 'Reset demo data'}</button>
         </div>
       )}
 
       {confirm && (
-        <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm">
-          <p className="text-red-700">Reset the demo to baseline? Your current demo progress will be wiped.</p>
+        <div className="bg-bad-soft border border-bad rounded-lg p-3 text-sm">
+          <p className="text-bad">Reset the demo to baseline? Your current demo progress will be wiped.</p>
           <div className="grid grid-cols-2 gap-2 mt-2">
             <button onClick={resetDemo} disabled={resetting}
-              className="bg-red-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">
+              className="bg-bad text-white rounded-lg py-2 text-sm disabled:opacity-50">
               {resetting ? 'Resetting…' : 'Yes, proceed'}</button>
             <button onClick={() => setConfirm(null)} disabled={resetting} className="border rounded-lg py-2 text-sm disabled:opacity-50">Cancel</button>
           </div>
         </div>
       )}
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
         <p className="font-semibold">Mill check interval</p>
-        <p className="text-xs text-gray-600">How often the floor-wide mill check fires (minutes). One alert covers all running mills.</p>
+        <p className="text-xs text-ink-soft">How often the floor-wide mill check fires (minutes). One alert covers all running mills.</p>
         <div className="flex gap-2 items-center">
           <input type="number" min={1} max={480} value={interval}
             onChange={e => setIntervalMin(e.target.value === '' ? '' : Number(e.target.value))}
-            className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <span className="text-sm text-gray-500">minutes</span>
+            className="w-24 border border-line rounded-lg px-3 py-2 text-sm" />
+          <span className="text-sm text-ink-soft">minutes</span>
           <button onClick={saveInterval}
             disabled={savingInterval || interval === '' || Number(interval) < 1 || Number(interval) === savedInterval}
-            className="ml-auto bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-40">
+            className="ml-auto bg-accent text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-40">
             {savingInterval ? 'Saving…' : 'Save'}</button>
         </div>
-        {intervalError && <p className="text-xs text-red-600">{intervalError}</p>}
-        {savedInterval !== null && <p className="text-xs text-gray-400">Currently every {savedInterval} min.</p>}
+        {intervalError && <p className="text-xs text-bad">{intervalError}</p>}
+        {savedInterval !== null && <p className="text-xs text-ink-faint">Currently every {savedInterval} min.</p>}
       </div>
 
       {sched && (
-        <div className="bg-white rounded-lg p-4 shadow-sm">
+        <div className="bg-surface rounded-lg p-4 shadow-sm">
           <p className="font-semibold">Scheduling · lead times</p>
-          <p className="text-xs text-gray-600 mt-1 mb-3">Working days before dispatch each stage is due. Drives backward-scheduled task due dates for new jobs.</p>
+          <p className="text-xs text-ink-soft mt-1 mb-3">Working days before dispatch each stage is due. Drives backward-scheduled task due dates for new jobs.</p>
 
-          <div className="flex items-center gap-3 border border-gray-200 rounded-lg p-2 mb-4">
+          <div className="flex items-center gap-3 border border-line rounded-lg p-2 mb-4">
             <div className="flex-1">
               <span className="block text-xs font-medium">Production run horizon</span>
-              <span className="text-[11px] text-gray-500">Orders due within this many days fold into the current milling/sieving run; later orders show as “Coming up”.</span>
+              <span className="text-[11px] text-ink-soft">Orders due within this many days fold into the current milling/sieving run; later orders show as “Coming up”.</span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <input type="number" min={1} max={30} value={sched.runHorizonDays}
                 onChange={(e) => setSched({ ...sched, runHorizonDays: Number(e.target.value) })}
-                className="w-14 border border-gray-200 rounded text-center py-1" />
-              <span className="text-xs text-gray-500">days</span>
+                className="w-14 border border-line rounded text-center py-1" />
+              <span className="text-xs text-ink-soft">days</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 border border-gray-200 rounded-lg p-2 mb-4">
+          <div className="flex items-center gap-3 border border-line rounded-lg p-2 mb-4">
             <div className="flex-1">
               <span className="block text-xs font-medium">Expiring-soon window</span>
-              <span className="text-[11px] text-gray-500">A lot within this many days of its expiry shows amber on stock pages. Expired lots are hard-blocked from consumption regardless.</span>
+              <span className="text-[11px] text-ink-soft">A lot within this many days of its expiry shows amber on stock pages. Expired lots are hard-blocked from consumption regardless.</span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <input type="number" min={1} max={365} value={sched.expiryWarnDays}
                 onChange={(e) => setSched({ ...sched, expiryWarnDays: Number(e.target.value) })}
-                className="w-14 border border-gray-200 rounded text-center py-1" />
-              <span className="text-xs text-gray-500">days</span>
+                className="w-14 border border-line rounded text-center py-1" />
+              <span className="text-xs text-ink-soft">days</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 border border-gray-200 rounded-lg p-2 mb-4">
+          <div className="flex items-center gap-3 border border-line rounded-lg p-2 mb-4">
             <div className="flex-1">
               <span className="block text-xs font-medium">Milling variance alert threshold</span>
-              <span className="text-[11px] text-gray-500">When a day's actual milled output misses its committed target by at least this % (and at least 100kg), plant/ops managers get emailed.</span>
+              <span className="text-[11px] text-ink-soft">When a day's actual milled output misses its committed target by at least this % (and at least 100kg), plant/ops managers get emailed.</span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <input type="number" min={1} max={100} value={sched.millingVarianceThresholdPct}
                 onChange={(e) => setSched({ ...sched, millingVarianceThresholdPct: Number(e.target.value) })}
-                className="w-14 border border-gray-200 rounded text-center py-1" />
-              <span className="text-xs text-gray-500">%</span>
+                className="w-14 border border-line rounded text-center py-1" />
+              <span className="text-xs text-ink-soft">%</span>
             </div>
           </div>
 
           <div className="grid grid-cols-5 gap-2 mb-4">
             {(['milling', 'sieving', 'packing', 'dispatch', 'inbound'] as const).map((k) => (
-              <label key={k} className="text-center border border-gray-200 rounded-lg p-2">
+              <label key={k} className="text-center border border-line rounded-lg p-2">
                 <span className="block text-xs font-medium capitalize">{k}</span>
-                <span className="text-gray-400">−</span>
+                <span className="text-ink-faint">−</span>
                 <input type="number" min={0} max={30} value={sched.leadTimeOffsetDays[k]}
                   onChange={(e) => setSched({ ...sched, leadTimeOffsetDays: { ...sched.leadTimeOffsetDays, [k]: Number(e.target.value) } })}
-                  className="w-12 border border-gray-200 rounded text-center" />
+                  className="w-12 border border-line rounded text-center" />
               </label>
             ))}
           </div>
@@ -394,7 +394,7 @@ export default function SystemAdminPage() {
               const on = sched.weeklyOffDays.includes(i)
               return (
                 <button key={d} onClick={() => setSched({ ...sched, weeklyOffDays: on ? sched.weeklyOffDays.filter((x) => x !== i) : [...sched.weeklyOffDays, i] })}
-                  className={`px-3 py-1.5 rounded-lg text-xs border ${on ? 'bg-red-50 border-red-200 text-red-600 font-semibold' : 'bg-white border-gray-200 text-gray-500'}`}>{d}</button>
+                  className={`px-3 py-1.5 rounded-lg text-xs border ${on ? 'bg-bad-soft border-bad text-bad font-semibold' : 'bg-surface border-line text-ink-soft'}`}>{d}</button>
               )
             })}
           </div>
@@ -402,174 +402,174 @@ export default function SystemAdminPage() {
           <p className="text-xs font-medium mb-1">Holidays ({sched.holidays.length})</p>
           <div className="space-y-1 max-h-48 overflow-y-auto mb-2">
             {sched.holidays.slice().sort().map((h) => (
-              <div key={h} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-1.5 text-sm">
+              <div key={h} className="flex items-center gap-2 border border-line rounded-lg px-3 py-1.5 text-sm">
                 <span className="font-medium tabular-nums">{h}</span>
-                <button onClick={() => setSched({ ...sched, holidays: sched.holidays.filter((x) => x !== h) })} className="ml-auto text-gray-400">✕</button>
+                <button onClick={() => setSched({ ...sched, holidays: sched.holidays.filter((x) => x !== h) })} className="ml-auto text-ink-faint">✕</button>
               </div>
             ))}
-            {sched.holidays.length === 0 && <p className="text-sm text-gray-400">None.</p>}
+            {sched.holidays.length === 0 && <p className="text-sm text-ink-faint">None.</p>}
           </div>
           <div className="flex gap-2 mb-4">
-            <input type="date" value={newHol} onChange={(e) => setNewHol(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
+            <input type="date" value={newHol} onChange={(e) => setNewHol(e.target.value)} className="border border-line rounded-lg px-2 py-1.5 text-sm" />
             <button onClick={() => { if (newHol && !sched.holidays.includes(newHol)) { setSched({ ...sched, holidays: [...sched.holidays, newHol] }); setNewHol('') } }}
-              className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 text-sm">+ Add</button>
+              className="bg-accent-soft text-accent border border-accent rounded-lg px-3 text-sm">+ Add</button>
           </div>
 
-          <button onClick={saveSched} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold">Save scheduling settings</button>
+          <button onClick={saveSched} className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold">Save scheduling settings</button>
         </div>
       )}
 
-      <div className="bg-white rounded-lg p-4 shadow-sm">
+      <div className="bg-surface rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Purchase-order email notifications</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">These addresses are emailed when a PO is raised for approval, when it is approved, and when stock is received. Applies to every inventory type (consumables, raw, packing, intermediate, white-label). Empty ⇒ no emails are sent.</p>
+        <p className="text-xs text-ink-soft mt-1 mb-3">These addresses are emailed when a PO is raised for approval, when it is approved, and when stock is received. Applies to every inventory type (consumables, raw, packing, intermediate, white-label). Empty ⇒ no emails are sent.</p>
         <div className="space-y-1.5 mb-3">
           {notifyEmails.map(e => (
-            <div key={e} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <div key={e} className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-sm">
               <span className="truncate">{e}</span>
               <button onClick={() => saveEmails(notifyEmails.filter(x => x !== e))} disabled={savingEmails}
-                className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+                className="ml-auto text-ink-faint hover:text-bad disabled:opacity-40">✕</button>
             </div>
           ))}
-          {notifyEmails.length === 0 && <p className="text-sm text-gray-400">No recipients — PO emails are off.</p>}
+          {notifyEmails.length === 0 && <p className="text-sm text-ink-faint">No recipients — PO emails are off.</p>}
         </div>
         <div className="flex gap-2 items-center">
           <input type="email" placeholder="name@company.com" value={newEmail}
             onChange={e => { setNewEmail(e.target.value); setEmailErr(null) }}
             onKeyDown={e => { if (e.key === 'Enter') addEmail() }}
-            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+            className="flex-1 border border-line rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={addEmail} disabled={savingEmails}
-            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">
+            className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">
             {savingEmails ? 'Saving…' : '+ Add'}</button>
         </div>
-        {emailErr && <p className="text-xs text-red-600 mt-1">{emailErr}</p>}
+        {emailErr && <p className="text-xs text-bad mt-1">{emailErr}</p>}
       </div>
 
       {/* Accounts: defaults + internal digest recipients */}
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
         <p className="font-semibold">Accounts — receivables &amp; payables</p>
-        <p className="text-xs text-gray-600">Default payment terms used when a client/vendor hasn't set their own, and who receives the daily internal AR/AP digest (money coming in + money due out).</p>
+        <p className="text-xs text-ink-soft">Default payment terms used when a client/vendor hasn't set their own, and who receives the daily internal AR/AP digest (money coming in + money due out).</p>
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-gray-500">Default receivable terms (days)
+          <label className="text-xs text-ink-soft">Default receivable terms (days)
             <input type="number" min={0} max={365} value={defaults.receivable}
               onChange={e => setDefaults(d => ({ ...d, receivable: Number(e.target.value) }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
           </label>
-          <label className="text-xs text-gray-500">Default payable terms (days)
+          <label className="text-xs text-ink-soft">Default payable terms (days)
             <input type="number" min={0} max={365} value={defaults.payable}
               onChange={e => setDefaults(d => ({ ...d, payable: Number(e.target.value) }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
           </label>
         </div>
         <button onClick={() => saveFinance(financeEmails, defaults.receivable, defaults.payable)} disabled={savingFinance}
-          className="w-full bg-gray-900 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+          className="w-full bg-ink text-canvas rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
           {savingFinance ? 'Saving…' : 'Save default terms'}</button>
-        <p className="text-xs font-medium text-gray-600 mt-1">Internal AR/AP digest recipients</p>
+        <p className="text-xs font-medium text-ink-soft mt-1">Internal AR/AP digest recipients</p>
         <div className="space-y-1.5">
           {financeEmails.map(e => (
-            <div key={e} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <div key={e} className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-sm">
               <span className="truncate">{e}</span>
-              <button onClick={() => saveFinance(financeEmails.filter(x => x !== e), defaults.receivable, defaults.payable)} disabled={savingFinance} className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+              <button onClick={() => saveFinance(financeEmails.filter(x => x !== e), defaults.receivable, defaults.payable)} disabled={savingFinance} className="ml-auto text-ink-faint hover:text-bad disabled:opacity-40">✕</button>
             </div>
           ))}
-          {financeEmails.length === 0 && <p className="text-sm text-gray-400">No recipients — the internal digest is off.</p>}
+          {financeEmails.length === 0 && <p className="text-sm text-ink-faint">No recipients — the internal digest is off.</p>}
         </div>
         <div className="flex gap-2 items-center">
           <input type="email" placeholder="finance@millstory.in" value={newFinanceEmail}
             onChange={e => setNewFinanceEmail(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { const v = newFinanceEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !financeEmails.includes(v)) { setNewFinanceEmail(''); saveFinance([...financeEmails, v], defaults.receivable, defaults.payable) } } }}
-            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+            className="flex-1 border border-line rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={() => { const v = newFinanceEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !financeEmails.includes(v)) { setNewFinanceEmail(''); saveFinance([...financeEmails, v], defaults.receivable, defaults.payable) } }}
-            disabled={savingFinance} className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+            disabled={savingFinance} className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
 
-        <p className="text-xs font-medium text-gray-600 mt-3">Payment due-date alert recipients</p>
-        <p className="text-xs text-gray-500">A direct email per vendor payment, the day before and on the day it's due. Goes to the digest recipients above plus anyone here (e.g. accounting@millstory.in).</p>
+        <p className="text-xs font-medium text-ink-soft mt-3">Payment due-date alert recipients</p>
+        <p className="text-xs text-ink-soft">A direct email per vendor payment, the day before and on the day it's due. Goes to the digest recipients above plus anyone here (e.g. accounting@millstory.in).</p>
         <div className="space-y-1.5">
           {payableAlertEmails.map(e => (
-            <div key={e} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <div key={e} className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-sm">
               <span className="truncate">{e}</span>
-              <button onClick={() => savePayableAlerts(payableAlertEmails.filter(x => x !== e))} disabled={savingPayable} className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+              <button onClick={() => savePayableAlerts(payableAlertEmails.filter(x => x !== e))} disabled={savingPayable} className="ml-auto text-ink-faint hover:text-bad disabled:opacity-40">✕</button>
             </div>
           ))}
-          {payableAlertEmails.length === 0 && <p className="text-sm text-gray-400">No extra recipients — alerts still go to the digest recipients above.</p>}
+          {payableAlertEmails.length === 0 && <p className="text-sm text-ink-faint">No extra recipients — alerts still go to the digest recipients above.</p>}
         </div>
         <div className="flex gap-2 items-center">
           <input type="email" placeholder="accounting@millstory.in" value={newPayableEmail}
             onChange={e => setNewPayableEmail(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { const v = newPayableEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !payableAlertEmails.includes(v)) { setNewPayableEmail(''); savePayableAlerts([...payableAlertEmails, v]) } } }}
-            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+            className="flex-1 border border-line rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={() => { const v = newPayableEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !payableAlertEmails.includes(v)) { setNewPayableEmail(''); savePayableAlerts([...payableAlertEmails, v]) } }}
-            disabled={savingPayable} className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+            disabled={savingPayable} className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
         <p className="font-semibold">Reimbursements</p>
 
         <div>
-          <p className="text-xs font-medium text-gray-600">Accounting messages email</p>
-          <p className="text-xs text-gray-500 mb-1.5">Where reimbursement notifications go (submitted, approved, paid). Leave blank to skip accounting copies.</p>
+          <p className="text-xs font-medium text-ink-soft">Accounting messages email</p>
+          <p className="text-xs text-ink-soft mb-1.5">Where reimbursement notifications go (submitted, approved, paid). Leave blank to skip accounting copies.</p>
           <div className="flex gap-2 items-center">
             <input type="email" placeholder="accounting@millstory.in" value={accountingEmail}
               onChange={e => setAccountingEmail(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') { const v = accountingEmail.trim().toLowerCase(); if (v === '' || EMAIL_RE.test(v)) saveAccountingEmail(v) } }}
-              className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="flex-1 border border-line rounded-lg px-3 py-1.5 text-sm" />
             <button onClick={() => { const v = accountingEmail.trim().toLowerCase(); if (v === '' || EMAIL_RE.test(v)) saveAccountingEmail(v) }}
               disabled={savingAccounting}
-              className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">
+              className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">
               {savingAccounting ? 'Saving…' : 'Save'}</button>
           </div>
           {accountingEmail.trim() !== '' && !EMAIL_RE.test(accountingEmail.trim().toLowerCase()) && (
-            <p className="text-xs text-red-600 mt-1">Enter a valid email address.</p>
+            <p className="text-xs text-bad mt-1">Enter a valid email address.</p>
           )}
         </div>
 
         <div>
-          <p className="text-xs font-medium text-gray-600">Expenses &amp; Reimbursement Categories</p>
-          <p className="text-xs text-gray-500 mb-1.5">Shared by Expenses and Reimbursements. Set where each is usable, its cost type, and which <b>P&amp;L (MIS) line</b> it feeds — spend on a category with no MIS line is dropped from the P&amp;L. Deactivate to hide from new entries without losing history.</p>
+          <p className="text-xs font-medium text-ink-soft">Expenses &amp; Reimbursement Categories</p>
+          <p className="text-xs text-ink-soft mb-1.5">Shared by Expenses and Reimbursements. Set where each is usable, its cost type, and which <b>P&amp;L (MIS) line</b> it feeds — spend on a category with no MIS line is dropped from the P&amp;L. Deactivate to hide from new entries without losing history.</p>
           <div className="space-y-1.5 mb-2">
             {expenseCategories.map((c, i) => {
               const usable = c.usableFor && c.usableFor.length ? c.usableFor : ['expense', 'reimbursement']
               const patch = (p: Partial<typeof c>) => saveCategories(expenseCategories.map((x, j) => j === i ? { ...x, ...p } : x))
               const toggleUse = (k: string) => patch({ usableFor: usable.includes(k) ? usable.filter(u => u !== k) : [...usable, k] })
               return (
-                <div key={c.key || i} className="border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                <div key={c.key || i} className="border border-line rounded-lg px-3 py-2 text-sm">
                   <div className="flex items-center gap-2">
-                    <span className={`truncate ${c.active ? '' : 'text-gray-400 line-through'}`}>{c.label}</span>
+                    <span className={`truncate ${c.active ? '' : 'text-ink-faint line-through'}`}>{c.label}</span>
                     <button onClick={() => patch({ active: !c.active })}
-                      disabled={savingCategories} className="ml-auto text-xs text-gray-500 hover:text-gray-800 disabled:opacity-40">
+                      disabled={savingCategories} className="ml-auto text-xs text-ink-soft hover:text-ink disabled:opacity-40">
                       {c.active ? 'Deactivate' : 'Activate'}
                     </button>
                     <button onClick={() => saveCategories(expenseCategories.filter((_, j) => j !== i))}
-                      disabled={savingCategories} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+                      disabled={savingCategories} className="text-ink-faint hover:text-bad disabled:opacity-40">✕</button>
                   </div>
                   <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                     {[['expense', 'Expense'], ['reimbursement', 'Reimb']].map(([k, lbl]) => (
                       <button key={k} onClick={() => toggleUse(k)} disabled={savingCategories}
-                        className={`text-xs px-2 py-0.5 rounded-full border disabled:opacity-40 ${usable.includes(k) ? 'bg-blue-50 border-blue-300 text-blue-700' : 'border-gray-200 text-gray-400'}`}>
+                        className={`text-xs px-2 py-0.5 rounded-full border disabled:opacity-40 ${usable.includes(k) ? 'bg-accent-soft border-accent text-accent' : 'border-line text-ink-faint'}`}>
                         {lbl}
                       </button>
                     ))}
-                    <label className="flex items-center gap-1 text-xs text-gray-500 ml-1">
+                    <label className="flex items-center gap-1 text-xs text-ink-soft ml-1">
                       <input type="checkbox" checked={!!c.isTransfer} disabled={savingCategories}
                         onChange={e => patch({ isTransfer: e.target.checked })} />
                       Transfer
                     </label>
                     <select value={c.costType ?? 'overhead'} onChange={e => patch({ costType: e.target.value })} disabled={savingCategories}
-                      className="ml-auto text-xs border border-gray-200 rounded px-1.5 py-0.5 bg-white text-gray-600">
+                      className="ml-auto text-xs border border-line rounded px-1.5 py-0.5 bg-surface text-ink-soft">
                       <option value="direct">Direct (per-client)</option>
                       <option value="overhead">Overhead</option>
                       <option value="excluded">Excluded</option>
                     </select>
                     <select value={c.misLine ?? ''} onChange={e => patch({ misLine: e.target.value })} disabled={savingCategories}
                       title="P&L line (detailed MIS) this category feeds"
-                      className={`text-xs border rounded px-1.5 py-0.5 bg-white ${c.misLine ? 'border-gray-200 text-gray-600' : 'border-rose-400 text-rose-600 ring-1 ring-rose-300'}`}>
+                      className={`text-xs border rounded px-1.5 py-0.5 bg-surface ${c.misLine ? 'border-line text-ink-soft' : 'border-bad text-bad ring-1 ring-bad'}`}>
                       <option value="" disabled>— choose MIS line —</option>
                       {MIS_LINE_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
                     </select>
                     <select value={c.activity ?? 'operating'} onChange={e => patch({ activity: e.target.value })} disabled={savingCategories}
                       title="Cash Flow Statement section this category feeds"
-                      className="text-xs border border-gray-200 rounded px-1.5 py-0.5 bg-white text-gray-600">
+                      className="text-xs border border-line rounded px-1.5 py-0.5 bg-surface text-ink-soft">
                       <option value="operating">Operating</option>
                       <option value="investing">Investing</option>
                       <option value="financing">Financing</option>
@@ -578,53 +578,53 @@ export default function SystemAdminPage() {
                 </div>
               )
             })}
-            {expenseCategories.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
+            {expenseCategories.length === 0 && <p className="text-sm text-ink-faint">None configured.</p>}
           </div>
           <div className="flex gap-2 items-center">
             <input type="text" placeholder="e.g. Lodging" value={newCategory}
               onChange={e => setNewCategory(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') addCategory() }}
-              className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="flex-1 border border-line rounded-lg px-3 py-1.5 text-sm" />
             <select value={newCategoryMisLine} onChange={e => setNewCategoryMisLine(e.target.value)} disabled={savingCategories}
               title="P&L line this category feeds — required"
-              className={`text-sm border rounded-lg px-2 py-1.5 bg-white ${newCategoryMisLine ? 'border-gray-200 text-gray-700' : 'border-rose-300 text-rose-600'}`}>
+              className={`text-sm border rounded-lg px-2 py-1.5 bg-surface ${newCategoryMisLine ? 'border-line text-ink-soft' : 'border-bad text-bad'}`}>
               <option value="" disabled>— MIS line (required) —</option>
               {MIS_LINE_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
             </select>
             <button onClick={addCategory} disabled={savingCategories || !newCategory.trim() || !newCategoryMisLine}
-              className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+              className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
           </div>
         </div>
 
         <RecurringTemplatesManager />
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm">
+      <div className="bg-surface rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Income categories</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">Used to tag bank-statement credit lines. Mark inter-account transfers so they're excluded from net income. Deactivate to hide from new entries without losing history.</p>
+        <p className="text-xs text-ink-soft mt-1 mb-3">Used to tag bank-statement credit lines. Mark inter-account transfers so they're excluded from net income. Deactivate to hide from new entries without losing history.</p>
         <div className="space-y-1.5 mb-2">
           {incomeCategories.map((c, i) => {
             const patch = (p: Partial<typeof c>) => saveIncomeCategories(incomeCategories.map((x, j) => j === i ? { ...x, ...p } : x))
             return (
-              <div key={c.key || i} className="border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              <div key={c.key || i} className="border border-line rounded-lg px-3 py-2 text-sm">
                 <div className="flex items-center gap-2">
-                  <span className={`truncate ${c.active ? '' : 'text-gray-400 line-through'}`}>{c.label}</span>
+                  <span className={`truncate ${c.active ? '' : 'text-ink-faint line-through'}`}>{c.label}</span>
                   <button onClick={() => patch({ active: !c.active })}
-                    disabled={savingIncomeCategories} className="ml-auto text-xs text-gray-500 hover:text-gray-800 disabled:opacity-40">
+                    disabled={savingIncomeCategories} className="ml-auto text-xs text-ink-soft hover:text-ink disabled:opacity-40">
                     {c.active ? 'Deactivate' : 'Activate'}
                   </button>
                   <button onClick={() => saveIncomeCategories(incomeCategories.filter((_, j) => j !== i))}
-                    disabled={savingIncomeCategories} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+                    disabled={savingIncomeCategories} className="text-ink-faint hover:text-bad disabled:opacity-40">✕</button>
                 </div>
                 <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                  <label className="flex items-center gap-1 text-xs text-gray-500">
+                  <label className="flex items-center gap-1 text-xs text-ink-soft">
                     <input type="checkbox" checked={!!c.isTransfer} disabled={savingIncomeCategories}
                       onChange={e => patch({ isTransfer: e.target.checked })} />
                     Transfer
                   </label>
                   <select value={c.activity ?? 'operating'} onChange={e => patch({ activity: e.target.value })} disabled={savingIncomeCategories}
                     title="Cash Flow Statement section this category feeds"
-                    className="text-xs border border-gray-200 rounded px-1.5 py-0.5 bg-white text-gray-600">
+                    className="text-xs border border-line rounded px-1.5 py-0.5 bg-surface text-ink-soft">
                     <option value="operating">Operating</option>
                     <option value="investing">Investing</option>
                     <option value="financing">Financing</option>
@@ -633,137 +633,137 @@ export default function SystemAdminPage() {
               </div>
             )
           })}
-          {incomeCategories.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
+          {incomeCategories.length === 0 && <p className="text-sm text-ink-faint">None configured.</p>}
         </div>
         <div className="flex gap-2 items-center">
           <input type="text" placeholder="e.g. Client receipts" value={newIncomeCategory}
             onChange={e => setNewIncomeCategory(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') addIncomeCategory() }}
-            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+            className="flex-1 border border-line rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={addIncomeCategory} disabled={savingIncomeCategories}
-            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+            className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm">
+      <div className="bg-surface rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Bank accounts</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">The accounts you pick from when uploading a bank statement. Declaring them here keeps the same account under one name, so re-uploading a longer statement for a month replaces the earlier one instead of double-counting. Deactivate to hide from the upload dropdown without touching committed statements.</p>
+        <p className="text-xs text-ink-soft mt-1 mb-3">The accounts you pick from when uploading a bank statement. Declaring them here keeps the same account under one name, so re-uploading a longer statement for a month replaces the earlier one instead of double-counting. Deactivate to hide from the upload dropdown without touching committed statements.</p>
         <div className="space-y-1.5 mb-2">
           {bankAccounts.map((a, i) => (
-            <div key={a.label || i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
-              <span className={`truncate ${a.active ? '' : 'text-gray-400 line-through'}`}>{a.label}</span>
+            <div key={a.label || i} className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-sm">
+              <span className={`truncate ${a.active ? '' : 'text-ink-faint line-through'}`}>{a.label}</span>
               <button onClick={() => saveBankAccounts(bankAccounts.map((x, j) => j === i ? { ...x, active: !x.active } : x))}
-                disabled={savingBankAccounts} className="ml-auto text-xs text-gray-500 hover:text-gray-800 disabled:opacity-40">
+                disabled={savingBankAccounts} className="ml-auto text-xs text-ink-soft hover:text-ink disabled:opacity-40">
                 {a.active ? 'Deactivate' : 'Activate'}
               </button>
               <button onClick={() => saveBankAccounts(bankAccounts.filter((_, j) => j !== i))}
-                disabled={savingBankAccounts} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+                disabled={savingBankAccounts} className="text-ink-faint hover:text-bad disabled:opacity-40">✕</button>
             </div>
           ))}
-          {bankAccounts.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
+          {bankAccounts.length === 0 && <p className="text-sm text-ink-faint">None configured.</p>}
         </div>
         <div className="flex gap-2 items-center">
           <input type="text" placeholder="e.g. Kotak current a/c" value={newBankAccount}
             onChange={e => setNewBankAccount(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') addBankAccount() }}
-            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+            className="flex-1 border border-line rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={addBankAccount} disabled={savingBankAccounts}
-            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+            className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm">
+      <div className="bg-surface rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Inbound GRN by email</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">Forward a vendor challan (PDF) to a dedicated address and MFlow parses it and auto-files the GRN against the matching PO. Anything it can't confidently match is emailed to your PO-notification recipients for manual upload. The receiving domain + webhook must be set up in Resend for this to receive mail.</p>
+        <p className="text-xs text-ink-soft mt-1 mb-3">Forward a vendor challan (PDF) to a dedicated address and MFlow parses it and auto-files the GRN against the matching PO. Anything it can't confidently match is emailed to your PO-notification recipients for manual upload. The receiving domain + webhook must be set up in Resend for this to receive mail.</p>
 
         <label className="flex items-center gap-2 text-sm mb-3">
           <input type="checkbox" checked={inboundGrn.enabled}
             disabled={savingInbound || !EMAIL_RE.test(inboundGrn.address)}
             onChange={e => saveInboundGrn({ ...inboundGrn, enabled: e.target.checked })} />
-          <span>Enabled{!EMAIL_RE.test(inboundGrn.address) && <span className="text-gray-400"> — set a receiving address first</span>}</span>
+          <span>Enabled{!EMAIL_RE.test(inboundGrn.address) && <span className="text-ink-faint"> — set a receiving address first</span>}</span>
         </label>
 
-        <label className="block text-xs text-gray-600 mb-1">Receiving address</label>
+        <label className="block text-xs text-ink-soft mb-1">Receiving address</label>
         <input type="email" placeholder="grn@in.millstory.in" value={inboundGrn.address}
           onChange={e => setInboundGrn({ ...inboundGrn, address: e.target.value })}
           onBlur={() => { const a = inboundGrn.address.trim().toLowerCase(); if (a === '' || EMAIL_RE.test(a)) saveInboundGrn({ ...inboundGrn, address: a }) }}
-          className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm mb-3" />
+          className="w-full border border-line rounded-lg px-3 py-1.5 text-sm mb-3" />
 
-        <label className="block text-xs text-gray-600 mb-1">Allowed senders <span className="text-gray-400">— full address or @domain; mail from anyone else is not auto-filed. Tick <b>Excel</b> for a sender whose GRN arrives as a spreadsheet instead of a PDF.</span></label>
+        <label className="block text-xs text-ink-soft mb-1">Allowed senders <span className="text-ink-faint">— full address or @domain; mail from anyone else is not auto-filed. Tick <b>Excel</b> for a sender whose GRN arrives as a spreadsheet instead of a PDF.</span></label>
         <div className="space-y-1.5 mb-2">
           {inboundGrn.allowedSenders.map((s, i) => (
-            <div key={s || i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <div key={s || i} className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-sm">
               <span className="truncate">{s}</span>
-              <label className="ml-auto flex items-center gap-1 text-xs text-gray-500 shrink-0" title="This sender emails GRNs as an Excel sheet (parsed by column), not a PDF.">
+              <label className="ml-auto flex items-center gap-1 text-xs text-ink-soft shrink-0" title="This sender emails GRNs as an Excel sheet (parsed by column), not a PDF.">
                 <input type="checkbox" checked={inboundGrn.xlsxSenders.includes(s)} disabled={savingInbound}
                   onChange={e => saveInboundGrn({ ...inboundGrn, xlsxSenders: e.target.checked ? [...inboundGrn.xlsxSenders, s] : inboundGrn.xlsxSenders.filter(x => x !== s) })} />
                 Excel
               </label>
               <button onClick={() => saveInboundGrn({ ...inboundGrn, allowedSenders: inboundGrn.allowedSenders.filter((_, j) => j !== i), xlsxSenders: inboundGrn.xlsxSenders.filter(x => x !== s) })}
-                disabled={savingInbound} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+                disabled={savingInbound} className="text-ink-faint hover:text-bad disabled:opacity-40">✕</button>
             </div>
           ))}
-          {inboundGrn.allowedSenders.length === 0 && <p className="text-sm text-gray-400">None — with an empty list, no email is auto-filed.</p>}
+          {inboundGrn.allowedSenders.length === 0 && <p className="text-sm text-ink-faint">None — with an empty list, no email is auto-filed.</p>}
         </div>
         <div className="flex gap-2 items-center">
           <input type="text" placeholder="ap@acme.com or @acme.com" value={newInboundSender}
             onChange={e => setNewInboundSender(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') addInboundSender() }}
-            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+            className="flex-1 border border-line rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={addInboundSender} disabled={savingInbound}
-            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+            className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
-        {inboundErr && <p className="text-xs text-red-600 mt-2">{inboundErr}</p>}
+        {inboundErr && <p className="text-xs text-bad mt-2">{inboundErr}</p>}
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm">
+      <div className="bg-surface rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Inbound PO by email</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">Forward a client PO (PDF) to a dedicated address and MFlow parses it into an editable draft. POs from the same client for the same delivery day are grouped into one run and held for the grouping window below, then jobs are created automatically — <b>only</b> once every SKU is confirmed and a delivery date is known. Anything it can't do automatically is emailed to your PO-notification recipients with how to unblock. Because you <b>forward</b> the PO, the allowed sender is your forwarding mailbox. The receiving domain + webhook must be set up in Resend.</p>
+        <p className="text-xs text-ink-soft mt-1 mb-3">Forward a client PO (PDF) to a dedicated address and MFlow parses it into an editable draft. POs from the same client for the same delivery day are grouped into one run and held for the grouping window below, then jobs are created automatically — <b>only</b> once every SKU is confirmed and a delivery date is known. Anything it can't do automatically is emailed to your PO-notification recipients with how to unblock. Because you <b>forward</b> the PO, the allowed sender is your forwarding mailbox. The receiving domain + webhook must be set up in Resend.</p>
 
         <label className="flex items-center gap-2 text-sm mb-3">
           <input type="checkbox" checked={inboundPo.enabled}
             disabled={savingInboundPo || !EMAIL_RE.test(inboundPo.address)}
             onChange={e => saveInboundPo({ ...inboundPo, enabled: e.target.checked })} />
-          <span>Enabled{!EMAIL_RE.test(inboundPo.address) && <span className="text-gray-400"> — set a receiving address first</span>}</span>
+          <span>Enabled{!EMAIL_RE.test(inboundPo.address) && <span className="text-ink-faint"> — set a receiving address first</span>}</span>
         </label>
 
-        <label className="block text-xs text-gray-600 mb-1">Receiving address</label>
+        <label className="block text-xs text-ink-soft mb-1">Receiving address</label>
         <input type="email" placeholder="po@in.millstory.in" value={inboundPo.address}
           onChange={e => setInboundPo({ ...inboundPo, address: e.target.value })}
           onBlur={() => { const a = inboundPo.address.trim().toLowerCase(); if (a === '' || EMAIL_RE.test(a)) saveInboundPo({ ...inboundPo, address: a }) }}
-          className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm mb-3" />
+          className="w-full border border-line rounded-lg px-3 py-1.5 text-sm mb-3" />
 
-        <label className="block text-xs text-gray-600 mb-1">Grouping window (minutes) <span className="text-gray-400">— how long to wait for more POs from the same client/day before creating jobs (5–1440).</span></label>
+        <label className="block text-xs text-ink-soft mb-1">Grouping window (minutes) <span className="text-ink-faint">— how long to wait for more POs from the same client/day before creating jobs (5–1440).</span></label>
         <input type="number" min={5} max={1440} placeholder="60" value={inboundPo.bufferMinutes}
           onChange={e => setInboundPo({ ...inboundPo, bufferMinutes: Number(e.target.value) })}
           onBlur={() => { const m = Math.round(Number(inboundPo.bufferMinutes)); if (Number.isInteger(m) && m >= 5 && m <= 1440) saveInboundPo({ ...inboundPo, bufferMinutes: m }) }}
-          className="w-32 border border-gray-200 rounded-lg px-3 py-1.5 text-sm mb-3" />
+          className="w-32 border border-line rounded-lg px-3 py-1.5 text-sm mb-3" />
 
-        <label className="block text-xs text-gray-600 mb-1">Allowed senders <span className="text-gray-400">— full address or @domain; mail from anyone else is not ingested. This is the mailbox you forward from.</span></label>
+        <label className="block text-xs text-ink-soft mb-1">Allowed senders <span className="text-ink-faint">— full address or @domain; mail from anyone else is not ingested. This is the mailbox you forward from.</span></label>
         <div className="space-y-1.5 mb-2">
           {inboundPo.allowedSenders.map((s, i) => (
-            <div key={s || i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <div key={s || i} className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-sm">
               <span className="truncate">{s}</span>
               <button onClick={() => saveInboundPo({ ...inboundPo, allowedSenders: inboundPo.allowedSenders.filter((_, j) => j !== i) })}
-                disabled={savingInboundPo} className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+                disabled={savingInboundPo} className="ml-auto text-ink-faint hover:text-bad disabled:opacity-40">✕</button>
             </div>
           ))}
-          {inboundPo.allowedSenders.length === 0 && <p className="text-sm text-gray-400">None — with an empty list, no email is ingested.</p>}
+          {inboundPo.allowedSenders.length === 0 && <p className="text-sm text-ink-faint">None — with an empty list, no email is ingested.</p>}
         </div>
         <div className="flex gap-2 items-center">
           <input type="text" placeholder="ap@moksh.com or @moksh.com" value={newInboundPoSender}
             onChange={e => setNewInboundPoSender(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') addInboundPoSender() }}
-            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+            className="flex-1 border border-line rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={addInboundPoSender} disabled={savingInboundPo}
-            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+            className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
-        {inboundPoErr && <p className="text-xs text-red-600 mt-2">{inboundPoErr}</p>}
+        {inboundPoErr && <p className="text-xs text-bad mt-2">{inboundPoErr}</p>}
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm">
+      <div className="bg-surface rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Attendance &amp; geo-fence</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">
+        <p className="text-xs text-ink-soft mt-1 mb-3">
           Workers punch in and out from <strong>My Warehouse → Punch In/Out</strong>. Location never blocks a punch — it
           only classifies it, and anything outside the fence or without a location goes to Attendance Review.
           Set the centre to the <strong>mill entry gate</strong>, where people actually stand to punch.
@@ -773,21 +773,21 @@ export default function SystemAdminPage() {
           <input type="checkbox" checked={att.enabled}
             disabled={savingAtt || att.lat === null || att.lng === null}
             onChange={e => setAtt({ ...att, enabled: e.target.checked })} />
-          <span>Enabled{(att.lat === null || att.lng === null) && <span className="text-gray-400"> — set the gate location first</span>}</span>
+          <span>Enabled{(att.lat === null || att.lng === null) && <span className="text-ink-faint"> — set the gate location first</span>}</span>
         </label>
 
         <div className="grid grid-cols-2 gap-2 mb-2">
           <div>
-            <label className="block text-xs text-gray-600 mb-1">Gate latitude</label>
+            <label className="block text-xs text-ink-soft mb-1">Gate latitude</label>
             <input type="number" step="any" placeholder="12.879658" value={att.lat ?? ''}
               onChange={e => setAtt({ ...att, lat: e.target.value === '' ? null : Number(e.target.value) })}
-              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
           <div>
-            <label className="block text-xs text-gray-600 mb-1">Gate longitude</label>
+            <label className="block text-xs text-ink-soft mb-1">Gate longitude</label>
             <input type="number" step="any" placeholder="77.739229" value={att.lng ?? ''}
               onChange={e => setAtt({ ...att, lng: e.target.value === '' ? null : Number(e.target.value) })}
-              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
         </div>
         {/* Standing at the gate and pressing this is the only way to set the centre that can't be
@@ -800,64 +800,64 @@ export default function SystemAdminPage() {
             setAttErr(null)
             setAtt(a => ({ ...a, lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)) }))
           }}
-          className="mb-3 bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm">
+          className="mb-3 bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm">
           Use my current location
         </button>
 
         <div className="grid grid-cols-2 gap-2 mb-2">
           <div>
-            <label className="block text-xs text-gray-600 mb-1">Fence radius (m)</label>
+            <label className="block text-xs text-ink-soft mb-1">Fence radius (m)</label>
             <input type="number" value={att.radiusM}
               onChange={e => setAtt({ ...att, radiusM: Number(e.target.value) })}
-              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
           <div>
-            <label className="block text-xs text-gray-600 mb-1">Ignore fixes vaguer than (m)</label>
+            <label className="block text-xs text-ink-soft mb-1">Ignore fixes vaguer than (m)</label>
             <input type="number" value={att.minAccuracyM}
               onChange={e => setAtt({ ...att, minAccuracyM: Number(e.target.value) })}
-              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
         </div>
-        <p className="text-xs text-gray-500 mb-3">
+        <p className="text-xs text-ink-soft mb-3">
           Keep the radius generous — a metal-roofed mill gives 50–200 m of GPS error, so a tight fence turns honest
           punches into review items. A fix vaguer than the second number counts as “no location”, never as “away”.
         </p>
 
         <div className="grid grid-cols-2 gap-2 mb-2">
           <div>
-            <label className="block text-xs text-gray-600 mb-1">Shift start</label>
+            <label className="block text-xs text-ink-soft mb-1">Shift start</label>
             <input type="time" value={minToHHMM(att.shiftStartMinutes)}
               onChange={e => setAtt({ ...att, shiftStartMinutes: hhmmToMin(e.target.value) })}
-              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
           <div>
-            <label className="block text-xs text-gray-600 mb-1">Shift end</label>
+            <label className="block text-xs text-ink-soft mb-1">Shift end</label>
             <input type="time" value={minToHHMM(att.shiftEndMinutes)}
               onChange={e => setAtt({ ...att, shiftEndMinutes: hhmmToMin(e.target.value) })}
-              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
           <div>
-            <label className="block text-xs text-gray-600 mb-1">Arrival grace (min)</label>
+            <label className="block text-xs text-ink-soft mb-1">Arrival grace (min)</label>
             <input type="number" value={att.arrivalGraceMinutes}
               onChange={e => setAtt({ ...att, arrivalGraceMinutes: Number(e.target.value) })}
-              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
           <div>
-            <label className="block text-xs text-gray-600 mb-1">Overtime starts after (min)</label>
+            <label className="block text-xs text-ink-soft mb-1">Overtime starts after (min)</label>
             <input type="number" value={att.otThresholdMinutes}
               onChange={e => setAtt({ ...att, otThresholdMinutes: Number(e.target.value) })}
-              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
         </div>
 
-        <div className="border-t border-gray-100 pt-3 mb-3">
-          <p className="text-xs font-medium text-gray-600 mb-1.5">Enforcement</p>
+        <div className="border-t border-line-soft pt-3 mb-3">
+          <p className="text-xs font-medium text-ink-soft mb-1.5">Enforcement</p>
           <label className="flex items-start gap-2 text-sm mb-2">
             <input type="checkbox" className="mt-0.5" checked={att.enforceRadius}
               onChange={e => setAtt({ ...att, enforceRadius: e.target.checked })} />
             <span>
               Refuse punches outside the fence
-              <span className="block text-xs text-gray-500">
+              <span className="block text-xs text-ink-soft">
                 On: a worker confirmed beyond the radius cannot punch at all. Off: the punch is recorded and
                 flagged for review instead. Turn this off if honest workers start getting locked out.
               </span>
@@ -868,7 +868,7 @@ export default function SystemAdminPage() {
               onChange={e => setAtt({ ...att, requireLocation: e.target.checked })} />
             <span>
               Also refuse punches with no location
-              <span className="block text-xs text-gray-500">
+              <span className="block text-xs text-ink-soft">
                 Closes the “switch location off and punch from home” loophole — but a worker whose GPS
                 genuinely fails indoors then cannot punch either, and needs a supervisor every time.
               </span>
@@ -878,54 +878,54 @@ export default function SystemAdminPage() {
 
         <div className="grid grid-cols-2 gap-2 mb-1">
           <div>
-            <label className="block text-xs text-gray-600 mb-1">Absence divisor (days/month)</label>
+            <label className="block text-xs text-ink-soft mb-1">Absence divisor (days/month)</label>
             <input type="number" value={att.absenceDivisor}
               onChange={e => setAtt({ ...att, absenceDivisor: Number(e.target.value) })}
-              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
           <div>
-            <label className="block text-xs text-gray-600 mb-1">Overtime rate multiplier</label>
+            <label className="block text-xs text-ink-soft mb-1">Overtime rate multiplier</label>
             <input type="number" step="0.1" value={att.otMultiplier}
               onChange={e => setAtt({ ...att, otMultiplier: Number(e.target.value) })}
-              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
         </div>
-        <p className="text-xs text-gray-500 mb-3">These last two are the pay rules. Nothing uses them yet — payouts arrive in the next phase.</p>
+        <p className="text-xs text-ink-soft mb-3">These last two are the pay rules. Nothing uses them yet — payouts arrive in the next phase.</p>
 
         <div className="flex items-center gap-3">
           <button onClick={saveAttendance} disabled={savingAtt}
-            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">
+            className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">
             {savingAtt ? 'Saving…' : 'Save attendance settings'}
           </button>
-          {attSaved && <span className="text-xs text-green-600">Saved.</span>}
-          {attErr && <span className="text-xs text-red-600">{attErr}</span>}
+          {attSaved && <span className="text-xs text-good">Saved.</span>}
+          {attErr && <span className="text-xs text-bad">{attErr}</span>}
         </div>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm">
+      <div className="bg-surface rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Packs per carton · by pack size</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">Drives the packer's carton reconciliation warning at Pack &amp; Carton.</p>
+        <p className="text-xs text-ink-soft mt-1 mb-3">Drives the packer's carton reconciliation warning at Pack &amp; Carton.</p>
         <div className="space-y-1.5 mb-3">
           {cartons.map(c => (
-            <div key={c.packSizeGrams} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <div key={c.packSizeGrams} className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-sm">
               <span className="font-medium tabular-nums w-20">{c.packSizeGrams} g</span>
-              <span className="text-gray-500">→</span>
+              <span className="text-ink-soft">→</span>
               <span className="tabular-nums">{c.packsPerCarton} / carton</span>
-              <button onClick={() => deleteCarton(c.packSizeGrams)} className="ml-auto text-gray-400">✕</button>
+              <button onClick={() => deleteCarton(c.packSizeGrams)} className="ml-auto text-ink-faint">✕</button>
             </div>
           ))}
-          {cartons.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
+          {cartons.length === 0 && <p className="text-sm text-ink-faint">None configured.</p>}
         </div>
         <div className="flex gap-2 items-center">
           <input type="number" min={1} placeholder="pack g" value={newCartonSize}
             onChange={e => setNewCartonSize(e.target.value === '' ? '' : Number(e.target.value))}
-            className="w-24 border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
+            className="w-24 border border-line rounded-lg px-2 py-1.5 text-sm" />
           <input type="number" min={1} placeholder="per carton" value={newCartonPer}
             onChange={e => setNewCartonPer(e.target.value === '' ? '' : Number(e.target.value))}
-            className="w-24 border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
+            className="w-24 border border-line rounded-lg px-2 py-1.5 text-sm" />
           <button onClick={() => saveCarton(Number(newCartonSize), Number(newCartonPer))}
             disabled={!(Number(newCartonSize) > 0) || !(Number(newCartonPer) > 0)}
-            className="ml-auto bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add / update</button>
+            className="ml-auto bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add / update</button>
         </div>
       </div>
     </div>
@@ -966,38 +966,38 @@ function RecurringTemplatesManager() {
   const del = async (t: Template) => { await apiDelete(`/expenses/recurring-templates/${t._id}`); await load() }
 
   return (
-    <div className="border-t border-gray-100 pt-4">
-      <p className="text-xs font-medium text-gray-600">Recurring expenses</p>
-      <p className="text-xs text-gray-500 mb-1.5">Rent, salaries, utilities. Each month a pre-filled, editable "expected" draft appears on the Expenses page — confirm the amount to record it.</p>
+    <div className="border-t border-line-soft pt-4">
+      <p className="text-xs font-medium text-ink-soft">Recurring expenses</p>
+      <p className="text-xs text-ink-soft mb-1.5">Rent, salaries, utilities. Each month a pre-filled, editable "expected" draft appears on the Expenses page — confirm the amount to record it.</p>
       <div className="space-y-1.5 mb-2">
         {templates.map(t => (
-          <div key={t._id} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
-            <span className={`truncate ${t.active ? '' : 'text-gray-400 line-through'}`}>{t.label}</span>
-            <span className="text-xs text-gray-400 whitespace-nowrap">₹{t.defaultAmount.toLocaleString('en-IN')} · day {t.dayOfMonth} · {t.defaultTiming === 'due' ? 'bill' : 'paid'}</span>
-            <button onClick={() => toggle(t)} className="ml-auto text-xs text-gray-500 hover:text-gray-800">{t.active ? 'Deactivate' : 'Activate'}</button>
-            <button onClick={() => del(t)} className="text-gray-400 hover:text-red-600">✕</button>
+          <div key={t._id} className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-sm">
+            <span className={`truncate ${t.active ? '' : 'text-ink-faint line-through'}`}>{t.label}</span>
+            <span className="text-xs text-ink-faint whitespace-nowrap">₹{t.defaultAmount.toLocaleString('en-IN')} · day {t.dayOfMonth} · {t.defaultTiming === 'due' ? 'bill' : 'paid'}</span>
+            <button onClick={() => toggle(t)} className="ml-auto text-xs text-ink-soft hover:text-ink">{t.active ? 'Deactivate' : 'Activate'}</button>
+            <button onClick={() => del(t)} className="text-ink-faint hover:text-bad">✕</button>
           </div>
         ))}
-        {templates.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
+        {templates.length === 0 && <p className="text-sm text-ink-faint">None configured.</p>}
       </div>
-      {err && <p className="text-xs text-red-600 mb-1">{err}</p>}
+      {err && <p className="text-xs text-bad mb-1">{err}</p>}
       <div className="grid grid-cols-2 gap-2">
-        <input placeholder="Label e.g. Office rent" value={form.label} onChange={e => setForm(f => ({ ...f, label: e.target.value }))} className="col-span-2 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
-        <select value={form.categoryKey} onChange={e => setForm(f => ({ ...f, categoryKey: e.target.value }))} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white">
+        <input placeholder="Label e.g. Office rent" value={form.label} onChange={e => setForm(f => ({ ...f, label: e.target.value }))} className="col-span-2 border border-line rounded-lg px-3 py-1.5 text-sm" />
+        <select value={form.categoryKey} onChange={e => setForm(f => ({ ...f, categoryKey: e.target.value }))} className="border border-line rounded-lg px-2 py-1.5 text-sm bg-surface">
           <option value="">— category —</option>
           {cats.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
         </select>
-        <input type="number" placeholder="Amount ₹" value={form.defaultAmount} onChange={e => setForm(f => ({ ...f, defaultAmount: e.target.value }))} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
-        <select value={form.dayOfMonth} onChange={e => setForm(f => ({ ...f, dayOfMonth: e.target.value }))} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white">
+        <input type="number" placeholder="Amount ₹" value={form.defaultAmount} onChange={e => setForm(f => ({ ...f, defaultAmount: e.target.value }))} className="border border-line rounded-lg px-2 py-1.5 text-sm" />
+        <select value={form.dayOfMonth} onChange={e => setForm(f => ({ ...f, dayOfMonth: e.target.value }))} className="border border-line rounded-lg px-2 py-1.5 text-sm bg-surface">
           {Array.from({ length: 28 }, (_, i) => i + 1).map(d => <option key={d} value={d}>Day {d}</option>)}
         </select>
-        <select value={form.defaultTiming} onChange={e => setForm(f => ({ ...f, defaultTiming: e.target.value }))} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white">
+        <select value={form.defaultTiming} onChange={e => setForm(f => ({ ...f, defaultTiming: e.target.value }))} className="border border-line rounded-lg px-2 py-1.5 text-sm bg-surface">
           <option value="paid">Already paid</option>
           <option value="due">Owed (bill)</option>
         </select>
       </div>
       <button onClick={add} disabled={busy || !form.label.trim() || !form.categoryKey || !form.defaultAmount}
-        className="mt-2 bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add recurring</button>
+        className="mt-2 bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add recurring</button>
     </div>
   )
 }

@@ -267,8 +267,8 @@ export default function TaskQueue() {
   ].sort((a, b) => b.ts - a.ts).slice(0, 20)  // cap the completed section at the 20 most-recent cards
 
   if (loading) return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-      <p className="text-gray-400">Loading tasks…</p>
+    <div className="min-h-screen bg-surface-alt flex items-center justify-center">
+      <p className="text-ink-faint">Loading tasks…</p>
     </div>
   )
 
@@ -277,8 +277,8 @@ export default function TaskQueue() {
 
   const divider = (label: string, strong = false) => (
     <div className={`flex items-center gap-2 ${strong ? 'pt-4 pb-2' : 'pt-3 pb-1'}`} key={`divider-${label}`}>
-      <span className={`text-[11px] font-bold uppercase tracking-wide ${strong ? 'text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full' : 'text-gray-500'}`}>{label}</span>
-      <div className={`flex-1 border-t ${strong ? 'border-solid border-blue-300' : 'border-dashed border-gray-300'}`} />
+      <span className={`text-[11px] font-bold uppercase tracking-wide ${strong ? 'text-accent bg-accent-soft px-2 py-0.5 rounded-full' : 'text-ink-soft'}`}>{label}</span>
+      <div className={`flex-1 border-t ${strong ? 'border-solid border-accent' : 'border-dashed border-line'}`} />
     </div>
   )
 
@@ -292,26 +292,26 @@ export default function TaskQueue() {
 
       <div className="p-4 space-y-3">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">
+          <h2 className="text-sm font-medium text-ink-soft uppercase tracking-wide">
             My Tasks ({filteredTasks.length}{filtered ? ` of ${tasks.length}` : ''})
           </h2>
           <div className="flex items-center gap-2">
             {clients.length >= 2 && (
               <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
-                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
+                className="text-xs border border-line rounded-lg px-2 py-1 bg-surface max-w-[9rem]">
                 <option value="">All clients</option>
                 {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
               </select>
             )}
             {products.length >= 2 && (
               <select value={productFilter} onChange={e => setProductFilter(e.target.value)}
-                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
+                className="text-xs border border-line rounded-lg px-2 py-1 bg-surface max-w-[9rem]">
                 <option value="">All products</option>
                 {products.map(p => <option key={p} value={p}>{p}</option>)}
               </select>
             )}
             {dispatchDays.length >= 2 && (
-              <label className="flex items-center gap-1 text-xs text-gray-500">
+              <label className="flex items-center gap-1 text-xs text-ink-soft">
                 <span className="hidden sm:inline">Dispatch</span>
                 <input
                   type="date"
@@ -320,19 +320,19 @@ export default function TaskQueue() {
                   max={dispatchDays[dispatchDays.length - 1]}
                   onChange={e => setDispatchFilter(e.target.value)}
                   aria-label="Filter by dispatch date"
-                  className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white text-gray-700"
+                  className="text-xs border border-line rounded-lg px-2 py-1 bg-surface text-ink-soft"
                 />
                 {dispatchFilter && (
                   <button onClick={() => setDispatchFilter('')} aria-label="Clear dispatch date"
-                    className="text-gray-400 hover:text-gray-600 px-1 leading-none">✕</button>
+                    className="text-ink-faint hover:text-ink-soft px-1 leading-none">✕</button>
                 )}
               </label>
             )}
           </div>
         </div>
 
-        {error && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>}
-        {claimErr && <div className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{claimErr}</div>}
+        {error && <div className="text-sm text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2">{error}</div>}
+        {claimErr && <div className="text-sm text-warn bg-warn-soft border border-warn rounded-lg px-3 py-2">{claimErr}</div>}
 
         {/* ── AVAILABLE ── the unclaimed pool. Runs and individual ribbons stack together, newest-ready
             on top. Tapping a ribbon claims it (→ Your Tasks). ── */}
@@ -340,7 +340,7 @@ export default function TaskQueue() {
         <div className="space-y-2 min-h-[2.5rem]">
           {availableEntries.map(e => e.node)}
           {availableEntries.length === 0 && (
-            <p className="text-[11px] text-gray-300 text-center py-2.5">No tasks available right now</p>
+            <p className="text-[11px] text-ink-faint text-center py-2.5">No tasks available right now</p>
           )}
         </div>
 
@@ -349,7 +349,7 @@ export default function TaskQueue() {
         {divider(`${poss} Tasks`)}
         {yourEntries.map(e => e.node)}
         {yourEntries.length === 0 && (
-          <p className="text-[11px] text-gray-300 text-center py-2.5">Nothing in progress — tap a task above to start</p>
+          <p className="text-[11px] text-ink-faint text-center py-2.5">Nothing in progress — tap a task above to start</p>
         )}
 
         {/* ── COMPLETED ── your finished trail, newest first. ── */}
@@ -362,8 +362,8 @@ export default function TaskQueue() {
 
         {!error && tasks.length === 0 && reopenable.length === 0 && (
           <div className="text-center py-12">
-            <p className="text-gray-400">No tasks assigned</p>
-            <p className="text-sm text-gray-300 mt-1">Check back soon</p>
+            <p className="text-ink-faint">No tasks assigned</p>
+            <p className="text-sm text-ink-faint mt-1">Check back soon</p>
           </div>
         )}
       </div>

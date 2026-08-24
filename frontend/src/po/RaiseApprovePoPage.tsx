@@ -19,9 +19,9 @@ interface PendingActions {
 }
 
 const KIND_CHIP: Record<PoKind, string> = {
-  raw: 'bg-amber-100 text-amber-700', intermediate: 'bg-violet-100 text-violet-700',
-  packing: 'bg-sky-100 text-sky-700', whitelabel: 'bg-emerald-100 text-emerald-700',
-  consumable: 'bg-rose-100 text-rose-700',
+  raw: 'bg-warn-soft text-warn', intermediate: 'bg-accent-soft text-accent',
+  packing: 'bg-accent-soft text-accent', whitelabel: 'bg-good-soft text-good',
+  consumable: 'bg-bad-soft text-bad',
 }
 
 export default function RaiseApprovePoPage() {
@@ -64,15 +64,15 @@ export default function RaiseApprovePoPage() {
   const config = PO_CONFIGS[kind]
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-4">
-      <h1 className="text-lg font-semibold text-gray-900">Raise / Approve PO</h1>
+    <div className="min-h-screen bg-surface-alt p-4 max-w-3xl mx-auto space-y-4">
+      <h1 className="text-lg font-semibold text-ink">Raise / Approve PO</h1>
 
       {/* main tabs */}
-      <div className="flex gap-1 border-b border-gray-200">
+      <div className="flex gap-1 border-b border-line">
         <TabButton on={tab === 'raise'} onClick={() => setTab('raise')}>
           Raise / Approve
           {actionTotal > 0 && (
-            <span className="ml-1.5 text-[11px] bg-blue-100 text-blue-700 rounded-full px-1.5 py-0.5 tabular-nums">{actionTotal}</span>
+            <span className="ml-1.5 text-[11px] bg-accent-soft text-accent rounded-full px-1.5 py-0.5 tabular-nums">{actionTotal}</span>
           )}
         </TabButton>
         <TabButton on={tab === 'history'} onClick={() => setTab('history')}>Search PO</TabButton>
@@ -101,10 +101,10 @@ export default function RaiseApprovePoPage() {
           )}
 
           {/* Material-type selector — drives the builder + list below. */}
-          <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+          <div className="bg-surface rounded-xl border border-line p-4 space-y-3">
             <div>
-              <p className="text-sm font-medium text-gray-700">Material type</p>
-              <p className="text-xs text-gray-400">Pick what you're buying — the builder and the orders below scope to it.</p>
+              <p className="text-sm font-medium text-ink-soft">Material type</p>
+              <p className="text-xs text-ink-faint">Pick what you're buying — the builder and the orders below scope to it.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               {visibleKinds.map(k => {
@@ -112,9 +112,9 @@ export default function RaiseApprovePoPage() {
                 const on = k === kind
                 return (
                   <button key={k} onClick={() => setKind(k)}
-                    className={`text-left rounded-lg border px-3 py-2 min-w-[8.5rem] flex-1 ${on ? 'border-blue-500 ring-1 ring-blue-500 bg-blue-50' : 'border-gray-200 bg-white hover:bg-gray-50'}`}>
+                    className={`text-left rounded-lg border px-3 py-2 min-w-[8.5rem] flex-1 ${on ? 'border-accent ring-1 ring-accent bg-accent-soft' : 'border-line bg-surface hover:bg-surface-alt'}`}>
                     <span className={`inline-block text-[11px] px-2 py-0.5 rounded-full ${KIND_CHIP[k]}`}>{meta.label}</span>
-                    <span className="block text-[11px] text-gray-400 mt-1">{meta.blurb}</span>
+                    <span className="block text-[11px] text-ink-faint mt-1">{meta.blurb}</span>
                   </button>
                 )
               })}
@@ -123,7 +123,7 @@ export default function RaiseApprovePoPage() {
             {config.links && config.links.length > 0 && (
               <div className="flex flex-wrap gap-3 pt-1">
                 {config.links.map(l => (
-                  <a key={l.href} href={l.href} className={`text-sm ${l.primary ? 'font-medium ' : ''}text-blue-600`}>{l.label}</a>
+                  <a key={l.href} href={l.href} className={`text-sm ${l.primary ? 'font-medium ' : ''}text-accent`}>{l.label}</a>
                 ))}
               </div>
             )}
@@ -142,7 +142,7 @@ export default function RaiseApprovePoPage() {
 function TabButton({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button onClick={onClick}
-      className={`px-3.5 py-2.5 text-sm font-medium -mb-px border-b-2 ${on ? 'text-gray-900 border-blue-600' : 'text-gray-500 border-transparent hover:text-gray-700'}`}>
+      className={`px-3.5 py-2.5 text-sm font-medium -mb-px border-b-2 ${on ? 'text-ink border-accent' : 'text-ink-soft border-transparent hover:text-ink-soft'}`}>
       {children}
     </button>
   )
@@ -152,8 +152,8 @@ function ActionTile({ tone, title, byKind, onJump }: {
   tone: 'purple' | 'teal'; title: string; byKind: Partial<Record<PoKind, number>>; onJump: (k: PoKind) => void
 }) {
   const toneCls = tone === 'purple'
-    ? 'bg-purple-50 border-purple-200' : 'bg-teal-50 border-teal-200'
-  const titleCls = tone === 'purple' ? 'text-purple-800' : 'text-teal-800'
+    ? 'bg-accent-soft border-accent' : 'bg-good-soft border-good'
+  const titleCls = tone === 'purple' ? 'text-accent' : 'text-good'
   const kinds = PO_KIND_ORDER.filter(k => (byKind[k] ?? 0) > 0)
   return (
     <div className={`rounded-xl border p-3 ${toneCls}`}>
@@ -161,7 +161,7 @@ function ActionTile({ tone, title, byKind, onJump }: {
       <div className="flex flex-wrap gap-1.5 mt-2">
         {kinds.map(k => (
           <button key={k} onClick={() => onJump(k)}
-            className="text-[11px] bg-white/70 border border-white rounded-full px-2 py-0.5 text-gray-700 hover:bg-white">
+            className="text-[11px] bg-surface/70 border border-white rounded-full px-2 py-0.5 text-ink-soft hover:bg-surface">
             {PO_KIND_META[k].label} <span className="tabular-nums font-semibold">{byKind[k]}</span>
           </button>
         ))}

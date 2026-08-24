@@ -9,7 +9,7 @@ interface Props {
 
 export default function NumberField({ label, value, onChange, placeholder, step, suffix }: Props) {
   return (
-    <label className="block text-xs font-medium text-gray-600">
+    <label className="block text-xs font-medium text-ink-soft">
       {label}{suffix ? ` (${suffix})` : ''}
       <input
         type="number"
@@ -17,7 +17,7 @@ export default function NumberField({ label, value, onChange, placeholder, step,
         value={value}
         placeholder={placeholder}
         onChange={e => onChange(e.target.value === '' ? '' : Number(e.target.value))}
-        className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+        className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm"
       />
     </label>
   )

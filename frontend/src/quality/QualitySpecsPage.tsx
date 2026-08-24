@@ -121,27 +121,27 @@ export default function QualitySpecsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-3xl mx-auto">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-3xl mx-auto">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Quality Specs</h1>
+        <h1 className="font-semibold text-ink">Quality Specs</h1>
         {needsReviewCount > 0 && (
-          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">
+          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-warn-soft text-warn">
             {needsReviewCount} need review
           </span>
         )}
       </div>
-      <p className="text-xs text-gray-500">
+      <p className="text-xs text-ink-soft">
         The limits an inspection is judged against. A limit applies only once you save it — copied
         values sit unreviewed and are ignored until then.
       </p>
 
-      {err && <p className="text-xs text-red-600">{err}</p>}
-      {msg && <p className="text-xs text-green-700">{msg}</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
+      {msg && <p className="text-xs text-good">{msg}</p>}
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-        <label className="block text-xs text-gray-600">Grain / product
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">
+        <label className="block text-xs text-ink-soft">Grain / product
           <select value={subjectRef} onChange={e => setSubjectRef(e.target.value)}
-            className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm bg-white">
+            className="mt-1 w-full border border-line rounded-lg px-2 py-2 text-sm bg-surface">
             {grainSubjects.length > 0 && (
               <optgroup label={`Grains — inward inspection${grainParamCount ? ` · ${grainParamCount} checks` : ''}`}>
                 {grainSubjects.map(s => <option key={s.ref} value={s.ref}>{s.label}</option>)}
@@ -155,7 +155,7 @@ export default function QualitySpecsPage() {
           </select>
         </label>
         {subject && (
-          <p className="text-[11px] text-gray-500 -mt-1">
+          <p className="text-[11px] text-ink-soft -mt-1">
             {subject.subjectType === 'raw_material'
               ? `Grain inward inspection — ${grainParamCount} checks.`
               : `Flour intermediate-goods check — ${intParamCount} checks (moisture, ash, gluten).`}
@@ -164,23 +164,23 @@ export default function QualitySpecsPage() {
 
         {!!copySources.length && (
           <div className="flex items-end gap-2">
-            <label className="flex-1 block text-xs text-gray-600">Copy limits from
+            <label className="flex-1 block text-xs text-ink-soft">Copy limits from
               <select value={copyFrom} onChange={e => setCopyFrom(e.target.value)}
-                className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm bg-white">
+                className="mt-1 w-full border border-line rounded-lg px-2 py-2 text-sm bg-surface">
                 <option value="">Choose a reviewed product…</option>
                 {copySources.map(s => <option key={s.ref} value={s.ref}>{s.label}</option>)}
               </select>
             </label>
             <button onClick={doCopy} disabled={!copyFrom || busy}
-              className="border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-700 disabled:opacity-40">Copy</button>
+              className="border border-line rounded-lg px-3 py-2 text-sm text-ink-soft disabled:opacity-40">Copy</button>
           </div>
         )}
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm">
+      <div className="bg-surface rounded-lg p-4 shadow-sm">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-[10px] uppercase tracking-wide text-gray-500">
+            <tr className="text-[10px] uppercase tracking-wide text-ink-soft">
               <th className="text-left pb-2">Parameter</th>
               <th className="text-left pb-2 w-20">Min</th>
               <th className="text-left pb-2 w-20">Max</th>
@@ -195,24 +195,24 @@ export default function QualitySpecsPage() {
               const d = draft[p.key] ?? { min: '', max: '' }
               const unset = !row
               return (
-                <tr key={p.key} className="border-t border-gray-100">
-                  <td className="py-2 pr-2 text-gray-800">{p.label}</td>
+                <tr key={p.key} className="border-t border-line-soft">
+                  <td className="py-2 pr-2 text-ink">{p.label}</td>
                   {(['min', 'max'] as const).map(w => (
                     <td key={w} className="py-2 pr-2">
                       <input type="number" step="any" value={d[w]} onChange={e => setField(p.key, w, e.target.value)}
-                        className="w-full border border-gray-200 rounded px-1.5 py-1 text-sm" />
+                        className="w-full border border-line rounded px-1.5 py-1 text-sm" />
                     </td>
                   ))}
-                  <td className="py-2 pr-2 text-[11px] text-gray-500">{p.unit}</td>
-                  <td className="py-2 pr-2 text-[11px] text-gray-500">
+                  <td className="py-2 pr-2 text-[11px] text-ink-soft">{p.unit}</td>
+                  <td className="py-2 pr-2 text-[11px] text-ink-soft">
                     {row?.needsReview
-                      ? <span className="text-amber-700">copied · {row.copiedFromLabel || 'another product'}</span>
-                      : unset ? <span className="text-gray-400">not set</span>
+                      ? <span className="text-warn">copied · {row.copiedFromLabel || 'another product'}</span>
+                      : unset ? <span className="text-ink-faint">not set</span>
                         : <>{row.updatedByName || '—'} · {fmtDate(row.updatedAt)}</>}
                   </td>
                   <td className="py-2 text-right">
                     <button onClick={() => save(p)} disabled={busy}
-                      className={`text-xs font-medium ${row?.needsReview ? 'text-amber-700' : 'text-blue-600'} disabled:opacity-40`}>
+                      className={`text-xs font-medium ${row?.needsReview ? 'text-warn' : 'text-accent'} disabled:opacity-40`}>
                       {row?.needsReview ? 'Review' : 'Save'}
                     </button>
                   </td>
@@ -222,7 +222,7 @@ export default function QualitySpecsPage() {
           </tbody>
         </table>
         {needsReviewCount > 0 && (
-          <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-2 text-xs text-amber-800">
+          <div className="mt-3 rounded-lg bg-warn-soft border border-warn px-2.5 py-2 text-xs text-warn">
             {needsReviewCount === 1
               ? <>1 limit was copied and is <b>not applied</b> to inspections. Check it against your
                 spec sheet and save it — that parameter currently reads as “no spec”.</>

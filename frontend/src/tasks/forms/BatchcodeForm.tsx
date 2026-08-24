@@ -21,7 +21,7 @@ export default function BatchcodeForm({ task, onSubmit, loading }: TaskFormProps
   return (
     <div className="space-y-3 mt-2">
       <BatchCodeInfo job={task.jobId} />
-      <label className="flex items-center gap-2 text-sm text-gray-700 rounded-lg border border-gray-200 px-3 py-2">
+      <label className="flex items-center gap-2 text-sm text-ink-soft rounded-lg border border-line px-3 py-2">
         <input type="checkbox" checked={qmApproved} onChange={e => setQmApproved(e.target.checked)} />
         <span>QM approved the batch-code sample</span>
       </label>
@@ -29,10 +29,10 @@ export default function BatchcodeForm({ task, onSubmit, loading }: TaskFormProps
         onTotalChange={setTotal} productSku={task.jobId?.clientSku ?? undefined}
         categories={['front_label', 'back_label', 'jar_label', 'printed_pouch']} />
       <button onClick={complete} disabled={loading || !qmApproved}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Batch Coding'}
       </button>
-      {!qmApproved && <p className="text-[11px] text-amber-600">Confirm the QM approved the batch-code sample to complete.</p>}
+      {!qmApproved && <p className="text-[11px] text-warn">Confirm the QM approved the batch-code sample to complete.</p>}
     </div>
   )
 }

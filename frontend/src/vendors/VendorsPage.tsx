@@ -54,65 +54,65 @@ export default function VendorsPage() {
     finally { setSavingRow(null) }
   }
 
-  const inp = 'mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm'
+  const inp = 'mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm'
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-4">
-      <h1 className="font-semibold text-gray-900">Vendors</h1>
-      <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
-      <p className="text-xs text-gray-400">Suppliers for all material types. Payment terms (credit days) drive when a received PO becomes a payable due.</p>
+    <div className="min-h-screen bg-surface-alt p-4 max-w-2xl mx-auto space-y-4">
+      <h1 className="font-semibold text-ink">Vendors</h1>
+      <a href="/admin" className="text-sm text-accent">← System Admin</a>
+      <p className="text-xs text-ink-faint">Suppliers for all material types. Payment terms (credit days) drive when a received PO becomes a payable due.</p>
 
       {/* Add vendor */}
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
         <p className="font-semibold text-sm">Add vendor</p>
-        <label className="text-xs text-gray-500 block">Vendor name
+        <label className="text-xs text-ink-soft block">Vendor name
           <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Rainier Foods" className={inp} />
         </label>
-        <label className="text-xs text-gray-500 block">Address <span className="text-gray-400">(optional)</span>
+        <label className="text-xs text-ink-soft block">Address <span className="text-ink-faint">(optional)</span>
           <input value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} className={inp} />
         </label>
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-gray-500">GSTIN <span className="text-gray-400">(optional)</span>
+          <label className="text-xs text-ink-soft">GSTIN <span className="text-ink-faint">(optional)</span>
             <input value={form.gstin} onChange={e => setForm(f => ({ ...f, gstin: e.target.value }))} className={inp} />
           </label>
-          <label className="text-xs text-gray-500">Contact <span className="text-gray-400">(optional)</span>
+          <label className="text-xs text-ink-soft">Contact <span className="text-ink-faint">(optional)</span>
             <input value={form.contact} onChange={e => setForm(f => ({ ...f, contact: e.target.value }))} className={inp} />
           </label>
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-gray-500">Payment terms (days) <span className="text-gray-400">credit they give us</span>
+          <label className="text-xs text-ink-soft">Payment terms (days) <span className="text-ink-faint">credit they give us</span>
             <input type="number" min={0} max={365} value={form.paymentTermsDays} onChange={e => setForm(f => ({ ...f, paymentTermsDays: e.target.value }))} placeholder="0" className={inp} />
           </label>
-          <label className="text-xs text-gray-500">Billing email <span className="text-gray-400">(for reminders)</span>
+          <label className="text-xs text-ink-soft">Billing email <span className="text-ink-faint">(for reminders)</span>
             <input type="email" value={form.billingEmail} onChange={e => setForm(f => ({ ...f, billingEmail: e.target.value }))} placeholder="ap@vendor.com" className={inp} />
           </label>
         </div>
-        {err && <p className="text-xs text-red-600">{err}</p>}
-        <button onClick={add} disabled={saving} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">{saving ? 'Saving…' : 'Add vendor'}</button>
+        {err && <p className="text-xs text-bad">{err}</p>}
+        <button onClick={add} disabled={saving} className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">{saving ? 'Saving…' : 'Add vendor'}</button>
       </div>
 
       {/* Vendor list + inline AP-terms edit */}
       {vendors.length > 0 && (
-        <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-gray-500">Vendors ({vendors.length}) · payment terms</p>
+        <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
+          <p className="text-xs font-medium text-ink-soft">Vendors ({vendors.length}) · payment terms</p>
           {vendors.map(v => (
             <div key={v._id} className="border-t first:border-t-0 pt-2 first:pt-0 space-y-1.5">
-              <span className="text-sm font-medium text-gray-800 truncate block">{v.name}</span>
+              <span className="text-sm font-medium text-ink truncate block">{v.name}</span>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="text-[11px] text-gray-500 flex items-center gap-1">
+                <label className="text-[11px] text-ink-soft flex items-center gap-1">
                   Terms
                   <input type="number" min={0} max={365} value={v.paymentTermsDays ?? 0}
                     onChange={e => updateVendor(v._id, { paymentTermsDays: Number(e.target.value) })}
-                    className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" /> days
+                    className="w-16 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" /> days
                 </label>
                 <input type="email" value={v.billingEmail ?? ''} placeholder="billing email"
                   onChange={e => updateVendor(v._id, { billingEmail: e.target.value })}
-                  className="flex-1 min-w-[10rem] border border-gray-200 rounded px-2 py-1 text-sm" />
-                <label className="text-[11px] text-gray-600 flex items-center gap-1">
+                  className="flex-1 min-w-[10rem] border border-line rounded px-2 py-1 text-sm" />
+                <label className="text-[11px] text-ink-soft flex items-center gap-1">
                   <input type="checkbox" checked={!!v.sendReminders} onChange={e => updateVendor(v._id, { sendReminders: e.target.checked })} />
                   email vendor
                 </label>
                 <button onClick={() => saveVendor(v)} disabled={savingRow === v._id || !dirty.has(v._id)}
-                  className="ml-auto bg-gray-900 text-white rounded px-3 py-1 text-xs font-semibold disabled:opacity-40">
+                  className="ml-auto bg-ink text-canvas rounded px-3 py-1 text-xs font-semibold disabled:opacity-40">
                   {savingRow === v._id ? 'Saving…' : dirty.has(v._id) ? 'Save' : 'Saved'}</button>
               </div>
             </div>

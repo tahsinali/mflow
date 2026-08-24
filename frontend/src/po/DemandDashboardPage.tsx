@@ -37,24 +37,24 @@ const u = (n: number) => `${n.toLocaleString('en-IN')} u`
 
 // Delivered % → chip colour. A short-close reads red, a healthy fill green, partial amber.
 function pctTone(pct: number): string {
-  if (pct >= 90) return 'bg-green-100 text-green-700'
-  if (pct >= 50) return 'bg-amber-100 text-amber-700'
-  return 'bg-red-100 text-red-700'
+  if (pct >= 90) return 'bg-good-soft text-good'
+  if (pct >= 50) return 'bg-warn-soft text-warn'
+  return 'bg-bad-soft text-bad'
 }
 function statusTone(status: string): string {
-  if (status === 'expired') return 'bg-red-100 text-red-700'
-  if (status === 'completed') return 'bg-gray-200 text-gray-700'
-  if (status === 'created') return 'bg-green-100 text-green-700'
-  return 'bg-blue-100 text-blue-700' // review
+  if (status === 'expired') return 'bg-bad-soft text-bad'
+  if (status === 'completed') return 'bg-line text-ink-soft'
+  if (status === 'created') return 'bg-good-soft text-good'
+  return 'bg-accent-soft text-accent' // review
 }
 
 // The AI summary is a bullet list ("- " per line). Render it as a real list; fall back to a paragraph
 // for any single-line (or legacy prose) summary. Leading "- "/"• " markers are stripped.
 function SummaryBullets({ text }: { text: string }) {
   const items = text.split('\n').map(l => l.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean)
-  if (items.length <= 1) return <p className="text-sm text-gray-800 leading-snug">{items[0] ?? text}</p>
+  if (items.length <= 1) return <p className="text-sm text-ink leading-snug">{items[0] ?? text}</p>
   return (
-    <ul className="text-sm text-gray-800 leading-snug list-disc pl-4 space-y-0.5">
+    <ul className="text-sm text-ink leading-snug list-disc pl-4 space-y-0.5">
       {items.map((it, i) => <li key={i}>{it}</li>)}
     </ul>
   )
@@ -129,55 +129,55 @@ export default function DemandDashboardPage() {
       <div className="flex items-center justify-between mb-1">
         <h1 className="text-lg font-semibold">Demand Dashboard</h1>
         <button onClick={load} disabled={loading}
-          className="text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50">↻ Refresh</button>
+          className="text-xs text-ink-soft hover:text-ink disabled:opacity-50">↻ Refresh</button>
       </div>
-      <p className="text-xs text-gray-400 mb-2">Every sales order, with a short summary of how its fulfilment is going. Numbers are exact; the wording is AI-generated.</p>
+      <p className="text-xs text-ink-faint mb-2">Every sales order, with a short summary of how its fulfilment is going. Numbers are exact; the wording is AI-generated.</p>
 
       {/* Scope — states exactly what's on screen: open orders are always shown; closed ones within the window. */}
       <div className="flex items-center gap-2 flex-wrap mb-3">
         {scope && (
-          <span className="text-xs text-gray-500">
-            <b className="text-gray-700">{scope.total}</b> sales order{scope.total === 1 ? '' : 's'}
+          <span className="text-xs text-ink-soft">
+            <b className="text-ink-soft">{scope.total}</b> sales order{scope.total === 1 ? '' : 's'}
             {clientFilter && <> · filtered to {clientFilter}</>}
-            <span className="text-gray-400"> — {scope.open} open (all dates) · {scope.closed} closed in {(RANGE_LABELS[scope.range] ?? '').toLowerCase()}</span>
+            <span className="text-ink-faint"> — {scope.open} open (all dates) · {scope.closed} closed in {(RANGE_LABELS[scope.range] ?? '').toLowerCase()}</span>
           </span>
         )}
-        <span className="text-gray-300">·</span>
-        <label className="flex items-center gap-1 text-xs text-gray-500">
+        <span className="text-ink-faint">·</span>
+        <label className="flex items-center gap-1 text-xs text-ink-soft">
           Closed orders
           <select value={range} onChange={e => setRange(e.target.value)}
-            className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
+            className="text-xs border border-line rounded-lg px-2 py-1 bg-surface">
             {(Object.keys(RANGE_LABELS) as RangeKey[]).map(k => <option key={k} value={k}>{RANGE_LABELS[k]}</option>)}
           </select>
         </label>
         {range === 'custom' && (
-          <label className="flex items-center gap-1 text-xs text-gray-500">
+          <label className="flex items-center gap-1 text-xs text-ink-soft">
             <input type="date" value={customFrom} max={customTo || undefined} onChange={e => setCustomFrom(e.target.value)}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" />
-            <span className="text-gray-400">→</span>
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" />
+            <span className="text-ink-faint">→</span>
             <input type="date" value={customTo} min={customFrom || undefined} onChange={e => setCustomTo(e.target.value)}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" />
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" />
           </label>
         )}
         {clients.length >= 2 && (
-          <label className="flex items-center gap-1 text-xs text-gray-500">
+          <label className="flex items-center gap-1 text-xs text-ink-soft">
             Client
             <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[12rem]">
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface max-w-[12rem]">
               <option value="">All clients</option>
               {clients.map(c => <option key={c.name} value={c.name}>{c.short || c.name}</option>)}
             </select>
           </label>
         )}
       </div>
-      <p className="text-[11px] text-gray-400 mb-3 -mt-1">
+      <p className="text-[11px] text-ink-faint mb-3 -mt-1">
         Open orders (in review / in production) are always shown regardless of date. The window only sets how much history to include: delivered and short-closed orders appear when their dispatch target falls within it
         {scope && scope.range !== 'custom' && <> ({fmtDate(scope.from)} – {fmtDate(scope.to)})</>}.
-        {range === 'custom' && !customReady && <span className="text-amber-500"> Pick both dates.</span>}
+        {range === 'custom' && !customReady && <span className="text-warn"> Pick both dates.</span>}
       </p>
 
-      {err && <p className="text-sm text-red-600 mb-2">{err}</p>}
-      {loading && <p className="text-sm text-gray-500">Loading…</p>}
+      {err && <p className="text-sm text-bad mb-2">{err}</p>}
+      {loading && <p className="text-sm text-ink-soft">Loading…</p>}
 
       <div className="space-y-3">
         {visible.map(r => {
@@ -186,43 +186,43 @@ export default function DemandDashboardPage() {
           const cancelledLines = r.lines.filter(l => l.cancelled).length
           const cancelledKids = r.makeupChildren.filter(c => c.status === 'cancelled').length
           return (
-            <div key={r.id} className="border border-gray-200 rounded-lg overflow-hidden">
+            <div key={r.id} className="border border-line rounded-lg overflow-hidden">
               {/* Header — PO number(s), client, target, status + delivered% */}
               <div className="flex items-start justify-between gap-3 px-4 pt-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-semibold text-gray-900">{r.soCode}</span>
+                    <span className="font-semibold text-ink">{r.soCode}</span>
                     <span className={`px-2 py-0.5 rounded text-[11px] ${statusTone(r.status)}`}>{statusLabel(r)}</span>
                     <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${pctTone(r.deliveredPct)}`}>{r.deliveredPct}% {r.closed ? 'delivered' : 'shipped'}</span>
                     {/* Packing-completion score — production progress (batch-code→pack→dispatch), distinct
                         from delivered%. Only meaningful while open; a closed order is done by definition. */}
                     {!r.closed && (
-                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-indigo-50 text-indigo-700"
+                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-accent-soft text-accent"
                         title="Packing completion: batch-code → pack → dispatch, weighted by units. Credits packed-but-not-yet-shipped work.">
                         {r.completionPct}% complete
                       </span>
                     )}
                     {r.qcHeldLines > 0 && (
-                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-red-100 text-red-700"
+                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-bad-soft text-bad"
                         title="Line(s) quarantined on a failed quality gate — blocking dispatch">
                         ⚠ {r.qcHeldLines} QC hold
                       </span>
                     )}
                     {r.qcPendingLines > 0 && (
-                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-amber-100 text-amber-700"
+                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-warn-soft text-warn"
                         title="Line(s) packed and awaiting QC sign-off">
                         {r.qcPendingLines} awaiting QC
                       </span>
                     )}
-                    <span className={`text-xs font-medium ${r.dueStatus === 'past' && !r.closed ? 'text-red-600' : 'text-gray-600'}`}>
+                    <span className={`text-xs font-medium ${r.dueStatus === 'past' && !r.closed ? 'text-bad' : 'text-ink-soft'}`}>
                       {r.closed ? 'target' : 'due'} {fmtDate(r.dispatchTargetDate)}
                     </span>
                   </div>
-                  <div className="text-xs text-gray-500 mt-0.5" title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>
+                  <div className="text-xs text-ink-soft mt-0.5" title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>
                     {r.poNumbers.length ? r.poNumbers.join(' + ') : '(no PO number)'} · {r.clientShortName ?? r.clientName ?? '—'}
                   </div>
                 </div>
-                <div className="text-right text-xs text-gray-500 shrink-0">
+                <div className="text-right text-xs text-ink-soft shrink-0">
                   <div>{u(r.deliveredUnits)} / {u(r.orderedUnits)}</div>
                   <div>{kg(r.deliveredKg)} / {kg(r.orderedKg)}</div>
                 </div>
@@ -231,32 +231,32 @@ export default function DemandDashboardPage() {
               {/* AI narrative */}
               <div className="px-4 py-2">
                 {generating
-                  ? <p className="text-sm text-gray-400 italic">Generating summary…</p>
+                  ? <p className="text-sm text-ink-faint italic">Generating summary…</p>
                   : r.summary
                     ? <div>
                         <SummaryBullets text={r.summary} />
-                        {r.summaryStale && <span className="text-amber-500 text-xs" title="Underlying numbers changed since this was written">· stale</span>}
+                        {r.summaryStale && <span className="text-warn text-xs" title="Underlying numbers changed since this was written">· stale</span>}
                       </div>
-                    : <p className="text-sm text-gray-400 italic">No summary yet.</p>}
+                    : <p className="text-sm text-ink-faint italic">No summary yet.</p>}
               </div>
 
               {/* Footer — expand + regenerate */}
               <div className="flex items-center justify-between px-4 pb-2">
-                <button className="text-xs text-blue-600 hover:underline"
+                <button className="text-xs text-accent hover:underline"
                   onClick={() => setOpen(o => ({ ...o, [r.id]: !o[r.id] }))}>
                   {isOpen ? '▾ Hide lines' : `▸ ${r.lines.length} line${r.lines.length === 1 ? '' : 's'}`}
-                  {cancelledLines > 0 && <span className="text-red-500"> · {cancelledLines} cancelled</span>}
-                  {cancelledKids > 0 && <span className="text-red-500"> · {cancelledKids} makeup cancelled</span>}
+                  {cancelledLines > 0 && <span className="text-bad"> · {cancelledLines} cancelled</span>}
+                  {cancelledKids > 0 && <span className="text-bad"> · {cancelledKids} makeup cancelled</span>}
                 </button>
-                <button className="text-xs text-gray-400 hover:text-gray-700 disabled:opacity-40"
+                <button className="text-xs text-ink-faint hover:text-ink-soft disabled:opacity-40"
                   disabled={generating} onClick={() => generate([r.id], true)}>↻ Reword</button>
               </div>
 
               {isOpen && (
-                <div className="border-t border-gray-100 bg-gray-50/60 px-4 py-2">
+                <div className="border-t border-line-soft bg-surface-alt/60 px-4 py-2">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="text-[11px] text-gray-500">
+                      <tr className="text-[11px] text-ink-soft">
                         <th className="text-left font-medium py-1">SKU</th>
                         <th className="text-right font-medium py-1">Ordered</th>
                         <th className="text-right font-medium py-1">Delivered</th>
@@ -265,12 +265,12 @@ export default function DemandDashboardPage() {
                     </thead>
                     <tbody>
                       {r.lines.map((l, i) => (
-                        <tr key={i} className={`border-t border-gray-100 ${l.cancelled ? 'text-red-600' : 'text-gray-800'}`}>
+                        <tr key={i} className={`border-t border-line-soft ${l.cancelled ? 'text-bad' : 'text-ink'}`}>
                           <td className="py-1 pr-2">
                             {l.sku}
                             {l.cancelled && <span className="ml-1 text-[10px] uppercase tracking-wide">cancelled</span>}
-                            {l.qcStatus === 'held' && <span className="ml-1 px-1 py-0.5 rounded text-[10px] bg-red-100 text-red-700">QC hold</span>}
-                            {l.qcStatus === 'pending' && <span className="ml-1 px-1 py-0.5 rounded text-[10px] bg-amber-100 text-amber-700">awaiting QC</span>}
+                            {l.qcStatus === 'held' && <span className="ml-1 px-1 py-0.5 rounded text-[10px] bg-bad-soft text-bad">QC hold</span>}
+                            {l.qcStatus === 'pending' && <span className="ml-1 px-1 py-0.5 rounded text-[10px] bg-warn-soft text-warn">awaiting QC</span>}
                           </td>
                           <td className="py-1 text-right whitespace-nowrap">{l.orderedUnits} u · {l.orderedKg} kg</td>
                           <td className="py-1 text-right whitespace-nowrap">{l.deliveredUnits} u · {l.deliveredKg} kg</td>
@@ -282,21 +282,21 @@ export default function DemandDashboardPage() {
                   {/* Packing funnel — where in-flight production stands, ahead of dispatch. */}
                   {(r.codedUnits > 0 || r.packedUnits > 0) && (
                     <div className="mt-2 flex items-center gap-1.5 flex-wrap text-[11px]">
-                      <span className="text-gray-500">Funnel:</span>
-                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">{u(r.orderedUnits)} ordered</span>
-                      <span className="text-gray-400">→</span>
-                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">{u(r.codedUnits)} batch-coded</span>
-                      <span className="text-gray-400">→</span>
-                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">{u(r.packedUnits)} packed</span>
-                      <span className="text-gray-400">→</span>
-                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">{u(r.deliveredUnits)} delivered</span>
+                      <span className="text-ink-soft">Funnel:</span>
+                      <span className="px-1.5 py-0.5 rounded bg-surface-alt text-ink-soft">{u(r.orderedUnits)} ordered</span>
+                      <span className="text-ink-faint">→</span>
+                      <span className="px-1.5 py-0.5 rounded bg-surface-alt text-ink-soft">{u(r.codedUnits)} batch-coded</span>
+                      <span className="text-ink-faint">→</span>
+                      <span className="px-1.5 py-0.5 rounded bg-surface-alt text-ink-soft">{u(r.packedUnits)} packed</span>
+                      <span className="text-ink-faint">→</span>
+                      <span className="px-1.5 py-0.5 rounded bg-surface-alt text-ink-soft">{u(r.deliveredUnits)} delivered</span>
                     </div>
                   )}
                   {r.makeupChildren.length > 0 && (
                     <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] text-gray-500">Makeup jobs:</span>
+                      <span className="text-[11px] text-ink-soft">Makeup jobs:</span>
                       {r.makeupChildren.map((c, i) => (
-                        <span key={i} className={`px-1.5 py-0.5 rounded text-[11px] ${c.status === 'cancelled' ? 'bg-red-100 text-red-700' : c.status === 'superseded' ? 'bg-gray-200 text-gray-600' : 'bg-gray-100 text-gray-700'}`}>
+                        <span key={i} className={`px-1.5 py-0.5 rounded text-[11px] ${c.status === 'cancelled' ? 'bg-bad-soft text-bad' : c.status === 'superseded' ? 'bg-line text-ink-soft' : 'bg-surface-alt text-ink-soft'}`}>
                           {c.shortId ?? '—'} · {c.targetUnits} u · {c.status}
                         </span>
                       ))}
@@ -308,7 +308,7 @@ export default function DemandDashboardPage() {
           )
         })}
         {!loading && visible.length === 0 && (
-          <p className="text-sm text-gray-500">{rows.length === 0 ? 'No sales orders yet.' : 'No sales orders match the current filter.'}</p>
+          <p className="text-sm text-ink-soft">{rows.length === 0 ? 'No sales orders yet.' : 'No sales orders match the current filter.'}</p>
         )}
       </div>
     </div>

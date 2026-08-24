@@ -43,12 +43,12 @@ const PAID_VIA: { value: string; label: string }[] = [
 const paidViaLabel = (v: string) => PAID_VIA.find(p => p.value === v)?.label
 
 const STATUS_PILL: Record<Status, string> = {
-  draft: 'bg-gray-100 text-gray-600',
-  logged: 'bg-blue-100 text-blue-700',
-  needs_info: 'bg-amber-100 text-amber-700',
-  verified: 'bg-emerald-100 text-emerald-700',
-  rejected: 'bg-rose-100 text-rose-700',
-  withdrawn: 'bg-gray-100 text-gray-400',
+  draft: 'bg-surface-alt text-ink-soft',
+  logged: 'bg-accent-soft text-accent',
+  needs_info: 'bg-warn-soft text-warn',
+  verified: 'bg-good-soft text-good',
+  rejected: 'bg-bad-soft text-bad',
+  withdrawn: 'bg-surface-alt text-ink-faint',
 }
 const STATUS_LABEL: Record<Status, string> = {
   draft: 'Draft', logged: 'Awaiting verification', needs_info: 'Needs changes',
@@ -80,29 +80,29 @@ function StatusPill({ status }: { status: Status }) {
 function MetaLine({ exp }: { exp: Expense }) {
   const bits = [exp.payee && `Paid to ${exp.payee}`, exp.paidVia && paidViaLabel(exp.paidVia), exp.purpose].filter(Boolean)
   if (!bits.length) return null
-  return <div className="text-xs text-gray-500 mt-1">{bits.join(' · ')}</div>
+  return <div className="text-xs text-ink-soft mt-1">{bits.join(' · ')}</div>
 }
 
 function LineList({ lines }: { lines: Line[] }) {
   return (
     <div className="space-y-2">
       {lines.map((l, i) => (
-        <div key={i} className="border border-gray-100 rounded-lg p-2.5">
+        <div key={i} className="border border-line-soft rounded-lg p-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="text-sm font-medium">{l.categoryLabel}</div>
             <div className="text-sm font-bold tabular-nums">{rupees(l.amount)}</div>
           </div>
-          <div className="text-xs text-gray-400">{fmtDate(l.expenseDate)}{l.description ? ` · ${l.description}` : ''}</div>
+          <div className="text-xs text-ink-faint">{fmtDate(l.expenseDate)}{l.description ? ` · ${l.description}` : ''}</div>
           {l.receipts.length > 0 && (
             <div className="flex gap-1.5 mt-2">
               {l.receipts.map((r, j) => (
                 <a key={j} href={r.url} target="_blank" rel="noreferrer" className="shrink-0">
-                  <img src={r.url} alt="receipt" className="h-12 w-12 rounded object-cover border border-gray-200" />
+                  <img src={r.url} alt="receipt" className="h-12 w-12 rounded object-cover border border-line" />
                 </a>
               ))}
             </div>
           )}
-          {l.noReceipt && <div className="text-xs text-amber-600 mt-1">No receipt — {l.noReceiptReason}</div>}
+          {l.noReceipt && <div className="text-xs text-warn mt-1">No receipt — {l.noReceiptReason}</div>}
         </div>
       ))}
     </div>
@@ -112,13 +112,13 @@ function LineList({ lines }: { lines: Line[] }) {
 function History({ history }: { history: HistoryEvent[] }) {
   if (!history.length) return null
   return (
-    <div className="mt-3 border-t border-gray-100 pt-3">
-      <div className="text-xs font-medium text-gray-500 mb-1.5">History</div>
+    <div className="mt-3 border-t border-line-soft pt-3">
+      <div className="text-xs font-medium text-ink-soft mb-1.5">History</div>
       <div className="space-y-1">
         {history.map((h, i) => (
-          <div key={i} className="text-xs text-gray-500 flex gap-2">
-            <span className="text-gray-400 shrink-0">{fmtDate(h.at)}</span>
-            <span><span className="font-medium text-gray-700">{EVENT_LABEL[h.event] ?? h.event}</span>
+          <div key={i} className="text-xs text-ink-soft flex gap-2">
+            <span className="text-ink-faint shrink-0">{fmtDate(h.at)}</span>
+            <span><span className="font-medium text-ink-soft">{EVENT_LABEL[h.event] ?? h.event}</span>
               {h.byName ? ` by ${h.byName}` : ''}{h.note ? ` — ${h.note}` : ''}</span>
           </div>
         ))}
@@ -151,17 +151,17 @@ function MyExpensesView() {
         <h1 className="text-xl font-bold">Expenses</h1>
         {canLog && (
           <button onClick={() => setEditing('new')}
-            className="bg-gray-900 text-white rounded-lg px-3 py-2 text-sm font-medium flex items-center gap-1.5 shrink-0">
+            className="bg-ink text-canvas rounded-lg px-3 py-2 text-sm font-medium flex items-center gap-1.5 shrink-0">
             <Plus className="w-4 h-4" /> Log expense
           </button>
         )}
       </div>
-      <p className="text-sm text-gray-500 mb-5">Record an expense paid from the business account when receiving or shipping goods — no reimbursement needed.</p>
+      <p className="text-sm text-ink-soft mb-5">Record an expense paid from the business account when receiving or shipping goods — no reimbursement needed.</p>
 
-      {loading && <div className="text-sm text-gray-400">Loading…</div>}
-      {!loading && err && <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>}
+      {loading && <div className="text-sm text-ink-faint">Loading…</div>}
+      {!loading && err && <div className="text-sm text-ink-soft bg-surface border border-line rounded-lg p-4">{err}</div>}
       {!loading && !err && expenses.length === 0 && (
-        <div className="text-center py-16 text-gray-400">
+        <div className="text-center py-16 text-ink-faint">
           <Wallet className="w-10 h-10 mx-auto mb-3 opacity-40" />
           <div className="text-sm">No expenses logged yet.</div>
         </div>
@@ -169,11 +169,11 @@ function MyExpensesView() {
 
       <div className="space-y-2">
         {expenses.map(c => (
-          <div key={c._id} className="bg-white border border-gray-200 rounded-lg p-3">
+          <div key={c._id} className="bg-surface border border-line rounded-lg p-3">
             <div className="flex items-center gap-3">
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-sm">{c.lines.map(l => l.categoryLabel).join(', ') || 'Expense'}</div>
-                <div className="text-xs text-gray-400">{fmtDate(c.createdAt)} · {c.lines.length} item{c.lines.length === 1 ? '' : 's'}{c.payee ? ` · ${c.payee}` : ''}</div>
+                <div className="text-xs text-ink-faint">{fmtDate(c.createdAt)} · {c.lines.length} item{c.lines.length === 1 ? '' : 's'}{c.payee ? ` · ${c.payee}` : ''}</div>
               </div>
               <div className="text-right shrink-0">
                 <div className="font-bold text-sm tabular-nums">{rupees(c.total)}</div>
@@ -181,18 +181,18 @@ function MyExpensesView() {
               </div>
             </div>
             {c.status === 'needs_info' && c.sendBackReason && (
-              <div className="text-xs text-amber-700 bg-amber-50 rounded p-2 mt-2">Changes requested: {c.sendBackReason}</div>
+              <div className="text-xs text-warn bg-warn-soft rounded p-2 mt-2">Changes requested: {c.sendBackReason}</div>
             )}
             {c.status === 'rejected' && c.rejectReason && (
-              <div className="text-xs text-rose-700 bg-rose-50 rounded p-2 mt-2">Rejected: {c.rejectReason}</div>
+              <div className="text-xs text-bad bg-bad-soft rounded p-2 mt-2">Rejected: {c.rejectReason}</div>
             )}
             <div className="flex gap-2 mt-2 items-center">
               {(c.status === 'draft' || c.status === 'needs_info') && (
-                <button onClick={() => setEditing(c)} className="text-xs font-medium text-gray-700 border border-gray-200 rounded-lg px-2.5 py-1.5">
+                <button onClick={() => setEditing(c)} className="text-xs font-medium text-ink-soft border border-line rounded-lg px-2.5 py-1.5">
                   {c.status === 'needs_info' ? 'Fix & resubmit' : 'Edit'}
                 </button>
               )}
-              <button onClick={() => setEditing(c)} className="text-xs text-gray-500 px-1.5 py-1.5">View</button>
+              <button onClick={() => setEditing(c)} className="text-xs text-ink-soft px-1.5 py-1.5">View</button>
               <AddReceipt expense={c} onDone={load} />
             </div>
           </div>
@@ -331,15 +331,15 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
-      <div className="bg-white w-full sm:max-w-lg sm:rounded-xl rounded-t-xl max-h-[92vh] overflow-y-auto p-4" onClick={e => e.stopPropagation()}>
+      <div className="bg-surface w-full sm:max-w-lg sm:rounded-xl rounded-t-xl max-h-[92vh] overflow-y-auto p-4" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2 mb-3">
-          <button onClick={onClose} className="text-gray-400"><ChevronLeft className="w-5 h-5" /></button>
+          <button onClick={onClose} className="text-ink-faint"><ChevronLeft className="w-5 h-5" /></button>
           <h2 className="text-lg font-bold">{!expense ? 'Log expense' : editable ? 'Edit expense' : 'Expense'}</h2>
           {expense && <span className="ml-auto"><StatusPill status={expense.status} /></span>}
         </div>
 
         {expense && expense.status === 'needs_info' && expense.sendBackReason && (
-          <div className="text-sm text-amber-700 bg-amber-50 rounded-lg p-2.5 mb-3">Changes requested: {expense.sendBackReason}</div>
+          <div className="text-sm text-warn bg-warn-soft rounded-lg p-2.5 mb-3">Changes requested: {expense.sendBackReason}</div>
         )}
 
         {!editable && expense ? (
@@ -353,32 +353,32 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
               <label className="block text-sm col-span-2">
-                <span className="text-gray-600">Paid to (payee)</span>
+                <span className="text-ink-soft">Paid to (payee)</span>
                 <input value={payee} onChange={e => setPayee(e.target.value)} placeholder="e.g. Ganesh Transport"
-                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
               </label>
               <label className="block text-sm col-span-2">
-                <span className="text-gray-600">What was it for?</span>
+                <span className="text-ink-soft">What was it for?</span>
                 <input value={purpose} onChange={e => setPurpose(e.target.value)} placeholder="e.g. inbound wheat unloading labour"
-                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
               </label>
               <label className="block text-sm col-span-2">
-                <span className="text-gray-600">How was it paid?</span>
+                <span className="text-ink-soft">How was it paid?</span>
                 <select value={paidVia} onChange={e => setPaidVia(e.target.value)}
-                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+                  className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm bg-surface">
                   {PAID_VIA.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
                 </select>
               </label>
               {canDue && (
                 <div className="col-span-2">
-                  <span className="text-gray-600 text-sm">When?</span>
+                  <span className="text-ink-soft text-sm">When?</span>
                   <div className="mt-1 flex gap-2">
                     <button type="button" onClick={() => setPaymentTiming('paid')}
-                      className={`flex-1 rounded-lg px-3 py-2 text-sm border ${paymentTiming === 'paid' ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-medium' : 'border-gray-200 text-gray-600'}`}>
+                      className={`flex-1 rounded-lg px-3 py-2 text-sm border ${paymentTiming === 'paid' ? 'bg-good-soft border-good text-good font-medium' : 'border-line text-ink-soft'}`}>
                       Already paid
                     </button>
                     <button type="button" onClick={() => setPaymentTiming('due')}
-                      className={`flex-1 rounded-lg px-3 py-2 text-sm border ${paymentTiming === 'due' ? 'bg-amber-50 border-amber-300 text-amber-800 font-medium' : 'border-gray-200 text-gray-600'}`}>
+                      className={`flex-1 rounded-lg px-3 py-2 text-sm border ${paymentTiming === 'due' ? 'bg-warn-soft border-warn text-warn font-medium' : 'border-line text-ink-soft'}`}>
                       Owed — bill to pay
                     </button>
                   </div>
@@ -386,13 +386,13 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
               )}
               {canDue && paymentTiming === 'due' && (
                 <label className="block text-sm col-span-2">
-                  <span className="text-gray-600">Due date</span>
+                  <span className="text-ink-soft">Due date</span>
                   <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
-                    className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                    className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                 </label>
               )}
               <label className="block text-sm col-span-2">
-                <span className="text-gray-600">Client (optional)</span>
+                <span className="text-ink-soft">Client (optional)</span>
                 <select value={clientMode} onChange={e => {
                   const v = e.target.value
                   setClientMode(v)
@@ -401,7 +401,7 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
                     const c = clientRows.find(c => c.clientGstin === v)
                     if (c) { setClientName(c.clientName); setClientGstin(c.clientGstin) }
                   }
-                }} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+                }} className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm bg-surface">
                   <option value="">— none —</option>
                   {clientRows.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.shortName || c.clientName}</option>)}
                   <option value="manual">+ Enter manually</option>
@@ -410,50 +410,50 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
               {clientMode === 'manual' && (
                 <>
                   <label className="block text-sm">
-                    <span className="text-gray-600">Client name</span>
+                    <span className="text-ink-soft">Client name</span>
                     <input value={clientName} onChange={e => setClientName(e.target.value)} placeholder="if this cost is for one client"
-                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                      className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                   </label>
                   <label className="block text-sm">
-                    <span className="text-gray-600">Client GSTIN</span>
+                    <span className="text-ink-soft">Client GSTIN</span>
                     <input value={clientGstin} onChange={e => setClientGstin(e.target.value)}
-                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                      className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                   </label>
                 </>
               )}
             </div>
 
             {lines.map((l, i) => (
-              <div key={i} className="border border-gray-200 rounded-lg p-3">
+              <div key={i} className="border border-line rounded-lg p-3">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-gray-500">Item {i + 1}</span>
+                  <span className="text-xs font-medium text-ink-soft">Item {i + 1}</span>
                   {lines.length > 1 && (
-                    <button onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className="text-gray-400"><Trash2 className="w-4 h-4" /></button>
+                    <button onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className="text-ink-faint"><Trash2 className="w-4 h-4" /></button>
                   )}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block text-sm col-span-2">
-                    <span className="text-gray-600">Category</span>
+                    <span className="text-ink-soft">Category</span>
                     <select value={l.categoryKey} onChange={e => setLine(i, { categoryKey: e.target.value })}
-                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+                      className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm bg-surface">
                       <option value="">— pick —</option>
                       {categories.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
                     </select>
                   </label>
                   <label className="block text-sm">
-                    <span className="text-gray-600">Amount (₹)</span>
+                    <span className="text-ink-soft">Amount (₹)</span>
                     <input type="number" min={0} value={l.amount} onChange={e => setLine(i, { amount: e.target.value })}
-                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm tabular-nums" />
+                      className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm tabular-nums" />
                   </label>
                   <label className="block text-sm">
-                    <span className="text-gray-600">Date</span>
+                    <span className="text-ink-soft">Date</span>
                     <input type="date" value={l.expenseDate} onChange={e => setLine(i, { expenseDate: e.target.value })}
-                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                      className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                   </label>
                   <label className="block text-sm col-span-2">
-                    <span className="text-gray-600">Description</span>
+                    <span className="text-ink-soft">Description</span>
                     <input value={l.description} onChange={e => setLine(i, { description: e.target.value })} placeholder="e.g. hamali charges"
-                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                      className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                   </label>
                 </div>
                 <div className="mt-2">
@@ -461,41 +461,41 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
                     <div className="flex gap-1.5 mb-2 flex-wrap">
                       {l.existingReceipts.map((url, j) => (
                         <div key={j} className="relative">
-                          <img src={url} alt="receipt" className="h-12 w-12 rounded object-cover border border-gray-200" />
+                          <img src={url} alt="receipt" className="h-12 w-12 rounded object-cover border border-line" />
                           <button onClick={() => setLine(i, { existingReceipts: l.existingReceipts.filter((_, k) => k !== j) })}
-                            className="absolute -top-1.5 -right-1.5 bg-white rounded-full border border-gray-300 p-0.5"><Trash2 className="w-3 h-3 text-gray-500" /></button>
+                            className="absolute -top-1.5 -right-1.5 bg-surface-solid rounded-full border border-line p-0.5"><Trash2 className="w-3 h-3 text-ink-soft" /></button>
                         </div>
                       ))}
                     </div>
                   )}
                   {!l.noReceipt && (
                     <>
-                      <span className="text-xs text-gray-500">Receipt photo(s)</span>
+                      <span className="text-xs text-ink-soft">Receipt photo(s)</span>
                       <LocalPhotoPicker files={l.newFiles} onChange={files => setLine(i, { newFiles: files })} disabled={saving} />
                     </>
                   )}
-                  <label className="flex items-center gap-2 text-xs text-gray-600 mt-2">
+                  <label className="flex items-center gap-2 text-xs text-ink-soft mt-2">
                     <input type="checkbox" checked={l.noReceipt} onChange={e => setLine(i, { noReceipt: e.target.checked })} />
                     No receipt available
                   </label>
                   {l.noReceipt && (
                     <input value={l.noReceiptReason} onChange={e => setLine(i, { noReceiptReason: e.target.value })} placeholder="Why is there no receipt?"
-                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                      className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                   )}
                 </div>
               </div>
             ))}
             <button onClick={() => setLines(ls => [...ls, emptyLine()])}
-              className="w-full border border-dashed border-gray-300 rounded-lg py-2 text-sm text-gray-500 flex items-center justify-center gap-1.5">
+              className="w-full border border-dashed border-line rounded-lg py-2 text-sm text-ink-soft flex items-center justify-center gap-1.5">
               <Plus className="w-4 h-4" /> Add another item
             </button>
 
             <div className="flex justify-between text-sm font-bold pt-1"><span>Total</span><span className="tabular-nums">{rupees(total)}</span></div>
-            {err && <p className="text-sm text-red-600">{err}</p>}
+            {err && <p className="text-sm text-bad">{err}</p>}
             <div className="flex gap-2 pt-1">
-              {expense && <button onClick={withdraw} disabled={saving} className="text-sm text-rose-600 px-2">Withdraw</button>}
-              <button onClick={saveDraft} disabled={saving} className="flex-1 border border-gray-200 rounded-lg py-2.5 text-sm disabled:opacity-50">Save draft</button>
-              <button onClick={submit} disabled={saving} className="flex-1 bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
+              {expense && <button onClick={withdraw} disabled={saving} className="text-sm text-bad px-2">Withdraw</button>}
+              <button onClick={saveDraft} disabled={saving} className="flex-1 border border-line rounded-lg py-2.5 text-sm disabled:opacity-50">Save draft</button>
+              <button onClick={submit} disabled={saving} className="flex-1 bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
                 {saving ? 'Working…' : expense?.status === 'needs_info' ? 'Resubmit' : 'Log expense'}
               </button>
             </div>
@@ -542,18 +542,18 @@ function ExpectedThisMonth({ onRecorded }: { onRecorded: () => void }) {
           const line = d.lines[0]
           const overdue = line?.expenseDate ? new Date(line.expenseDate) < new Date() : false
           return (
-            <div key={d._id} className="bg-white border border-gray-200 rounded-lg p-3 flex items-center gap-2">
+            <div key={d._id} className="bg-surface border border-line rounded-lg p-3 flex items-center gap-2">
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium truncate">{d.purpose || line?.categoryLabel || 'Recurring'}</div>
-                <div className="text-xs text-gray-400">
+                <div className="text-xs text-ink-faint">
                   {line?.categoryLabel} · {fmtDate(line?.expenseDate)}{d.paymentTiming === 'due' ? ' · bill' : ''}
                   {overdue ? ' · unconfirmed' : ''}
                 </div>
               </div>
               <input type="number" min={0} value={amounts[d._id] ?? ''} onChange={e => setAmounts(a => ({ ...a, [d._id]: e.target.value }))}
-                className="w-28 border border-gray-200 rounded-lg px-2 py-1.5 text-sm tabular-nums text-right" />
+                className="w-28 border border-line rounded-lg px-2 py-1.5 text-sm tabular-nums text-right" />
               <button onClick={() => record(d)} disabled={busy === d._id}
-                className="bg-indigo-600 text-white rounded-lg px-3 py-1.5 text-sm font-semibold disabled:opacity-50 whitespace-nowrap">Record</button>
+                className="bg-accent text-white rounded-lg px-3 py-1.5 text-sm font-semibold disabled:opacity-50 whitespace-nowrap">Record</button>
             </div>
           )
         })}
@@ -583,17 +583,17 @@ function MonthlyTotals() {
       <div className="flex items-center justify-between mt-1">
         <SectionLabel>Spent · {monthLabel}</SectionLabel>
         <div className="flex gap-1 -mt-1">
-          <button onClick={() => shift(-1)} className="text-gray-400 hover:text-gray-700 px-2 text-lg leading-none">‹</button>
-          <button onClick={() => shift(1)} className="text-gray-400 hover:text-gray-700 px-2 text-lg leading-none">›</button>
+          <button onClick={() => shift(-1)} className="text-ink-faint hover:text-ink-soft px-2 text-lg leading-none">‹</button>
+          <button onClick={() => shift(1)} className="text-ink-faint hover:text-ink-soft px-2 text-lg leading-none">›</button>
         </div>
       </div>
-      <div className="bg-white border border-gray-200 rounded-lg p-3 mb-2">
+      <div className="bg-surface border border-line rounded-lg p-3 mb-2">
         <div className="flex justify-between text-sm font-bold mb-2"><span>Total</span><span className="tabular-nums">{rupees(data.total)}</span></div>
         {data.byCategory.length === 0
-          ? <p className="text-sm text-gray-400">No recorded expenses this month.</p>
+          ? <p className="text-sm text-ink-faint">No recorded expenses this month.</p>
           : <div className="space-y-1">
               {data.byCategory.map(c => (
-                <div key={c.categoryKey} className="flex justify-between text-sm text-gray-600">
+                <div key={c.categoryKey} className="flex justify-between text-sm text-ink-soft">
                   <span className="truncate">{c.categoryLabel}</span>
                   <span className="tabular-nums">{rupees(c.total)}</span>
                 </div>
@@ -626,9 +626,9 @@ function VerifyQueueView({ canManage, canAdd }: { canManage: boolean; canAdd: bo
     <div className="max-w-2xl mx-auto px-4 py-5">
       <div className="flex items-baseline justify-between">
         <h1 className="text-xl font-bold mb-1">Expenses</h1>
-        {canAdd && <button onClick={() => setAdding(true)} className="text-sm font-medium text-blue-600 hover:text-blue-800">+ Add an expense</button>}
+        {canAdd && <button onClick={() => setAdding(true)} className="text-sm font-medium text-accent hover:text-accent">+ Add an expense</button>}
       </div>
-      <p className="text-sm text-gray-500 mb-5">
+      <p className="text-sm text-ink-soft mb-5">
         {canManage
           ? 'Verify expenses paid from the business account. Logged expenses post a settled cash-out to payables — verify that each was recorded correctly.'
           : canAdd
@@ -638,15 +638,15 @@ function VerifyQueueView({ canManage, canAdd }: { canManage: boolean; canAdd: bo
 
       {!loading && !err && (
         <div className="grid grid-cols-1 gap-3 mb-5">
-          <div className="bg-white border border-gray-200 rounded-lg p-3">
-            <div className="text-xs text-gray-400">Awaiting verification</div>
-            <div className="text-lg font-bold tabular-nums text-blue-700">{rupees(pendingAmt)}</div>
+          <div className="bg-surface border border-line rounded-lg p-3">
+            <div className="text-xs text-ink-faint">Awaiting verification</div>
+            <div className="text-lg font-bold tabular-nums text-accent">{rupees(pendingAmt)}</div>
           </div>
         </div>
       )}
 
-      {loading && <div className="text-sm text-gray-400">Loading…</div>}
-      {!loading && err && <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>}
+      {loading && <div className="text-sm text-ink-faint">Loading…</div>}
+      {!loading && err && <div className="text-sm text-ink-soft bg-surface border border-line rounded-lg p-4">{err}</div>}
 
       {canManage && <ExpectedThisMonth onRecorded={load} />}
       <MonthlyTotals />
@@ -654,7 +654,7 @@ function VerifyQueueView({ canManage, canAdd }: { canManage: boolean; canAdd: bo
       {!loading && !err && (
         <>
           <SectionLabel>To verify</SectionLabel>
-          {active.length === 0 && <div className="text-sm text-gray-400 py-4">Nothing waiting.</div>}
+          {active.length === 0 && <div className="text-sm text-ink-faint py-4">Nothing waiting.</div>}
           <div className="space-y-2">{active.map(c => <ExpenseRow key={c._id} exp={c} onClick={() => setSelected(c)} />)}</div>
 
           {history.length > 0 && (
@@ -673,15 +673,15 @@ function VerifyQueueView({ canManage, canAdd }: { canManage: boolean; canAdd: bo
 }
 
 const SectionLabel = ({ children }: { children: React.ReactNode }) =>
-  <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mt-5 mb-2">{children}</div>
+  <div className="text-xs font-semibold text-ink-faint uppercase tracking-wide mt-5 mb-2">{children}</div>
 
 function ExpenseRow({ exp, onClick }: { exp: Expense; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="w-full text-left bg-white border border-gray-200 rounded-lg p-3">
+    <button onClick={onClick} className="w-full text-left bg-surface border border-line rounded-lg p-3">
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className="font-medium text-sm">{exp.loggedByName || 'Staff'}{exp.payee ? ` → ${exp.payee}` : ''}</div>
-          <div className="text-xs text-gray-400">{fmtDate(exp.createdAt)} · {exp.lines.map(l => l.categoryLabel).join(', ')}</div>
+          <div className="text-xs text-ink-faint">{fmtDate(exp.createdAt)} · {exp.lines.map(l => l.categoryLabel).join(', ')}</div>
         </div>
         <div className="text-right shrink-0">
           <div className="font-bold text-sm tabular-nums">{rupees(exp.total)}</div>
@@ -715,13 +715,13 @@ function VerifyDrawer({ exp, canManage, onClose, onChanged }: { exp: Expense; ca
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
-      <div className="bg-white w-full sm:max-w-lg sm:rounded-xl rounded-t-xl max-h-[92vh] overflow-y-auto p-4" onClick={e => e.stopPropagation()}>
+      <div className="bg-surface w-full sm:max-w-lg sm:rounded-xl rounded-t-xl max-h-[92vh] overflow-y-auto p-4" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2 mb-1">
-          <button onClick={onClose} className="text-gray-400"><ChevronLeft className="w-5 h-5" /></button>
+          <button onClick={onClose} className="text-ink-faint"><ChevronLeft className="w-5 h-5" /></button>
           <h2 className="text-lg font-bold">{exp.loggedByName || 'Expense'}</h2>
           <span className="ml-auto"><StatusPill status={exp.status} /></span>
         </div>
-        <div className="text-sm text-gray-500 mb-1">{fmtDate(exp.createdAt)} · <span className="font-bold text-gray-800">{rupees(exp.total)}</span></div>
+        <div className="text-sm text-ink-soft mb-1">{fmtDate(exp.createdAt)} · <span className="font-bold text-ink">{rupees(exp.total)}</span></div>
         <MetaLine exp={exp} />
         <div className="mt-3" />
 
@@ -729,27 +729,27 @@ function VerifyDrawer({ exp, canManage, onClose, onChanged }: { exp: Expense; ca
         {canManage && <AddReceipt expense={exp} onDone={onChanged} />}
         <History history={exp.history} />
 
-        {err && <p className="text-sm text-red-600 mt-3">{err}</p>}
+        {err && <p className="text-sm text-bad mt-3">{err}</p>}
 
         {mode === 'send_back' || mode === 'reject' ? (
           <div className="mt-3 space-y-2">
             <textarea value={reason} onChange={e => setReason(e.target.value)} rows={2} autoFocus
               placeholder={mode === 'send_back' ? 'What needs fixing?' : 'Why is this rejected?'}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              className="w-full border border-line rounded-lg px-3 py-2 text-sm" />
             <div className="flex gap-2">
-              <button onClick={() => { setMode('view'); setReason('') }} className="flex-1 border border-gray-200 rounded-lg py-2.5 text-sm">Cancel</button>
+              <button onClick={() => { setMode('view'); setReason('') }} className="flex-1 border border-line rounded-lg py-2.5 text-sm">Cancel</button>
               <button onClick={mode === 'send_back' ? sendBack : reject} disabled={busy}
-                className={`flex-1 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50 ${mode === 'send_back' ? 'bg-amber-600' : 'bg-rose-600'}`}>
+                className={`flex-1 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50 ${mode === 'send_back' ? 'bg-warn' : 'bg-bad'}`}>
                 {mode === 'send_back' ? 'Send back' : 'Reject'}
               </button>
             </div>
           </div>
         ) : (
           <div className="flex flex-wrap gap-2 mt-4">
-            {canVerify && <button onClick={verify} disabled={busy} className="flex-1 min-w-[120px] bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">Verify</button>}
-            {canMarkPaid && <button onClick={markPaid} disabled={busy} className="flex-1 min-w-[120px] bg-indigo-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">Mark paid</button>}
-            {canVerify && <button onClick={() => setMode('send_back')} className="flex-1 min-w-[100px] border border-amber-300 text-amber-700 rounded-lg py-2.5 text-sm font-medium">Send back</button>}
-            {canReject && <button onClick={() => setMode('reject')} className="flex-1 min-w-[100px] border border-rose-300 text-rose-700 rounded-lg py-2.5 text-sm font-medium">Reject</button>}
+            {canVerify && <button onClick={verify} disabled={busy} className="flex-1 min-w-[120px] bg-good text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">Verify</button>}
+            {canMarkPaid && <button onClick={markPaid} disabled={busy} className="flex-1 min-w-[120px] bg-accent text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">Mark paid</button>}
+            {canVerify && <button onClick={() => setMode('send_back')} className="flex-1 min-w-[100px] border border-warn text-warn rounded-lg py-2.5 text-sm font-medium">Send back</button>}
+            {canReject && <button onClick={() => setMode('reject')} className="flex-1 min-w-[100px] border border-bad text-bad rounded-lg py-2.5 text-sm font-medium">Reject</button>}
           </div>
         )}
       </div>
@@ -784,18 +784,18 @@ function AddReceipt({ expense, onDone }: { expense: Expense; onDone: () => void 
 
   if (!open) return (
     <button onClick={() => setOpen(true)}
-      className="text-xs font-medium text-indigo-600 border border-indigo-200 rounded-lg px-2.5 py-1.5">
+      className="text-xs font-medium text-accent border border-accent rounded-lg px-2.5 py-1.5">
       Add receipt
     </button>
   )
   return (
     <div className="mt-2 w-full">
       <LocalPhotoPicker files={files} onChange={setFiles} disabled={saving} />
-      {err && <div className="text-xs text-red-600 mt-1">{err}</div>}
+      {err && <div className="text-xs text-bad mt-1">{err}</div>}
       <div className="flex gap-2 mt-2">
-        <button onClick={() => { setOpen(false); setFiles([]) }} className="text-xs border border-gray-200 rounded-lg px-2.5 py-1.5">Cancel</button>
+        <button onClick={() => { setOpen(false); setFiles([]) }} className="text-xs border border-line rounded-lg px-2.5 py-1.5">Cancel</button>
         <button onClick={save} disabled={saving || !files.length}
-          className="text-xs bg-indigo-600 text-white rounded-lg px-2.5 py-1.5 disabled:opacity-50">
+          className="text-xs bg-accent text-white rounded-lg px-2.5 py-1.5 disabled:opacity-50">
           {saving ? 'Uploading…' : 'Save receipt'}
         </button>
       </div>

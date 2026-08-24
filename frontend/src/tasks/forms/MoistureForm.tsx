@@ -94,60 +94,60 @@ export default function MoistureForm({ task, onSubmit, loading }: TaskFormProps)
       </div>
 
       <div>
-        <p className="text-xs font-medium text-gray-600 mb-1">PSD (detailed)</p>
+        <p className="text-xs font-medium text-ink-soft mb-1">PSD (detailed)</p>
         {spec
           ? <PSDTable spec={spec} values={psdValues} onChange={setPsdValues} />
-          : <p className="text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg p-2">PSD spec not configured for this product — set it in Product Config to record detailed PSD.</p>}
-        {psdResult && <p className={`text-xs mt-1 ${psdResult === 'fail' ? 'text-red-600' : 'text-green-700'}`}>PSD result: {psdResult.toUpperCase()}{e && e.recoveryWarning ? ` · ${e.recoveryWarning}` : ''}</p>}
+          : <p className="text-xs text-ink-soft bg-surface-alt border border-line rounded-lg p-2">PSD spec not configured for this product — set it in Product Config to record detailed PSD.</p>}
+        {psdResult && <p className={`text-xs mt-1 ${psdResult === 'fail' ? 'text-bad' : 'text-good'}`}>PSD result: {psdResult.toUpperCase()}{e && e.recoveryWarning ? ` · ${e.recoveryWarning}` : ''}</p>}
       </div>
 
-      <div><p className="text-xs text-gray-600 mb-1">Sensory</p><PassFailToggle value={sensory} onChange={setSensory} passLabel="✓ OK" failLabel="✕ Off" /></div>
+      <div><p className="text-xs text-ink-soft mb-1">Sensory</p><PassFailToggle value={sensory} onChange={setSensory} passLabel="✓ OK" failLabel="✕ Off" /></div>
 
       <div className="space-y-2">
         {SENSORY_FIELDS.map(([k, label]) => (
-          <label key={k} className="block text-xs text-gray-600">{label} (required)
+          <label key={k} className="block text-xs text-ink-soft">{label} (required)
             <input type="text" value={sensoryFields[k] ?? ''} onChange={ev => setSensoryField(k)(ev.target.value)}
               maxLength={SENSORY_FIELD_MAX} placeholder={`${label} — appears on the traceability report.`}
-              className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
           </label>
         ))}
       </div>
 
-      <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+      <div className="rounded-lg border border-line bg-surface-alt p-2.5">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-medium text-gray-600">Roti / sample photos (optional)</p>
+          <p className="text-xs font-medium text-ink-soft">Roti / sample photos (optional)</p>
           <ReadingPhotoButton tag="sensory" photos={photos} onChange={setPhotos} disabled={loading}
             upload={f => uploadInspectionPhoto(f, orgId)} />
         </div>
-        <p className="mt-0.5 text-[11px] text-gray-500">Photo of the roti (or prepared sample) used for the sensory test.</p>
+        <p className="mt-0.5 text-[11px] text-ink-soft">Photo of the roti (or prepared sample) used for the sensory test.</p>
         {photos.length > 0 && (
           <div className="mt-2"><InspectionPhotoGallery photos={photos} onChange={setPhotos} disabled={loading} /></div>
         )}
       </div>
 
       {outOfSpec.length > 0 && (
-        <div className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-2 text-xs text-red-700">
+        <div className="rounded-lg bg-bad-soft border border-bad px-2.5 py-2 text-xs text-bad">
           <b>{outOfSpec.length === 1 ? '1 reading is' : `${outOfSpec.length} readings are`} out of spec.</b>{' '}
           Recording a fail is the normal outcome. If you are passing this batch anyway, say why below —
           it is kept with the batch and shown on the Quality dashboard.
         </div>
       )}
 
-      <label className="block text-xs text-gray-600">{needsOverrideNote ? 'Reason for passing despite failing checks (required)' : 'Notes (optional)'}
+      <label className="block text-xs text-ink-soft">{needsOverrideNote ? 'Reason for passing despite failing checks (required)' : 'Notes (optional)'}
         <textarea value={notes} onChange={ev => setNotes(ev.target.value)} rows={2}
-          className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
       </label>
 
       <div className="border-t pt-2">
-        <p className="text-xs font-medium text-gray-600 mb-1">Overall result</p>
+        <p className="text-xs font-medium text-ink-soft mb-1">Overall result</p>
         <PassFailToggle value={result} onChange={setResult} />
       </div>
-      {result === 'fail' && <p className="text-xs text-red-600">Submitting a fail will quarantine the lot (qc_hold) and halt the chain.</p>}
-      {needsOverrideNote && <p className="text-xs text-amber-700">Some checks are failing but you're passing — a note explaining why is required.</p>}
-      {!sensoryOk && <p className="text-xs text-amber-700">All five sensory fields (appearance, aroma, tearability, mouthfeel, taste) are required — they're printed on the traceability report.</p>}
+      {result === 'fail' && <p className="text-xs text-bad">Submitting a fail will quarantine the lot (qc_hold) and halt the chain.</p>}
+      {needsOverrideNote && <p className="text-xs text-warn">Some checks are failing but you're passing — a note explaining why is required.</p>}
+      {!sensoryOk && <p className="text-xs text-warn">All five sensory fields (appearance, aroma, tearability, mouthfeel, taste) are required — they're printed on the traceability report.</p>}
 
       <button onClick={submit} disabled={loading || !canSubmit}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Submit'}
       </button>
     </div>

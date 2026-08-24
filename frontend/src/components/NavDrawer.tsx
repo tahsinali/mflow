@@ -80,14 +80,14 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
         key={item.path}
         onClick={() => go(item.path)}
         className={`flex w-full items-center gap-3 py-2.5 text-left text-sm ${nested ? 'pl-11 pr-4' : 'px-4'} ${
-          active ? 'bg-blue-50 font-semibold text-blue-700' : 'text-gray-700 hover:bg-gray-50'
+          active ? 'bg-accent-soft font-semibold text-accent' : 'text-ink-soft hover:bg-surface-alt'
         }`}
       >
         <Icon className="h-5 w-5 shrink-0" />
         {item.label}
         {item.badgeKey && badge[item.badgeKey] > 0 && (
           <span className={`ml-auto text-[11px] font-bold text-white rounded-full min-w-[19px] h-[19px] px-1.5 grid place-items-center ${
-            item.badgeKey === 'myUpkeep' ? 'bg-amber-500' : 'bg-indigo-600'}`}>
+            item.badgeKey === 'myUpkeep' ? 'bg-warn' : 'bg-accent'}`}>
             {badge[item.badgeKey]}
           </span>
         )}
@@ -105,16 +105,16 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
         <button
           onClick={() => toggle(group.label)}
           aria-expanded={isOpen}
-          className={`flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-gray-50 ${
-            hasActiveChild && !isOpen ? 'font-semibold text-blue-700' : 'font-medium text-gray-800'
+          className={`flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-surface-alt ${
+            hasActiveChild && !isOpen ? 'font-semibold text-accent' : 'font-medium text-ink'
           }`}
         >
           <Icon className="h-5 w-5 shrink-0" />
           {group.label}
-          <Chevron className="ml-auto h-4 w-4 shrink-0 text-gray-400" />
+          <Chevron className="ml-auto h-4 w-4 shrink-0 text-ink-faint" />
         </button>
         {isOpen && (
-          <div className="border-l border-gray-200 ml-[26px] bg-gray-50/60">
+          <div className="border-l border-line ml-[26px] bg-surface-alt/60">
             {kids.map(c => renderLeaf(c, true))}
           </div>
         )}
@@ -135,7 +135,7 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
 
       {/* Drawer */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[80%] flex-col bg-white shadow-xl transition-transform duration-200 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[80%] flex-col bg-surface-solid shadow-xl transition-transform duration-200 ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
         role="navigation"
@@ -143,7 +143,7 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
       >
         <div className="flex items-center justify-between border-b px-4 py-3">
           <Logo className="h-6 brightness-0" />
-          <button onClick={onClose} aria-label="Close menu" className="rounded p-1 text-gray-500 hover:bg-gray-100">
+          <button onClick={onClose} aria-label="Close menu" className="rounded p-1 text-ink-soft hover:bg-surface-alt">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -168,7 +168,7 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
                 <button
                   onClick={() => toggleSection(sectionKey)}
                   aria-expanded={isOpen}
-                  className="flex w-full items-center px-4 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-gray-400 hover:text-gray-600"
+                  className="flex w-full items-center px-4 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-ink-faint hover:text-ink-soft"
                 >
                   {section}
                   <Chevron className="ml-auto h-3.5 w-3.5 shrink-0" />
@@ -184,14 +184,14 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
         <div className="border-t px-2 py-2">
           <button
             onClick={() => { onClose(); navigate('/change-password') }}
-            className="flex w-full items-center gap-3 rounded px-2 py-2.5 text-left text-sm text-gray-600 hover:bg-gray-50"
+            className="flex w-full items-center gap-3 rounded px-2 py-2.5 text-left text-sm text-ink-soft hover:bg-surface-alt"
           >
             <KeyRound className="h-5 w-5 shrink-0" />
             Change password
           </button>
           <button
             onClick={() => { onClose(); logout() }}
-            className="flex w-full items-center gap-3 rounded px-2 py-2.5 text-left text-sm text-gray-600 hover:bg-gray-50"
+            className="flex w-full items-center gap-3 rounded px-2 py-2.5 text-left text-sm text-ink-soft hover:bg-surface-alt"
           >
             <LogOut className="h-5 w-5 shrink-0" />
             Sign out

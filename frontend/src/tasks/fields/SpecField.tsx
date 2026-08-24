@@ -19,10 +19,10 @@ export default function SpecField(
   const limit = spec.limitLabel(param)
   const out = verdict === 'out'
   return (
-    <div className={out ? 'rounded-lg ring-1 ring-red-400 bg-red-50 p-1 -m-1' : undefined}>
+    <div className={out ? 'rounded-lg ring-1 ring-bad bg-bad-soft p-1 -m-1' : undefined}>
       <NumberField label={label} value={value} onChange={onChange} placeholder={placeholder} step={step} />
       {limit && (
-        <p className={`text-[10px] mt-0.5 ${out ? 'text-red-600 font-medium' : 'text-gray-400'}`}>
+        <p className={`text-[10px] mt-0.5 ${out ? 'text-bad font-medium' : 'text-ink-faint'}`}>
           {out ? `${limit} · OUT OF SPEC` : limit}
         </p>
       )}

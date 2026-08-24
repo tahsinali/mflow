@@ -274,8 +274,8 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
     }}>
       {phase !== 'idle' && (
         <div className="mb-1">
-          <p className="text-sm font-extrabold text-blue-700">Hurray! Task Complete. 🎉</p>
-          {showChallanHandoff && <p className="text-sm font-semibold text-blue-800 mt-1">Ask your supervisor for the Challan to dispatch</p>}
+          <p className="text-sm font-extrabold text-accent">Hurray! Task Complete. 🎉</p>
+          {showChallanHandoff && <p className="text-sm font-semibold text-accent mt-1">Ask your supervisor for the Challan to dispatch</p>}
         </div>
       )}
       <div className={`flex items-start justify-between ${reopenable ? '' : 'cursor-pointer'}`}
@@ -288,41 +288,41 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
             {!merged && job?.shortId && (
               <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{job.shortId}</span>
             )}
-            <span className="font-semibold text-gray-900">{displayName}</span>
+            <span className="font-semibold text-ink">{displayName}</span>
           </div>
-          <p className="text-xs text-gray-400 mb-1">{job?.skuShortLabel || product}{poText ? ` · ${poText}` : ''}</p>
+          <p className="text-xs text-ink-faint mb-1">{job?.skuShortLabel || product}{poText ? ` · ${poText}` : ''}</p>
           {dispatchBy && (
-            <p className="text-[11px] font-semibold text-gray-600 mb-0.5">🚚 Ship by {fmtDate(dispatchBy)}</p>
+            <p className="text-[11px] font-semibold text-ink-soft mb-0.5">🚚 Ship by {fmtDate(dispatchBy)}</p>
           )}
           {targetLabel && (
-            <span className="inline-flex items-center gap-1.5 mb-1 rounded-md bg-gray-100 border border-gray-200 px-2 py-0.5">
-              <Target className="w-3.5 h-3.5 text-gray-500 shrink-0" strokeWidth={2.5} />
-              <span className="text-base font-bold text-gray-900 leading-tight">{targetLabel}</span>
-              {targetContext && <span className="text-xs font-normal text-gray-500">· {targetContext}</span>}
+            <span className="inline-flex items-center gap-1.5 mb-1 rounded-md bg-surface-alt border border-line px-2 py-0.5">
+              <Target className="w-3.5 h-3.5 text-ink-soft shrink-0" strokeWidth={2.5} />
+              <span className="text-base font-bold text-ink leading-tight">{targetLabel}</span>
+              {targetContext && <span className="text-xs font-normal text-ink-soft">· {targetContext}</span>}
             </span>
           )}
           {/* QC gate: produced amount = the QM's inspection scope. */}
           {producedLabel && (
-            <span className="inline-flex items-center gap-1.5 mb-1 ml-1 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5">
-              <span className="text-sm font-bold text-emerald-800 leading-tight">📦 {producedLabel}</span>
+            <span className="inline-flex items-center gap-1.5 mb-1 ml-1 rounded-md bg-good-soft border border-good px-2 py-0.5">
+              <span className="text-sm font-bold text-good leading-tight">📦 {producedLabel}</span>
             </span>
           )}
           {(job?.productionMode === 'outsourced' || (!job?.productionMode && job?.outsourced)) && (
-            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">OUTSOURCED</span>
+            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-accent-soft text-accent">OUTSOURCED</span>
           )}
           {job?.productionMode === 'repack' && (
-            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">REPACK</span>
+            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-accent-soft text-accent">REPACK</span>
           )}
           {/* #15: a makeup/backorder child produced for a PO's unfulfilled remainder. */}
           {job?.parentJobId && (
-            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">PARTIAL ORDER MAKEUP</span>
+            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-warn-soft text-warn">PARTIAL ORDER MAKEUP</span>
           )}
           {reopenable ? (
             <>
               <span className="inline-flex items-center gap-2 mt-1 flex-wrap">
-                <span className="text-xs px-2 py-0.5 rounded-full bg-blue-200 text-blue-800">Completed</span>
+                <span className="text-xs px-2 py-0.5 rounded-full bg-accent-soft text-accent">Completed</span>
                 {task.completionData?.result === 'not_tested' && (
-                  <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Completed w/o test</span>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-warn-soft text-warn font-medium">Completed w/o test</span>
                 )}
                 {(() => {
                   // Always show a Reopen affordance on a completed card (orientation), but grey it out
@@ -331,17 +331,17 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
                   return (
                     <button onClick={canReopen ? onReopen : undefined} disabled={!canReopen}
                       title={canReopen ? undefined : 'Can’t reopen — a later step has already started'}
-                      className={`text-xs font-medium ${canReopen ? 'text-blue-600' : 'text-gray-300 cursor-not-allowed'}`}>
+                      className={`text-xs font-medium ${canReopen ? 'text-accent' : 'text-ink-faint cursor-not-allowed'}`}>
                       Reopen
                     </button>
                   )
                 })()}
               </span>
               {(() => { const d = doneSummary(task); return d ? (
-                <p className="text-sm mt-0.5"><span className="text-gray-500">Done</span> <b className="text-gray-900">{d}</b></p>
+                <p className="text-sm mt-0.5"><span className="text-ink-soft">Done</span> <b className="text-ink">{d}</b></p>
               ) : null })()}
               {task.completedAt && (
-                <p className="text-[11px] text-gray-500 mt-0.5">Completed {fmtDateTime(task.completedAt)}</p>
+                <p className="text-[11px] text-ink-soft mt-0.5">Completed {fmtDateTime(task.completedAt)}</p>
               )}
               {/* Evidence photos recorded on this inspection, read-only. */}
               {(() => {
@@ -354,13 +354,13 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
               })()}
               {/* Challan handoff shows on the last step (QC Gate), not the Pack card. */}
               {showChallanHandoff && (
-                <p className="text-[11px] font-medium text-blue-800 mt-1">→ Hand to supervisor for the Challan</p>
+                <p className="text-[11px] font-medium text-accent mt-1">→ Hand to supervisor for the Challan</p>
               )}
             </>
           ) : (
             <span className="inline-flex items-center gap-2 mt-1 flex-wrap">
               <span className={`inline-block text-xs px-2 py-0.5 rounded-full ${
-                task.status === 'in_progress' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'
+                task.status === 'in_progress' ? 'bg-good-soft text-good' : 'bg-surface-alt text-ink-soft'
               }`}>
                 {task.status === 'in_progress' ? 'In Progress' : 'To do'}
               </span>
@@ -368,14 +368,14 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
                   work (pack tallies etc.) survives — it's keyed by job, not the claimer. */}
               {task.status === 'in_progress' && onRelease && (
                 <button onClick={e => { e.stopPropagation(); onRelease() }}
-                  className="text-xs font-medium text-gray-500 hover:text-red-600 underline decoration-dotted">
+                  className="text-xs font-medium text-ink-soft hover:text-bad underline decoration-dotted">
                   Release
                 </button>
               )}
             </span>
           )}
         </div>
-        {!reopenable && <span className="text-gray-300 text-lg ml-2">{expanded ? '▲' : '▼'}</span>}
+        {!reopenable && <span className="text-ink-faint text-lg ml-2">{expanded ? '▲' : '▼'}</span>}
       </div>
 
       {!reopenable && task.taskType === 'miller_milling' && task.jobId && (
@@ -390,11 +390,11 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
           it 409s — so we say so, not "you can proceed". A partial shortage (some capacity, `blocked`
           false) is advisory: the backend allows the over-draw and alarms it (negative_stock sweep). */}
       {!reopenable && avail?.blocked ? (
-        <div className="text-xs bg-red-50 text-red-700 rounded px-2 py-1 mt-2 mb-1">
+        <div className="text-xs bg-bad-soft text-bad rounded px-2 py-1 mt-2 mb-1">
           ⛔ Blocked — no {avail.shortages?.[0]?.name ?? 'flour'} on hand to pack any units. Add stock to continue; a supervisor has been alerted.
         </div>
       ) : !reopenable && avail?.shortages?.length ? (
-        <div className="text-xs bg-amber-50 text-amber-800 rounded px-2 py-1 mt-2 mb-1">
+        <div className="text-xs bg-warn-soft text-warn rounded px-2 py-1 mt-2 mb-1">
           ⚠ Short: {avail.shortages.map(s => `${s.name} (−${Math.round(s.deficit)})`).join(', ')} — you can proceed; stock will go negative and be flagged.
         </div>
       ) : null}
@@ -402,17 +402,17 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
       {!reopenable && expanded && (
         <div className="mt-4 space-y-2">
           {TASK_NOTES[task.taskType] && (
-            <p className="text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">{TASK_NOTES[task.taskType]}</p>
+            <p className="text-xs text-accent bg-accent-soft border border-accent rounded-lg px-3 py-2">{TASK_NOTES[task.taskType]}</p>
           )}
           {BATCH_CODE_STEPS.has(task.taskType) && <BatchCodeInfo job={job} />}
           {task.status === 'ready' && (
             <button onClick={handleStart} disabled={loading}
-              className="w-full bg-blue-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+              className="w-full bg-accent text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
               {loading ? 'Starting…' : 'Start Task'}
             </button>
           )}
-          {startErr && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-2">{startErr}</p>}
-          {completeErr && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-2">{completeErr}</p>}
+          {startErr && <p className="text-xs text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2 mt-2">{startErr}</p>}
+          {completeErr && <p className="text-xs text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2 mt-2">{completeErr}</p>}
           {task.status === 'in_progress' && (() => {
             const FormComp = TASK_FORMS[task.taskType]
             if (FormComp) {
@@ -420,7 +420,7 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
             }
             return (
               <button onClick={() => handleTapDone()} disabled={loading}
-                className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+                className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
                 {loading ? 'Saving…' : 'Mark Done'}
               </button>
             )

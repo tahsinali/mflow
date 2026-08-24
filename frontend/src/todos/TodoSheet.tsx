@@ -45,45 +45,45 @@ export default function TodoSheet({ mode, todo, defaultScope = 'shared', canDele
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/30" onClick={onClose}>
       <div className="bg-[#eef1f5] w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-        <div className="bg-white px-4 py-3 flex items-center justify-between border-b sticky top-0">
-          <span className="font-bold text-slate-800 text-sm">{mode === 'create' ? 'New to-do' : 'Edit to-do'}</span>
-          <button className="text-slate-400 text-lg leading-none" onClick={onClose}>×</button>
+        <div className="bg-surface-solid px-4 py-3 flex items-center justify-between border-b sticky top-0">
+          <span className="font-bold text-ink text-sm">{mode === 'create' ? 'New to-do' : 'Edit to-do'}</span>
+          <button className="text-ink-faint text-lg leading-none" onClick={onClose}>×</button>
         </div>
         <div className="p-3 space-y-3">
-          <div className="bg-white rounded-lg shadow-sm p-3 space-y-3">
+          <div className="bg-surface rounded-lg shadow-sm p-3 space-y-3">
             <div>
-              <label className="text-[11px] font-semibold text-slate-500">Title *</label>
+              <label className="text-[11px] font-semibold text-ink-soft">Title *</label>
               <input className="w-full border rounded p-2 text-sm mt-1" value={title} onChange={e => setTitle(e.target.value)} />
             </div>
             <div>
-              <label className="text-[11px] font-semibold text-slate-500">Updates</label>
+              <label className="text-[11px] font-semibold text-ink-soft">Updates</label>
               <textarea className="w-full border rounded p-2 text-sm mt-1" rows={2} value={notes} onChange={e => setNotes(e.target.value)} />
             </div>
             <div>
-              <label className="text-[11px] font-semibold text-slate-500">List</label>
+              <label className="text-[11px] font-semibold text-ink-soft">List</label>
               <div className="flex gap-1.5 mt-1">
                 {(['personal', 'shared'] as TodoScope[]).map(s => (
                   <button key={s} type="button" onClick={() => setScope(s)}
-                    className={`flex-1 text-xs rounded-full px-2 py-1.5 border ${scope === s ? 'bg-blue-600 text-white border-blue-600' : 'border-slate-300 text-slate-600'}`}>
+                    className={`flex-1 text-xs rounded-full px-2 py-1.5 border ${scope === s ? 'bg-accent text-white border-accent' : 'border-line text-ink-soft'}`}>
                     {s === 'personal' ? 'Personal (private)' : 'Shared (team)'}</button>
                 ))}
               </div>
             </div>
             <div className="flex gap-2">
               <div className="flex-1">
-                <label className="text-[11px] font-semibold text-slate-500">Priority</label>
+                <label className="text-[11px] font-semibold text-ink-soft">Priority</label>
                 <select className="w-full border rounded p-2 text-sm mt-1" value={priority} onChange={e => setPriority(e.target.value as TodoPriority)}>
                   <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
                 </select>
               </div>
               <div className="flex-1">
-                <label className="text-[11px] font-semibold text-slate-500">Due date</label>
+                <label className="text-[11px] font-semibold text-ink-soft">Due date</label>
                 <input type="date" className="w-full border rounded p-2 text-sm mt-1" value={dueDate} onChange={e => setDueDate(e.target.value)} />
               </div>
             </div>
             {mode === 'edit' && (
               <div>
-                <label className="text-[11px] font-semibold text-slate-500">Status</label>
+                <label className="text-[11px] font-semibold text-ink-soft">Status</label>
                 <select className="w-full border rounded p-2 text-sm mt-1" value={status} onChange={e => setStatus(e.target.value as TodoStatus)}>
                   <option value="not_started">Not started</option><option value="in_progress">In progress</option><option value="completed">Completed</option>
                 </select>
@@ -91,7 +91,7 @@ export default function TodoSheet({ mode, todo, defaultScope = 'shared', canDele
             )}
             {scope === 'shared' && (
               <div>
-                <label className="text-[11px] font-semibold text-slate-500">Assign to <span className="font-normal text-slate-400">(7 oversight roles)</span></label>
+                <label className="text-[11px] font-semibold text-ink-soft">Assign to <span className="font-normal text-ink-faint">(7 oversight roles)</span></label>
                 <select className="w-full border rounded p-2 text-sm mt-1" value={assignedTo} onChange={e => setAssignedTo(e.target.value)}>
                   <option value="">Unassigned</option>
                   {/* Always include the CURRENT assignee as an option — even if the directory hasn't
@@ -105,12 +105,12 @@ export default function TodoSheet({ mode, todo, defaultScope = 'shared', canDele
               </div>
             )}
           </div>
-          <button disabled={busy} onClick={save} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+          <button disabled={busy} onClick={save} className="w-full bg-accent text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
             {busy ? 'Saving…' : 'Save to-do'}</button>
           {mode === 'edit' && canDelete && (
-            <button disabled={busy} onClick={remove} className="w-full text-red-600 rounded-lg py-1.5 text-sm">Delete</button>
+            <button disabled={busy} onClick={remove} className="w-full text-bad rounded-lg py-1.5 text-sm">Delete</button>
           )}
-          <button onClick={onClose} className="w-full text-slate-500 rounded-lg py-1.5 text-sm">Cancel</button>
+          <button onClick={onClose} className="w-full text-ink-soft rounded-lg py-1.5 text-sm">Cancel</button>
         </div>
       </div>
     </div>

@@ -48,28 +48,28 @@ export default function QCGate1Form({ task, onSubmit, loading }: TaskFormProps) 
 
   return (
     <div className="space-y-3 mt-2">
-      <p className="text-xs font-medium text-gray-500">Particle size distribution</p>
+      <p className="text-xs font-medium text-ink-soft">Particle size distribution</p>
       {spec
         ? <PSDTable spec={spec} values={values} onChange={setValues} />
-        : <p className="text-xs text-amber-600">⚠ PSD spec not configured for this product.</p>}
-      <p className="text-xs font-medium text-gray-500 pt-1">Confirm before release</p>
+        : <p className="text-xs text-warn">⚠ PSD spec not configured for this product.</p>}
+      <p className="text-xs font-medium text-ink-soft pt-1">Confirm before release</p>
       <ChecklistField items={CHECKS} checked={checks} onChange={setChecks} />
       <PassFailToggle value={result} onChange={setResult} passLabel="✓ Release" failLabel="✕ Hold" />
-      {result === 'fail' && <p className="text-xs text-red-600">Holding will quarantine the lot (qc_hold).</p>}
+      {result === 'fail' && <p className="text-xs text-bad">Holding will quarantine the lot (qc_hold).</p>}
       {needsNote ? (
-        <label className="block text-xs text-amber-700">
+        <label className="block text-xs text-warn">
           {conflict ? `Result differs from PSD (${e?.psdResult.toUpperCase()}). Reason (required)` : 'PSD not fully entered — reason (required)'}
           <input value={note} onChange={ev => setNote(ev.target.value)}
-            className="mt-1 w-full border border-amber-300 rounded-lg px-3 py-2 text-sm" />
+            className="mt-1 w-full border border-warn rounded-lg px-3 py-2 text-sm" />
         </label>
       ) : (
-        <label className="block text-xs text-gray-600">Note (optional)
+        <label className="block text-xs text-ink-soft">Note (optional)
           <input value={note} onChange={ev => setNote(ev.target.value)}
-            className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
         </label>
       )}
       <button onClick={submit} disabled={loading || !canSubmit}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Submit QC Gate'}
       </button>
     </div>

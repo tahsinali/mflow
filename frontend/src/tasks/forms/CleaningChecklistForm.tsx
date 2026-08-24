@@ -19,13 +19,13 @@ export default function CleaningChecklistForm({ task, onSubmit, loading }: TaskF
   return (
     <div className="space-y-3 mt-2">
       <ChecklistField items={ITEMS} checked={checks} onChange={setChecks} />
-      <p className="text-xs text-gray-300">Photo capture deferred to a later week</p>
+      <p className="text-xs text-ink-faint">Photo capture deferred to a later week</p>
       <button onClick={() => onSubmit({ checks, method: 'cleaning_checklist' })} disabled={loading || !allDone}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Mark Clean Done'}
       </button>
       <button onClick={skip} disabled={loading}
-        className="w-full border border-gray-300 text-gray-600 rounded-lg py-2 text-sm disabled:opacity-50">
+        className="w-full border border-line text-ink-soft rounded-lg py-2 text-sm disabled:opacity-50">
         No clean needed (same variety next)
       </button>
     </div>

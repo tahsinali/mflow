@@ -26,11 +26,11 @@ const RANGES: { key: RangeKey; label: string }[] = [
 ]
 
 function Trend({ bps }: { bps: number | null }) {
-  if (bps == null) return <span className="text-gray-300 text-xs">—</span>
-  if (bps === 0) return <span className="text-gray-400 text-xs">0bps</span>
+  if (bps == null) return <span className="text-ink-faint text-xs">—</span>
+  if (bps === 0) return <span className="text-ink-faint text-xs">0bps</span>
   const up = bps > 0
   return (
-    <span className={`text-xs font-medium tabular-nums ${up ? 'text-emerald-600' : 'text-red-600'}`}>
+    <span className={`text-xs font-medium tabular-nums ${up ? 'text-good' : 'text-bad'}`}>
       {up ? '▲' : '▼'} {Math.abs(bps)}bps
     </span>
   )
@@ -86,36 +86,36 @@ export default function PlanYield() {
   )
 
   const Row = ({ r, bold }: { r: Row; bold?: boolean }) => (
-    <tr className={`border-t border-gray-100 ${bold ? 'bg-gray-50 font-semibold' : ''}`}>
-      <td className="px-4 py-3 text-gray-800">{r.variety}</td>
-      <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(r.grainInKg)}</td>
-      <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(r.flourOutKg)}</td>
-      <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(r.chokerOutKg)}</td>
+    <tr className={`border-t border-line-soft ${bold ? 'bg-surface-alt font-semibold' : ''}`}>
+      <td className="px-4 py-3 text-ink">{r.variety}</td>
+      <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(r.grainInKg)}</td>
+      <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(r.flourOutKg)}</td>
+      <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(r.chokerOutKg)}</td>
       <td className="px-4 py-3 text-right">
-        <div className="tabular-nums text-gray-800">{pct(r.yieldPct)}</div>
+        <div className="tabular-nums text-ink">{pct(r.yieldPct)}</div>
         <Trend bps={r.yieldTrendBps} />
       </td>
       <td className="px-4 py-3 text-right">
-        <div className="tabular-nums text-gray-800">{pct(r.byproductPct)}</div>
+        <div className="tabular-nums text-ink">{pct(r.byproductPct)}</div>
         <Trend bps={r.byproductTrendBps} />
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-gray-600">{r.runs}</td>
-      <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(r.avgKgPerRun)}</td>
+      <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{r.runs}</td>
+      <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(r.avgKgPerRun)}</td>
     </tr>
   )
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-5xl mx-auto pb-24">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-5xl mx-auto pb-24">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="font-semibold text-gray-900 text-lg">Yield</h1>
-          <p className="text-xs text-gray-400 mt-0.5">Extraction yield and byproduct % per grain — trend vs the preceding period of equal length</p>
+          <h1 className="font-semibold text-ink text-lg">Yield</h1>
+          <p className="text-xs text-ink-faint mt-0.5">Extraction yield and byproduct % per grain — trend vs the preceding period of equal length</p>
         </div>
         <div className="flex items-center gap-1 flex-wrap">
           {RANGES.map(r => (
             <button key={r.key} onClick={() => setRange(r.key)}
               className={`text-xs font-semibold px-3 py-1.5 rounded-full ring-1 ${
-                range === r.key ? 'bg-gray-900 text-white ring-gray-900' : 'bg-white text-gray-600 ring-gray-200'
+                range === r.key ? 'bg-ink text-canvas ring-ink' : 'bg-surface text-ink-soft ring-line'
               }`}>
               {r.label}
             </button>
@@ -124,28 +124,28 @@ export default function PlanYield() {
       </div>
 
       {range === 'custom' && (
-        <div className="bg-white rounded-lg p-3 shadow-sm flex items-center gap-2 text-sm">
-          <span className="text-gray-500">From</span>
+        <div className="bg-surface rounded-lg p-3 shadow-sm flex items-center gap-2 text-sm">
+          <span className="text-ink-soft">From</span>
           <input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)}
-            className="border border-gray-200 rounded px-2 py-1.5" />
-          <span className="text-gray-500">to</span>
+            className="border border-line rounded px-2 py-1.5" />
+          <span className="text-ink-soft">to</span>
           <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)}
-            className="border border-gray-200 rounded px-2 py-1.5" />
+            className="border border-line rounded px-2 py-1.5" />
         </div>
       )}
 
-      {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{error}</div>}
-      {loading && <div className="p-6 text-gray-500 text-sm">Loading…</div>}
+      {error && <div className="bg-bad-soft text-bad text-sm rounded-lg px-3 py-2">{error}</div>}
+      {loading && <div className="p-6 text-ink-soft text-sm">Loading…</div>}
 
       {!loading && data && data.rows.length === 0 && (
-        <div className="bg-white rounded-lg p-6 text-sm text-gray-400 text-center shadow-sm">No milling recorded for this period.</div>
+        <div className="bg-surface rounded-lg p-6 text-sm text-ink-faint text-center shadow-sm">No milling recorded for this period.</div>
       )}
 
       {!loading && data && data.rows.length > 0 && (
-        <div className="bg-white rounded-lg shadow-sm overflow-x-auto">
+        <div className="bg-surface rounded-lg shadow-sm overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-400">
+              <tr className="bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
                 <Th label="Grain" sk="variety" />
                 <Th label="Grain In" sk="grainInKg" right />
                 <Th label="Flour Out" sk="flourOutKg" right />

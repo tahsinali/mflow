@@ -32,34 +32,34 @@ export default function CompletedRunCard({ run, role, onReopen, canReopen = true
     <div className="border-l-4 rounded-lg p-4 shadow-sm" style={{ borderLeftColor: vs.bar, backgroundColor: '#eff6ff' }}>
       <div className="flex items-center gap-2 mb-0.5">
         <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{code}</span>
-        <span className="text-xs text-gray-400">{titleCase(run.variety)}</span>
+        <span className="text-xs text-ink-faint">{titleCase(run.variety)}</span>
       </div>
-      <p className="font-semibold text-gray-900">{runLabel}</p>
+      <p className="font-semibold text-ink">{runLabel}</p>
       {producedKg > 0 && (
-        <p className="text-sm mt-1"><span className="text-gray-500">{producedLabel}</span> <b className="text-gray-900">{Math.round(producedKg)} kg</b></p>
+        <p className="text-sm mt-1"><span className="text-ink-soft">{producedLabel}</span> <b className="text-ink">{Math.round(producedKg)} kg</b></p>
       )}
       <span className="inline-flex items-center gap-2 mt-1">
-        <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">Completed</span>
+        <span className="text-xs px-2 py-0.5 rounded-full bg-accent-soft text-accent">Completed</span>
         <button onClick={canReopen ? onReopen : undefined} disabled={!canReopen}
           title={canReopen ? undefined : 'Can’t reopen — a later step has already started'}
-          className={`text-xs font-medium ${canReopen ? 'text-blue-600' : 'text-gray-300 cursor-not-allowed'}`}>
+          className={`text-xs font-medium ${canReopen ? 'text-accent' : 'text-ink-faint cursor-not-allowed'}`}>
           Reopen
         </button>
       </span>
-      {completedAt && <p className="text-[11px] text-gray-500 mt-0.5">Completed {fmtDateTime(completedAt)}</p>}
+      {completedAt && <p className="text-[11px] text-ink-soft mt-0.5">Completed {fmtDateTime(completedAt)}</p>}
 
       <details className="mt-3">
-        <summary className="text-xs text-blue-600 cursor-pointer list-none">
+        <summary className="text-xs text-accent cursor-pointer list-none">
           {run.orders.length} {run.orders.length === 1 ? 'order' : 'orders'} ▾
         </summary>
         <div className="mt-2 text-xs">
           {run.orders.map((o, i) => (
-            <div key={i} className="flex justify-between py-1 border-b border-gray-100 last:border-0">
-              <span className="text-gray-700">
+            <div key={i} className="flex justify-between py-1 border-b border-line-soft last:border-0">
+              <span className="text-ink-soft">
                 {o.shortId && <span className="font-mono font-bold mr-1" style={{ color: vs.idText }}>{o.shortId}</span>}
                 {o.skuShortLabel || o.product}{o.clientName ? ` ${o.clientName}` : ''}
               </span>
-              <span className="text-gray-400">{Math.round(o.qty * 10) / 10} kg</span>
+              <span className="text-ink-faint">{Math.round(o.qty * 10) / 10} kg</span>
             </div>
           ))}
         </div>

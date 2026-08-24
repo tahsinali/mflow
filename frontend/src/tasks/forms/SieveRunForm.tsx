@@ -166,60 +166,60 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   return (
     <div className="space-y-3 mt-2">
       {/* ── Sieve Setup (folded in) ── */}
-      <div className="border border-gray-200 rounded-lg p-3 space-y-3">
-        <p className="text-xs font-semibold text-gray-500">Ready the sieve</p>
+      <div className="border border-line rounded-lg p-3 space-y-3">
+        <p className="text-xs font-semibold text-ink-soft">Ready the sieve</p>
         <ChoiceSelect label="Required mesh grade" value={meshGrade} options={['23', '28', '40', '120']} onChange={setMeshGrade} />
         <div>
-          <p className="text-xs text-gray-600 mb-1">Mesh integrity — inspect for tears</p>
+          <p className="text-xs text-ink-soft mb-1">Mesh integrity — inspect for tears</p>
           <PassFailToggle value={integrity} onChange={setIntegrity} passLabel="✓ Intact" failLabel="✕ Torn" />
         </div>
         <div>
-          <p className="text-xs text-gray-600 mb-1">Pre-run clean</p>
+          <p className="text-xs text-ink-soft mb-1">Pre-run clean</p>
           <ChecklistField items={PRE_CLEAN_ITEMS} checked={preClean} onChange={setPreClean} />
         </div>
       </div>
 
       {/* ── Live milled ceiling (flour) ── */}
       {flourMilledKg > 0 && (
-        <div className="bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 text-xs text-amber-900">
+        <div className="bg-warn-soft border border-warn rounded-lg px-3 py-2 text-xs text-warn">
           <div className="flex justify-between">
             <span>Flour milled <b>{Math.round(flourMilledKg)} kg</b></span>
             <span><b>{Math.round(Math.max(0, flourMilledKg - varietySievedKg))} kg</b> left to sieve</span>
           </div>
-          <p className="text-[11px] text-amber-700 mt-0.5">Can’t sieve more flour than has been milled — updates live as the miller loads.</p>
+          <p className="text-[11px] text-warn mt-0.5">Can’t sieve more flour than has been milled — updates live as the miller loads.</p>
         </div>
       )}
 
       {/* ── Sieved vs order target ── */}
       {target && kgPerDrum > 0 ? (
-        <div className="bg-white rounded-lg p-3 shadow-sm">
-          <div className="flex justify-between text-xs text-gray-600 mb-1">
-            <span>Sieved <b className="text-gray-900">{sievedKg.toFixed(0)} kg</b> of {target.toFixed(0)} kg target</span>
-            <span className={overTarget ? 'text-amber-700 font-medium' : 'text-gray-500'}>
+        <div className="bg-surface rounded-lg p-3 shadow-sm">
+          <div className="flex justify-between text-xs text-ink-soft mb-1">
+            <span>Sieved <b className="text-ink">{sievedKg.toFixed(0)} kg</b> of {target.toFixed(0)} kg target</span>
+            <span className={overTarget ? 'text-warn font-medium' : 'text-ink-soft'}>
               {overTarget ? `over by ${(sievedKg - target).toFixed(0)} kg` : `${(target - sievedKg).toFixed(0)} kg to target`}
             </span>
           </div>
-          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-            <div className={`h-full ${overTarget ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${barPct}%` }} />
+          <div className="h-2 bg-surface-alt rounded-full overflow-hidden">
+            <div className={`h-full ${overTarget ? 'bg-warn' : 'bg-good'}`} style={{ width: `${barPct}%` }} />
           </div>
         </div>
       ) : (
-        <p className="text-xs text-gray-400">Set kg/drum in Product Config to see kg vs target.</p>
+        <p className="text-xs text-ink-faint">Set kg/drum in Product Config to see kg vs target.</p>
       )}
 
-      <p className="text-xs font-medium text-gray-500">
+      <p className="text-xs font-medium text-ink-soft">
         Sub-lots ({lots.length} · {sievedKg.toFixed(0)} kg{totalChokerKg > 0 ? ` · choker ${totalChokerKg.toFixed(0)} kg` : ''})
       </p>
 
-      {err && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
+      {err && <p className="text-xs text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2">{err}</p>}
 
       {lots.map(l => (
-        <div key={l._id} className="flex items-center justify-between border border-gray-200 rounded-lg px-3 py-2 text-sm">
-          <span>#{l.index} · {lotKg(l).toFixed(0)} kg · <span className={l.quality === 'normal' ? 'text-gray-700' : 'text-amber-700'}>{l.quality}</span>{l.chokerKg ? ` · choker ${Number(l.chokerKg).toFixed(0)} kg` : ''}{l.notes ? ` · ${l.notes}` : ''}</span>
+        <div key={l._id} className="flex items-center justify-between border border-line rounded-lg px-3 py-2 text-sm">
+          <span>#{l.index} · {lotKg(l).toFixed(0)} kg · <span className={l.quality === 'normal' ? 'text-ink-soft' : 'text-warn'}>{l.quality}</span>{l.chokerKg ? ` · choker ${Number(l.chokerKg).toFixed(0)} kg` : ''}{l.notes ? ` · ${l.notes}` : ''}</span>
           {editing === null && (
             <span className="flex gap-3">
-              <button type="button" onClick={() => startEdit(l)} className="text-xs text-blue-600">edit</button>
-              <button type="button" onClick={() => del(l._id)} className="text-xs text-red-600">delete</button>
+              <button type="button" onClick={() => startEdit(l)} className="text-xs text-accent">edit</button>
+              <button type="button" onClick={() => del(l._id)} className="text-xs text-bad">delete</button>
             </span>
           )}
         </div>
@@ -227,55 +227,55 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
 
       {editing === null && (
         <button type="button" onClick={startAdd}
-          className="w-full bg-green-100 text-green-800 border border-green-300 rounded-lg py-2.5 text-sm font-semibold hover:bg-green-200 disabled:opacity-40">
+          className="w-full bg-good-soft text-good border border-good rounded-lg py-2.5 text-sm font-semibold hover:bg-good-soft disabled:opacity-40">
           + Add sub-lot
         </button>
       )}
 
       {editing !== null && (
-        <div className="border border-blue-200 bg-blue-50/40 rounded-lg p-3 space-y-2">
-          <label className="block text-xs text-gray-600">Kgs in this sub-lot
+        <div className="border border-accent bg-accent-soft/40 rounded-lg p-3 space-y-2">
+          <label className="block text-xs text-ink-soft">Kgs in this sub-lot
             <input type="number" step="0.1" min="0" value={kg}
               onChange={e => setKg(e.target.value === '' ? '' : Number(e.target.value))}
-              className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
           </label>
           {wouldExceed && (
-            <p className="text-[11px] text-red-600">Only {Math.round(availableKg)} kg of flour has been milled and is left to sieve — reduce the amount.</p>
+            <p className="text-[11px] text-bad">Only {Math.round(availableKg)} kg of flour has been milled and is left to sieve — reduce the amount.</p>
           )}
           <div>
-            <p className="text-xs text-gray-600 mb-1">Flour quality</p>
+            <p className="text-xs text-ink-soft mb-1">Flour quality</p>
             <div className="grid grid-cols-3 gap-2">
               {QUALITIES.map(q => (
                 <button type="button" key={q} onClick={() => setQuality(q)}
-                  className={`rounded-lg py-2 text-sm border capitalize ${quality === q ? (q === 'normal' ? 'bg-green-600 text-white border-green-600' : 'bg-amber-600 text-white border-amber-600') : 'border-gray-200'}`}>{q}</button>
+                  className={`rounded-lg py-2 text-sm border capitalize ${quality === q ? (q === 'normal' ? 'bg-good text-white border-good' : 'bg-warn text-white border-warn') : 'border-line'}`}>{q}</button>
               ))}
             </div>
           </div>
-          <label className="block text-xs text-gray-600">Choker / byproduct from this sub-lot (kg) — optional
+          <label className="block text-xs text-ink-soft">Choker / byproduct from this sub-lot (kg) — optional
             <input type="number" step="0.1" min="0" value={chokerInput}
               onChange={e => setChokerInput(e.target.value === '' ? '' : Number(e.target.value))}
-              placeholder="0 if none" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              placeholder="0 if none" className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
           </label>
           {quality !== 'normal' && (
-            <label className="block text-xs text-gray-600">Notes (optional)
+            <label className="block text-xs text-ink-soft">Notes (optional)
               <input value={notes} onChange={e => setNotes(e.target.value)}
-                className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" />
             </label>
           )}
           <div className="grid grid-cols-2 gap-2">
-            <button onClick={save} disabled={busy || !valid || wouldExceed} className="bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">{busy ? 'Saving…' : 'Save sub-lot'}</button>
+            <button onClick={save} disabled={busy || !valid || wouldExceed} className="bg-accent text-white rounded-lg py-2 text-sm disabled:opacity-50">{busy ? 'Saving…' : 'Save sub-lot'}</button>
             <button onClick={() => setEditing(null)} className="border rounded-lg py-2 text-sm">Cancel</button>
           </div>
         </div>
       )}
 
       {editing === null && (
-        <div className="border border-gray-200 rounded-lg p-3 space-y-2">
-          <p className="text-xs font-medium text-gray-500">Post-run sieve clean</p>
+        <div className="border border-line rounded-lg p-3 space-y-2">
+          <p className="text-xs font-medium text-ink-soft">Post-run sieve clean</p>
           {skipClean
-            ? <p className="text-[11px] text-gray-500">Skipped — same variety sieves next; the next Sieve Run pre-clean re-verifies.</p>
+            ? <p className="text-[11px] text-ink-soft">Skipped — same variety sieves next; the next Sieve Run pre-clean re-verifies.</p>
             : <ChecklistField items={POST_CLEAN_ITEMS} checked={postClean} onChange={setPostClean} />}
-          <label className="flex items-center gap-2 text-xs text-gray-600">
+          <label className="flex items-center gap-2 text-xs text-ink-soft">
             <input type="checkbox" checked={skipClean} onChange={e => setSkipClean(e.target.checked)} />
             No clean needed (same variety sieves next)
           </label>
@@ -284,11 +284,11 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
 
       <button onClick={handleComplete}
         disabled={loading || !canComplete}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Sieve Run'}
       </button>
-      {editing === null && !preCleanReady && <p className="text-[11px] text-amber-600">Complete the pre-run clean to finish.</p>}
-      {editing === null && preCleanReady && !postCleanReady && <p className="text-[11px] text-amber-600">Confirm the post-run clean (or tick “no clean needed”) to complete.</p>}
+      {editing === null && !preCleanReady && <p className="text-[11px] text-warn">Complete the pre-run clean to finish.</p>}
+      {editing === null && preCleanReady && !postCleanReady && <p className="text-[11px] text-warn">Confirm the post-run clean (or tick “no clean needed”) to complete.</p>}
     </div>
   )
 }

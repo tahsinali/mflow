@@ -10,12 +10,12 @@ export interface Stage { id: StageId; label: string; Icon: LucideIcon; tint: str
 
 // Ordered phases of a batch's journey. `tint` styles the timeline dot/icon; `dot` the ribbon node.
 export const STAGES: Stage[] = [
-  { id: 'intake',   label: 'Intake',   Icon: Sprout,      tint: 'bg-amber-50 text-amber-600 ring-amber-200',   dot: 'bg-amber-500' },
-  { id: 'milling',  label: 'Milling',  Icon: Cog,         tint: 'bg-orange-50 text-orange-600 ring-orange-200', dot: 'bg-orange-500' },
-  { id: 'sieving',  label: 'Sieving',  Icon: Filter,      tint: 'bg-sky-50 text-sky-600 ring-sky-200',          dot: 'bg-sky-500' },
-  { id: 'quality',  label: 'Quality',  Icon: ShieldCheck, tint: 'bg-violet-50 text-violet-600 ring-violet-200', dot: 'bg-violet-500' },
-  { id: 'packing',  label: 'Packing',  Icon: Package,     tint: 'bg-emerald-50 text-emerald-600 ring-emerald-200', dot: 'bg-emerald-500' },
-  { id: 'dispatch', label: 'Dispatch', Icon: Truck,       tint: 'bg-blue-50 text-blue-600 ring-blue-200',       dot: 'bg-blue-500' },
+  { id: 'intake',   label: 'Intake',   Icon: Sprout,      tint: 'bg-warn-soft text-warn ring-warn',   dot: 'bg-warn' },
+  { id: 'milling',  label: 'Milling',  Icon: Cog,         tint: 'bg-warn-soft text-warn ring-warn', dot: 'bg-warn' },
+  { id: 'sieving',  label: 'Sieving',  Icon: Filter,      tint: 'bg-accent-soft text-accent ring-accent',          dot: 'bg-accent' },
+  { id: 'quality',  label: 'Quality',  Icon: ShieldCheck, tint: 'bg-accent-soft text-accent ring-accent', dot: 'bg-accent' },
+  { id: 'packing',  label: 'Packing',  Icon: Package,     tint: 'bg-good-soft text-good ring-good', dot: 'bg-good' },
+  { id: 'dispatch', label: 'Dispatch', Icon: Truck,       tint: 'bg-accent-soft text-accent ring-accent',       dot: 'bg-accent' },
 ]
 export const stageById = (id: StageId) => STAGES.find(s => s.id === id)!
 
@@ -134,10 +134,10 @@ export function formatDate(v: unknown): string {
 // Task status → reader-facing chip (text + classes). Tasks are locked|ready|in_progress|done.
 export function statusChip(status: string): { text: string; cls: string } {
   switch (status) {
-    case 'done': return { text: 'Done', cls: 'bg-emerald-50 text-emerald-700' }
-    case 'in_progress': return { text: 'In progress', cls: 'bg-blue-50 text-blue-700' }
-    case 'ready': return { text: 'Waiting', cls: 'bg-amber-50 text-amber-700' }
-    case 'locked': return { text: 'Not started', cls: 'bg-gray-100 text-gray-500' }
-    default: return { text: titleCase(status), cls: 'bg-gray-100 text-gray-600' }
+    case 'done': return { text: 'Done', cls: 'bg-good-soft text-good' }
+    case 'in_progress': return { text: 'In progress', cls: 'bg-accent-soft text-accent' }
+    case 'ready': return { text: 'Waiting', cls: 'bg-warn-soft text-warn' }
+    case 'locked': return { text: 'Not started', cls: 'bg-surface-alt text-ink-soft' }
+    default: return { text: titleCase(status), cls: 'bg-surface-alt text-ink-soft' }
   }
 }

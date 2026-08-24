@@ -79,54 +79,54 @@ export default function FinishedGoodsStockPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-2xl mx-auto">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Finished Goods Stock</h1>
+        <h1 className="font-semibold text-ink">Finished Goods Stock</h1>
         <div className="flex items-center gap-2">
-          <label className="text-xs text-gray-500 flex items-center gap-1">
+          <label className="text-xs text-ink-soft flex items-center gap-1">
             <input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} /> in-stock only
           </label>
           <CsvButton onClick={exportStockCsv} label="Stock CSV" disabled={items.length === 0} />
           <CsvButton onClick={exportLotsCsv} label="Lots CSV" disabled={items.length === 0} />
         </div>
       </div>
-      {err && <p className="text-xs text-red-600">{err}</p>}
+      {err && <p className="text-xs text-bad">{err}</p>}
 
-      <div className="bg-white rounded-lg p-3 shadow-sm flex justify-around text-center">
-        <div><p className="text-lg font-semibold text-gray-900">{items.length}</p><p className="text-[11px] text-gray-400">lots</p></div>
-        <div><p className="text-lg font-semibold text-gray-900">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">units on hand</p></div>
-        <div><p className="text-lg font-semibold text-gray-900">{inr(totalValue)}</p><p className="text-[11px] text-gray-400">value @ sell</p></div>
+      <div className="bg-surface rounded-lg p-3 shadow-sm flex justify-around text-center">
+        <div><p className="text-lg font-semibold text-ink">{items.length}</p><p className="text-[11px] text-ink-faint">lots</p></div>
+        <div><p className="text-lg font-semibold text-ink">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-ink-faint">units on hand</p></div>
+        <div><p className="text-lg font-semibold text-ink">{inr(totalValue)}</p><p className="text-[11px] text-ink-faint">value @ sell</p></div>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-4">
-        <p className="text-xs font-medium text-gray-500">Lots by product</p>
-        {items.length === 0 && <p className="text-sm text-gray-400">No finished-goods lots.</p>}
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-4">
+        <p className="text-xs font-medium text-ink-soft">Lots by product</p>
+        {items.length === 0 && <p className="text-sm text-ink-faint">No finished-goods lots.</p>}
         {groups.map(g => (
           <div key={g.label}>
-            <div className="flex justify-between items-baseline pb-1 border-b border-gray-200">
-              <p className="text-sm font-semibold text-gray-900 truncate">{g.label}</p>
-              <p className="text-[11px] text-gray-400 shrink-0 ml-2">
-                {g.lots.length} lot{g.lots.length === 1 ? '' : 's'} · <span className="font-semibold text-gray-600">{g.onHand.toLocaleString('en-IN')}</span> on hand · {inr(g.value)}
+            <div className="flex justify-between items-baseline pb-1 border-b border-line">
+              <p className="text-sm font-semibold text-ink truncate">{g.label}</p>
+              <p className="text-[11px] text-ink-faint shrink-0 ml-2">
+                {g.lots.length} lot{g.lots.length === 1 ? '' : 's'} · <span className="font-semibold text-ink-soft">{g.onHand.toLocaleString('en-IN')}</span> on hand · {inr(g.value)}
               </p>
             </div>
             {g.lots.map(l => {
               const dte = daysToExpiry(l.expiryDate)
-              const expCls = dte == null ? 'text-gray-400' : dte < 0 ? 'text-red-600 font-semibold' : dte <= 30 ? 'text-amber-600' : 'text-gray-400'
+              const expCls = dte == null ? 'text-ink-faint' : dte < 0 ? 'text-bad font-semibold' : dte <= 30 ? 'text-warn' : 'text-ink-faint'
               return (
-                <div key={l._id} className="flex justify-between items-center py-2 border-t border-gray-100 first:border-t-0">
+                <div key={l._id} className="flex justify-between items-center py-2 border-t border-line-soft first:border-t-0">
                   <div className="min-w-0">
-                    <p className="text-sm text-gray-700">
+                    <p className="text-sm text-ink-soft">
                       {l.batchCode ? `batch ${l.batchCode}` : 'lot'}
-                      {l.packSizeGrams ? <span className="text-xs text-gray-400"> · {l.packSizeGrams}g</span> : null}
+                      {l.packSizeGrams ? <span className="text-xs text-ink-faint"> · {l.packSizeGrams}g</span> : null}
                     </p>
-                    <p className="text-[11px] text-gray-400">
+                    <p className="text-[11px] text-ink-faint">
                       produced {l.producedQty} · dispatched {l.dispatched}
                       {l.expiryDate ? <span className={expCls}> · exp {dateVal(l.expiryDate)}{dte != null && dte < 0 ? ' (EXPIRED)' : ''}</span> : ''}
                     </p>
                   </div>
                   <div className="text-right shrink-0 ml-2">
-                    <p className={`text-lg font-bold leading-none ${l.onHand < 0 ? 'text-red-600' : ''}`}>{l.onHand}</p>
-                    <p className="text-[11px] text-gray-400">{inr(l.value)}</p>
+                    <p className={`text-lg font-bold leading-none ${l.onHand < 0 ? 'text-bad' : ''}`}>{l.onHand}</p>
+                    <p className="text-[11px] text-ink-faint">{inr(l.value)}</p>
                   </div>
                 </div>
               )

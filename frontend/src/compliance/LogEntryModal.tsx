@@ -7,8 +7,8 @@ import { uploadCompliancePhoto } from './photoUpload'
 import type { ComplianceType, Schedule } from './types'
 import { TYPE_LABEL, ROLE_SHORT } from './types'
 
-const inp = 'border border-gray-200 rounded-lg px-2.5 py-2 text-sm bg-white w-full'
-const lbl = 'text-xs font-medium text-gray-500 block'
+const inp = 'border border-line rounded-lg px-2.5 py-2 text-sm bg-surface w-full'
+const lbl = 'text-xs font-medium text-ink-soft block'
 
 interface Props {
   type: ComplianceType
@@ -82,39 +82,39 @@ export default function LogEntryModal({ type, schedule, reworkOf, title, onClose
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" onClick={onClose}>
-      <div className="bg-white w-full sm:max-w-lg sm:rounded-2xl rounded-t-2xl max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 sticky top-0 bg-white">
+      <div className="bg-surface-solid w-full sm:max-w-lg sm:rounded-2xl rounded-t-2xl max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-4 py-3 border-b border-line-soft sticky top-0 bg-surface-solid">
           <div>
             <div className="font-semibold text-sm">{title ?? `Record — ${TYPE_LABEL[type]}`}</div>
-            {schedule && <div className="text-xs text-gray-400">{schedule.title}{schedule.target ? ` · ${schedule.target}` : ''}</div>}
+            {schedule && <div className="text-xs text-ink-faint">{schedule.title}{schedule.target ? ` · ${schedule.target}` : ''}</div>}
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-gray-100"><X className="w-5 h-5" /></button>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-surface-alt"><X className="w-5 h-5" /></button>
         </div>
 
         <div className="p-4 space-y-3">
           {/* reference-only "what to bring" from the schedule — shown, never recorded */}
           {schedule?.materials && schedule.materials.length > 0 && (
-            <div className="text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
-              <span className="font-medium text-gray-600">Bring:</span> {schedule.materials.map(m => m.item).join(', ')}
+            <div className="text-xs text-ink-soft bg-surface-alt border border-line-soft rounded-lg px-3 py-2">
+              <span className="font-medium text-ink-soft">Bring:</span> {schedule.materials.map(m => m.item).join(', ')}
             </div>
           )}
           {/* checklist — the substance of the check, so it leads the form */}
           {checklist.length > 0 && (
             <div>
               <span className={lbl}>Checklist</span>
-              <div className="mt-1 border border-gray-200 rounded-lg divide-y divide-gray-100">
+              <div className="mt-1 border border-line rounded-lg divide-y divide-line">
                 {checklist.map(c => {
                   const on = ticked.includes(c)
                   return (
-                    <label key={c} className="flex items-center gap-3 px-3 py-2.5 cursor-pointer active:bg-gray-50">
+                    <label key={c} className="flex items-center gap-3 px-3 py-2.5 cursor-pointer active:bg-surface-alt">
                       <input type="checkbox" checked={on} onChange={() => toggle(c)} className="w-5 h-5 accent-emerald-600 shrink-0" />
-                      <span className={`text-sm ${on ? 'text-gray-900' : 'text-gray-600'}`}>{c}</span>
+                      <span className={`text-sm ${on ? 'text-ink' : 'text-ink-soft'}`}>{c}</span>
                     </label>
                   )
                 })}
               </div>
               {missed > 0 && (
-                <div className="text-[11px] text-amber-600 mt-1">
+                <div className="text-[11px] text-warn mt-1">
                   {missed} not ticked — this is recorded as-is. Add a note explaining why.
                 </div>
               )}
@@ -125,17 +125,17 @@ export default function LogEntryModal({ type, schedule, reworkOf, title, onClose
           {questions.length > 0 && (
             <div>
               <span className={lbl}>Questions</span>
-              <div className="mt-1 border border-gray-200 rounded-lg divide-y divide-gray-100">
+              <div className="mt-1 border border-line rounded-lg divide-y divide-line">
                 {questions.map(q => (
                   <div key={q} className="px-3 py-2.5 flex items-center gap-3">
-                    <span className="text-sm text-gray-700 flex-1 min-w-0">{q}</span>
+                    <span className="text-sm text-ink-soft flex-1 min-w-0">{q}</span>
                     <div className="flex gap-1 shrink-0">
                       {(['yes', 'no'] as const).map(v => (
                         <button key={v} type="button" onClick={() => setAnswers(a => ({ ...a, [q]: v }))}
                           className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
                             answers[q] === v
-                              ? v === 'yes' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-red-600 text-white border-red-600'
-                              : 'bg-white border-gray-200 text-gray-600'}`}>
+                              ? v === 'yes' ? 'bg-good text-white border-good' : 'bg-bad text-white border-bad'
+                              : 'bg-surface border-line text-ink-soft'}`}>
                           {v === 'yes' ? 'Yes' : 'No'}
                         </button>
                       ))}
@@ -143,7 +143,7 @@ export default function LogEntryModal({ type, schedule, reworkOf, title, onClose
                   </div>
                 ))}
               </div>
-              {unanswered > 0 && <div className="text-[11px] text-amber-600 mt-1">{unanswered} unanswered — recorded as blank.</div>}
+              {unanswered > 0 && <div className="text-[11px] text-warn mt-1">{unanswered} unanswered — recorded as blank.</div>}
             </div>
           )}
 
@@ -196,7 +196,7 @@ export default function LogEntryModal({ type, schedule, reworkOf, title, onClose
               'not_required' instead of 'awaiting' — no one will actually verify then, so
               showing this banner would falsely promise a check that never happens. */}
           {schedule?.requiresVerify && (schedule.verifyNamesHint?.length || schedule.verifyRoleHint) && (
-            <div className="rounded-lg bg-indigo-50 text-indigo-700 px-3 py-2.5 text-[13px]">
+            <div className="rounded-lg bg-accent-soft text-accent px-3 py-2.5 text-[13px]">
               {schedule.verifyNamesHint?.length
                 ? `${schedule.verifyNamesHint.join(' or ')} will check this and mark it pass or fail.`
                 : `A ${ROLE_SHORT(schedule.verifyRoleHint)} will check this and mark it pass or fail.`}
@@ -204,12 +204,12 @@ export default function LogEntryModal({ type, schedule, reworkOf, title, onClose
             </div>
           )}
 
-          {err && <div className="text-sm text-red-600">{err}</div>}
+          {err && <div className="text-sm text-bad">{err}</div>}
         </div>
 
-        <div className="px-4 py-3 border-t border-gray-100 sticky bottom-0 bg-white">
+        <div className="px-4 py-3 border-t border-line-soft sticky bottom-0 bg-surface">
           <button onClick={submit} disabled={saving}
-            className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2">
+            className="w-full bg-good text-white rounded-lg py-2.5 text-sm font-medium hover:bg-good disabled:opacity-60 flex items-center justify-center gap-2">
             {saving ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving…</> : <><Check className="w-4 h-4" /> Record entry</>}
           </button>
         </div>

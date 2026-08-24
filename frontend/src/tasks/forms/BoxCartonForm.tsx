@@ -90,67 +90,67 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
 
   return (
     <div className="space-y-3 mt-2">
-      <div className="bg-white rounded-lg p-3 shadow-sm">
+      <div className="bg-surface rounded-lg p-3 shadow-sm">
         {effTarget != null && (
           <>
-            <div className="flex justify-between text-xs text-gray-600 mb-1">
-              <span>Cartoned <b className="text-gray-900">{totalUnits.toLocaleString()}</b> of {effTarget.toLocaleString()} units</span>
-              <span className={over ? 'text-amber-700 font-medium' : 'text-gray-500'}>{over ? `over by ${totalUnits - effTarget}` : `${effTarget - totalUnits} to go`}</span>
+            <div className="flex justify-between text-xs text-ink-soft mb-1">
+              <span>Cartoned <b className="text-ink">{totalUnits.toLocaleString()}</b> of {effTarget.toLocaleString()} units</span>
+              <span className={over ? 'text-warn font-medium' : 'text-ink-soft'}>{over ? `over by ${totalUnits - effTarget}` : `${effTarget - totalUnits} to go`}</span>
             </div>
-            <div className="h-2 bg-gray-100 rounded-full overflow-hidden"><div className={`h-full ${over ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${barPct}%` }} /></div>
+            <div className="h-2 bg-surface-alt rounded-full overflow-hidden"><div className={`h-full ${over ? 'bg-warn' : 'bg-good'}`} style={{ width: `${barPct}%` }} /></div>
           </>
         )}
         {sealedUnits != null && (
-          <p className="text-[11px] text-gray-500 mt-1.5">Packed &amp; sealed: <b className="text-gray-800">{sealedUnits.toLocaleString()}</b> units available to carton</p>
+          <p className="text-[11px] text-ink-soft mt-1.5">Packed &amp; sealed: <b className="text-ink">{sealedUnits.toLocaleString()}</b> units available to carton</p>
         )}
         <div className="grid grid-cols-2 gap-2 mt-3 text-center">
-          <div><p className="text-[10px] text-gray-400 uppercase">Cartons</p><p className="text-base font-semibold text-gray-900">{totalCartons}</p></div>
-          <div><p className="text-[10px] text-gray-400 uppercase">Total weight</p><p className="text-base font-semibold text-gray-900">{totalKg.toFixed(0)} kg</p></div>
+          <div><p className="text-[10px] text-ink-faint uppercase">Cartons</p><p className="text-base font-semibold text-ink">{totalCartons}</p></div>
+          <div><p className="text-[10px] text-ink-faint uppercase">Total weight</p><p className="text-base font-semibold text-ink">{totalKg.toFixed(0)} kg</p></div>
         </div>
       </div>
 
       {tallies.length > 0 && (
         <div className="space-y-1">
           {tallies.map(t => (
-            <div key={t._id} className="flex items-center justify-between text-xs bg-white/70 rounded-md px-3 py-1.5">
-              <span className="text-gray-600">+{t.cartons ?? '?'} cartons × {t.unitsPerCarton ?? '?'} · {fmtTime(t.createdAt)}{t.loggedByName ? ' · ' : ''}<b className="text-gray-700">{t.loggedByName ?? ''}</b></span>
-              <button onClick={() => del(t._id)} disabled={busy} className="text-red-500">×</button>
+            <div key={t._id} className="flex items-center justify-between text-xs bg-surface/70 rounded-md px-3 py-1.5">
+              <span className="text-ink-soft">+{t.cartons ?? '?'} cartons × {t.unitsPerCarton ?? '?'} · {fmtTime(t.createdAt)}{t.loggedByName ? ' · ' : ''}<b className="text-ink-soft">{t.loggedByName ?? ''}</b></span>
+              <button onClick={() => del(t._id)} disabled={busy} className="text-bad">×</button>
             </div>
           ))}
         </div>
       )}
 
       {targetMet && !logMore ? (
-        <div className="bg-white rounded-lg p-3 shadow-sm flex items-center justify-between">
-          <span className="text-sm font-medium text-green-700">✓ All {effTarget!.toLocaleString()} units cartoned</span>
-          <button type="button" onClick={() => setLogMore(true)} className="text-xs text-blue-600 underline">Log more</button>
+        <div className="bg-surface rounded-lg p-3 shadow-sm flex items-center justify-between">
+          <span className="text-sm font-medium text-good">✓ All {effTarget!.toLocaleString()} units cartoned</span>
+          <button type="button" onClick={() => setLogMore(true)} className="text-xs text-accent underline">Log more</button>
         </div>
       ) : (
-      <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
+      <div className="bg-surface rounded-lg p-3 shadow-sm space-y-2">
         <div className="grid grid-cols-2 gap-2">
-          <label className="block text-xs font-medium text-gray-600">Units / carton<input type="number" min="1" value={upc} onChange={e => setUpc(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
-          <label className="block text-xs font-medium text-gray-600">Cartons<input type="number" min="1" value={cartons} onChange={e => setCartons(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="block text-xs font-medium text-ink-soft">Units / carton<input type="number" min="1" value={upc} onChange={e => setUpc(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="block text-xs font-medium text-ink-soft">Cartons<input type="number" min="1" value={cartons} onChange={e => setCartons(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-line rounded-lg px-3 py-2 text-sm" /></label>
         </div>
         {cleanCartons > 0 && (
           <button type="button" onClick={() => add(user?.displayName || 'Unknown', cleanCartons, upcNum)}
             disabled={busy}
-            className="w-full bg-green-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+            className="w-full bg-good text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
             Carton all remaining ({cleanCartons} × {upcNum})
           </button>
         )}
         <button type="button" onClick={() => add(user?.displayName || 'Unknown')}
           disabled={busy || cartons === '' || upc === ''}
-          className="w-full bg-gray-800 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+          className="w-full bg-ink text-canvas rounded-lg py-2 text-sm font-medium disabled:opacity-40">
           Add cartons
         </button>
       </div>
       )}
 
-      {err && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
+      {err && <p className="text-xs text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2">{err}</p>}
 
       {boughtInPrompt && (
-        <div className="text-xs bg-amber-50 border border-amber-300 rounded-lg px-3 py-2.5 space-y-2">
-          <p className="text-amber-900">
+        <div className="text-xs bg-warn-soft border border-warn rounded-lg px-3 py-2.5 space-y-2">
+          <p className="text-warn">
             Freshly-milled {boughtInPrompt.variety ?? 'flour'} is short by{' '}
             <b>{boughtInPrompt.shortfallKg.toFixed(1)} kg</b> for this entry. Use{' '}
             <b>bought-in {boughtInPrompt.variety ?? ''} flour</b> for the remainder?{' '}
@@ -160,18 +160,18 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
             <button
               onClick={() => add(boughtInPrompt.name, boughtInPrompt.c, boughtInPrompt.u, true)}
               disabled={busy}
-              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white disabled:opacity-40"
+              className="px-3 py-1.5 rounded-lg bg-warn text-white disabled:opacity-40"
             >Use bought-in flour</button>
             <button
               onClick={() => setBoughtInPrompt(null)}
               disabled={busy}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 disabled:opacity-40"
+              className="px-3 py-1.5 rounded-lg border border-line text-ink-soft disabled:opacity-40"
             >Cancel</button>
           </div>
         </div>
       )}
       <button onClick={() => { if (!confirmOnTargetMismatch(totalUnits, effTarget)) return; onSubmit({ packedUnits: totalUnits, cartonCount: totalCartons, packedTotalKg: totalKg, method: 'box_carton' }) }} disabled={loading}
-        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        className="w-full bg-good text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Cartoning'}
       </button>
     </div>

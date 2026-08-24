@@ -10,8 +10,8 @@ interface Consumable {
 }
 
 const STOCK_PILL: Record<string, string> = {
-  ok: 'bg-gray-100 text-gray-500', amber: 'bg-amber-100 text-amber-700',
-  red: 'bg-red-100 text-red-700', out: 'bg-red-100 text-red-700 font-bold',
+  ok: 'bg-surface-alt text-ink-soft', amber: 'bg-warn-soft text-warn',
+  red: 'bg-bad-soft text-bad', out: 'bg-bad-soft text-bad font-bold',
 }
 const rupees = (n?: number) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN')}`)
 
@@ -21,38 +21,38 @@ interface FormState {
 }
 const emptyForm: FormState = { name: '', unit: 'pieces', unitCost: '', gstRate: '18', hsn: '', preferredVendorId: '', parLevel: '', amberThreshold: '', redThreshold: '' }
 
-const inp = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white'
+const inp = 'border border-line rounded-lg px-2 py-1.5 text-sm bg-surface'
 
 // Module-level so it keeps a stable identity across ConsumablesPage re-renders. Defining it INSIDE
 // the page component makes React remount the inputs on every keystroke, which steals focus.
 function FormFields({ f, set, vendors }: { f: FormState; set: (u: Partial<FormState>) => void; vendors: Vendor[] }) {
   return (
     <div className="flex flex-wrap items-end gap-2">
-      <label className="text-xs font-medium text-gray-500">Name
+      <label className="text-xs font-medium text-ink-soft">Name
         <input className={`${inp} block mt-0.5 w-44`} placeholder="e.g. Face mask" value={f.name} onChange={e => set({ name: e.target.value })} />
       </label>
-      <label className="text-xs font-medium text-gray-500">Unit
+      <label className="text-xs font-medium text-ink-soft">Unit
         <input className={`${inp} block mt-0.5 w-24`} placeholder="pieces" value={f.unit} onChange={e => set({ unit: e.target.value })} />
       </label>
-      <label className="text-xs font-medium text-gray-500">Price ₹/unit
+      <label className="text-xs font-medium text-ink-soft">Price ₹/unit
         <input type="number" min={0} step="0.01" className={`${inp} block mt-0.5 w-24`} value={f.unitCost} onChange={e => set({ unitCost: e.target.value })} />
       </label>
-      <label className="text-xs font-medium text-gray-500">GST %
+      <label className="text-xs font-medium text-ink-soft">GST %
         <input type="number" min={0} max={100} step="0.5" className={`${inp} block mt-0.5 w-20`} value={f.gstRate} onChange={e => set({ gstRate: e.target.value })} />
       </label>
-      <label className="text-xs font-medium text-gray-500">Preferred vendor
+      <label className="text-xs font-medium text-ink-soft">Preferred vendor
         <select className={`${inp} block mt-0.5 w-44`} value={f.preferredVendorId} onChange={e => set({ preferredVendorId: e.target.value })}>
           <option value="">— none —</option>
           {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
         </select>
       </label>
-      <label className="text-xs font-medium text-gray-500">Reorder-to (par)
+      <label className="text-xs font-medium text-ink-soft">Reorder-to (par)
         <input type="number" min={0} className={`${inp} block mt-0.5 w-24`} value={f.parLevel} onChange={e => set({ parLevel: e.target.value })} />
       </label>
-      <label className="text-xs font-medium text-gray-500">Amber ≤
+      <label className="text-xs font-medium text-ink-soft">Amber ≤
         <input type="number" min={0} className={`${inp} block mt-0.5 w-20`} value={f.amberThreshold} onChange={e => set({ amberThreshold: e.target.value })} />
       </label>
-      <label className="text-xs font-medium text-gray-500">Red ≤
+      <label className="text-xs font-medium text-ink-soft">Red ≤
         <input type="number" min={0} className={`${inp} block mt-0.5 w-20`} value={f.redThreshold} onChange={e => set({ redThreshold: e.target.value })} />
       </label>
     </div>
@@ -146,41 +146,41 @@ export default function ConsumablesPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-6xl mx-auto space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-gray-900">Consumables</h1>
-        <a href="/purchasing?type=consumable" className="text-sm text-blue-600">Purchase Orders →</a>
+        <h1 className="text-lg font-semibold text-ink">Consumables</h1>
+        <a href="/purchasing?type=consumable" className="text-sm text-accent">Purchase Orders →</a>
       </div>
-      <p className="text-xs text-gray-500 -mt-2">Factory supplies (face masks, hairnets, gloves…). Standalone stock — replenished by purchase orders, drawn down only by manual adjustment. Not tied to production jobs.</p>
+      <p className="text-xs text-ink-soft -mt-2">Factory supplies (face masks, hairnets, gloves…). Standalone stock — replenished by purchase orders, drawn down only by manual adjustment. Not tied to production jobs.</p>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <p className="text-sm text-bad">{error}</p>}
 
       {/* add */}
       {adding ? (
-        <div className="bg-white rounded-xl border border-gray-200 p-3 space-y-3">
-          <div className="text-sm font-medium text-gray-700">New consumable</div>
+        <div className="bg-surface rounded-xl border border-line p-3 space-y-3">
+          <div className="text-sm font-medium text-ink-soft">New consumable</div>
           <FormFields f={form} set={u => setForm(s => ({ ...s, ...u }))} vendors={vendors} />
           <div className="flex gap-2">
-            <button disabled={busy} onClick={submitAdd} className="text-sm bg-gray-900 text-white rounded-lg px-3 py-1.5 disabled:opacity-50">Save</button>
-            <button onClick={() => { setAdding(false); setForm(emptyForm) }} className="text-sm text-gray-500 px-2">Cancel</button>
+            <button disabled={busy} onClick={submitAdd} className="text-sm bg-ink text-canvas rounded-lg px-3 py-1.5 disabled:opacity-50">Save</button>
+            <button onClick={() => { setAdding(false); setForm(emptyForm) }} className="text-sm text-ink-soft px-2">Cancel</button>
           </div>
         </div>
       ) : (
-        <button onClick={() => { setAdding(true); setEditId(null); setAdjustId(null) }} className="inline-flex items-center gap-1 text-sm bg-gray-900 text-white rounded-lg px-3 py-1.5">
+        <button onClick={() => { setAdding(true); setEditId(null); setAdjustId(null) }} className="inline-flex items-center gap-1 text-sm bg-ink text-canvas rounded-lg px-3 py-1.5">
           <Plus size={14} /> Define consumable
         </button>
       )}
 
       {/* table */}
       {loading ? (
-        <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>
+        <p className="text-sm text-ink-faint py-8 text-center">Loading…</p>
       ) : items.length === 0 ? (
-        <p className="text-sm text-gray-400 py-8 text-center">No consumables defined yet. Use “Define consumable”.</p>
+        <p className="text-sm text-ink-faint py-8 text-center">No consumables defined yet. Use “Define consumable”.</p>
       ) : (
-        <div className="overflow-x-auto bg-white rounded-lg border border-gray-200">
+        <div className="overflow-x-auto bg-surface rounded-lg border border-line">
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wide text-gray-500 border-b border-gray-100">
+              <tr className="text-left text-[11px] uppercase tracking-wide text-ink-soft border-b border-line-soft">
                 <th className="px-3 py-2 font-medium">Consumable</th>
                 <th className="px-3 py-2 font-medium text-right">On hand</th>
                 <th className="px-3 py-2 font-medium text-right">Price</th>
@@ -193,43 +193,43 @@ export default function ConsumablesPage() {
             <tbody>
               {items.map(c => (
                 <Fragment key={c._id}>
-                  <tr className="border-b border-gray-50 last:border-0">
-                    <td className="px-3 py-2 text-gray-800">{c.name}</td>
+                  <tr className="border-b border-line-soft last:border-0">
+                    <td className="px-3 py-2 text-ink">{c.name}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
                       <span className={`text-[11px] px-2 py-0.5 rounded-full ${STOCK_PILL[c.status]}`}>
                         {c.onHand.toLocaleString('en-IN')} {c.unit}
                       </span>
                     </td>
-                    <td className="px-3 py-2 text-right text-gray-600">{rupees(c.unitCost)}</td>
-                    <td className="px-3 py-2 text-right text-gray-600">{c.gstRate != null ? `${c.gstRate}%` : '—'}</td>
-                    <td className="px-3 py-2 text-gray-600">{c.preferredVendorId ? (vendorName.get(c.preferredVendorId) ?? '—') : '—'}</td>
-                    <td className="px-3 py-2 text-right text-gray-600">{c.parLevel || '—'}</td>
+                    <td className="px-3 py-2 text-right text-ink-soft">{rupees(c.unitCost)}</td>
+                    <td className="px-3 py-2 text-right text-ink-soft">{c.gstRate != null ? `${c.gstRate}%` : '—'}</td>
+                    <td className="px-3 py-2 text-ink-soft">{c.preferredVendorId ? (vendorName.get(c.preferredVendorId) ?? '—') : '—'}</td>
+                    <td className="px-3 py-2 text-right text-ink-soft">{c.parLevel || '—'}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
-                      <button title="Adjust stock" onClick={() => { setAdjustId(adjustId === c._id ? null : c._id); setEditId(null); setAdjustQty(''); setAdjustNote('') }} className="text-gray-500 hover:text-gray-800 p-1"><SlidersHorizontal size={15} /></button>
-                      <button title="Edit" onClick={() => startEdit(c)} className="text-gray-500 hover:text-gray-800 p-1"><Pencil size={15} /></button>
-                      <button title="Remove" onClick={() => deactivate(c)} className="text-gray-400 hover:text-red-600 p-1"><Trash2 size={15} /></button>
+                      <button title="Adjust stock" onClick={() => { setAdjustId(adjustId === c._id ? null : c._id); setEditId(null); setAdjustQty(''); setAdjustNote('') }} className="text-ink-soft hover:text-ink p-1"><SlidersHorizontal size={15} /></button>
+                      <button title="Edit" onClick={() => startEdit(c)} className="text-ink-soft hover:text-ink p-1"><Pencil size={15} /></button>
+                      <button title="Remove" onClick={() => deactivate(c)} className="text-ink-faint hover:text-bad p-1"><Trash2 size={15} /></button>
                     </td>
                   </tr>
                   {adjustId === c._id && (
-                    <tr className="bg-gray-50/70">
+                    <tr className="bg-surface-alt/70">
                       <td colSpan={7} className="px-3 py-3">
                         <div className="flex flex-wrap items-end gap-2">
-                          <span className="text-xs text-gray-500">Adjust stock — log usage or correct a count:</span>
+                          <span className="text-xs text-ink-soft">Adjust stock — log usage or correct a count:</span>
                           <input type="number" min={0} placeholder="Qty" className={`${inp} w-24`} value={adjustQty} onChange={e => setAdjustQty(e.target.value)} />
                           <input placeholder="Note (optional)" className={`${inp} w-56`} value={adjustNote} onChange={e => setAdjustNote(e.target.value)} />
-                          <button disabled={busy} onClick={() => submitAdjust(1)} className="text-sm bg-green-600 text-white rounded-lg px-3 py-1.5 disabled:opacity-50">+ Add</button>
-                          <button disabled={busy} onClick={() => submitAdjust(-1)} className="text-sm bg-red-600 text-white rounded-lg px-3 py-1.5 disabled:opacity-50">− Remove</button>
+                          <button disabled={busy} onClick={() => submitAdjust(1)} className="text-sm bg-good text-white rounded-lg px-3 py-1.5 disabled:opacity-50">+ Add</button>
+                          <button disabled={busy} onClick={() => submitAdjust(-1)} className="text-sm bg-bad text-white rounded-lg px-3 py-1.5 disabled:opacity-50">− Remove</button>
                         </div>
                       </td>
                     </tr>
                   )}
                   {editId === c._id && (
-                    <tr className="bg-gray-50/70">
+                    <tr className="bg-surface-alt/70">
                       <td colSpan={7} className="px-3 py-3 space-y-3">
                         <FormFields f={editForm} set={u => setEditForm(s => ({ ...s, ...u }))} vendors={vendors} />
                         <div className="flex gap-2">
-                          <button disabled={busy} onClick={submitEdit} className="text-sm bg-gray-900 text-white rounded-lg px-3 py-1.5 disabled:opacity-50">Save changes</button>
-                          <button onClick={() => setEditId(null)} className="text-sm text-gray-500 px-2">Cancel</button>
+                          <button disabled={busy} onClick={submitEdit} className="text-sm bg-ink text-canvas rounded-lg px-3 py-1.5 disabled:opacity-50">Save changes</button>
+                          <button onClick={() => setEditId(null)} className="text-sm text-ink-soft px-2">Cancel</button>
                         </div>
                       </td>
                     </tr>

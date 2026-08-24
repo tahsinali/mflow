@@ -60,18 +60,18 @@ export default function CameraCapture(
   return (
     <>
       <button type="button" onClick={start} disabled={disabled}
-        className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-700 disabled:opacity-40">
+        className="rounded-lg border border-line bg-surface-alt px-3 py-1.5 text-xs font-medium text-ink-soft disabled:opacity-40">
         {label}
       </button>
-      {err && <p className="text-[11px] text-red-600">{err}</p>}
+      {err && <p className="text-[11px] text-bad">{err}</p>}
       {open && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 p-4">
           <video ref={videoRef} playsInline muted className="max-h-[70vh] w-auto rounded-lg bg-black" />
           <div className="mt-4 flex gap-3">
             <button type="button" onClick={capture}
-              className="rounded-lg bg-teal-600 px-6 py-2.5 text-sm font-semibold text-white">Capture</button>
+              className="rounded-lg bg-good px-6 py-2.5 text-sm font-semibold text-white">Capture</button>
             <button type="button" onClick={close}
-              className="rounded-lg bg-white px-6 py-2.5 text-sm font-medium text-gray-700">Cancel</button>
+              className="rounded-lg bg-surface px-6 py-2.5 text-sm font-medium text-ink-soft">Cancel</button>
           </div>
         </div>
       )}

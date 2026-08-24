@@ -16,8 +16,8 @@ export default function WatchTowerPage() {
     return () => { live = false; clearInterval(id) }
   }, [])
 
-  if (error) return <div className="p-6 text-red-600">Watch tower unavailable: {error}</div>
-  if (!data) return <div className="p-6 text-gray-500">Loading watch tower…</div>
+  if (error) return <div className="p-6 text-bad">Watch tower unavailable: {error}</div>
+  if (!data) return <div className="p-6 text-ink-soft">Loading watch tower…</div>
 
   const healthy = data.threats.every(t => t.attentionState === 'ok') && data.stale.length === 0
   // A constraint (a stage with tasks waiting) isn't a delivery threat, but saying "All clear"
@@ -26,9 +26,9 @@ export default function WatchTowerPage() {
 
   return (
     <div className="p-4 md:p-6 space-y-4">
-      <h1 className="text-xl font-semibold text-gray-800">Watch Tower</h1>
+      <h1 className="text-xl font-semibold text-ink">Watch Tower</h1>
       {healthy && (
-        <div className="rounded-lg bg-green-50 text-green-700 px-4 py-6 text-center">
+        <div className="rounded-lg bg-good-soft text-good px-4 py-6 text-center">
           {hasConstraint
             ? 'Nothing sitting and all tasks reporting — watch the constraint below.'
             : 'All clear — nothing sitting, all tasks reporting.'}
@@ -38,9 +38,9 @@ export default function WatchTowerPage() {
       <ConstraintCallout c={data.constraint} />
       <AttentionBoard jobs={data.threats} onPick={setDrillJobId} />
       {drillJobId && <JobDrill jobId={drillJobId} onClose={() => setDrillJobId(null)} />}
-      <section><h2 className="text-sm font-semibold text-gray-600 mb-1">Jobs at each stage — all open jobs, where each is working now</h2><PulsePane threats={data.threats} /></section>
-      <section><h2 className="text-sm font-semibold text-gray-600 mb-1">Data freshness — tasks that have gone quiet</h2><FreshnessPane stale={data.stale} /></section>
-      <a href="/flags" className="text-sm text-blue-600">Live alarms board →</a>
+      <section><h2 className="text-sm font-semibold text-ink-soft mb-1">Jobs at each stage — all open jobs, where each is working now</h2><PulsePane threats={data.threats} /></section>
+      <section><h2 className="text-sm font-semibold text-ink-soft mb-1">Data freshness — tasks that have gone quiet</h2><FreshnessPane stale={data.stale} /></section>
+      <a href="/flags" className="text-sm text-accent">Live alarms board →</a>
     </div>
   )
 }

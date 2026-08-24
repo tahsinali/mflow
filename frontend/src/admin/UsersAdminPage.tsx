@@ -102,17 +102,17 @@ export default function UsersAdminPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
-      <h1 className="font-semibold text-gray-900">Users &amp; Roles</h1>
-      <a href="/admin" className="text-sm text-blue-600">← Admin</a>
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-md mx-auto">
+      <h1 className="font-semibold text-ink">Users &amp; Roles</h1>
+      <a href="/admin" className="text-sm text-accent">← Admin</a>
 
       {msg && (
-        <div className={`sticky top-2 z-10 rounded-lg p-2 text-sm shadow ${msg.ok ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+        <div className={`sticky top-2 z-10 rounded-lg p-2 text-sm shadow ${msg.ok ? 'bg-good-soft text-good border border-good' : 'bg-bad-soft text-bad border border-bad'}`}>
           {msg.text}
         </div>
       )}
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
         <p className="font-semibold text-sm">Create account</p>
         <input className="w-full border rounded p-2 text-sm" placeholder="email"
           value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
@@ -124,7 +124,7 @@ export default function UsersAdminPage() {
             creation date when it's blank. A worker who has been on the floor for months but whose
             login is made today would then read as a mid-month joiner and be underpaid, with no
             error anywhere. Set it to when they actually started. */}
-        <label className="block text-xs text-gray-500">
+        <label className="block text-xs text-ink-soft">
           Joining date — when they actually started, not today
           <input className="mt-1 w-full border rounded p-2 text-sm" type="date"
             value={form.joinedOn} onChange={e => setForm({ ...form, joinedOn: e.target.value })} />
@@ -132,23 +132,23 @@ export default function UsersAdminPage() {
         <div className="flex flex-wrap gap-1">
           {ROLES.map(r => (
             <button key={r} type="button" onClick={() => setForm({ ...form, roles: toggle(form.roles, r) })}
-              className={`text-xs rounded-full px-2 py-1 border ${form.roles.includes(r) ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 text-gray-600'}`}>{r}</button>
+              className={`text-xs rounded-full px-2 py-1 border ${form.roles.includes(r) ? 'bg-accent text-white border-accent' : 'border-line text-ink-soft'}`}>{r}</button>
           ))}
         </div>
         <button onClick={create} disabled={busy}
-          className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">{busy ? 'Working…' : 'Create'}</button>
+          className="w-full bg-accent text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">{busy ? 'Working…' : 'Create'}</button>
       </div>
 
       <div className="space-y-2">
         {users.map(u => {
           const isSelf = u.email === user?.email
           return (
-            <div key={u.id} className={`bg-white rounded-lg p-3 shadow-sm ${u.isActive ? '' : 'opacity-60'}`}>
+            <div key={u.id} className={`bg-surface rounded-lg p-3 shadow-sm ${u.isActive ? '' : 'opacity-60'}`}>
               <div className="flex justify-between items-start gap-2">
-                <div><p className="font-medium text-sm">{u.displayName}{isSelf && <span className="text-xs text-gray-400"> (you)</span>}</p><p className="text-xs text-gray-500">{u.email}</p></div>
+                <div><p className="font-medium text-sm">{u.displayName}{isSelf && <span className="text-xs text-ink-faint"> (you)</span>}</p><p className="text-xs text-ink-soft">{u.email}</p></div>
                 <div className="flex gap-1 shrink-0">
                   <button onClick={() => { setPwFor(pwFor === u.id ? null : u.id); setPwDraft(''); setMsg(null) }}
-                    className="text-xs rounded px-2 py-1 border text-gray-600">reset pw</button>
+                    className="text-xs rounded px-2 py-1 border text-ink-soft">reset pw</button>
                   <button onClick={() => toggleActive(u)} disabled={isSelf || busy}
                     className={`text-xs rounded px-2 py-1 border ${isSelf ? 'opacity-40' : ''}`}
                     title={isSelf ? 'You can’t deactivate yourself' : ''}>{u.isActive ? 'Deactivate' : 'Activate'}</button>
@@ -159,7 +159,7 @@ export default function UsersAdminPage() {
                 <div className="mt-2 flex gap-2">
                   <input className="flex-1 border rounded p-1.5 text-sm" type="text" placeholder="new password (≥6)"
                     value={pwDraft} onChange={e => setPwDraft(e.target.value)} />
-                  <button onClick={() => resetPw(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">Set</button>
+                  <button onClick={() => resetPw(u)} disabled={busy} className="text-xs bg-accent text-white rounded px-3 py-1 disabled:opacity-40">Set</button>
                   <button onClick={() => { setPwFor(null); setPwDraft('') }} className="text-xs border rounded px-3 py-1">Cancel</button>
                 </div>
               )}
@@ -168,19 +168,19 @@ export default function UsersAdminPage() {
                   The code path only works for a user once BOTH a code and a PIN are set. */}
               <div className="mt-2 border-t pt-2 space-y-2">
                 <div className="flex items-center gap-2 flex-wrap text-xs">
-                  <span className="text-gray-400">login code:</span>
-                  <span className="font-mono font-semibold text-gray-800 tracking-widest">{u.loginCode || '—'}</span>
+                  <span className="text-ink-faint">login code:</span>
+                  <span className="font-mono font-semibold text-ink tracking-widest">{u.loginCode || '—'}</span>
                   <button onClick={() => { setCodeFor(codeFor === u.id ? null : u.id); setCodeDraft(''); setPinFor(null); setMsg(null) }}
-                    className="text-blue-600">{u.loginCode ? 'change' : 'assign'}</button>
-                  <span className={`ml-2 rounded-full px-2 py-0.5 ${u.hasPin ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'}`}>{u.hasPin ? 'PIN set' : 'no PIN'}</span>
+                    className="text-accent">{u.loginCode ? 'change' : 'assign'}</button>
+                  <span className={`ml-2 rounded-full px-2 py-0.5 ${u.hasPin ? 'bg-good-soft text-good' : 'bg-warn-soft text-warn'}`}>{u.hasPin ? 'PIN set' : 'no PIN'}</span>
                   <button onClick={() => { setPinFor(pinFor === u.id ? null : u.id); setPinDraft(''); setCodeFor(null); setMsg(null) }}
-                    className="text-blue-600">{u.hasPin ? 'reset PIN' : 'set PIN'}</button>
+                    className="text-accent">{u.hasPin ? 'reset PIN' : 'set PIN'}</button>
                 </div>
                 {codeFor === u.id && (
                   <div className="flex gap-2 items-center">
                     <input className="w-28 border rounded p-1.5 text-sm tracking-widest text-center" inputMode="numeric" maxLength={4}
                       placeholder="auto" value={codeDraft} onChange={e => setCodeDraft(e.target.value.replace(/\D/g, '').slice(0, 4))} />
-                    <button onClick={() => saveCode(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">{codeDraft ? 'Set' : 'Random'}</button>
+                    <button onClick={() => saveCode(u)} disabled={busy} className="text-xs bg-accent text-white rounded px-3 py-1 disabled:opacity-40">{codeDraft ? 'Set' : 'Random'}</button>
                     <button onClick={() => { setCodeFor(null); setCodeDraft('') }} className="text-xs border rounded px-3 py-1">Cancel</button>
                   </div>
                 )}
@@ -188,7 +188,7 @@ export default function UsersAdminPage() {
                   <div className="flex gap-2 items-center">
                     <input className="w-32 border rounded p-1.5 text-sm tracking-widest text-center" type="text" inputMode="numeric" maxLength={8}
                       placeholder="4–8 digits" value={pinDraft} onChange={e => setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 8))} />
-                    <button onClick={() => savePin(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">Set PIN</button>
+                    <button onClick={() => savePin(u)} disabled={busy} className="text-xs bg-accent text-white rounded px-3 py-1 disabled:opacity-40">Set PIN</button>
                     <button onClick={() => { setPinFor(null); setPinDraft('') }} className="text-xs border rounded px-3 py-1">Cancel</button>
                   </div>
                 )}
@@ -198,14 +198,14 @@ export default function UsersAdminPage() {
                 <div className="mt-2 flex gap-2">
                   <input className="flex-1 border rounded p-1.5 text-sm" type="email" placeholder="notification email (blank = use login email)"
                     value={emailDraft} onChange={e => setEmailDraft(e.target.value)} />
-                  <button onClick={() => saveNotifyEmail(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">Save</button>
+                  <button onClick={() => saveNotifyEmail(u)} disabled={busy} className="text-xs bg-accent text-white rounded px-3 py-1 disabled:opacity-40">Save</button>
                   <button onClick={() => { setEmailFor(null); setEmailDraft('') }} className="text-xs border rounded px-3 py-1">Cancel</button>
                 </div>
               ) : (
-                <div className="mt-1 flex items-center gap-1 text-xs text-gray-500">
-                  <span className="text-gray-400">notify:</span>
-                  <span>{u.notifyEmail || <span className="italic text-gray-400">login email ({u.email})</span>}</span>
-                  <button onClick={() => { setEmailFor(u.id); setEmailDraft(u.notifyEmail || ''); setMsg(null) }} className="text-blue-600 ml-1">edit</button>
+                <div className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
+                  <span className="text-ink-faint">notify:</span>
+                  <span>{u.notifyEmail || <span className="italic text-ink-faint">login email ({u.email})</span>}</span>
+                  <button onClick={() => { setEmailFor(u.id); setEmailDraft(u.notifyEmail || ''); setMsg(null) }} className="text-accent ml-1">edit</button>
                 </div>
               )}
 
@@ -214,41 +214,41 @@ export default function UsersAdminPage() {
                   <div className="flex flex-wrap gap-1">
                     {ROLES.map(r => (
                       <button key={r} type="button" onClick={() => setDraft(toggle(draft, r))}
-                        className={`text-xs rounded-full px-2 py-1 border ${draft.includes(r) ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 text-gray-600'}`}>{r}</button>
+                        className={`text-xs rounded-full px-2 py-1 border ${draft.includes(r) ? 'bg-accent text-white border-accent' : 'border-line text-ink-soft'}`}>{r}</button>
                     ))}
                   </div>
                   <div className="flex gap-2">
-                    <button onClick={() => saveRoles(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">{busy ? 'Saving…' : 'Save'}</button>
+                    <button onClick={() => saveRoles(u)} disabled={busy} className="text-xs bg-accent text-white rounded px-3 py-1 disabled:opacity-40">{busy ? 'Saving…' : 'Save'}</button>
                     <button onClick={() => setEditing(null)} className="text-xs border rounded px-3 py-1">Cancel</button>
                   </div>
                 </div>
               ) : (
                 <div className="mt-2 flex flex-wrap gap-1 items-center">
-                  {u.roles.map(r => <span key={r} className="text-xs rounded-full px-2 py-0.5 bg-gray-100 text-gray-700">{r}</span>)}
-                  <button onClick={() => { setEditing(u.id); setDraft(u.roles); setMsg(null) }} className="text-xs text-blue-600 ml-1">edit</button>
+                  {u.roles.map(r => <span key={r} className="text-xs rounded-full px-2 py-0.5 bg-surface-alt text-ink-soft">{r}</span>)}
+                  <button onClick={() => { setEditing(u.id); setDraft(u.roles); setMsg(null) }} className="text-xs text-accent ml-1">edit</button>
                 </div>
               )}
 
               {editingSkills === u.id ? (
                 <div className="mt-2 space-y-2 border-t pt-2">
-                  <p className="text-[11px] text-gray-400">Skills (within-role affinity — optional)</p>
+                  <p className="text-[11px] text-ink-faint">Skills (within-role affinity — optional)</p>
                   <div className="flex flex-wrap gap-1">
                     {SKILLS.map(s => (
                       <button key={s} type="button" onClick={() => setSkillDraft(toggle(skillDraft, s))}
-                        className={`text-xs rounded-full px-2 py-1 border ${skillDraft.includes(s) ? 'bg-teal-600 text-white border-teal-600' : 'border-gray-300 text-gray-600'}`}>{s}</button>
+                        className={`text-xs rounded-full px-2 py-1 border ${skillDraft.includes(s) ? 'bg-good text-white border-good' : 'border-line text-ink-soft'}`}>{s}</button>
                     ))}
                   </div>
                   <div className="flex gap-2">
-                    <button onClick={() => saveSkills(u)} disabled={busy} className="text-xs bg-teal-600 text-white rounded px-3 py-1 disabled:opacity-40">{busy ? 'Saving…' : 'Save skills'}</button>
+                    <button onClick={() => saveSkills(u)} disabled={busy} className="text-xs bg-good text-white rounded px-3 py-1 disabled:opacity-40">{busy ? 'Saving…' : 'Save skills'}</button>
                     <button onClick={() => setEditingSkills(null)} className="text-xs border rounded px-3 py-1">Cancel</button>
                   </div>
                 </div>
               ) : (
                 <div className="mt-1 flex flex-wrap gap-1 items-center">
-                  <span className="text-[11px] text-gray-400 mr-1">skills:</span>
-                  {(u.skills ?? []).length === 0 && <span className="text-xs text-gray-400">none</span>}
-                  {(u.skills ?? []).map(s => <span key={s} className="text-xs rounded-full px-2 py-0.5 bg-teal-50 text-teal-700">{s}</span>)}
-                  <button onClick={() => { setEditingSkills(u.id); setSkillDraft((u.skills ?? []).filter(s => (SKILLS as readonly string[]).includes(s))); setMsg(null) }} className="text-xs text-blue-600 ml-1">edit</button>
+                  <span className="text-[11px] text-ink-faint mr-1">skills:</span>
+                  {(u.skills ?? []).length === 0 && <span className="text-xs text-ink-faint">none</span>}
+                  {(u.skills ?? []).map(s => <span key={s} className="text-xs rounded-full px-2 py-0.5 bg-good-soft text-good">{s}</span>)}
+                  <button onClick={() => { setEditingSkills(u.id); setSkillDraft((u.skills ?? []).filter(s => (SKILLS as readonly string[]).includes(s))); setMsg(null) }} className="text-xs text-accent ml-1">edit</button>
                 </div>
               )}
             </div>

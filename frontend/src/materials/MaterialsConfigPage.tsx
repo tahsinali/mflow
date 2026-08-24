@@ -172,150 +172,150 @@ export default function MaterialsConfigPage() {
   const unpricedCount = materials.filter(m => !m.unitCost).length
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
-      <h1 className="font-semibold text-gray-900">Material Config</h1>
-      <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
-      <a href="/materials" className="text-sm text-blue-600 ml-3">→ Materials catalog</a>
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-2xl mx-auto">
+      <h1 className="font-semibold text-ink">Material Config</h1>
+      <a href="/admin" className="text-sm text-accent">← System Admin</a>
+      <a href="/materials" className="text-sm text-accent ml-3">→ Materials catalog</a>
 
       {/* ── Add material ── */}
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
         <p className="font-semibold text-sm">Add packing material</p>
 
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Category
             <select
               value={matForm.category}
               onChange={e => setMatForm(f => ({ ...f, category: e.target.value as typeof CATEGORIES[number] }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
             >
               {CATEGORIES.map(c => <option key={c} value={c}>{CATEGORY_LABELS[c]}</option>)}
             </select>
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Tracking
             <select
               value={matForm.tracking}
               onChange={e => setMatForm(f => ({ ...f, tracking: e.target.value as typeof TRACKING_OPTS[number] }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
             >
               {TRACKING_OPTS.map(t => <option key={t} value={t}>{TRACKING_LABELS[t]}</option>)}
             </select>
           </label>
         </div>
 
-        <label className="text-xs text-gray-500 block">Name
+        <label className="text-xs text-ink-soft block">Name
           <input
             value={matForm.name}
             onChange={e => setMatForm(f => ({ ...f, name: e.target.value }))}
             placeholder="e.g. 500g Pouch"
-            className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+            className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
           />
         </label>
 
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-gray-500">Size <span className="text-gray-400">(optional)</span>
+          <label className="text-xs text-ink-soft">Size <span className="text-ink-faint">(optional)</span>
             <input
               value={matForm.size}
               onChange={e => setMatForm(f => ({ ...f, size: e.target.value }))}
               placeholder="e.g. 500g"
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
             />
           </label>
-          <label className="text-xs text-gray-500">Unit
+          <label className="text-xs text-ink-soft">Unit
             <input
               value={matForm.unit}
               onChange={e => setMatForm(f => ({ ...f, unit: e.target.value }))}
               placeholder="e.g. pcs, rolls"
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
             />
           </label>
         </div>
 
-        <label className="text-xs text-gray-500 block">Product SKU <span className="text-gray-400">(optional)</span>
+        <label className="text-xs text-ink-soft block">Product SKU <span className="text-ink-faint">(optional)</span>
           <input
             value={matForm.productSku}
             onChange={e => setMatForm(f => ({ ...f, productSku: e.target.value }))}
             placeholder="links labels / printed pouch to a product"
-            className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+            className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
           />
         </label>
 
-        <label className="text-xs text-gray-500">
+        <label className="text-xs text-ink-soft">
           Preferred vendor
           <select
             value={matForm.preferredVendorId}
             onChange={e => setMatForm(f => ({ ...f, preferredVendorId: e.target.value }))}
-            className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+            className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
           >
             <option value="">None</option>
             {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
           </select>
         </label>
 
-        <p className="text-xs font-medium text-gray-500 pt-1">Thresholds &amp; reorder</p>
+        <p className="text-xs font-medium text-ink-soft pt-1">Thresholds &amp; reorder</p>
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Par level
             <input
               type="number" min={0}
               value={matForm.parLevel}
               onChange={e => setMatForm(f => ({ ...f, parLevel: Number(e.target.value) }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
             />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Amber threshold
             <input
               type="number" min={0}
               value={matForm.amberThreshold}
               onChange={e => setMatForm(f => ({ ...f, amberThreshold: Number(e.target.value) }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
             />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Red threshold
             <input
               type="number" min={0}
               value={matForm.redThreshold}
               onChange={e => setMatForm(f => ({ ...f, redThreshold: Number(e.target.value) }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
             />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Order multiple
             <input
               type="number" min={1}
               value={matForm.orderMultiple}
               onChange={e => setMatForm(f => ({ ...f, orderMultiple: Number(e.target.value) }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
             />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-ink-soft">
             Lead time (days)
             <input
               type="number" min={0}
               value={matForm.leadTimeDays}
               onChange={e => setMatForm(f => ({ ...f, leadTimeDays: Number(e.target.value) }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
             />
           </label>
-          <label className="text-xs text-gray-500">
-            Unit cost (₹) <span className="text-gray-400">— for valuation</span>
+          <label className="text-xs text-ink-soft">
+            Unit cost (₹) <span className="text-ink-faint">— for valuation</span>
             <input
               type="number" min={0} step="0.01"
               value={matForm.unitCost}
               onChange={e => setMatForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
             />
           </label>
         </div>
 
-        {matErr && <p className="text-xs text-red-600">{matErr}</p>}
+        {matErr && <p className="text-xs text-bad">{matErr}</p>}
         <button
           onClick={addMaterial}
           disabled={matSaving}
-          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40"
+          className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40"
         >
           {matSaving ? 'Saving…' : 'Add material'}
         </button>
@@ -323,11 +323,11 @@ export default function MaterialsConfigPage() {
 
       {/* ── Existing materials ── */}
       {materials.length > 0 && (
-        <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-gray-500">
+        <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
+          <p className="text-xs font-medium text-ink-soft">
             Configured materials
             {unpricedCount > 0 && (
-              <span className="text-amber-600"> · {unpricedCount} of {materials.length} missing a price</span>
+              <span className="text-warn"> · {unpricedCount} of {materials.length} missing a price</span>
             )}
           </p>
           {materials.map(m => (
@@ -335,75 +335,75 @@ export default function MaterialsConfigPage() {
               {editing === m._id ? (
                 <div className="space-y-2">
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="text-xs text-gray-500">Name
+                    <label className="text-xs text-ink-soft">Name
                       <input
                         value={editForm.name ?? ''}
                         onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
                       />
                     </label>
-                    <label className="text-xs text-gray-500">Unit
+                    <label className="text-xs text-ink-soft">Unit
                       <input
                         value={editForm.unit ?? ''}
                         onChange={e => setEditForm(f => ({ ...f, unit: e.target.value }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
                       />
                     </label>
                   </div>
-                  <label className="text-xs text-gray-500 block">Preferred vendor
+                  <label className="text-xs text-ink-soft block">Preferred vendor
                     <select
                       value={editForm.preferredVendorId ?? ''}
                       onChange={e => setEditForm(f => ({ ...f, preferredVendorId: e.target.value }))}
-                      className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+                      className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
                     >
                       <option value="">No preferred vendor</option>
                       {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
                     </select>
                   </label>
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="text-xs text-gray-500">
+                    <label className="text-xs text-ink-soft">
                       Par level
                       <input type="number" min={0} value={editForm.parLevel ?? 0}
                         onChange={e => setEditForm(f => ({ ...f, parLevel: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                     </label>
-                    <label className="text-xs text-gray-500">
+                    <label className="text-xs text-ink-soft">
                       Amber threshold
                       <input type="number" min={0} value={editForm.amberThreshold ?? 0}
                         onChange={e => setEditForm(f => ({ ...f, amberThreshold: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                     </label>
-                    <label className="text-xs text-gray-500">
+                    <label className="text-xs text-ink-soft">
                       Red threshold
                       <input type="number" min={0} value={editForm.redThreshold ?? 0}
                         onChange={e => setEditForm(f => ({ ...f, redThreshold: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                     </label>
-                    <label className="text-xs text-gray-500">
+                    <label className="text-xs text-ink-soft">
                       Order multiple
                       <input type="number" min={1} value={editForm.orderMultiple ?? 1}
                         onChange={e => setEditForm(f => ({ ...f, orderMultiple: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                     </label>
-                    <label className="text-xs text-gray-500">
+                    <label className="text-xs text-ink-soft">
                       Lead time (days)
                       <input type="number" min={0} value={editForm.leadTimeDays ?? 0}
                         onChange={e => setEditForm(f => ({ ...f, leadTimeDays: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                     </label>
-                    <label className="text-xs text-gray-500">
+                    <label className="text-xs text-ink-soft">
                       Unit cost (₹)
                       <input type="number" min={0} step="0.01" value={editForm.unitCost ?? 0}
                         onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
                     </label>
                   </div>
-                  {editErr && <p className="text-xs text-red-600">{editErr}</p>}
+                  {editErr && <p className="text-xs text-bad">{editErr}</p>}
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={() => saveEdit(m._id)}
                       disabled={editSaving}
-                      className="bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-40"
+                      className="bg-accent text-white rounded-lg py-2 text-sm disabled:opacity-40"
                     >
                       {editSaving ? 'Saving…' : 'Save'}
                     </button>
@@ -412,7 +412,7 @@ export default function MaterialsConfigPage() {
                   <button
                     onClick={() => deleteMaterial(m._id, m.name)}
                     disabled={editSaving}
-                    className="w-full border border-red-300 text-red-600 rounded-lg py-2 text-sm disabled:opacity-40"
+                    className="w-full border border-bad text-bad rounded-lg py-2 text-sm disabled:opacity-40"
                   >
                     Delete material
                   </button>
@@ -420,28 +420,28 @@ export default function MaterialsConfigPage() {
               ) : (
                 <div className="flex justify-between items-start">
                   <div>
-                    <p className="text-sm font-medium text-gray-900">
+                    <p className="text-sm font-medium text-ink">
                       {m.name}
-                      {m.size && <span className="ml-1 text-xs text-gray-400">{m.size}</span>}
+                      {m.size && <span className="ml-1 text-xs text-ink-faint">{m.size}</span>}
                     </p>
-                    <p className="text-xs text-gray-500">{CATEGORY_LABELS[m.category as typeof CATEGORIES[number]] ?? m.category} · {m.tracking} · {m.unit}</p>
-                    <p className="text-xs text-gray-400">
+                    <p className="text-xs text-ink-soft">{CATEGORY_LABELS[m.category as typeof CATEGORIES[number]] ?? m.category} · {m.tracking} · {m.unit}</p>
+                    <p className="text-xs text-ink-faint">
                       par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d
                       {m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}
                     </p>
                     {/* Price is stored as undefined when 0/blank, so "unset" and "₹0" are the same state. */}
                     <p className="text-xs">
                       {m.unitCost
-                        ? <span className="text-gray-600">₹{m.unitCost.toFixed(2)} / {m.unit}</span>
-                        : <span className="text-amber-600 font-medium">No price set</span>}
+                        ? <span className="text-ink-soft">₹{m.unitCost.toFixed(2)} / {m.unit}</span>
+                        : <span className="text-warn font-medium">No price set</span>}
                     </p>
                   </div>
                   <div className="flex gap-3 shrink-0 ml-2">
-                    <button onClick={() => startEdit(m)} className="text-xs text-blue-600">Edit</button>
+                    <button onClick={() => startEdit(m)} className="text-xs text-accent">Edit</button>
                     <button
                       onClick={() => deleteMaterial(m._id, m.name)}
                       disabled={editSaving}
-                      className="text-xs text-red-600 disabled:opacity-40"
+                      className="text-xs text-bad disabled:opacity-40"
                     >
                       Delete
                     </button>
@@ -453,7 +453,7 @@ export default function MaterialsConfigPage() {
         </div>
       )}
       {materials.length === 0 && (
-        <p className="text-sm text-gray-400">No materials yet.</p>
+        <p className="text-sm text-ink-faint">No materials yet.</p>
       )}
 
     </div>
