@@ -4,6 +4,7 @@ import {
   fetchMaterialsWaste, fetchMaterialTrend,
   type MaterialsWasteReport, type MaterialWasteRow, type MaterialTrend, type WasteFlagType,
 } from './analyticsApi'
+import { useChartTheme } from '../ui/chartTheme'
 
 type Category = 'all' | 'grain' | 'additive' | 'packing' | 'consumable'
 
@@ -237,6 +238,7 @@ export default function MaterialsAnalyticsPage() {
 }
 
 function TrendPanel({ row, trend, purchases }: { row: MaterialWasteRow; trend: MaterialTrend | 'loading' | 'error' | undefined; purchases: boolean }) {
+  const ct = useChartTheme()
   const why = row.flags.map(f => {
     if (f.type === 'overbuy') return `Overbuy: bought ${num(row.purchased)} vs ${num(row.consumed)} used${row.onOrder ? `, ${num(row.onOrder)} more on order` : ''} — ${f.detail}.`
     if (f.type === 'stale') return `Stale: ${num(row.onHand)} ${row.unit} on hand with no consumption in the window (${f.detail}).`
@@ -270,12 +272,12 @@ function TrendPanel({ row, trend, purchases }: { row: MaterialWasteRow; trend: M
           <ResponsiveContainer width="100%" height={200}>
             <LineChart data={chart} margin={{ top: 6, right: 10, bottom: 0, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#eee" vertical={false} />
-              <XAxis dataKey="wk" tick={{ fontSize: 10, fill: '#9ca3af' }} tickLine={false} axisLine={{ stroke: '#e5e7eb' }} interval={2} />
-              <YAxis tick={{ fontSize: 10, fill: '#9ca3af' }} tickLine={false} axisLine={false} width={44}
+              <XAxis dataKey="wk" tick={{ fontSize: 10, fill: ct.axis }} tickLine={false} axisLine={{ stroke: ct.grid }} interval={2} />
+              <YAxis tick={{ fontSize: 10, fill: ct.axis }} tickLine={false} axisLine={false} width={44}
                 tickFormatter={(v) => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)} />
               <Tooltip formatter={(v) => num(Number(v))} labelStyle={{ fontSize: 11 }} contentStyle={{ fontSize: 11, borderRadius: 8 }} />
-              <Line type="monotone" name="Purchased" dataKey="purchased" stroke="#2563eb" strokeWidth={2} dot={false} isAnimationActive={false} />
-              {!purchases && <Line type="monotone" name="Consumed" dataKey="consumed" stroke="#f97316" strokeWidth={2} dot={false} isAnimationActive={false} />}
+              <Line type="monotone" name="Purchased" dataKey="purchased" stroke={ct.series[0]} strokeWidth={2} dot={false} isAnimationActive={false} />
+              {!purchases && <Line type="monotone" name="Consumed" dataKey="consumed" stroke={ct.series[3]} strokeWidth={2} dot={false} isAnimationActive={false} />}
             </LineChart>
           </ResponsiveContainer>
         </>

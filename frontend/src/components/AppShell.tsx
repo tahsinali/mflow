@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import NavDrawer from './NavDrawer'
 import Logo from './Logo'
 import ThemeToggle from '../ui/ThemeToggle'
+import AmbientBlobs from '../ui/AmbientBlobs'
 import PunchNudge from '../attendance/PunchNudge'
 import NotificationBell from '../notifications/NotificationBell'
 import UpkeepBanner from '../notifications/UpkeepBanner'
@@ -17,7 +18,8 @@ export default function AppShell() {
   const [drawerOpen, setDrawerOpen] = useState(false)
 
   return (
-    <div className="min-h-screen bg-canvas text-ink">
+    <div className="relative isolate min-h-screen bg-canvas text-ink">
+      <AmbientBlobs />
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface px-3 py-2 backdrop-blur-lg">
         <div className="flex items-center gap-3">
           <button

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { apiGet } from '../api/client'
+import { useChartTheme } from '../ui/chartTheme'
 import { useAuth } from '../auth/AuthContext'
 
 // Output vs. each worker's own normal. 100% = their long-run (90-day) average for whatever task type
@@ -29,6 +30,7 @@ const nf = (n: number) => n.toLocaleString('en-IN')
 
 // ---- tiny SVG charts -----------------------------------------------------
 function Sparkline({ series, w = 150, h = 34 }: { series: Series[]; w?: number; h?: number }) {
+  const ct = useChartTheme()
   if (series.length < 2) return <span className="text-[11px] text-ink-faint">—</span>
   const vals = series.map(s => s.index)
   const min = Math.min(...vals, 88), max = Math.max(...vals, 112)
@@ -38,14 +40,15 @@ function Sparkline({ series, w = 150, h = 34 }: { series: Series[]; w?: number; 
   const last = vals[vals.length - 1], base = y(100)
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="overflow-visible" aria-hidden>
-      <line x1={0} y1={base} x2={w} y2={base} stroke="#cbd5e1" strokeWidth={1} strokeDasharray="2 2" />
-      <polyline points={pts} fill="none" stroke="#2563eb" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={x(series.length - 1)} cy={y(last)} r={3.2} fill={last >= 100 ? '#16a34a' : '#dc2626'} />
+      <line x1={0} y1={base} x2={w} y2={base} stroke={ct.grid} strokeWidth={1} strokeDasharray="2 2" />
+      <polyline points={pts} fill="none" stroke={ct.series[0]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={x(series.length - 1)} cy={y(last)} r={3.2} fill={last >= 100 ? ct.good : ct.bad} />
     </svg>
   )
 }
 
 function MainChart({ series }: { series: Series[] }) {
+  const ct = useChartTheme()
   if (series.length < 2) return <p className="text-sm text-ink-faint py-8 text-center">Not enough days yet to draw a trend.</p>
   const W = 860, H = 210, padL = 34, padB = 22, padT = 10
   const iw = W - padL - 6, ih = H - padB - padT
@@ -62,15 +65,15 @@ function MainChart({ series }: { series: Series[] }) {
     <svg width="100%" viewBox={`0 0 ${W} ${H}`} className="overflow-visible" role="img" aria-label="Daily self-index over 90 days">
       {ticks.map(v => (
         <g key={v}>
-          <line x1={padL} y1={y(v)} x2={W} y2={y(v)} stroke="#eef2f7" strokeWidth={1} />
+          <line x1={padL} y1={y(v)} x2={W} y2={y(v)} stroke={ct.grid} strokeWidth={1} />
           <text x={padL - 6} y={y(v) + 3} textAnchor="end" className="fill-ink-faint" fontSize={10}>{v}</text>
         </g>
       ))}
       <polygon points={areaTop} fill="rgba(22,163,74,0.12)" />
       <polygon points={areaBot} fill="rgba(220,38,38,0.12)" />
-      <line x1={padL} y1={base} x2={W} y2={base} stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="4 3" />
-      <polyline points={line} fill="none" stroke="#2563eb" strokeWidth={2} strokeLinejoin="round" />
-      <circle cx={x(series.length - 1)} cy={y(last)} r={4} fill={last >= 100 ? '#16a34a' : '#dc2626'} stroke="#fff" strokeWidth={1.5} />
+      <line x1={padL} y1={base} x2={W} y2={base} stroke={ct.axis} strokeWidth={1.5} strokeDasharray="4 3" />
+      <polyline points={line} fill="none" stroke={ct.series[0]} strokeWidth={2} strokeLinejoin="round" />
+      <circle cx={x(series.length - 1)} cy={y(last)} r={4} fill={last >= 100 ? ct.good : ct.bad} stroke={ct.surface} strokeWidth={1.5} />
       <text x={padL} y={H - 6} textAnchor="start" className="fill-ink-faint" fontSize={10}>90d ago</text>
       <text x={W} y={H - 6} textAnchor="end" className="fill-ink-faint" fontSize={10}>today</text>
     </svg>
