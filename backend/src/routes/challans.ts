@@ -302,14 +302,20 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   }
   const from = parseMs(req.query.from)
   const to = parseMs(req.query.to)
-  const [history, receipts, shortNameByGstin, org] = await Promise.all([
+  const [history, shortNameByGstin, org] = await Promise.all([
     buildDispatchHistory(orgId, from, to, { includeUndispatchedInWindow: true }),
-    GrnReceipt.find({ orgId }).select('poNumber clientGstin status grns').lean(),
     shortNameMap(orgId),
     Organization.findOne({ slug: orgId }).select('company.gstin').lean() as Promise<any>,
   ])
   const orgGstin = org?.company?.gstin ?? null
   const key = (po: string, gstin: string) => `${po}|||${gstin}`
+  const allPos = [...new Set(history.map(h => h.poNumber))]
+  // Scoped to the POs actually in view (the windowed history), not an unbounded org-wide fetch — this
+  // receipt collection carries every ingested GRN's full parsed lines, so a full scan on every load
+  // does real work the date-window filter otherwise never gets credit for.
+  const receipts = allPos.length
+    ? await GrnReceipt.find({ orgId, poNumber: { $in: allPos } }).select('poNumber clientGstin status grns').lean()
+    : []
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
   // Lookups for the quality funnel in three bases (Units / Kg / ₹):
   //  • priceMap  (po|||sku → ₹/unit) + gstRateMap (po|||sku → %): PRIMARY from the PO ORDER — it prices
@@ -320,7 +326,6 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   //  • demandByPo(po|||gstin → ordered {units,kg,value}): the funnel's TOP — what the client ORDERED.
   // ₹ is GST-INCLUSIVE throughout (same taxSplit() math as dispatchedValue/receivedValue/MLOT) so every
   // money figure on this page ties to one convention — see grnReconcile.ts's lineValue().
-  const allPos = [...new Set(history.map(h => h.poNumber))]
   const skuKey = (po: string, sku: string) => `${po}|||${sku}`
   const gramKey = (gstin: string, sku: string) => `${gstin}|||${sku}`
   const priceMap = new Map<string, number>()
