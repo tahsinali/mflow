@@ -160,7 +160,6 @@ export const NAV: NavSectionDef[] = [
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
-      { label: 'Dispatch', path: '/dispatch/new', icon: Truck, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
     ],
   },
   {
