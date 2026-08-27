@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import mongoose from 'mongoose'
+import { connectDB } from './db'
 import Organization from './models/Organization'
 import ConfigAuditLog from './models/ConfigAuditLog'
 
@@ -28,7 +29,13 @@ import ConfigAuditLog from './models/ConfigAuditLog'
 
 async function main() {
   const dryRun = process.argv.includes('--dry-run')
-  await mongoose.connect(process.env.MONGODB_URI as string)
+  // connectDB, NOT a raw mongoose.connect: `MONGODB_DB` in the local .env is what physically walls
+  // localhost off from the prod `mflow` database, and a raw connect ignores it — the script would
+  // silently target a different database than every other script in this directory. Reaching prod
+  // is then an explicit `MONGODB_DB=mflow` prefix, never an accident.
+  await connectDB()
+  // Printed every run, because "which database did that just touch?" must never be a guess.
+  console.log(`DB: ${mongoose.connection.name}  |  mode: ${dryRun ? 'DRY RUN' : 'APPLY'}`)
 
   const orgs = await Organization.find({}).select('slug settings.holidays settings.holidayCalendar').lean() as any[]
   let migrated = 0, skipped = 0, empty = 0
