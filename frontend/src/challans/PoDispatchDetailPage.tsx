@@ -10,12 +10,29 @@ import { apiGet, apiPost } from '../api/client'
 interface Line {
   jobId: string; clientSku: string; productLabel: string; batchCode: string | null
   orderedUnits: number; dispatchedUnits: number; remainingUnits: number
-  suggestedUnits: number; packedSoFar: number; taskOpen: boolean; jobStatus: string
+  suggestedUnits: number; packedSoFar: number; taskOpen: boolean; jobStatus: string; isMakeup: boolean
   unitSellPrice: number | null; hsn: string | null; gstRate: number | null
 }
 interface Header { poNumber: string; clientGstin: string; clientName: string | null; draftId: string }
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
+
+// One SKU can have several job rows (a makeup child inherits its parent's PO allocation), and every
+// one of them carries the SAME per-SKU ordered/dispatched/remaining totals. So the remaining units are
+// ONE budget shared by the sibling rows, not a per-row allowance — split it top-down (oldest job
+// first, the backend's sort order) instead of offering the full amount on each row, which pre-filled a
+// double-ship: two 400 g rows both suggesting the whole 294-unit balance of a 294-unit order.
+function suggestShipNow(lines: Line[]): Record<string, string> {
+  const budgetLeft = new Map<string, number>()
+  const out: Record<string, string> = {}
+  for (const l of lines) {
+    const left = budgetLeft.get(l.clientSku) ?? l.remainingUnits
+    const take = Math.max(0, Math.min(left, l.packedSoFar))
+    budgetLeft.set(l.clientSku, left - take)
+    out[l.jobId] = take > 0 ? String(take) : ''
+  }
+  return out
+}
 
 export default function PoDispatchDetailPage() {
   const [params] = useSearchParams()
@@ -45,14 +62,26 @@ export default function PoDispatchDetailPage() {
       setLines(res.lines)
       // Pre-fill every line with its live suggestion (decision #10) — most jobs are fully packed and
       // should need zero manual entry; a task genuinely in progress just suggests less than remaining.
-      setShipNow(Object.fromEntries(res.lines.map(l => [l.jobId, l.suggestedUnits > 0 ? String(l.suggestedUnits) : ''])))
+      setShipNow(suggestShipNow(res.lines))
     } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setLoading(false) }
   }
   useEffect(() => { if (poNumber && clientGstin) load() }, [poNumber, clientGstin]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const resetToSuggested = () => {
-    setShipNow(Object.fromEntries(lines.map(l => [l.jobId, l.suggestedUnits > 0 ? String(l.suggestedUnits) : ''])))
-  }
+  const resetToSuggested = () => setShipNow(suggestShipNow(lines))
+
+  // Per-SKU roll-up: how many rows share this SKU's budget, and how much of it is currently spoken for
+  // across ALL of them. The over-limit check has to be the group total vs. the shared remaining — a
+  // per-row check can't see a sibling row spending the same units.
+  const skuGroups = useMemo(() => {
+    const m = new Map<string, { rows: number; entered: number; firstJobId: string }>()
+    for (const l of lines) {
+      const g = m.get(l.clientSku) ?? { rows: 0, entered: 0, firstJobId: l.jobId }
+      g.rows += 1
+      g.entered += Number(shipNow[l.jobId]) || 0
+      m.set(l.clientSku, g)
+    }
+    return m
+  }, [lines, shipNow])
 
   const totals = useMemo(() => {
     let units = 0, value = 0
@@ -145,13 +174,19 @@ export default function PoDispatchDetailPage() {
           </tr></thead>
           <tbody>
             {lines.map(l => {
-              const entered = Number(shipNow[l.jobId]) || 0
-              const overRemaining = entered > l.remainingUnits
+              const group = skuGroups.get(l.clientSku)
+              const shared = (group?.rows ?? 1) > 1
+              const firstOfGroup = group?.firstJobId === l.jobId
+              // Over-limit is a property of the SKU group, so every sibling row flags together.
+              const overRemaining = (group?.entered ?? 0) > l.remainingUnits
               return (
                 <tr key={l.jobId} className="border-t border-line-soft align-top">
                   <td className={td}>
                     <div className="font-medium">{l.productLabel}</div>
-                    <div className="text-[11px] text-ink-faint">{l.clientSku}{l.batchCode ? ` · ${l.batchCode}` : ''}</div>
+                    <div className="text-[11px] text-ink-faint">
+                      {l.clientSku}{l.batchCode ? ` · ${l.batchCode}` : ''}
+                      {l.isMakeup && <span className="ml-1 text-ink-soft">· makeup run</span>}
+                    </div>
                     {l.taskOpen && (
                       <div className="mt-1 text-[11px] text-warn bg-warn-soft border border-warn rounded px-1.5 py-1 inline-block">
                         Packing not marked done — {l.packedSoFar} logged so far.
@@ -176,9 +211,21 @@ export default function PoDispatchDetailPage() {
                       </div>
                     )}
                   </td>
-                  <td className={`${td} text-right text-ink-soft`}>{l.orderedUnits}</td>
-                  <td className={`${td} text-right text-ink-soft`}>{l.dispatchedUnits}</td>
-                  <td className={`${td} text-right text-ink-soft`}>{l.remainingUnits}</td>
+                  {/* The order totals belong to the SKU, not to this job row. When several runs share
+                      one SKU, print them ONCE on the first row — repeating them made each row look
+                      like it had its own full balance to ship. */}
+                  <td className={`${td} text-right text-ink-soft`}>{firstOfGroup ? l.orderedUnits : '—'}</td>
+                  <td className={`${td} text-right text-ink-soft`}>{firstOfGroup ? l.dispatchedUnits : '—'}</td>
+                  <td className={`${td} text-right text-ink-soft`}>
+                    {firstOfGroup ? l.remainingUnits : '—'}
+                    {shared && (firstOfGroup
+                      ? <div className={`text-[10px] mt-0.5 ${overRemaining ? 'text-bad' : 'text-ink-faint'}`}>
+                          {overRemaining
+                            ? `${group!.entered} entered across ${group!.rows} runs — ${group!.entered - l.remainingUnits} over`
+                            : `shared across ${group!.rows} runs`}
+                        </div>
+                      : <div className="text-[10px] text-ink-faint mt-0.5">shares the line above</div>)}
+                  </td>
                   <td className={`${td} text-right`}>
                     <input type="number" min={0} value={shipNow[l.jobId] ?? ''}
                       onChange={e => setShipNow(prev => ({ ...prev, [l.jobId]: e.target.value }))}

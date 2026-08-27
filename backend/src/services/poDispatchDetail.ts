@@ -15,6 +15,10 @@ export interface PoDispatchLine {
   suggestedUnits: number; packedSoFar: number
   taskOpen: boolean   // the packing task isn't marked done yet — a "loose job" the operator may cancel
   jobStatus: string
+  // This job is a makeup child covering an earlier job's shortfall. It inherits the parent's
+  // sourceAllocations, so parent and child appear as SEPARATE rows carrying the SAME per-SKU
+  // ordered/dispatched/remaining totals — the UI needs this to show them as one shared budget.
+  isMakeup: boolean
   unitSellPrice: number | null; hsn: string | null; gstRate: number | null
   packSizeGrams: number | null; coo: string
 }
@@ -33,7 +37,10 @@ export async function getPoDispatchLines(orgId: string, poNumber: string, client
     orgId, clientGstin,
     $or: [{ poNumber }, { 'sourceAllocations.poNumber': poNumber }],
     status: { $nin: ['cancelled', 'superseded'] },
-  }).select('clientSku product batchCode packSizeGrams unitSellPrice hsn gstRate coo status').lean()
+    // Oldest first: sibling rows for one SKU split a single shared remaining-units budget, and the UI
+    // allocates it top-down — so the original job must be offered before its makeup child (FIFO).
+  }).select('clientSku product batchCode packSizeGrams unitSellPrice hsn gstRate coo status parentJobId')
+    .sort({ createdAt: 1 }).lean()
 
   const jobIds = jobs.map(j => String(j._id))
   const [tallyRows, taskRows] = jobIds.length ? await Promise.all([
@@ -58,6 +65,7 @@ export async function getPoDispatchLines(orgId: string, poNumber: string, client
       suggestedUnits: Math.max(0, Math.min(remaining, packedSoFar)), packedSoFar,
       taskOpen: taskOpenByJob.get(String(j._id)) ?? false,
       jobStatus: j.status as string,
+      isMakeup: !!(j as { parentJobId?: unknown }).parentJobId,
       unitSellPrice: (j.unitSellPrice as number) ?? null, hsn: (j.hsn as string) ?? null, gstRate: (j.gstRate as number) ?? null,
       packSizeGrams: (j.packSizeGrams as number) ?? null, coo: (j.coo as string) ?? 'India',
     })

@@ -588,16 +588,27 @@ router.post('/po-draft', requireAuth, async (req, res) => {
     const byJob = new Map(lines.map(l => [l.jobId, l]))
     const wanted = new Map<string, number>(inLines.map((l: any) => [String(l.jobId), Number(l.units) || 0]).filter((x: [string, number]) => x[1] > 0))
     if (!wanted.size) return res.status(400).json({ error: 'nothing_to_dispatch' })
-    const challanLines: any[] = []
+    // The operator's own upper bound is what's actually owed — never let a typo ship more than the PO
+    // ordered (the SAME cap /finalize re-checks at commit; enforced here too so the draft itself is
+    // never created wrong). Summed PER SKU, not per line: several jobs can serve one PO+SKU (a makeup
+    // child copies its parent's sourceAllocations and so carries the SAME remainingUnits as its
+    // parent), and a per-line check let each sibling spend the whole budget — two 294-unit lines both
+    // passing a 294-unit order.
+    const enteredBySku = new Map<string, number>()
     for (const [jobId, units] of wanted) {
       const line = byJob.get(jobId)
       if (!line) return res.status(400).json({ error: 'job_not_on_po', jobId })
-      // The operator's own upper bound is what's actually owed — never let a typo ship more than the
-      // PO ordered (the SAME per-line cap /finalize re-checks at commit; enforced here too so the
-      // draft itself is never created wrong).
-      if (units > line.remainingUnits + 1e-6) {
-        return res.status(409).json({ error: 'exceeds_remaining', jobId, clientSku: line.clientSku, remainingUnits: line.remainingUnits, entered: units })
+      enteredBySku.set(line.clientSku, (enteredBySku.get(line.clientSku) ?? 0) + units)
+    }
+    for (const [sku, total] of enteredBySku) {
+      const remaining = lines.find(l => l.clientSku === sku)!.remainingUnits
+      if (total > remaining + 1e-6) {
+        return res.status(409).json({ error: 'exceeds_remaining', clientSku: sku, remainingUnits: remaining, entered: total })
       }
+    }
+    const challanLines: any[] = []
+    for (const [jobId, units] of wanted) {
+      const line = byJob.get(jobId)!
       challanLines.push({
         jobId, clientSku: line.clientSku, productLabel: line.productLabel, batchCode: line.batchCode,
         packSizeGrams: line.packSizeGrams, dispatchedUnits: units,

@@ -86,3 +86,20 @@ test('validateDispatchLines: two DIFFERENT jobs sharing a SKU each dispatch thei
     ({ jobId, poNumber: po, clientSku: 'S1', entered: n, remainingOrdered: n, remainingPacked: 95 })
   expect(validateDispatchLines([ln('J1', 'PO-1', 95), ln('J2', 'PO-2', 95)]).ok).toBe(true)
 })
+
+test('validateDispatchLines: sibling jobs on the SAME PO+SKU share ONE ordered budget (makeup child)', () => {
+  // The over-ship bug: a makeup child inherits its parent's sourceAllocations, so parent J1 and child
+  // J2 both serve PO-A/S1 and BOTH see the same remainingOrdered (294). Cap 1 used to check each line
+  // on its own, so 294 + 294 = 588 shipped against a 294-unit order and passed. It must be SUMMED.
+  const ln = (jobId: string, n: number) =>
+    ({ jobId, poNumber: 'PO-A', clientSku: 'S1', entered: n, remainingOrdered: 294, remainingPacked: 400 })
+  const over = validateDispatchLines([ln('J1', 294), ln('J2', 294)])
+  expect(over.ok).toBe(false)
+  const v = over.violations.find(x => x.reason === 'over_ordered')!
+  expect(v.limit).toBe(294)
+  expect(v.entered).toBe(588)          // reports the GROUP total, not one line
+  expect(over.violations.filter(x => x.reason === 'over_ordered').length).toBe(1)   // one violation per PO+SKU
+  // Splitting the same budget across the siblings is fine.
+  expect(validateDispatchLines([ln('J1', 200), ln('J2', 94)]).ok).toBe(true)
+  expect(validateDispatchLines([ln('J1', 200), ln('J2', 95)]).ok).toBe(false)
+})
