@@ -9,7 +9,6 @@ import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
 import { recordDispatch } from '../services/finishedGoods'
 import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from '../services/accountEntries'
-import { spawnRemainderJob } from '../services/makeup'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 import { maybeCompletePo } from '../services/poExpiry'
 import { buildDispatchHistory } from '../services/dispatchHistory'
@@ -515,25 +514,13 @@ router.post('/finalize', requireAuth, async (req, res) => {
       if (draft) { await closeMemberPo(orgId, String(draft._id), po, g, res.locals.uid); closedCount++ }
     }
   }
-  // Auto-spawn makeup CHILD jobs for the un-produced remainder of any dispatched job whose PO was
-  // NOT closed in this finalize. Checking "close" (whole batch or per-PO) means "accept the short",
-  // so those are skipped. spawnRemainderJob no-ops when there's no shortfall or a makeup already
-  // exists, so calling it for every dispatched job is safe. Runs BEFORE maybeCompletePo so the new
-  // pending child keeps the PO open (an un-fulfilled order must not auto-close).
-  const closedPoSet: Set<string> = close
-    ? new Set(challans.map(c => ((c.get('poNumbers') as string[]) ?? [])[0]).filter(Boolean))
-    : (closeSet as Set<string> | null) ?? new Set<string>()
-  const makeupSeen = new Set<string>()
-  for (const c of challans) {
-    const po = ((c.get('poNumbers') as string[]) ?? [])[0]
-    if (po && closedPoSet.has(po)) continue // PO is being closed short — no makeup
-    for (const l of (c.get('lines') as any[])) {
-      const jid = String(l.jobId)
-      if (makeupSeen.has(jid)) continue
-      makeupSeen.add(jid)
-      try { await spawnRemainderJob(orgId, jid, res.locals.uid) } catch (e) { console.error('[auto makeup] non-fatal:', e) }
-    }
-  }
+  // NO makeup spawning here. Dispatch records the state of what was produced; it does not produce.
+  // Every quantity-bearing stage already spawns its own balance child eagerly (taskEngine's
+  // maybeSpawnStageMakeup), and the terminal packer_box_and_carton stage — which can never be part of
+  // a consolidated run — feeds the cumulative core the identical survivedUnits this call used to
+  // (targetUnits - shortfallUnits IS packedUnits). So this was a guaranteed no-op on every live path,
+  // and worse: voidMakeupChild decrements makeupSpawnedUnits, so re-running it here RESURRECTED a
+  // makeup child a manager had deliberately voided. Removed 2026-08-27.
 
   // Auto-close a PO once ALL its jobs are fully dispatched (reason all_dispatched). Guarded on
   // status:'created', so it skips POs just closed above / already completed, and never touches an

@@ -27,19 +27,47 @@ async function setupShortJob(org: string, poNumber: string) {
   return { parent, challan }
 }
 
-describe('dispatch finalize auto-spawns makeup for the un-produced remainder', () => {
+// Dispatch does not create production. A shortfall is a production fact, reported by the stage that
+// fell short — every quantity-bearing stage spawns its own balance child eagerly, and the terminal
+// packing stage (never consolidated, so it always runs) feeds the cumulative core exactly the number
+// this route used to. Dispatch only records the state of what was produced.
+describe('dispatch finalize never spawns a makeup child', () => {
   beforeAll(async () => { await connectDB() })
 
-  it('spawns a makeup child when close is UNCHECKED and the job is short', async () => {
+  it('does NOT spawn even when the job is short and close is UNCHECKED', async () => {
     const org = await makeOrg()
     const { parent, challan } = await setupShortJob(org, 'PO-A')
     const r = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], close: false, externalInvoiceNo: 'INV-1' })
     expect(r.status).toBe(200)
-    const child = await ProductionJob.findOne({ orgId: org, parentJobId: parent._id })
-    expect(child).not.toBeNull()
-    expect(child!.get('targetUnits')).toBe(40)           // the 40-unit shortfall
+    expect(await ProductionJob.findOne({ orgId: org, parentJobId: parent._id })).toBeNull()
+    // ...and the parent's makeup accounting is left exactly as production left it.
     const p = await ProductionJob.findById(parent._id)
-    expect(String(p!.get('remainderJobId'))).toBe(String(child!._id)) // parent linked to child
+    expect(p!.get('remainderJobId') ?? null).toBeNull()
+    expect(Number(p!.get('makeupSpawnedUnits')) || 0).toBe(0)
+  })
+
+  // The reason removal mattered, not just tidiness: voidMakeupChild DECREMENTS makeupSpawnedUnits, so
+  // re-running the dispatch-time spawn pushed the increment positive again and rebuilt the very child
+  // a manager had deliberately killed — with no user action that would explain its return.
+  it('does not resurrect a makeup child a manager voided', async () => {
+    const org = await makeOrg()
+    const { parent, challan } = await setupShortJob(org, 'PO-E')
+    // A makeup for the 40 was spawned by the packing stage, then voided by a manager: the child is
+    // cancelled and the parent's accounting has been reversed back to 0.
+    const voided = await ProductionJob.create({
+      orgId: org, product: 'Atta', productCategory: 'flour', qty: 40, unit: 'kg',
+      deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', clientSku: 'S1',
+      status: 'cancelled', targetUnits: 40, parentJobId: parent._id,
+    })
+    await ProductionJob.findByIdAndUpdate(parent._id, { makeupSpawnedUnits: 0, makeupChildJobIds: [] })
+
+    const r = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], close: false, externalInvoiceNo: 'INV-1' })
+    expect(r.status).toBe(200)
+    // The voided child is still the ONLY child, and still cancelled — nothing was rebuilt.
+    const children = await ProductionJob.find({ orgId: org, parentJobId: parent._id }).lean()
+    expect(children).toHaveLength(1)
+    expect(String(children[0]._id)).toBe(String(voided._id))
+    expect(children[0].status).toBe('cancelled')
   })
 
   it('does NOT spawn when the PO is closed short (close CHECKED)', async () => {
