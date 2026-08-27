@@ -120,11 +120,13 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       const isRepack = map?.productionMode === 'repack' || map?.productionMode === 'outsourced'
       const isAssemblyBlend = !isRepack && (cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length))
       const finishedKg = l.dispatchedWeightKg || 0
+      // Grain is priced as at the END of the month being reported, never "now" — so a later purchase
+      // can't reach back and restate a closed month. See latestGrainCost.
       const rawResult = isRepack
-        ? await repackCostForKg(orgId, cfg, costCache, finishedKg)
+        ? await repackCostForKg(orgId, cfg, costCache, finishedKg, end)
         : isAssemblyBlend
-          ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg)
-          : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg)
+          ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, end)
+          : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg, end)
       const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache)
 
       // Exclude + flag lines that would silently distort margin (see mis.ts for the identical rule):

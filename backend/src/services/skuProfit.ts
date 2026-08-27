@@ -75,10 +75,11 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
       const isAssemblyBlend = !isRepack && (cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length))
       const finishedKg = units * ((l.packSizeGrams || 0) / 1000)
       const rawResult = isRepack
-        ? await repackCostForKg(orgId, cfg, costCache, finishedKg)
+        // Priced as at the end of the reported window, not "now" — see latestGrainCost.
+        ? await repackCostForKg(orgId, cfg, costCache, finishedKg, to)
         : isAssemblyBlend
-          ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg)
-          : await rawCostForKg(orgId, { grainVariety: l.grainVariety }, cfg, cfgCache, costCache, rmCache, finishedKg)
+          ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, to)
+          : await rawCostForKg(orgId, { grainVariety: l.grainVariety }, cfg, cfgCache, costCache, rmCache, finishedKg, to)
       const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache)
 
       const unpriced = price === null || price === 0

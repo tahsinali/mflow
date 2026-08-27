@@ -49,11 +49,18 @@ const grossUp = (yieldPct?: number | null) => {
 // NOT reliably its material's varietyKey (e.g. besan→chana-dal), so resolving cost by varietyKey alone
 // booked ₹0 raw cost + a spurious CostGapFlag for those products — understating COGS. `ref` carries
 // whichever key the caller has; rawMaterialId wins.
+// `asOf` bounds the price to what was KNOWN by then — the end of the period being reported. Without it
+// the lookup took the newest priced lot as of *now*, so buying grain at a new price silently restated
+// every prior month's COGS and a closed P&L never reproduced. Correcting a genuine mispricing still
+// restates history (the lot's own price changed); what stops is a NEW purchase moving old months.
 export async function latestGrainCost(
   orgId: string, ref: { rawMaterialId?: string | null; varietyKey?: string | null },
-  cache: Map<string, { cost: number; found: boolean }>,
+  cache: Map<string, { cost: number; found: boolean }>, asOf: Date,
 ): Promise<{ cost: number; found: boolean }> {
-  const cacheKey = ref.rawMaterialId ? `id:${ref.rawMaterialId}` : `vk:${ref.varietyKey ?? ''}`
+  // asOf is part of the key: computePnlReport builds a compare month in the SAME request off the same
+  // cache, so keying on the material alone would serve one month's price for the other's.
+  const ref0 = ref.rawMaterialId ? `id:${ref.rawMaterialId}` : `vk:${ref.varietyKey ?? ''}`
+  const cacheKey = `${ref0}@${asOf.getTime()}`
   if (cache.has(cacheKey)) return cache.get(cacheKey)!
   // varietyKey isn't unique (RawMaterialSchema only indexes it, no unique constraint) — tiebreak
   // deterministically so repeat calls can't pick a different doc than a prior/cached lookup.
@@ -63,7 +70,7 @@ export async function latestGrainCost(
   let cost = 0
   const found = !!rm
   if (rm) {
-    const lot = await GrainLot.find({ orgId, rawMaterialId: rm._id, unitCost: { $ne: null } })
+    const lot = await GrainLot.find({ orgId, rawMaterialId: rm._id, unitCost: { $ne: null }, receivedAt: { $lte: asOf } })
       .sort({ receivedAt: -1, createdAt: -1 }).select('unitCost').limit(1).lean() as any[]
     cost = lot[0]?.unitCost ?? rm.unitCost ?? 0
   }
@@ -100,7 +107,7 @@ async function getRawMaterialById(orgId: string, rawMaterialId: any, rmCache: Ma
 export async function rawCostForKg(
   orgId: string, job: any, cfg: any,
   cfgCache: Map<string, any>, costCache: Map<string, { cost: number; found: boolean }>, rmCache: Map<string, any>,
-  finishedKg: number,
+  finishedKg: number, asOf: Date,
 ): Promise<{ cost: number; found: boolean }> {
   const variety = job?.grainVariety
   const recipe = cfg?.milledRecipe as { rawMaterialId: any; fraction: number }[] | undefined
@@ -111,7 +118,7 @@ export async function rawCostForKg(
       const rm = await getRawMaterialById(orgId, part.rawMaterialId, rmCache)
       if (!rm) { allFound = false; continue }
       const partCfg = await getConfigByVariety(orgId, rm.varietyKey, cfgCache)
-      const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: String(part.rawMaterialId) }, costCache)
+      const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: String(part.rawMaterialId) }, costCache, asOf)
       if (!found) allFound = false
       total += finishedKg * (part.fraction || 0) * grossUp(partCfg?.yieldPct) * cost
     }
@@ -126,7 +133,7 @@ export async function rawCostForKg(
   // BOTH the FK and the legacy varietyKey fallback are missing — otherwise these lines silently book ₹0.
   const rawMaterialId = cfg?.rawMaterialId ? String(cfg.rawMaterialId) : null
   if (!rawMaterialId && !variety) return { cost: 0, found: false }
-  const { cost, found } = await latestGrainCost(orgId, { rawMaterialId, varietyKey: variety }, costCache)
+  const { cost, found } = await latestGrainCost(orgId, { rawMaterialId, varietyKey: variety }, costCache, asOf)
   return { cost: finishedKg * grossUp(cfg?.yieldPct) * cost, found }
 }
 
@@ -140,11 +147,11 @@ export async function rawCostForKg(
 export async function repackCostForKg(
   orgId: string, cfg: any,
   costCache: Map<string, { cost: number; found: boolean }>,
-  finishedKg: number,
+  finishedKg: number, asOf: Date,
 ): Promise<{ cost: number; found: boolean }> {
   const rawId = cfg?.rawMaterialId ? String(cfg.rawMaterialId) : null
   if (!rawId) return { cost: 0, found: false }
-  const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: rawId }, costCache)
+  const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: rawId }, costCache, asOf)
   return { cost: finishedKg * cost, found }   // drawn as-is — no yield gross-up
 }
 
@@ -160,7 +167,7 @@ export async function repackCostForKg(
 export async function blendCostForKg(
   orgId: string, cfg: any,
   cfgCache: Map<string, any>, costCache: Map<string, { cost: number; found: boolean }>, rmCache: Map<string, any>,
-  finishedKg: number, seen: Set<string> = new Set(),
+  finishedKg: number, asOf: Date, seen: Set<string> = new Set(),
 ): Promise<{ cost: number; found: boolean }> {
   const recipe = cfg?.blendRecipe as { kind: string; ref: string; fraction: number }[] | undefined
   if (!recipe?.length) return { cost: 0, found: false }
@@ -170,22 +177,22 @@ export async function blendCostForKg(
     const frac = Number(c.fraction) || 0
     if (frac <= 0) continue
     if (c.kind === 'additive' || c.kind === 'repack') {
-      const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: c.ref }, costCache)
+      const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: c.ref }, costCache, asOf)
       if (!found) allFound = false
       total += finishedKg * frac * cost   // drawn as-is — no yield gross-up
     } else if (c.kind === 'grain') {
       const partCfg = await getConfigByVariety(orgId, c.ref, cfgCache)
       const rawId = partCfg?.rawMaterialId ? String(partCfg.rawMaterialId) : null
       if (!rawId) { allFound = false; continue }
-      const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: rawId }, costCache)
+      const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: rawId }, costCache, asOf)
       if (!found) allFound = false
       total += finishedKg * frac * grossUp(partCfg?.yieldPct) * cost
     } else if (c.kind === 'intermediate') {
       if (seen.has(c.ref)) { allFound = false; continue }
       const partCfg = await getConfigByVariety(orgId, c.ref, cfgCache)
       const sub = partCfg?.productType === 'blend'
-        ? await blendCostForKg(orgId, partCfg, cfgCache, costCache, rmCache, 1, new Set([...seen, c.ref]))
-        : await rawCostForKg(orgId, { grainVariety: c.ref }, partCfg, cfgCache, costCache, rmCache, 1)
+        ? await blendCostForKg(orgId, partCfg, cfgCache, costCache, rmCache, 1, asOf, new Set([...seen, c.ref]))
+        : await rawCostForKg(orgId, { grainVariety: c.ref }, partCfg, cfgCache, costCache, rmCache, 1, asOf)
       if (!sub.found) allFound = false
       total += finishedKg * frac * sub.cost
     }
