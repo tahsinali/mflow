@@ -7,7 +7,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { recordInwarding } from '../services/rawInwarding'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo, autoCloseStamp, closePoShort } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo, autoCloseStamp, closePoShort, correctPoPrices, PRICE_CORRECT_CODE } from '../services/materialPoLifecycle'
 import { alreadyApplied, overReceiptBlocked, parseReceiptToken } from '../services/receiptGuard'
 import { reverseReceipt } from '../services/receiptReversal'
 import { notifyPoEvent } from '../services/email'
@@ -107,6 +107,23 @@ router.post('/po/:id/approve', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[intermediate po approve]', err)
     res.status(400).json({ error: 'intermediate_po_approve_failed' })
+  }
+})
+
+// Correct the ₹/unit on an approved-or-later PO. Quantities are frozen once a PO is approved and a
+// wrong one is caught on the floor anyway — but a fat-fingered PRICE only surfaces when the ₹ lands on
+// the Payables page, long after every edit path has shut. This reopens that one field: it rewrites the
+// line prices, the cost stamped on any lots they minted, and the payable's amount. Nothing else moves —
+// no status change, no reopening, no un-settling. Approvers only; it restates what the business owes.
+router.post('/po/:id/prices', requireAuth, async (req, res) => {
+  if (!isApprover(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await correctPoPrices(res, 'intermediate', req.params.id, req.body?.prices)
+    if ('error' in r) return res.status(PRICE_CORRECT_CODE[r.error]).json({ error: r.error })
+    res.json(r)
+  } catch (err) {
+    console.error('[intermediate po prices]', err)
+    res.status(400).json({ error: 'intermediate_po_price_correct_failed' })
   }
 })
 

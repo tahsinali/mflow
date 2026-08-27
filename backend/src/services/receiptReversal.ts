@@ -6,6 +6,7 @@ import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import { computeOnHand } from './materials'
 import { computeOnHandByLot } from './finishedGoods'
+import { refreshPayableAmountForPo } from './accountEntries'
 
 // Statuses that mean a raw/intermediate lot is still safe to un-receive: only a quarantined lot has
 // written no ledger row and been drawn by nobody. Anything released/consumed is off-limits (pre-release
@@ -108,5 +109,11 @@ export async function reverseReceipt(opts: {
     })
   }
   await claimed.save()
+  // The payable is a snapshot of this PO's lines, and un-receiving goods changes what it should say —
+  // nothing else recomputes it, so a reversal used to leave a stale ₹ standing in Payables. Restate
+  // the AMOUNT only: a reversal is a stock correction, so it must not reopen or un-settle the entry
+  // (see refreshPayableAmountForPo). Swallowed — a stock unwind that already happened must not be
+  // reported as a failure because the AP restatement tripped.
+  await refreshPayableAmountForPo(opts.orgId, claimed).catch(e => console.error('[ap reversal]', e))
   return { status: claimed.get('status') }
 }

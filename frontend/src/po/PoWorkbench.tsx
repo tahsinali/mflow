@@ -354,6 +354,11 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
   const [busy, setBusy] = useState<string | null>(null)   // `${action}:${poId}` while a row action runs
   const [rowErr, setRowErr] = useState<Record<string, string>>({})
 
+  // Price correction on a frozen PO — pending edits keyed by poId → line index → raw input string.
+  // Kept as strings so a half-typed value ("1", "12.") doesn't round-trip through Number and fight the
+  // caret; only what actually differs from the stored price is sent.
+  const [priceEdits, setPriceEdits] = useState<Record<string, Record<number, string>>>({})
+
   // Receipt reverse/edit — keyed by receiptId (busy/err) and poId (edit prefill).
   const [receiptBusy, setReceiptBusy] = useState<string | null>(null)
   const [receiptErr, setReceiptErr] = useState<Record<string, string>>({})
@@ -475,6 +480,35 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
     try { return await fn() }
     catch (e: unknown) { setRowErr(p => ({ ...p, [poId]: e instanceof Error ? e.message : `Failed to ${action}.` })); throw e }
     finally { setBusy(null) }
+  }
+
+  // Quantities freeze at approval and a wrong one is caught on the floor; a wrong PRICE only shows up
+  // when the ₹ lands in Payables, long after that. Approvers can still fix that one field — the server
+  // rewrites the line, the lot cost and the payable's amount, and moves nothing else.
+  const setPriceEdit = (poId: string, idx: number, value: string) =>
+    setPriceEdits(p => ({ ...p, [poId]: { ...(p[poId] ?? {}), [idx]: value } }))
+
+  const pendingPrices = (po: Po) =>
+    Object.entries(priceEdits[po._id] ?? {})
+      .map(([i, v]) => ({ index: Number(i), unitCost: Number(v) }))
+      .filter(({ index, unitCost }) => {
+        const line = (po.lines ?? [])[index]
+        return line != null && Number.isFinite(unitCost) && unitCost > 0
+          && unitCost !== Number(line.unitCost ?? line.estUnitCost)
+      })
+
+  const correctPrices = (po: Po) => {
+    const prices = pendingPrices(po)
+    if (prices.length === 0) return Promise.resolve()
+    const n = prices.length
+    if (!window.confirm(`Correct ${n} price${n === 1 ? '' : 's'} on ${po.poNumber}?\n\nThis restates what we owe the vendor (and the cost on any stock these lines booked). Quantities and the PO's status are untouched.`)) return Promise.resolve()
+    return runRow('correct prices', po._id, async () => {
+      const r = await apiPost<{ amount: number }>(`${config.apiBase}/${po._id}/prices`, { prices })
+      setPriceEdits(p => { const rest = { ...p }; delete rest[po._id]; return rest })
+      await load()
+      setFlash(`Prices corrected — payable for ${po.poNumber} restated to ${rupees(r.amount)}.`)
+      window.setTimeout(() => setFlash(null), 6000)
+    }).catch(() => {})
   }
 
   const saveLines = (poId: string) =>
@@ -697,6 +731,10 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
         const editable = po.status === 'draft' || (po.status === 'pending_approval' && isApprover)
         const rows = (editable ? (draftLines[po._id] ?? po.lines) : po.lines) ?? []
         const canReject = isApprover || (po.status === 'draft' && po.createdBy === user?.uid)
+        // Past editing but not past correcting: an approver may still fix a fat-fingered ₹/unit.
+        const priceFixable = !editable && isApprover
+          && ['approved', 'sent', 'partially_received', 'closed'].includes(po.status)
+        const priceChanges = priceFixable ? pendingPrices(po) : []
         // Approval requires a good-faith estimated cost on every line.
         const allPriced = rows.length > 0 && rows.every(l => Number(l.estUnitCost) > 0)
         const pill = STATUS_PILL[po.status]
@@ -736,6 +774,12 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                                 value={draftLines[po._id]?.[idx]?.estUnitCost ?? line.estUnitCost ?? ''}
                                 onChange={e => updateLineCost(po._id, idx, Number(e.target.value))}
                                 className={`w-16 border rounded px-2 py-0.5 text-sm text-right tabular-nums ${Number(draftLines[po._id]?.[idx]?.estUnitCost ?? line.estUnitCost) > 0 ? 'border-line' : 'border-warn'}`} />
+                            : priceFixable
+                            ? <input type="number" min={0} step="0.01" placeholder="—"
+                                value={priceEdits[po._id]?.[idx] ?? String(line.unitCost ?? line.estUnitCost ?? '')}
+                                onChange={e => setPriceEdit(po._id, idx, e.target.value)}
+                                title="Correct a wrong price — restates the payable"
+                                className="w-20 border border-line-soft rounded px-2 py-0.5 text-sm text-right tabular-nums" />
                             : <span className="tabular-nums text-ink">{line.unitCost ?? line.estUnitCost ?? '—'}</span>}
                         </td>
                         <td className="px-2 py-2 text-right">
@@ -810,6 +854,15 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                   )
                 })}
               </div>
+            )}
+
+            {priceChanges.length > 0 && (
+              <button onClick={() => correctPrices(po)} disabled={busy === `correct prices:${po._id}`}
+                className="w-full border border-warn text-ink rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                {busy === `correct prices:${po._id}`
+                  ? 'Correcting…'
+                  : `Correct ${priceChanges.length} price${priceChanges.length === 1 ? '' : 's'} — restates the payable`}
+              </button>
             )}
 
             {rowErr[po._id] && <p className="text-xs text-bad">{rowErr[po._id]}</p>}

@@ -13,7 +13,7 @@ import { onHandByMaterial } from '../services/ledgerOnHand'
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo, autoCloseStamp, closePoShort } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo, autoCloseStamp, closePoShort, correctPoPrices, PRICE_CORRECT_CODE } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
 import { alreadyApplied, overReceiptBlocked, parseReceiptToken } from '../services/receiptGuard'
@@ -595,6 +595,23 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[material po pdf]', err)
     res.status(400).json({ error: 'materials_po_pdf_failed' })
+  }
+})
+
+// Correct the ₹/unit on an approved-or-later PO. Quantities are frozen once a PO is approved and a
+// wrong one is caught on the floor anyway — but a fat-fingered PRICE only surfaces when the ₹ lands on
+// the Payables page, long after every edit path has shut. This reopens that one field: it rewrites the
+// line prices, the cost stamped on any lots they minted, and the payable's amount. Nothing else moves —
+// no status change, no reopening, no un-settling. Approvers only; it restates what the business owes.
+router.post('/po/:id/prices', requireAuth, async (req, res) => {
+  if (!isApprover(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await correctPoPrices(res, 'packing', req.params.id, req.body?.prices)
+    if ('error' in r) return res.status(PRICE_CORRECT_CODE[r.error]).json({ error: r.error })
+    res.json(r)
+  } catch (err) {
+    console.error('[packing po prices]', err)
+    res.status(400).json({ error: 'packing_po_price_correct_failed' })
   }
 })
 

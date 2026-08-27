@@ -2,7 +2,9 @@ import { Response } from 'express'
 import MaterialPO from '../models/MaterialPO'
 import { hasRole } from '../middleware/auth'
 import { notifyPoEvent } from './email'
-import { upsertPayableCommittedForPo, markPayableDueForPo, cancelEntryForSource } from './accountEntries'
+import GrainLot from '../models/GrainLot'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
+import { upsertPayableCommittedForPo, markPayableDueForPo, cancelEntryForSource, refreshPayableAmountForPo } from './accountEntries'
 import { parsePhotoUrls, MAX_PHOTOS } from './photos'
 
 // Kind-agnostic PO lifecycle shared by all four goods types (packing, raw, intermediate, whitelabel)
@@ -116,6 +118,83 @@ export async function lastLinePrices(orgId: string, kind: string): Promise<Recor
     }
   }
   return out
+}
+
+// ---- Price correction on a frozen PO ----------------------------------------------------------
+// Every edit path shuts at approval, which is a problem for exactly one field. A wrong QUANTITY is
+// caught on the floor when the goods arrive; a wrong PRICE is usually only caught when the ₹ lands on
+// the Payables page — long after PATCH stopped accepting edits. Until this existed there was no way
+// back at all: the payable is a snapshot of the line price, the line price was read-only from approval
+// on, and nothing recomputed either. These statuses keep the price correctable to the very end.
+const PRICE_CORRECTABLE = ['approved', 'sent', 'partially_received', 'closed']
+
+export interface PriceCorrection { index: number; unitCost: number }
+
+export type CorrectPricesResult =
+  | { ok: true; amount: number }
+  | { error: 'not_found' | 'not_correctable' | 'invalid_value' }
+
+// HTTP status per failure code, so every kind's route maps them identically.
+export const PRICE_CORRECT_CODE: Record<string, number> = { not_found: 404, invalid_value: 400, not_correctable: 409 }
+
+// Parse a price-correction payload — [{ index, unitCost }] — against the PO's own line count. Anything
+// out of range, non-numeric or repeated is dropped; the first entry for a line wins. A price must be
+// > 0: zero is never a real purchase price and would silently wipe out what we owe the vendor.
+export function parsePriceCorrections(raw: unknown, lineCount: number): PriceCorrection[] {
+  const out: PriceCorrection[] = []
+  const seen = new Set<number>()
+  for (const p of Array.isArray(raw) ? raw : []) {
+    const index = Number((p as any)?.index)
+    const unitCost = Number((p as any)?.unitCost)
+    if (!Number.isInteger(index) || index < 0 || index >= lineCount || seen.has(index)) continue
+    if (!Number.isFinite(unitCost) || unitCost <= 0) continue
+    seen.add(index)
+    out.push({ index, unitCost })
+  }
+  return out
+}
+
+// Restate the cost stamped on the lots a corrected line minted, so stock valuation follows the
+// corrected price instead of carrying the typo forward. Raw/intermediate receipts mint GrainLots and
+// whitelabel receipts mint FinishedGoodsLots; each receive route writes a receipt's `lines[]` and
+// `lotIds[]` in the same order, so position k in one maps to position k in the other. Reversed
+// receipts are skipped (their lots are already deleted). Packing/consumable receipts book fungible
+// ledger rows that carry no per-unit cost — there is nothing to restate.
+async function restateLotCosts(orgId: string, po: any, kind: string, byIndex: Map<number, number>): Promise<void> {
+  const Lot: any = kind === 'raw' || kind === 'intermediate' ? GrainLot
+    : kind === 'whitelabel' ? FinishedGoodsLot : null
+  if (!Lot) return
+  for (const receipt of (po.get('receipts') as any[]) ?? []) {
+    if (receipt.reversedAt) continue
+    const rLines = (receipt.lines as any[]) ?? []
+    const lotIds = (receipt.lotIds as any[]) ?? []
+    for (let k = 0; k < rLines.length; k++) {
+      const unitCost = byIndex.get(Number(rLines[k]?.index))
+      if (unitCost == null) continue
+      rLines[k].unitCost = unitCost                          // keep the receipt's own record honest too
+      if (lotIds[k]) await Lot.updateOne({ _id: lotIds[k], orgId }, { $set: { unitCost } })
+    }
+  }
+}
+
+// Correct the ₹/unit on a PO that is already past editing. Deliberately the narrowest possible door:
+// it rewrites line prices, restates the cost stamped on the lots those lines minted, and restates the
+// payable's AMOUNT — and nothing else. No status change, no reopening a closed PO, no un-settling a
+// payable that has already been paid, and quantities are untouched (those are corrected by reversing
+// the receipt). The route gates this to approvers: it restates what the business owes.
+export async function correctPoPrices(res: Response, kind: string, id: string | string[], rawPrices: unknown): Promise<CorrectPricesResult> {
+  const orgId = res.locals.orgId
+  const filter: Record<string, unknown> = { _id: id, orgId, kind }
+  const po = await MaterialPO.findOne(filter)
+  if (!po) return { error: 'not_found' }
+  if (!PRICE_CORRECTABLE.includes(String(po.get('status')))) return { error: 'not_correctable' }
+  const lines = po.get('lines') as any[]
+  const prices = parsePriceCorrections(rawPrices, lines.length)
+  if (prices.length === 0) return { error: 'invalid_value' }
+  for (const p of prices) lines[p.index].unitCost = p.unitCost
+  await restateLotCosts(orgId, po, kind, new Map(prices.map(p => [p.index, p.unitCost])))
+  await po.save()
+  return { ok: true, amount: await refreshPayableAmountForPo(orgId, po) }
 }
 
 // The approval stamp written whenever a PO transitions to approved.

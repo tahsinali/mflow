@@ -123,6 +123,24 @@ export async function markPayableDueForPo(orgId: string, po: any): Promise<void>
     { upsert: true, setDefaultsOnInsert: true })
 }
 
+// AP restated: the PO's prices changed after the payable was already booked. A fat-fingered rate is
+// normally only caught when the ₹ lands on the Payables page, long after approve/close snapshotted it
+// — so this re-snapshots ONLY the amount. A price correction restates what is owed; it must never move
+// the PO through its lifecycle: no reopening a closed PO, no un-settling one that has already been
+// paid. Bills the RECEIVED qty once the PO is closed and the ORDERED qty while it is still live,
+// mirroring markPayableDueForPo / upsertPayableCommittedForPo exactly — so the restated figure is the
+// one those hooks would have produced had the price been right. No-ops when the PO never booked a
+// payable (still a draft) or its entry was cancelled. Returns the amount it wrote.
+export async function refreshPayableAmountForPo(orgId: string, po: any): Promise<number> {
+  const { orgGstin } = await orgConfig(orgId)
+  const vendor = await Vendor.findOne({ _id: po.vendorId, orgId }).lean() as any
+  const amount = poGrandTotal(po, orgGstin, vendor?.gstin, String(po.status) === 'closed')
+  await AccountEntry.updateOne(
+    { orgId, 'source.kind': 'material_po', 'source.id': po._id, status: { $ne: 'cancelled' } },
+    { $set: { amount } })
+  return amount
+}
+
 // AP for a repair: a logged repair with a cost → an open payable due performedAt + vendor/default
 // terms. Party is the repair vendor when one is chosen, else the free-text performer. Idempotent on
 // the repair log's id, so re-saving the same repair updates rather than duplicates the payable.
