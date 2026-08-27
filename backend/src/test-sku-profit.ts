@@ -25,7 +25,8 @@ describe('computeSkuProfitReport', () => {
   test('rolls up by SKU and by client, flags gaps, filters by status + date range', async () => {
     await connectDB(); await wipe()
 
-    // Ragi Atta: milled, ₹40/kg raw, yield 0.9 → grossUp factor 1.1 → raw cost 44/kg flour.
+    // Ragi Atta: milled, ₹40/kg raw, yield 0.9 → grossUp factor 1/0.9 → raw cost ₹44.44/kg flour.
+    // Expressed as `40 / 0.9` rather than a literal so it pins the FORMULA, not an arithmetic result.
     const ragi = await RawMaterial.create({ orgId: ORG, varietyKey: 'ragi', name: 'Ragi', unitCost: 40, createdBy: 'u' })
     await GrainLot.create({ orgId: ORG, rawMaterialId: ragi._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'GL1', receivedBy: 'u' })
     await ProductConfig.create({ orgId: ORG, productKey: 'ragi', rawMaterialId: ragi._id, yieldPct: 0.9, productType: 'milled', updatedBy: 'u' })
@@ -94,13 +95,13 @@ describe('computeSkuProfitReport', () => {
     expect(ragiRow.units).toBe(120)
     expect(ragiRow.packSizeGrams).toBe(1000)
     expect(ragiRow.revenue).toBe(100 * 60 + 20 * 45)
-    expect(ragiRow.rawCost).toBeCloseTo(120 * 44, 5)
+    expect(ragiRow.rawCost).toBeCloseTo(120 * (40 / 0.9), 5)
     expect(ragiRow.packingCost).toBe(120 * 5)
     expect(ragiRow.profit).toBeCloseTo(ragiRow.revenue - ragiRow.rawCost - ragiRow.packingCost, 5)
     expect(ragiRow.clients).toHaveLength(2)
     const g2 = ragiRow.clients.find(c => c.clientGstin === 'G2')!
     expect(g2.revenue).toBe(20 * 45)
-    expect(g2.profit).toBeCloseTo(20 * 45 - 20 * 44 - 20 * 5, 5)   // this client loses money on this SKU
+    expect(g2.profit).toBeCloseTo(20 * 45 - 20 * (40 / 0.9) - 20 * 5, 5)   // this client loses money on this SKU
 
     // Besan (repack): no yield gross-up, raw cost/kg = 50 flat.
     const besanRow = report.skus.find(r => r.clientSku === 'BESAN-1KG')!

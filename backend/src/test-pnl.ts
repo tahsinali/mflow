@@ -340,6 +340,28 @@ describe('computePnlReport', () => {
     expect(line(rep, 'raw_material').cells.G1).toBe(300 * 40)            // costed, not ₹0
   })
 
+  // The yield gross-up is raw = flour ÷ yieldPct. It used to be `1 + (1 - yieldPct)` — the first-order
+  // expansion of 1/y, which is close at high yields but understates grain badly as yield falls. Pinned
+  // at 0.80, where the two disagree most: 1/0.8 = 1.25 vs the old approximation's 1.20.
+  test('raw cost grosses up by 1/yieldPct, not the linear approximation', async () => {
+    const RawMaterial = (await import('./models/RawMaterial')).default
+    const GrainLot = (await import('./models/GrainLot')).default
+    const ProductConfig = (await import('./models/ProductConfig')).default
+    const ClientSkuMapping = (await import('./models/ClientSkuMapping')).default
+    const Challan = (await import('./models/Challan')).default
+    const sku = 'LOWYIELD-1KG', variety = 'ragi'
+    const rm = await RawMaterial.create({ orgId, varietyKey: variety, name: variety, unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'GL', receivedBy: 'u' })
+    await ProductConfig.create({ orgId, productKey: variety, rawMaterialId: rm._id, yieldPct: 0.8, productType: 'milled', updatedBy: 'u' })
+    await ClientSkuMapping.create({ orgId, clientGstin: 'G1', clientSku: sku, productLabel: sku, nlc: 60, gstRate: 0.05, status: 'confirmed', grainVariety: variety })
+    await Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+      lines: [{ jobId: null, clientSku: sku, dispatchedUnits: 100, dispatchedWeightKg: 100, unitSellPrice: 60, gstRate: 0.05 }] } as any)
+
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null)
+    expect(line(rep, 'raw_material').cells.G1).toBe(Math.round(100 * (1 / 0.8) * 40))   // 5000, not 4800
+  })
+
   test('tagged unpriced line is excluded + flagged; untagged production is NEVER flagged unpriced', async () => {
     const RawMaterial = (await import('./models/RawMaterial')).default
     const GrainLot = (await import('./models/GrainLot')).default

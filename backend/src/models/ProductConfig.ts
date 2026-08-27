@@ -8,7 +8,7 @@ const ProductConfigSchema = new mongoose.Schema({
   // (optional) only so historical audit rows + any un-backfilled legacy sub-lot fallback still read.
   kgPerDrum: { type: Number },
   minStockKg: { type: Number, default: 0 },       // safety-stock floor; projected on-hand below this = "short"
-  yieldPct: { type: Number, default: 0.92 },       // extraction/yield; raw grain required = flour × (1 + (1 − yieldPct))
+  yieldPct: { type: Number, default: 0.96 },       // extraction/yield; raw grain required = flour ÷ yieldPct
   // Lot-expiry shelf life (days) for intermediate flour. A new sub-lot gets
   // expiresAt = createdAt + shelfLifeDays. Unset → sub-lots have no expiry.
   shelfLifeDays: { type: Number },

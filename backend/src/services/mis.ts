@@ -28,8 +28,18 @@ export interface CostWarning { channel: string; clientName: string; sku: string;
 // Either way it would silently vanish from the P&L, so it's surfaced loudly instead.
 export interface UnmappedExpense { categoryKey: string; categoryLabel: string; amount: number; count: number; reason: 'unknown_category' | 'unmapped_misline' }
 
-// grams→raw grain gross-up factor from yield: raw = flour × (1 + (1 - yieldPct))
-const grossUp = (yieldPct: number) => 1 + (1 - (yieldPct ?? 0.92))
+// grams→raw grain gross-up factor from yield: raw = flour ÷ yieldPct. A 96%-yield mill needs
+// 1/0.96 = 1.0417 kg of grain per kg of flour.
+// This was previously `1 + (1 - yieldPct)`, the first-order expansion of 1/y. It is close at high
+// yields (1.0400 vs 1.0417 at 0.96) but diverges as yield falls (1.20 vs 1.25 at 0.80) — always
+// UNDERSTATING grain, i.e. understating cost exactly when there is most of it to understate.
+// Guarded: a zero, negative or missing yield falls back to the default rather than returning
+// Infinity and poisoning every ₹ downstream.
+const DEFAULT_YIELD_PCT = 0.96
+const grossUp = (yieldPct?: number | null) => {
+  const y = Number(yieldPct)
+  return 1 / (Number.isFinite(y) && y > 0 ? y : DEFAULT_YIELD_PCT)
+}
 
 // `found` signals whether a RawMaterial doc exists for this variety at all — the caller uses it to
 // tell "legitimately ₹0-cost grain" (found:true) apart from "no cost master exists" (found:false),

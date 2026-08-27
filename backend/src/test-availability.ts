@@ -28,10 +28,12 @@ test('capacityUnits is the binding constraint (floor per input, min across)', ()
   assert.equal(capacityUnits([{ onHand: 0, perUnit: 1 }]), 0)
 })
 
-test('ProductConfig.yieldPct defaults to 0.92', async () => {
+// 0.96 since 2026-08-27: the 0.92 blanket had never been tuned, and measured yield across 49 milling
+// runs is median 96.5%. Must stay in step with DEFAULT_YIELD_PCT in services/mis.ts.
+test('ProductConfig.yieldPct defaults to 0.96', async () => {
   await connectDB()
   const c = await ProductConfig.create({ orgId: 'yp', productKey: 'sharbati', kgPerDrum: 25, updatedBy: 'qa' })
-  assert.equal(c.get('yieldPct'), 0.92)
+  assert.equal(c.get('yieldPct'), 0.96)
 })
 
 test('evaluateTask(fill): maxUnits is min(pouch, flour); shortages list both deficits', async () => {
