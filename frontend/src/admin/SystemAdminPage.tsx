@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { getPositionSafe } from '../attendance/api'
@@ -21,7 +22,7 @@ const MIS_LINE_OPTIONS: { key: string; label: string }[] = [
   { key: 'excluded', label: 'Excluded — not in P&L (intentional)' },
 ]
 
-type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number; expiryWarnDays: number; millingVarianceThresholdPct: number }
+type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; runHorizonDays: number; expiryWarnDays: number; millingVarianceThresholdPct: number }
 type Carton = { packSizeGrams: number; packsPerCarton: number }
 type Attendance = {
   enabled: boolean; lat: number | null; lng: number | null; radiusM: number; minAccuracyM: number
@@ -53,7 +54,6 @@ export default function SystemAdminPage() {
   const [savingInterval, setSavingInterval] = useState(false)
   const [intervalError, setIntervalError] = useState<string | null>(null)
   const [sched, setSched] = useState<Sched | null>(null)
-  const [newHol, setNewHol] = useState('')
   const [cartons, setCartons] = useState<Carton[]>([])
   const [newCartonSize, setNewCartonSize] = useState<number | ''>('')
   const [newCartonPer, setNewCartonPer] = useState<number | ''>('')
@@ -399,21 +399,13 @@ export default function SystemAdminPage() {
             })}
           </div>
 
-          <p className="text-xs font-medium mb-1">Holidays ({sched.holidays.length})</p>
-          <div className="space-y-1 max-h-48 overflow-y-auto mb-2">
-            {sched.holidays.slice().sort().map((h) => (
-              <div key={h} className="flex items-center gap-2 border border-line rounded-lg px-3 py-1.5 text-sm">
-                <span className="font-medium tabular-nums">{h}</span>
-                <button onClick={() => setSched({ ...sched, holidays: sched.holidays.filter((x) => x !== h) })} className="ml-auto text-ink-faint">✕</button>
-              </div>
-            ))}
-            {sched.holidays.length === 0 && <p className="text-sm text-ink-faint">None.</p>}
-          </div>
-          <div className="flex gap-2 mb-4">
-            <input type="date" value={newHol} onChange={(e) => setNewHol(e.target.value)} className="border border-line rounded-lg px-2 py-1.5 text-sm" />
-            <button onClick={() => { if (newHol && !sched.holidays.includes(newHol)) { setSched({ ...sched, holidays: [...sched.holidays, newHol] }); setNewHol('') } }}
-              className="bg-accent-soft text-accent border border-accent rounded-lg px-3 text-sm">+ Add</button>
-          </div>
+          {/* The holiday calendar used to be edited here, as bare dates with no names. It moved to
+              the HR tab (/hr/holidays), which is now the ONLY editor — it stores a name with each
+              date and refuses an edit that would reprice an already-closed payroll month. Two
+              screens writing one setting is how they end up disagreeing. */}
+          <p className="mb-4 text-xs text-ink-faint">
+            Holidays are set by HR on the <Link to="/hr/holidays" className="underline">holiday calendar</Link>.
+          </p>
 
           <button onClick={saveSched} className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold">Save scheduling settings</button>
         </div>

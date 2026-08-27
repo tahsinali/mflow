@@ -9,6 +9,7 @@ import {
 } from './attendanceCalendar'
 import { OT_UNSETTLED_OR, approvedOtMinutes } from './otApproval'
 import { wageForMonth, employmentBoundedWagePool, WageType } from './wages'
+import { leavePolicy, negativeBalances } from './leave'
 import User from '../models/User'
 import { bucketForRoles } from './pnlLines'
 import { monthElapsed } from './misMonth'
@@ -96,11 +97,26 @@ export interface OpenItems {
   unresolvedDays: number
   pendingOt: number
   openIrregularities: number
+  /** Work-from-home claims nobody has decided yet. BLOCKS close, for exactly the reason pending
+   *  overtime does: left unsettled the day is either silently forfeited (the worker loses a day's
+   *  pay) or silently paid (the mill does). See AttendanceDay.wfhRequest. */
+  pendingWfh: number
   workersWithoutWage: string[]
   /** Employed workers with no `weeklyOffDay`. They cannot be priced at all (see PayrollLine
    *  .missingOffDay), so this blocks close exactly like a missing wage does. Named, not counted —
    *  the fix is per person, on the Employees grid. */
   workersWithoutOffDay: string[]
+  /** Employed workers whose casual or annual balance has gone below zero.
+   *
+   *  A WARNING, never a blocker — leave is granted on the approver's judgement and the balance is
+   *  allowed to go negative by design (services/leave.ts debitLeaveDay). A month must not become
+   *  unclosable because somebody was given leave they hadn't accrued yet; it must only be visible
+   *  that they were. Named, not counted: the fix is per person, on the Leave tab. */
+  negativeLeaveBalances: string[]
+  /** True when leave accrual has no start month configured, so nothing is being credited at all.
+   *  Also a warning: an org that hasn't set a leave policy is not in a broken state, but an org
+   *  that set the RATES and forgot the floor would otherwise silently accrue nothing forever. */
+  leaveAccrualUnconfigured: boolean
 }
 
 /**
@@ -136,7 +152,7 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
   // nobody could ever clear (they have no grid row to act on) is a deadlock, not a safeguard.
   const range = { orgId, ...employedRowsFilter(workers, first, last) }
 
-  const [unresolvedDays, pendingOt, openIrregularities, wages] = await Promise.all([
+  const [unresolvedDays, pendingOt, openIrregularities, wages, policy, pendingWfh] = await Promise.all([
     AttendanceDay.countDocuments({ ...range, disposition: null }),
     // Overtime nobody has settled — `pending` or `sent_back`. Left alone it is either silently
     // forfeited (the worker loses money) or silently paid (the mill does), so it blocks. `approved`
@@ -148,14 +164,19 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
     }),
     AttendanceDay.countDocuments({ ...range, reviewState: 'open' }),
     wageForMonth(orgId, month),
+    leavePolicy(orgId),
+    AttendanceDay.countDocuments({ ...range, 'wfhRequest.state': 'pending' }),
   ])
 
   const employed = workers.filter(w => employedInRange(w, first, last))
+  const negativeLeave = await negativeBalances(orgId, employed.map(w => w.userId))
+  const nameOf = new Map(employed.map(w => [w.userId, w.userName || w.userId]))
 
   return {
     unresolvedDays,
     pendingOt,
     openIrregularities,
+    pendingWfh,
     // A worker materialized into the month with no effective wage would silently compute to ₹0.
     // BOTH types are checked on `monthlyWage` now — a daily worker's pay is monthlyWage/workingDays
     // × daysPresent, so a legacy row carrying only the retired `dailyRate` genuinely has no usable
@@ -166,11 +187,19 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
     workersWithoutOffDay: employed
       .filter(w => wages.get(w.userId)?.weeklyOffDay == null)
       .map(w => w.userName || w.userId),
+    negativeLeaveBalances: negativeLeave.map(uid => nameOf.get(uid) ?? uid),
+    // Only worth saying when somebody actually meant to run leave: rates at zero and no floor is
+    // simply an org that hasn't adopted the feature, not a misconfiguration to nag about.
+    leaveAccrualUnconfigured:
+      !policy.accrualFrom && (policy.casualPerMonth > 0 || policy.annualPerMonth > 0),
   }
 }
 
+// The new leave warnings are deliberately NOT here: a negative balance is allowed by design, and an
+// unconfigured accrual start month is a setup gap, not a hole in this month's payout. Neither may
+// make a month unclosable.
 export const hasBlockers = (o: OpenItems): boolean =>
-  o.unresolvedDays > 0 || o.pendingOt > 0 || o.openIrregularities > 0 ||
+  o.unresolvedDays > 0 || o.pendingOt > 0 || o.openIrregularities > 0 || o.pendingWfh > 0 ||
   o.workersWithoutWage.length > 0 || o.workersWithoutOffDay.length > 0
 
 /**

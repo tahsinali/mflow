@@ -132,7 +132,7 @@ export default function PayoutPage() {
               <th className="px-3 py-2 text-left font-medium">Worker</th>
               <th className="px-3 py-2 text-right font-medium">Wage</th>
               <th className="px-3 py-2 text-right font-medium">Days</th>
-              <th className="px-3 py-2 text-right font-medium">Unauth.</th>
+              <th className="px-3 py-2 text-right font-medium" title="Days recorded as unpaid leave. For a monthly employee these deduct past their grace allowance; a daily wager is simply not paid for a day they were not present.">Unpaid</th>
               <th className="px-3 py-2 text-right font-medium">Earned</th>
               <th className="px-3 py-2 text-right font-medium">Deduction</th>
               <th className="px-3 py-2 text-right font-medium">OT</th>

@@ -1,5 +1,5 @@
 import { apiGet, apiPost } from '../api/client'
-import type { Disposition, UnauthorisedReason, OtStatus } from '../attendance/api'
+import type { Disposition, UnauthorisedReason, OtStatus, LeaveType } from '../attendance/api'
 
 // Payroll — the ops-manager surface. The supervisor's daily queue lives in ../attendance; this is
 // the monthly review, overtime approval, and the payout that freezes it all.
@@ -23,6 +23,10 @@ export interface GridCell {
 export interface GridRow {
   userId: string
   userName: string
+  // How this worker is PAID. Present so the grid can label their leave days truthfully — a daily
+  // wager's leave pays nothing and must never read "Paid leave" (attendance/api.ts dispositionLabel).
+  // Per row, not per screen: one grid holds a roster of mixed wage types.
+  wageType: 'daily' | 'monthly'
   joinedOn: string | null
   leftOn: string | null
   cells: GridCell[]
@@ -35,7 +39,13 @@ export interface Blockers {
   unresolvedDays: number
   pendingOt: number
   openIrregularities: number
+  /** Work-from-home claims nobody has decided. Blocks close, like pending overtime. */
+  pendingWfh: number
   workersWithoutWage: string[]
+  /** Warnings, NOT blockers — see backend services/payroll.ts OpenItems. A negative balance is
+   *  allowed by design, and an unconfigured accrual start is a setup gap, not a hole in the payout. */
+  negativeLeaveBalances: string[]
+  leaveAccrualUnconfigured: boolean
 }
 
 export interface MonthGrid {
@@ -44,6 +54,10 @@ export interface MonthGrid {
   last: string
   today: string
   dates: string[]
+  /** Whether paid leave draws on a balance in this org (backend services/leave.ts
+   *  leaveTrackingEnabled). False ⇒ paid leave is recorded with no type and costs no balance,
+   *  exactly as it did before leave balances existed. */
+  leaveTracking: boolean
   rows: GridRow[]
   blockers: Blockers
 }
@@ -116,7 +130,12 @@ export const fetchGrid = (month: string) => apiGet<MonthGrid>(`/payroll/${month}
 
 export const bulkDisposition = (
   month: string,
-  body: { dates: string[]; userIds?: string[]; disposition: Disposition; unauthorisedReason?: UnauthorisedReason; note?: string },
+  body: {
+    dates: string[]; userIds?: string[]; disposition: Disposition
+    unauthorisedReason?: UnauthorisedReason
+    leaveType?: LeaveType
+    note?: string
+  },
 ) => apiPost<{ updated: number }>(`/payroll/${month}/bulk-disposition`, body)
 
 // `canApprove` is the server telling this screen whether the caller may DECIDE, as opposed to merely
@@ -153,6 +172,9 @@ export const fmtHours = (mins: number) => `${Math.floor(mins / 60)}h ${String(Ma
 // on this screen that has to be acted on.
 export const CELL_STYLE: Record<string, string> = {
   present: 'bg-teal-100 text-teal-800',
+  // Payable like present, but distinctly so — a reviewer scanning the grid should be able to see at
+  // a glance which payable days had nobody on the floor.
+  wfh: 'bg-teal-50 text-teal-600',
   weekly_off: 'bg-gray-100 text-gray-400',
   holiday: 'bg-blue-50 text-blue-500',
   approved_leave: 'bg-blue-100 text-blue-800',
@@ -160,14 +182,9 @@ export const CELL_STYLE: Record<string, string> = {
   unset: 'bg-red-100 text-red-700 ring-1 ring-red-300',
 }
 
-export const CELL_ABBR: Record<string, string> = {
-  present: 'P',
-  weekly_off: '·',
-  holiday: 'H',
-  approved_leave: 'AL',
-  unauthorised_leave: 'UL',
-  unset: '?',
-}
+// Cell letters live with the labels, in attendance/api.ts `dispositionAbbr` — they depend on the
+// worker's wage type, so they can no longer be a flat record. CELL_STYLE above stays here and stays
+// flat: colour keys off the STORED disposition and is the same whoever is being paid.
 
 // ── my wage (the worker's own view) ──────────────────────────────────────────
 
@@ -185,6 +202,7 @@ export interface MyWageMonth {
 }
 
 export interface MyWageCurrent {
+  wageType: 'daily' | 'monthly'
   monthlyWage: number
   earned: number
   deduction: number

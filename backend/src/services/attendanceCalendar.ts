@@ -49,16 +49,32 @@ export interface CalendarSettings {
   dispositionsFrom?: string
 }
 
+/** The org's holiday DATES, from the named calendar, falling back to the legacy bare-date list.
+ *
+ *  THE single reader of both fields — every other caller goes through calendarSettings or this. The
+ *  fallback is transitional and load-bearing while it lasts: an org whose settings have not been
+ *  through migrate-holiday-calendar.ts yet still has its holidays in `settings.holidays`, and
+ *  reading only `holidayCalendar` there would return an empty set. That is not a cosmetic failure —
+ *  every holiday would silently become a working day, inflating each worker's working-day
+ *  denominator and cutting their day rate, absence deduction and overtime rate with nothing on
+ *  screen to indicate it. Delete the fallback (and the legacy field) once every org is migrated. */
+export function holidayDates(settings: any): Set<string> {
+  const named = settings?.holidayCalendar as { date?: string }[] | undefined
+  if (named?.length) return new Set(named.map(h => String(h?.date ?? '')).filter(Boolean))
+  return new Set<string>(settings?.holidays ?? [])
+}
+
 export async function calendarSettings(orgId: string): Promise<CalendarSettings> {
   const [org, s] = await Promise.all([
     Organization.findOne({ slug: orgId })
-      .select('settings.weeklyOffDays settings.holidays settings.attendance.dispositionsFrom').lean() as any,
+      .select('settings.weeklyOffDays settings.holidayCalendar settings.holidays settings.attendance.dispositionsFrom')
+      .lean() as any,
     attendanceSettings(orgId),
   ])
   return {
     timezone: s.timezone,
     weeklyOffDays: org?.settings?.weeklyOffDays ?? [0],
-    holidays: new Set<string>(org?.settings?.holidays ?? []),
+    holidays: holidayDates(org?.settings),
     dispositionsFrom: org?.settings?.attendance?.dispositionsFrom || undefined,
   }
 }

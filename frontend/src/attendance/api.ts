@@ -29,6 +29,11 @@ export interface TodayState {
   // hasn't switched attendance on.
   enabled: boolean
   fence: { configured: boolean; radiusM: number }
+  // Work-from-home is a MONTHLY-employee concept: a daily wager is paid for days present, and a day
+  // worked from home with no punches is a punch correction for them, not a separate category.
+  wageType: 'daily' | 'monthly'
+  /** How many days back a WFH claim may reach. Org config — see Organization.settings.leave. */
+  wfhBackdateDays: number
 }
 
 export interface DayException { code: string; detail: string }
@@ -39,17 +44,82 @@ export interface DayException { code: string; detail: string }
 // No half-day: a day is worked or it isn't. Part of a day off is approved leave. Each extra option
 // is another decision the supervisor makes every morning, and the daily queue works because it's fast.
 export type Disposition =
-  | 'present' | 'weekly_off' | 'holiday' | 'approved_leave' | 'unauthorised_leave'
+  | 'present' | 'wfh' | 'weekly_off' | 'holiday' | 'approved_leave' | 'unauthorised_leave'
 
 export type UnauthorisedReason = 'unwell' | 'family_emergency' | 'personal_leave' | 'no_intimation'
 
-export const DISPOSITION_LABELS: Record<Disposition, string> = {
+// ── what a day is CALLED ─────────────────────────────────────────────────────
+//
+// The portal says PAID and UNPAID. It never says "authorised" (Shobhit, 2026-08-28): whether an
+// absence was cleared in advance is governed internally — it is still recorded, in
+// `unauthorisedReason` — and what HR needs off a glance is whether the day costs the mill money.
+//
+// The STORED enum values deliberately do not change. Renaming `approved_leave` /
+// `unauthorised_leave` would mean migrating every AttendanceDay and rewriting the frozen
+// PayrollMonth line snapshots that exist precisely so a closed month can be reconstructed — all to
+// change words on a screen. So the rename lives here, at the render boundary, and nowhere else.
+//
+// The label depends on WAGE TYPE, because the same stored day is worth different things to
+// different people. A daily wager earns `dailyRate × days PRESENT` (backend services/payroll.ts),
+// so leave of either kind pays them nothing — labelling their approved leave "Paid leave" would
+// state the opposite of what their own payslip does. Their pair stays distinguishable (HR can still
+// see which absences were intimated) while neither label promises money.
+export type LabelWageType = 'daily' | 'monthly'
+
+const MONTHLY_LABELS: Record<Disposition, string> = {
   present: 'Present',
+  // A worked day with no punches behind it. Payable exactly like Present — it is not a kind of
+  // leave and draws on no balance.
+  wfh: 'Work from home',
   weekly_off: 'Weekly off',
   holiday: 'Holiday',
-  approved_leave: 'Approved leave',
-  unauthorised_leave: 'Unauthorised leave',
+  approved_leave: 'Paid leave',
+  unauthorised_leave: 'Unpaid leave',
 }
+
+const DAILY_LABELS: Record<Disposition, string> = {
+  ...MONTHLY_LABELS,
+  approved_leave: 'Leave — unpaid',
+  unauthorised_leave: 'Absent — unpaid',
+}
+
+const MONTHLY_ABBR: Record<Disposition, string> = {
+  present: 'P',
+  wfh: 'W',
+  weekly_off: '·',
+  holiday: 'H',
+  approved_leave: 'PL',
+  unauthorised_leave: 'UL',
+}
+
+const DAILY_ABBR: Record<Disposition, string> = {
+  ...MONTHLY_ABBR,
+  approved_leave: 'L',
+  unauthorised_leave: 'A',
+}
+
+// `wageType` defaults to 'monthly' throughout — the same default the backend applies for an unset
+// `User.wageType` (services/wages.ts resolveWageType), and the right one for a screen with no single
+// worker in view (a whole-column bulk action spans a mixed roster). It is the larger group, and the
+// one for which the paid/unpaid split carries real pay meaning.
+export const dispositionLabel = (d: Disposition, wageType: LabelWageType = 'monthly'): string =>
+  (wageType === 'daily' ? DAILY_LABELS : MONTHLY_LABELS)[d]
+
+/** The one- or two-letter grid cell. `unset` is not a disposition — it is the absence of one, which
+ *  is the whole point of the month grid — so it is accepted here rather than forcing every caller
+ *  to special-case it. */
+export const dispositionAbbr = (d: Disposition | 'unset', wageType: LabelWageType = 'monthly'): string =>
+  d === 'unset' ? '?' : (wageType === 'daily' ? DAILY_ABBR : MONTHLY_ABBR)[d]
+
+/** Legend order for the month grid. An explicit list because the labels are now functions, and
+ *  because `Object.keys` order is not something a legend should depend on. */
+export const DISPOSITION_KEYS: Disposition[] =
+  ['present', 'wfh', 'weekly_off', 'holiday', 'approved_leave', 'unauthorised_leave']
+
+/** The dispositions whose LABEL differs between the two wage types — so a screen showing a mixed
+ *  roster knows exactly which legend entries it has to render twice, instead of duplicating the
+ *  whole legend. */
+export const WAGE_DEPENDENT_KEYS: Disposition[] = ['approved_leave', 'unauthorised_leave']
 
 // Recorded for pattern-spotting only. Every reason deducts identically — "unauthorised" means the
 // absence wasn't cleared in advance, not that there was no good cause.
@@ -82,6 +152,11 @@ export interface AttendanceDay {
   history: { event: string; byName: string; at: string; note: string }[]
   disposition: Disposition | null
   unauthorisedReason: UnauthorisedReason | null
+  // Which balance a paid-leave day came out of. Null on a day recorded before leave balances
+  // existed (it debits nothing), and on any day for a daily wager.
+  leaveType: LeaveType | null
+  // Null unless somebody has claimed this day as work-from-home.
+  wfhRequest: WfhRequest | null
   dispositionSource: 'auto' | 'human'
   dispositionNote: string
   dispositionByName: string
@@ -119,12 +194,32 @@ export const fetchWorkers = () => apiGet<{ workers: Worker[] }>('/attendance/wor
 
 // The daily queue. The GET materializes missing days server-side before answering, so simply
 // opening this page reconstructs any day a restart would otherwise have skipped.
+/** A queue day carries the worker's pay model, which /review does not — the queue is where the
+ *  disposition CHOICES are offered, and what those choices are called depends on how the worker is
+ *  paid (dispositionLabel above). Kept off the shared AttendanceDay so no screen can read a field
+ *  its endpoint never sends. */
+export type QueueDay = AttendanceDay & { wageType: LabelWageType }
+
 export const fetchQueue = () =>
-  apiGet<{ days: AttendanceDay[]; today: string; oldest: string | null }>('/attendance/queue')
+  apiGet<{
+    days: QueueDay[]
+    today: string
+    /** Whether paid leave draws on a balance in this org. Known before the supervisor taps, so the
+     *  card can ask WHICH balance instead of being rejected after the fact. */
+    leaveTracking: boolean
+    oldest: string | null
+  }>('/attendance/queue')
 
 export const setDisposition = (
   id: string,
-  body: { disposition: Disposition; unauthorisedReason?: UnauthorisedReason; note?: string },
+  body: {
+    disposition: Disposition
+    unauthorisedReason?: UnauthorisedReason
+    /** Required for a monthly employee's paid leave once the org runs leave balances — the server
+     *  answers `leave_type_required` if it is missing. */
+    leaveType?: LeaveType
+    note?: string
+  },
 ) => apiPost<{ day: AttendanceDay }>(`/attendance/day/${id}/disposition`, body)
 
 // Record or adjust a day's overtime BY HAND — including on a day with no punches, where the minutes
@@ -184,3 +279,43 @@ export const EXCEPTION_LABELS: Record<string, string> = {
   geo_unknown: 'Location unavailable',
   late_in: 'Late arrival',
 }
+
+
+// ── leave types and work-from-home ───────────────────────────────────────────
+
+export type LeaveType = 'casual' | 'annual'
+
+export const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
+  casual: 'Casual',
+  annual: 'Annual',
+}
+
+// A pending request is NOT a decision: the day stays undecided and stays in the confirm queue until
+// somebody acts on it, and it blocks month close so it can never be silently forfeited or silently
+// paid. Only approval makes the day payable. Mirrors AttendanceDay.wfhRequest.
+export interface WfhRequest {
+  state: 'pending' | 'approved' | 'rejected'
+  reason: string
+  submittedByName: string
+  submittedAt: string | null
+  byName: string
+  at: string | null
+  note: string
+}
+
+/** The worker claims one of their OWN days. There is no userId — see the route. */
+export const requestWfh = (date: string, reason?: string) =>
+  apiPost<{ day: AttendanceDay }>('/attendance/wfh', { date, reason })
+
+export const fetchMyWfh = () => apiGet<{ days: AttendanceDay[] }>('/attendance/wfh/mine')
+
+export const fetchWfhQueue = () => apiGet<{ days: AttendanceDay[] }>('/attendance/wfh')
+
+export const decideWfh = (id: string, action: 'approved' | 'rejected', note?: string) =>
+  apiPost<{ day: AttendanceDay }>(`/attendance/wfh/${id}/decide`, { action, note })
+
+export interface LeaveBalance { casual: number; annual: number }
+
+/** The caller's OWN leave balance. Self-only, like My Wage — the endpoint takes no userId and reads
+ *  the caller's token. Opening it also brings accrual up to date (backend services/leave.ts). */
+export const fetchMyLeave = () => apiGet<{ balance: LeaveBalance }>('/hr/leave/me')

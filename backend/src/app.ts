@@ -52,6 +52,8 @@ import webhooksRouter from './routes/webhooks'
 import workerWagesRouter from './routes/workerWages'
 import attendanceRouter from './routes/attendance'
 import payrollRouter from './routes/payroll'
+import holidaysRouter from './routes/holidays'
+import leaveRouter from './routes/leave'
 import reportsRouter from './routes/reports'
 import planRouter from './routes/plan'
 import productionRouter from './routes/production'
@@ -133,6 +135,8 @@ export function createApp() {
   app.use('/api/todos', todosRouter)
   app.use('/api/attendance', attendanceRouter)
   app.use('/api/payroll', payrollRouter)
+  app.use('/api/hr/holidays', holidaysRouter)
+  app.use('/api/hr/leave', leaveRouter)
   app.use('/api/reports', reportsRouter)
   app.use('/api/reports/wages', workerWagesRouter)
   app.use('/api/plan', planRouter)

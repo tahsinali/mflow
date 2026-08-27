@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Wallet, Timer, HandCoins, AlertCircle } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
 import { fetchMyWage, rupees, fmtHours, fmtMonth, type MyWage } from './api'
+import { fetchMyLeave, type LeaveBalance } from '../attendance/api'
 
 // The worker's own pay. Self-only — the endpoint takes no userId and reads the caller's token,
 // so there is no version of this screen that shows somebody else's money.
@@ -12,6 +13,9 @@ import { fetchMyWage, rupees, fmtHours, fmtMonth, type MyWage } from './api'
 //
 // The one number that can move is called out rather than hidden — see the pending-overtime and
 // advance notes below.
+
+/** Balances carry halves (a pro-rata joining month accrues in half days). */
+const fmtLeave = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)} day${Math.abs(n) === 1 ? '' : 's'}`
 
 function Row({ label, value, muted, strong }: {
   label: string; value: string; muted?: boolean; strong?: boolean
@@ -28,6 +32,7 @@ function Row({ label, value, muted, strong }: {
 
 export default function MyWagePage() {
   const [data, setData] = useState<MyWage | null>(null)
+  const [leave, setLeave] = useState<LeaveBalance | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -36,6 +41,11 @@ export default function MyWagePage() {
       try { setData(await fetchMyWage()) }
       catch (e) { setError(apiErrorMessage(e)) }
       finally { setLoading(false) }
+    })()
+    // Separate and non-fatal: a leave balance is context, not the thing this page is for. Failing
+    // to load it must not replace the worker's pay with an error message.
+    void (async () => {
+      try { setLeave((await fetchMyLeave()).balance) } catch { /* context only */ }
     })()
   }, [])
 
@@ -81,7 +91,7 @@ export default function MyWagePage() {
               <Row label={`Wage for ${c.payableDays} day${c.payableDays === 1 ? '' : 's'} worked`} value={rupees(c.projectedEarned)} />
               {c.deduction > 0 && (
                 <Row
-                  label={`Less ${c.unauthorisedDays} unauthorised absence${c.unauthorisedDays === 1 ? '' : 's'}`}
+                  label={`Less ${c.unauthorisedDays} unpaid day${c.unauthorisedDays === 1 ? '' : 's'}`}
                   value={`− ${rupees(c.deduction)}`}
                 />
               )}
@@ -94,6 +104,26 @@ export default function MyWagePage() {
               <Row label="Take home" value={rupees(c.projectedTakeHome)} strong />
             </div>
           </div>
+
+          {/* Leave balances. Shown only to a monthly employee — a daily wager earns per day present,
+              so leave of any kind already pays them nothing and a balance would mean nothing to
+              them. A negative balance is possible and is shown as it is: leave is granted on the
+              approver's judgement, not on what the balance says. */}
+          {leave && c.wageType !== 'daily' && (leave.casual !== 0 || leave.annual !== 0) && (
+            <div className="rounded-lg border bg-surface p-4">
+              <p className="text-xs uppercase tracking-wide text-ink-soft">Leave left</p>
+              <div className="mt-2 divide-y">
+                <Row label="Casual" value={fmtLeave(leave.casual)} />
+                <Row label="Annual" value={fmtLeave(leave.annual)} />
+              </div>
+              {(leave.casual < 0 || leave.annual < 0) && (
+                <p className="mt-2 text-xs text-ink-soft">
+                  A negative balance means you have taken more leave than you have accrued so far.
+                  It does not reduce your pay.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Pending overtime sits OUTSIDE the headline on purpose. It hasn't been approved, so
               folding it in would let the big number fall after the worker has already read it —

@@ -6,6 +6,7 @@ import {
   fetchToday, punch, getPositionSafe, punchRefusal, fmtTime,
   type TodayState, type Punch, type PunchType,
 } from './api'
+import WfhPanel from './WfhPanel'
 
 // The floor-facing attendance screen. Deliberately one decision wide: the worker's name, the time,
 // and a single large button. No dropdowns, no date pickers, no forms — most people using this are
@@ -174,6 +175,18 @@ export default function PunchPage() {
           The mill location has not been set up yet, so punches are recorded without a location check.
           Tell the office — they can set it on the System Admin page.
         </div>
+      )}
+
+      {/* Work from home. Monthly employees only — a daily wager is paid for days present, so a day
+          worked from home with no punches is a punch correction for them (Attendance Review), not a
+          separate payable category. Hidden entirely when attendance isn't switched on for the org. */}
+      {data?.enabled && data.wageType !== 'daily' && (
+        <WfhPanel
+          today={data.today}
+          backdateDays={data.wfhBackdateDays}
+          hasPunchesToday={data.todayPunches.length > 0}
+          onChanged={() => void load()}
+        />
       )}
 
       {!!data?.todayPunches.length && (
