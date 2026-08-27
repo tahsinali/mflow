@@ -49,6 +49,11 @@ const serialize = (w: any) => ({
   // back to at all, so undefined here means the worker cannot be priced and the grid must flag it.
   weeklyOffDay: w.weeklyOffDay,
   absenceGraceDays: w.absenceGraceDays ?? 0,
+  // Per-worker leave accrual, or null when this worker simply follows the org default. Null and 0
+  // are DIFFERENT: 0 is an explicit decision that this person accrues nothing, and it has to
+  // survive somebody later setting an org-wide rate.
+  casualPerMonth: w.casualPerMonth ?? null,
+  annualPerMonth: w.annualPerMonth ?? null,
   effectiveMonth: w.effectiveMonth,
   active: w.active !== false,
 })
@@ -149,12 +154,17 @@ type RowResult = { ok: true } | { ok: false; error: string }
 
 /** Parse a three-state optional minute/day field. Returns the value to $set, whether to $unset, or
  *  an error. `undefined` (key absent) means neither — leave whatever the row already has. */
-function threeState(raw: unknown, min: number, max: number):
+function threeState(raw: unknown, min: number, max: number, allowHalves = false):
   { set?: number; clear?: boolean; error?: string } {
   if (raw === null) return { clear: true }
   if (raw === undefined) return {}
   const n = Number(raw)
-  if (!Number.isInteger(n) || n < min || n > max) return { error: 'wages_invalid' }
+  if (!Number.isFinite(n) || n < min || n > max) return { error: 'wages_invalid' }
+  // Whole numbers everywhere except leave accrual, where 1.5 days a month is an ordinary policy.
+  // Anything finer than a half is rejected: accrual rounds to halves, so a third of a day would
+  // silently disappear.
+  const ok = allowHalves ? (n * 2) % 1 === 0 : Number.isInteger(n)
+  if (!ok) return { error: 'wages_invalid' }
   return { set: n }
 }
 
@@ -202,6 +212,14 @@ async function upsertWageRow(
   const grace = row?.absenceGraceDays == null ? 0 : Number(row.absenceGraceDays)
   if (!Number.isInteger(grace) || grace < 0 || grace > 31) return { ok: false, error: 'wages_invalid' }
 
+  // Three-state like shiftStart / weeklyOffDay, and for the same reason: omit to leave alone, null
+  // to fall back to the org default, a number to pin this worker's own rate. Halves allowed —
+  // 1.5 days a month is an ordinary annual-leave policy.
+  const casual = threeState(row?.casualPerMonth, 0, 31, true)
+  if (casual.error) return { ok: false, error: casual.error }
+  const annual = threeState(row?.annualPerMonth, 0, 31, true)
+  if (annual.error) return { ok: false, error: annual.error }
+
   const shift = threeState(row?.shiftStart, 0, 1439)
   if (shift.error) return { ok: false, error: shift.error }
   const off = threeState(row?.weeklyOffDay, 0, 6)
@@ -222,11 +240,15 @@ async function upsertWageRow(
   if (wageSet !== undefined) set.monthlyWage = wageSet
   if (shift.set !== undefined) set.shiftStart = shift.set
   if (off.set !== undefined) set.weeklyOffDay = off.set
+  if (casual.set !== undefined) set.casualPerMonth = casual.set
+  if (annual.set !== undefined) set.annualPerMonth = annual.set
 
   const unset: Record<string, 1> = { dailyRate: 1 }
   if (wageClear) unset.monthlyWage = 1
   if (shift.clear) unset.shiftStart = 1
   if (off.clear) unset.weeklyOffDay = 1
+  if (casual.clear) unset.casualPerMonth = 1
+  if (annual.clear) unset.annualPerMonth = 1
 
   await WorkerWage.findOneAndUpdate(
     { orgId, userId, effectiveMonth },

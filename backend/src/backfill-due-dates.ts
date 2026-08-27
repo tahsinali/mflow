@@ -5,6 +5,7 @@ import Task from './models/Task'
 import Organization from './models/Organization'
 import { flourWorkflow } from './workflows/flour'
 import { computeStageDueDates, SchedulingSettings } from './services/scheduling'
+import { holidayDates } from './services/attendanceCalendar'
 
 dotenv.config()
 
@@ -19,7 +20,7 @@ async function main() {
   const sched: SchedulingSettings = {
     leadTimeOffsetDays: s?.leadTimeOffsetDays ?? { milling: 2, sieving: 2, packing: 1, dispatch: 0 },
     weeklyOffDays: s?.weeklyOffDays ?? [0],
-    holidays: s?.holidays ?? [],
+    holidays: [...holidayDates(s)],
   }
 
   const jobs = await ProductionJob.find({ orgId: ORG, status: { $in: OPEN } })

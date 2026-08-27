@@ -59,6 +59,11 @@ export interface WageRow {
   weeklyOffDay?: number
   // Unauthorised-leave days absorbed before a monthly worker's pay is docked. Ignored for daily.
   absenceGraceDays: number
+  // Per-worker leave accrual override, or null when this worker follows the org default. Null and 0
+  // are different: 0 is an explicit "accrues nothing" that must survive an org-wide rate being set
+  // later. Monthly employees only.
+  casualPerMonth: number | null
+  annualPerMonth: number | null
   effectiveMonth: string; active: boolean; inherited: boolean; wageType: WageType
 }
 export interface WageWorker {
@@ -107,6 +112,10 @@ export interface WageWrite {
   shiftStart?: number | null
   weeklyOffDay?: number | null
   absenceGraceDays?: number
+  /** Three-state, like shiftStart / weeklyOffDay: omit to leave alone, `null` to fall back to the
+   *  org default, a number to pin this worker's own rate. Halves allowed, nothing finer. */
+  casualPerMonth?: number | null
+  annualPerMonth?: number | null
 }
 export const addWage = (row: WageWrite, effectiveMonth: string) =>
   apiPost('/reports/wages', { ...row, effectiveMonth })

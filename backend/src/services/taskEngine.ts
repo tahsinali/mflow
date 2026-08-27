@@ -9,6 +9,7 @@ import { workflowFor, ProductionMode, blendWorkflow, millingOnlyWorkflow } from 
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
+import { holidayDates } from './attendanceCalendar'
 import { expectedMinutesFor, loadDurationOverrides, unitBasisFor } from './durations'
 import { consumeInHouseMilling, consumeDeclaredForRun, reconcileInHouseConsumption, consumeBlend, drawBoughtInFlourFallback } from './rawConsumption'
 import MaterialBom from '../models/MaterialBom'
@@ -88,7 +89,7 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
     const sched: SchedulingSettings = {
       leadTimeOffsetDays: s.leadTimeOffsetDays ?? { milling: 2, sieving: 2, packing: 1, dispatch: 0 },
       weeklyOffDays: s.weeklyOffDays ?? [0],
-      holidays: s.holidays ?? [],
+      holidays: [...holidayDates(s)],
     }
     const result = computeStageDueDates(job.deliveryDeadline, sched, new Date())
     dueByStage = result.dueByStage
@@ -178,7 +179,7 @@ export async function rescheduleJobTasks(jobId: string, orgId: string): Promise<
   const sched: SchedulingSettings = {
     leadTimeOffsetDays: s.leadTimeOffsetDays ?? { milling: 2, sieving: 2, packing: 1, dispatch: 0 },
     weeklyOffDays: s.weeklyOffDays ?? [0],
-    holidays: s.holidays ?? [],
+    holidays: [...holidayDates(s)],
   }
   const { dueByStage, rushClamped } = computeStageDueDates(job.deliveryDeadline, sched, new Date())
   const stageByType = new Map(template.map(t => [t.taskType, t.stage]))

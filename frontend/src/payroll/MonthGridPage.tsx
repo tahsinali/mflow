@@ -4,10 +4,11 @@ import { Grid3x3 } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
 import { useAuth, type Role } from '../auth/AuthContext'
 import {
-  setDisposition, markOvertime, DISPOSITION_LABELS, REASON_LABELS, OT_STATUS_LABELS, fmtDuration,
-  type Disposition, type UnauthorisedReason, type AttendanceDay,
+  setDisposition, markOvertime, dispositionLabel, dispositionAbbr, DISPOSITION_KEYS,
+  WAGE_DEPENDENT_KEYS, REASON_LABELS, LEAVE_TYPE_LABELS, OT_STATUS_LABELS, fmtDuration,
+  type Disposition, type UnauthorisedReason, type AttendanceDay, type LabelWageType, type LeaveType,
 } from '../attendance/api'
-import { fetchGrid, bulkDisposition, CELL_STYLE, CELL_ABBR, type MonthGrid, type GridCell } from './api'
+import { fetchGrid, bulkDisposition, CELL_STYLE, type MonthGrid, type GridCell } from './api'
 
 // The ops-manager month grid: workers × days.
 //
@@ -25,8 +26,12 @@ const lastMonth = () => {
 
 const dayNum = (d: string) => Number(d.slice(8, 10))
 
+// 'wfh' is deliberately NOT offered here. A work-from-home day is claimed by the worker and granted
+// by an approver (attendance/api.ts requestWfh); letting it be set directly would make a payable
+// day out of nothing with nobody having asked for it. It still RENDERS in the grid and the legend.
 const CHOICES: Disposition[] = ['present', 'approved_leave', 'unauthorised_leave', 'weekly_off', 'holiday']
 const REASONS = Object.keys(REASON_LABELS) as UnauthorisedReason[]
+const LEAVE_TYPES = Object.keys(LEAVE_TYPE_LABELS) as LeaveType[]
 
 // Mirrors backend ATTENDANCE_MANAGEMENT_ROLES (services/roles.ts) — who may TYPE overtime in, as
 // distinct from who may approve it. This only decides whether the client shows the affordance; the
@@ -42,7 +47,7 @@ export default function MonthGridPage() {
   const [grid, setGrid] = useState<MonthGrid | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
-  const [sel, setSel] = useState<{ cell: GridCell; userName: string } | null>(null)
+  const [sel, setSel] = useState<{ cell: GridCell; userName: string; wageType: LabelWageType } | null>(null)
   const [bulk, setBulk] = useState<{ userId?: string; date?: string } | null>(null)
 
   const load = useCallback(async () => {
@@ -53,21 +58,21 @@ export default function MonthGridPage() {
   }, [month])
   useEffect(() => { setLoading(true); void load() }, [load])
 
-  async function applyOne(d: Disposition, reason?: UnauthorisedReason) {
+  async function applyOne(d: Disposition, reason?: UnauthorisedReason, leaveType?: LeaveType) {
     if (!sel) return
     try {
-      await setDisposition(sel.cell._id, { disposition: d, unauthorisedReason: reason })
+      await setDisposition(sel.cell._id, { disposition: d, unauthorisedReason: reason, leaveType })
       setSel(null)
       await load()
     } catch (e) { setErr(apiErrorMessage(e)) }
   }
 
-  async function applyBulk(d: Disposition, reason?: UnauthorisedReason) {
+  async function applyBulk(d: Disposition, reason?: UnauthorisedReason, leaveType?: LeaveType) {
     if (!bulk || !grid) return
     try {
       const dates = bulk.date ? [bulk.date] : grid.dates
       const userIds = bulk.userId ? [bulk.userId] : undefined
-      await bulkDisposition(month, { dates, userIds, disposition: d, unauthorisedReason: reason })
+      await bulkDisposition(month, { dates, userIds, disposition: d, unauthorisedReason: reason, leaveType })
       setBulk(null)
       await load()
     } catch (e) { setErr(apiErrorMessage(e)) }
@@ -77,6 +82,26 @@ export default function MonthGridPage() {
 
   const b = grid?.blockers
   const totalUnresolved = grid?.rows.reduce((s, r) => s + r.unresolved, 0) ?? 0
+  // Mirrors backend hasBlockers: only the things that genuinely stop a close. The leave warnings
+  // below are deliberately not part of it.
+  const blocked = Boolean(totalUnresolved || b?.pendingOt || b?.pendingWfh || b?.openIrregularities
+    || b?.workersWithoutWage.length)
+
+  // The legend has to describe a MIXED roster. Two of the five dispositions read differently for a
+  // daily wager than for a monthly employee (their leave pays nothing either way), so those two are
+  // listed once per wage type actually on screen and qualified — rather than picking one pair and
+  // quietly mislabelling the other group. With a single-wage-type roster nothing is duplicated.
+  const wageTypesOnScreen = [...new Set((grid?.rows ?? []).map(r => r.wageType))].sort()
+  const legendTypes: LabelWageType[] = wageTypesOnScreen.length ? wageTypesOnScreen : ['monthly']
+  const legend = DISPOSITION_KEYS.flatMap(k => {
+    const split = WAGE_DEPENDENT_KEYS.includes(k) && legendTypes.length > 1
+    return (split ? legendTypes : [legendTypes[0]]).map(w => ({
+      key: `${k}:${w}`,
+      style: CELL_STYLE[k],
+      abbr: dispositionAbbr(k, w),
+      text: dispositionLabel(k, w) + (split ? (w === 'daily' ? ' · daily wager' : ' · monthly') : ''),
+    }))
+  }).concat([{ key: 'unset', style: CELL_STYLE.unset, abbr: dispositionAbbr('unset'), text: 'Undecided' }])
 
   return (
     <div className="min-h-screen bg-surface-alt p-4 space-y-4">
@@ -91,18 +116,40 @@ export default function MonthGridPage() {
       {err && <p className="text-sm text-bad">{err}</p>}
 
       {b && (
-        <div className={`rounded-lg p-3 text-xs ${totalUnresolved || b.pendingOt || b.openIrregularities || b.workersWithoutWage.length
+        <div className={`rounded-lg p-3 text-xs ${blocked
           ? 'border border-warn bg-warn-soft text-warn' : 'border border-good bg-good-soft text-good'}`}>
-          {totalUnresolved === 0 && !b.pendingOt && !b.openIrregularities && !b.workersWithoutWage.length
+          {!blocked
             ? 'Every day is accounted for. This month is ready to close.'
             : (
               <ul className="space-y-0.5">
                 {totalUnresolved > 0 && <li>{totalUnresolved} day{totalUnresolved > 1 ? 's' : ''} with no decision — these block close.</li>}
                 {b.pendingOt > 0 && <li>{b.pendingOt} overtime day{b.pendingOt > 1 ? 's' : ''} undecided — <Link className="underline" to={`/payroll/overtime?month=${month}`}>review overtime</Link>.</li>}
+                {/* A pending WFH claim blocks for the same reason pending overtime does: left alone
+                    it is either silently forfeited or silently paid. */}
+                {b.pendingWfh > 0 && <li>{b.pendingWfh} work-from-home claim{b.pendingWfh > 1 ? 's' : ''} undecided — <Link className="underline" to="/attendance/queue">confirm attendance</Link>.</li>}
                 {b.openIrregularities > 0 && <li>{b.openIrregularities} unresolved punch irregularit{b.openIrregularities > 1 ? 'ies' : 'y'} — <Link className="underline" to="/attendance/review">attendance review</Link>.</li>}
                 {b.workersWithoutWage.length > 0 && <li>No wage on file for {b.workersWithoutWage.join(', ')} — they would compute to ₹0.</li>}
               </ul>
             )}
+        </div>
+      )}
+
+      {/* Leave WARNINGS, kept visually apart from the blockers above because they are not blockers:
+          a negative balance is allowed by design, and an unconfigured accrual start is a setup gap.
+          Neither may make a month unclosable, and neither should turn the panel above amber. */}
+      {b && (b.negativeLeaveBalances.length > 0 || b.leaveAccrualUnconfigured) && (
+        <div className="rounded-lg border border-line bg-surface p-3 text-xs text-ink-soft">
+          <ul className="space-y-0.5">
+            {b.leaveAccrualUnconfigured && (
+              <li>Leave accrual has no start month set, so no balances are being credited — <Link className="underline" to="/hr/leave">leave balances</Link>.</li>
+            )}
+            {b.negativeLeaveBalances.length > 0 && (
+              <li>
+                {b.negativeLeaveBalances.join(', ')} {b.negativeLeaveBalances.length > 1 ? 'have' : 'has'} taken
+                more leave than accrued. That is allowed and does not block this month.
+              </li>
+            )}
+          </ul>
         </div>
       )}
 
@@ -142,11 +189,11 @@ export default function MonthGridPage() {
                     return (
                       <td key={d} className="px-1 py-1.5">
                         <button
-                          onClick={() => setSel({ cell: c, userName: row.userName })}
-                          title={`${d} · ${c.disposition ? DISPOSITION_LABELS[c.disposition] : 'Undecided'}${otUnsettled(c.otStatus) ? ` · OT ${OT_STATUS_LABELS[c.otStatus].toLowerCase()}` : ''}`}
+                          onClick={() => setSel({ cell: c, userName: row.userName, wageType: row.wageType })}
+                          title={`${d} · ${c.disposition ? dispositionLabel(c.disposition, row.wageType) : 'Undecided'}${otUnsettled(c.otStatus) ? ` · OT ${OT_STATUS_LABELS[c.otStatus].toLowerCase()}` : ''}`}
                           className={`relative h-6 w-6 rounded text-[10px] font-medium ${CELL_STYLE[key]}`}
                         >
-                          {CELL_ABBR[key]}
+                          {dispositionAbbr(key, row.wageType)}
                           {otUnsettled(c.otStatus) && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-warn" />}
                         </button>
                       </td>
@@ -160,10 +207,10 @@ export default function MonthGridPage() {
       </div>
 
       <div className="flex flex-wrap gap-3 text-[11px] text-ink-soft">
-        {Object.entries(CELL_ABBR).map(([k, v]) => (
-          <span key={k} className="flex items-center gap-1">
-            <span className={`inline-flex h-4 w-4 items-center justify-center rounded ${CELL_STYLE[k]}`}>{v}</span>
-            {k === 'unset' ? 'Undecided' : DISPOSITION_LABELS[k as Disposition]}
+        {legend.map(l => (
+          <span key={l.key} className="flex items-center gap-1">
+            <span className={`inline-flex h-4 w-4 items-center justify-center rounded ${l.style}`}>{l.abbr}</span>
+            {l.text}
           </span>
         ))}
       </div>
@@ -175,6 +222,8 @@ export default function MonthGridPage() {
         <Picker
           title={`${sel.userName} · ${sel.cell.date}`}
           subtitle={sel.cell.dispositionSource === 'human' ? `Set by ${sel.cell.dispositionByName || 'a supervisor'}` : 'Set automatically'}
+          wageType={sel.wageType}
+          leaveTracking={grid?.leaveTracking ?? false}
           onPick={applyOne}
           onClose={() => setSel(null)}
           extra={canMarkOt ? (
@@ -197,11 +246,16 @@ export default function MonthGridPage() {
       )}
 
       {/* Bulk editor. Only fills days that are still undecided — a bulk action must never quietly
-          overwrite a supervisor's decision, which at this scale would be invisible. */}
+          overwrite a supervisor's decision, which at this scale would be invisible.
+          A ROW bulk is one worker, so its choices can be labelled for that worker's pay model. A
+          COLUMN bulk is every worker at once and has no single wage type, so it falls back to the
+          monthly wording — the documented default for a screen with no one worker in view. */}
       {bulk && (
         <Picker
           title={bulk.date ? `All workers · ${bulk.date}` : `${grid?.rows.find(r => r.userId === bulk.userId)?.userName} · whole month`}
           subtitle="Fills only the days still undecided — existing decisions are left alone."
+          wageType={bulk.userId ? grid?.rows.find(r => r.userId === bulk.userId)?.wageType : undefined}
+          leaveTracking={grid?.leaveTracking ?? false}
           onPick={applyBulk}
           onClose={() => setBulk(null)}
         />
@@ -210,14 +264,23 @@ export default function MonthGridPage() {
   )
 }
 
-function Picker({ title, subtitle, onPick, onClose, extra }: {
+function Picker({ title, subtitle, wageType = 'monthly', leaveTracking = false, onPick, onClose, extra }: {
   title: string
   subtitle: string
-  onPick: (d: Disposition, reason?: UnauthorisedReason) => void
+  /** Whose pay model the choices are being described in. Omitted where the action spans a mixed
+   *  roster (a whole-column bulk), which is exactly when the monthly default is the right one. */
+  wageType?: LabelWageType
+  /** Whether paid leave draws on a balance in this org. When it does, a monthly employee's paid
+   *  leave has to say WHICH balance — the server requires it, so the picker asks for it. */
+  leaveTracking?: boolean
+  onPick: (d: Disposition, reason?: UnauthorisedReason, leaveType?: LeaveType) => void
   onClose: () => void
   extra?: React.ReactNode
 }) {
   const [pending, setPending] = useState<Disposition | null>(null)
+
+  // A daily wager's leave draws on nothing (they earn per day present), so they are never asked.
+  const needsLeaveType = leaveTracking && wageType !== 'daily'
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/30 p-4 sm:items-center" onClick={onClose}>
@@ -225,9 +288,30 @@ function Picker({ title, subtitle, onPick, onClose, extra }: {
         <p className="font-medium text-ink">{title}</p>
         <p className="mt-0.5 text-[11px] text-ink-faint">{subtitle}</p>
 
-        {pending === 'unauthorised_leave' ? (
+        {pending === 'approved_leave' ? (
           <div className="mt-3 space-y-2">
-            <p className="text-xs text-ink-soft">Reason — recorded for the record; the deduction is the same either way.</p>
+            <p className="text-xs text-ink-soft">Which balance does this come out of?</p>
+            <div className="flex flex-wrap gap-2">
+              {LEAVE_TYPES.map(t => (
+                <button key={t} onClick={() => onPick('approved_leave', undefined, t)}
+                  className="rounded-lg border border-accent px-2.5 py-1 text-xs text-accent hover:bg-accent-soft">
+                  {LEAVE_TYPE_LABELS[t]}
+                </button>
+              ))}
+            </div>
+            {/* The balance is allowed to go negative — leave is granted on the approver's
+                judgement, not on what the ledger says. So this asks which balance, never whether
+                there is one. */}
+          </div>
+        ) : pending === 'unauthorised_leave' ? (
+          <div className="mt-3 space-y-2">
+            <p className="text-xs text-ink-soft">
+              {wageType === 'daily'
+                // A daily wager earns only for days present, so there is no deduction to be the
+                // same — saying there is would describe a payslip they never receive.
+                ? 'Reason — recorded for the record; the day is unpaid either way.'
+                : 'Reason — recorded for the record; the deduction is the same either way.'}
+            </p>
             <div className="flex flex-wrap gap-2">
               {REASONS.map(r => (
                 <button key={r} onClick={() => onPick('unauthorised_leave', r)}
@@ -241,9 +325,13 @@ function Picker({ title, subtitle, onPick, onClose, extra }: {
           <div className="mt-3 flex flex-wrap gap-2">
             {CHOICES.map(d => (
               <button key={d}
-                onClick={() => (d === 'unauthorised_leave' ? setPending(d) : onPick(d))}
+                onClick={() => (
+                  d === 'unauthorised_leave' || (d === 'approved_leave' && needsLeaveType)
+                    ? setPending(d)
+                    : onPick(d)
+                )}
                 className="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-ink-soft hover:bg-surface-alt">
-                {DISPOSITION_LABELS[d]}
+                {dispositionLabel(d, wageType)}
               </button>
             ))}
           </div>

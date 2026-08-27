@@ -29,7 +29,8 @@ const HistorySchema = new mongoose.Schema({
   event: {
     type: String,
     enum: ['resolved', 'corrected', 'marked_absent', 'reopened', 'dispositioned', 'disposition_changed',
-           'ot_submitted', 'ot_sent_back', 'ot_approved', 'ot_rejected', 'ot_cleared', 'ot_reopened'],
+           'ot_submitted', 'ot_sent_back', 'ot_approved', 'ot_rejected', 'ot_cleared', 'ot_reopened',
+           'wfh_requested', 'wfh_approved', 'wfh_rejected', 'wfh_withdrawn'],
     required: true,
   },
   by: { type: String },
@@ -49,7 +50,10 @@ const HistorySchema = new mongoose.Schema({
 // supervisor has to make each morning, and the daily queue only stays a habit while it stays fast.
 // Note `status: 'half_day'` still exists on the DERIVED enum above — that is Phase 1's field and is
 // unused; it is not a pay classification.
-const DISPOSITIONS = ['present', 'weekly_off', 'holiday', 'approved_leave', 'unauthorised_leave']
+// 'wfh' is a WORKED day with no punches behind it — a monthly employee working from home. It is
+// payable exactly like 'present' (payroll counts every day that is neither weekly_off nor holiday),
+// and it only ever gets here through an approval: see `wfhRequest` below.
+const DISPOSITIONS = ['present', 'wfh', 'weekly_off', 'holiday', 'approved_leave', 'unauthorised_leave']
 
 // Why a worker was absent without clearance. Recorded so patterns are visible (who is absent often,
 // and why) and so a future paid-sick-leave policy has history to build on. It is deliberately NOT
@@ -90,6 +94,14 @@ const AttendanceDaySchema = new mongoose.Schema({
   // queue, and it blocks month close.
   disposition: { type: String, enum: DISPOSITIONS, default: null, index: true },
   unauthorisedReason: { type: String, enum: UNAUTHORISED_REASONS, default: null },
+  // WHICH balance an `approved_leave` day comes out of. Monthly employees only — a daily wager's
+  // leave pays nothing and draws on nothing.
+  //
+  // Null is meaningful and must stay supported: every `approved_leave` day recorded before leave
+  // balances existed has no type, debits nothing, and still costs nothing. New behaviour is gated on
+  // this field being PRESENT rather than on a deploy date, so legacy days are untouched — the same
+  // rule the workflow-change checklist states for a task's completion data.
+  leaveType: { type: String, enum: ['casual', 'annual'], default: null },
   // 'auto'  — set by materialization from the calendar or the punches. Re-derived on every run, so
   //           adding a holiday after the fact corrects days nobody has touched.
   // 'human' — a person decided. NEVER overwritten by materialization or by a recompute.
@@ -140,9 +152,40 @@ const AttendanceDaySchema = new mongoose.Schema({
     at: { type: Date },
   },
 
+  // ── work from home ───────────────────────────────────────────────────────
+  // A monthly employee claiming a payable day on which no attendance was captured.
+  //
+  // Modelled on `otDecision` above, which already solves this exact shape, and for the same reasons:
+  //   - A PENDING request does NOT set `disposition`. A request is not a decision, so the day stays
+  //     undecided and stays in the supervisor's confirm queue until somebody acts on it.
+  //   - APPROVAL sets `disposition: 'wfh'` with `dispositionSource: 'human'`, so neither a recompute
+  //     nor materialization can ever overwrite it — the same guarantee that protects any other
+  //     human decision.
+  //   - REJECTION leaves the day undecided, back in the queue for a normal disposition.
+  //   - A pending request BLOCKS MONTH CLOSE (services/payroll.ts openItems). Left unsettled it is
+  //     either silently forfeited (the worker loses a day's pay) or silently paid (the mill does) —
+  //     precisely the argument that made pending overtime a blocker.
+  //
+  // Only ever raised on a day with NO punches: a day someone punched for is already attendance, and
+  // claiming it as WFH would be claiming it twice. Enforced at the route.
+  wfhRequest: {
+    state: { type: String, enum: ['pending', 'approved', 'rejected'] },
+    reason: { type: String, default: '' },
+    submittedBy: { type: String },
+    submittedByName: { type: String, default: '' },
+    submittedAt: { type: Date },
+    by: { type: String },
+    byName: { type: String, default: '' },
+    at: { type: Date },
+    note: { type: String, default: '' },
+  },
+
   isTest: { type: Boolean, default: false },     // not job-tied — stays out of the test-data purge
   createdBy: { type: String, required: true },
 }, { timestamps: true })
+
+// The approver's queue: everything still waiting on a decision, oldest first.
+AttendanceDaySchema.index({ orgId: 1, 'wfhRequest.state': 1, date: 1 })
 
 AttendanceDaySchema.index({ orgId: 1, userId: 1, date: 1 }, { unique: true })
 AttendanceDaySchema.index({ orgId: 1, reviewState: 1, date: -1 })

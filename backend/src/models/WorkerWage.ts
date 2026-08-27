@@ -58,6 +58,16 @@ const WorkerWageSchema = new mongoose.Schema({
   // allowance: 0 reproduces the previous deduct-from-day-one behaviour exactly, so the deploy that
   // adds this field grants nobody a pay rise. The allowance exists only once someone sets it.
   absenceGraceDays: { type: Number, default: 0, min: 0, max: 31 },
+  // Per-worker leave accrual, overriding Organization.settings.leave for this person from this
+  // effective month onward. MONTHLY WORKERS ONLY, for the same reason absenceGraceDays is: a daily
+  // worker's leave already pays nothing, so crediting them a balance would price nothing.
+  //
+  // Undefined means "use the org default" — NOT zero. The distinction matters: 0 here is an explicit
+  // decision that this person accrues nothing, and it must survive somebody later setting an
+  // org-wide rate. Resolution is the same "latest row at or before M" rule as every other field on
+  // this model, so a policy change is a new row, never an edit to history.
+  casualPerMonth: { type: Number, min: 0, max: 31 },
+  annualPerMonth: { type: Number, min: 0, max: 31 },
   effectiveMonth: { type: String, required: true },         // 'YYYY-MM' — applies from here onward
   active: { type: Boolean, default: true, index: true },
   isTest: { type: Boolean, default: false },

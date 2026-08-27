@@ -1,0 +1,327 @@
+import { test, expect, beforeEach, describe } from 'vitest'
+import { connectDB } from './db'
+import { as, expectDenied, makeOrg, makeUser } from './test/http'
+import Organization from './models/Organization'
+import WorkerWage from './models/WorkerWage'
+import AttendanceDay from './models/AttendanceDay'
+import LeaveLedger from './models/LeaveLedger'
+import User from './models/User'
+import { accrualForMonth, accrueThrough, balanceFor, eachMonth } from './services/leave'
+import { materializeRange } from './services/attendanceCalendar'
+
+// Casual and annual leave balances.
+//
+// The two properties that matter most are that accrual can be driven from a page load without ever
+// double-crediting, and that a day given back gives the balance back. Everything else follows.
+
+let orgId: string
+let ravi: any
+const hr = () => as({ roles: ['hr'], orgId })
+const sup = () => as({ roles: ['supervisor'], orgId })
+
+async function enrol(user: any, extra: Record<string, unknown> = {}) {
+  await WorkerWage.create({
+    orgId, userId: user.firebaseUid, userName: user.displayName,
+    monthlyWage: 26000, effectiveMonth: '2026-01', weeklyOffDay: 0, createdBy: 'seed', ...extra,
+  })
+}
+
+const setPolicy = (leave: Record<string, unknown>) =>
+  Organization.updateOne({ slug: orgId }, { $set: { 'settings.leave': leave } })
+
+beforeEach(async () => {
+  await connectDB()
+  // Wait for the partial unique indexes to exist before asserting anything about them. Mongoose
+  // builds indexes in the background at model registration, so a test that races the build measures
+  // the build, not the invariant. (Same caveat applies in production for the first moments after a
+  // brand-new collection appears — every unique index in this codebase shares it.)
+  await LeaveLedger.init()
+  orgId = await makeOrg(undefined, { settings: { weeklyOffDays: [0] } })
+  ravi = await makeUser(orgId, {
+    displayName: 'Ravi', joinedOn: new Date('2026-01-01'), wageType: 'monthly',
+  })
+})
+
+describe('accrualForMonth', () => {
+  test('a full month accrues the full rate', () => {
+    expect(accrualForMonth(1.5, 31, 31)).toBe(1.5)
+  })
+
+  test('a partial month is pro-rata, rounded DOWN to the nearest half day', () => {
+    // 15 of 31 days at 1 day/month = 0.483… → 0. Rounding down rather than to-nearest so the mill
+    // never credits leave that was not earned.
+    expect(accrualForMonth(1, 15, 31)).toBe(0)
+    // 20 of 31 at 1.5 = 0.967… → 0.5
+    expect(accrualForMonth(1.5, 20, 31)).toBe(0.5)
+    // 30 of 31 at 2 = 1.935… → 1.5
+    expect(accrualForMonth(2, 30, 31)).toBe(1.5)
+  })
+
+  test('a zero rate accrues nothing however long the month', () => {
+    expect(accrualForMonth(0, 31, 31)).toBe(0)
+  })
+})
+
+describe('eachMonth', () => {
+  test('walks inclusive and crosses a year boundary', () => {
+    expect(eachMonth('2025-11', '2026-02')).toEqual(['2025-11', '2025-12', '2026-01', '2026-02'])
+  })
+  test('an inverted range is empty rather than infinite', () => {
+    expect(eachMonth('2026-05', '2026-01')).toEqual([])
+  })
+})
+
+describe('accrual', () => {
+  test('accrues nothing at all until accrualFrom is set, and says why', async () => {
+    await enrol(ravi)
+    await setPolicy({ casualPerMonth: 1, annualPerMonth: 1.5 })
+
+    const r = await accrueThrough(orgId, 'actor')
+    expect(r.blocked).toBe('no_accrual_from')
+    expect(await balanceFor(orgId, ravi.firebaseUid)).toEqual({ casual: 0, annual: 0 })
+  })
+
+  test('credits every completed month from the floor, and never the current one', async () => {
+    await enrol(ravi)
+    await setPolicy({ casualPerMonth: 1, annualPerMonth: 1.5, accrualFrom: '2026-06' })
+    await accrueThrough(orgId, 'actor')
+
+    // Leave is earned in arrears, so the month in progress is not credited. Whatever "now" is when
+    // this runs, the credited months are exactly [accrualFrom .. lastCompletedMonth].
+    const months = await LeaveLedger.distinct('month', { orgId, kind: 'accrual', type: 'casual' })
+    const thisMonth = new Date().toISOString().slice(0, 7)
+    expect(months.length).toBeGreaterThan(0)
+    expect(months).not.toContain(thisMonth)
+    expect(months.every((m: string) => m >= '2026-06')).toBe(true)
+
+    const balance = await balanceFor(orgId, ravi.firebaseUid)
+    expect(balance.casual).toBe(months.length)
+    expect(balance.annual).toBe(months.length * 1.5)
+  })
+
+  // Accrual is driven from page loads, so this is the property the whole design rests on.
+  test('is idempotent — running it repeatedly credits the same month once', async () => {
+    await enrol(ravi)
+    await setPolicy({ casualPerMonth: 1, annualPerMonth: 1, accrualFrom: '2026-06' })
+
+    await accrueThrough(orgId, 'actor')
+    const after1 = await balanceFor(orgId, ravi.firebaseUid)
+    await accrueThrough(orgId, 'actor')
+    await accrueThrough(orgId, 'actor')
+    expect(await balanceFor(orgId, ravi.firebaseUid)).toEqual(after1)
+  })
+
+  test('two concurrent readers still credit the month once', async () => {
+    await enrol(ravi)
+    await setPolicy({ casualPerMonth: 1, annualPerMonth: 1, accrualFrom: '2026-06' })
+
+    await Promise.all([
+      accrueThrough(orgId, 'a'), accrueThrough(orgId, 'b'), accrueThrough(orgId, 'c'),
+    ])
+    const rows = await LeaveLedger.countDocuments({ orgId, kind: 'accrual', type: 'casual', month: '2026-06' })
+    expect(rows).toBe(1)
+  })
+
+  test('a daily wager accrues nothing — their leave already pays nothing', async () => {
+    const daily = await makeUser(orgId, {
+      displayName: 'Suresh', joinedOn: new Date('2026-01-01'), wageType: 'daily',
+    })
+    await enrol(daily)
+    await setPolicy({ casualPerMonth: 1, annualPerMonth: 1, accrualFrom: '2026-06' })
+    await accrueThrough(orgId, 'actor')
+    expect(await balanceFor(orgId, daily.firebaseUid)).toEqual({ casual: 0, annual: 0 })
+  })
+
+  test('a per-worker rate overrides the org default, and an explicit 0 is not "unset"', async () => {
+    await enrol(ravi, { casualPerMonth: 0, annualPerMonth: 3 })
+    await setPolicy({ casualPerMonth: 1, annualPerMonth: 1, accrualFrom: '2026-06' })
+    await accrueThrough(orgId, 'actor')
+
+    const months = (await LeaveLedger.distinct('month', { orgId, kind: 'accrual', type: 'annual' })).length
+    const balance = await balanceFor(orgId, ravi.firebaseUid)
+    expect(balance.casual).toBe(0)            // explicit 0 wins over the org's 1
+    expect(balance.annual).toBe(months * 3)   // explicit 3 wins over the org's 1
+  })
+
+  test('a worker who joined mid-month accrues that month pro-rata', async () => {
+    const late = await makeUser(orgId, {
+      displayName: 'Meena', joinedOn: new Date('2026-06-20'), wageType: 'monthly',
+    })
+    await enrol(late)
+    await setPolicy({ casualPerMonth: 3, annualPerMonth: 0, accrualFrom: '2026-06' })
+    await accrueThrough(orgId, 'actor')
+
+    // June: employed 20th–30th = 11 of 30 days. 3 × 11/30 = 1.1 → rounded down to 1.0.
+    const june = await LeaveLedger.findOne({ orgId, userId: late.firebaseUid, type: 'casual', month: '2026-06' }).lean() as any
+    expect(june.days).toBe(1)
+    expect(june.note).toContain('11/30')
+  })
+})
+
+describe('taking leave', () => {
+  const AUG = { from: '2026-08-03', to: '2026-08-05' }
+
+  async function readyAugust() {
+    await enrol(ravi)
+    await setPolicy({ casualPerMonth: 2, annualPerMonth: 2, accrualFrom: '2026-06' })
+    await materializeRange(orgId, AUG.from, AUG.to, 'actor')
+    await accrueThrough(orgId, 'actor')
+    return AttendanceDay.findOne({ orgId, userId: ravi.firebaseUid, date: AUG.from }).lean() as any
+  }
+
+  test('paid leave requires a type once the org runs balances, and debits it', async () => {
+    const day = await readyAugust()
+    const before = await balanceFor(orgId, ravi.firebaseUid)
+
+    const missing = await sup().post(`/api/attendance/day/${day._id}/disposition`)
+      .send({ disposition: 'approved_leave' })
+    expect(missing.status).toBe(400)
+    expect(missing.body.error).toBe('leave_type_required')
+
+    const ok = await sup().post(`/api/attendance/day/${day._id}/disposition`)
+      .send({ disposition: 'approved_leave', leaveType: 'casual' })
+    expect(ok.status).toBe(200)
+    expect(ok.body.day.leaveType).toBe('casual')
+
+    const after = await balanceFor(orgId, ravi.firebaseUid)
+    expect(after.casual).toBe(before.casual - 1)
+    expect(after.annual).toBe(before.annual)
+  })
+
+  test('re-dispositioning the day away gives the balance back', async () => {
+    const day = await readyAugust()
+    const before = await balanceFor(orgId, ravi.firebaseUid)
+
+    await sup().post(`/api/attendance/day/${day._id}/disposition`)
+      .send({ disposition: 'approved_leave', leaveType: 'annual' })
+    await sup().post(`/api/attendance/day/${day._id}/disposition`).send({ disposition: 'present' })
+
+    expect(await balanceFor(orgId, ravi.firebaseUid)).toEqual(before)
+    expect(await LeaveLedger.countDocuments({ orgId, kind: 'debit', dayId: day._id })).toBe(0)
+  })
+
+  test('switching the leave type moves the day between balances, never double-debits', async () => {
+    const day = await readyAugust()
+    const before = await balanceFor(orgId, ravi.firebaseUid)
+
+    await sup().post(`/api/attendance/day/${day._id}/disposition`)
+      .send({ disposition: 'approved_leave', leaveType: 'casual' })
+    await sup().post(`/api/attendance/day/${day._id}/disposition`)
+      .send({ disposition: 'approved_leave', leaveType: 'annual' })
+
+    const after = await balanceFor(orgId, ravi.firebaseUid)
+    expect(after.casual).toBe(before.casual)
+    expect(after.annual).toBe(before.annual - 1)
+    expect(await LeaveLedger.countDocuments({ orgId, kind: 'debit', dayId: day._id })).toBe(1)
+  })
+
+  // Shobhit's call, 2026-08-27: leave is granted on the approver's judgement, not on the ledger.
+  test('the balance is allowed to go negative — leave is never refused for lack of it', async () => {
+    await enrol(ravi)
+    await setPolicy({ casualPerMonth: 0, annualPerMonth: 0, accrualFrom: '2026-06' })
+    await materializeRange(orgId, AUG.from, AUG.to, 'actor')
+
+    const days = await AttendanceDay.find({ orgId, userId: ravi.firebaseUid }).sort({ date: 1 }).lean() as any[]
+    for (const d of days.slice(0, 2)) {
+      const res = await sup().post(`/api/attendance/day/${d._id}/disposition`)
+        .send({ disposition: 'approved_leave', leaveType: 'casual' })
+      expect(res.status).toBe(200)
+    }
+    expect((await balanceFor(orgId, ravi.firebaseUid)).casual).toBe(-2)
+  })
+
+  // The org that hasn't adopted leave must behave exactly as it did before this shipped.
+  test('with no policy configured, paid leave needs no type and debits nothing', async () => {
+    await enrol(ravi)
+    await materializeRange(orgId, AUG.from, AUG.to, 'actor')
+    const day = await AttendanceDay.findOne({ orgId, userId: ravi.firebaseUid, date: AUG.from }).lean() as any
+
+    const res = await sup().post(`/api/attendance/day/${day._id}/disposition`)
+      .send({ disposition: 'approved_leave' })
+    expect(res.status).toBe(200)
+    expect(res.body.day.leaveType).toBeNull()
+    expect(await LeaveLedger.countDocuments({ orgId })).toBe(0)
+  })
+})
+
+describe('the HR tab', () => {
+  test('is gated to HR and the plant manager', async () => {
+    expectDenied(await sup().get('/api/hr/leave'))
+    expect((await hr().get('/api/hr/leave')).status).toBe(200)
+  })
+
+  test('lists monthly employees only', async () => {
+    await enrol(ravi)
+    const daily = await makeUser(orgId, {
+      displayName: 'Suresh', joinedOn: new Date('2026-01-01'), wageType: 'daily',
+    })
+    await enrol(daily)
+
+    const res = await hr().get('/api/hr/leave')
+    expect(res.body.workers.map((w: any) => w.userName)).toEqual(['Ravi'])
+  })
+
+  test('an opening balance can be set once; a second is refused', async () => {
+    await enrol(ravi)
+    const first = await hr().post(`/api/hr/leave/${ravi.firebaseUid}/entry`)
+      .send({ type: 'casual', kind: 'opening', days: 4 })
+    expect(first.status).toBe(200)
+    expect(first.body.balance.casual).toBe(4)
+
+    const second = await hr().post(`/api/hr/leave/${ravi.firebaseUid}/entry`)
+      .send({ type: 'casual', kind: 'opening', days: 2 })
+    expect(second.status).toBe(409)
+    expect(second.body.error).toBe('opening_already_set')
+  })
+
+  test('an adjustment needs a reason and may be negative', async () => {
+    await enrol(ravi)
+    const noNote = await hr().post(`/api/hr/leave/${ravi.firebaseUid}/entry`)
+      .send({ type: 'annual', kind: 'adjustment', days: -1 })
+    expect(noNote.status).toBe(400)
+    expect(noNote.body.error).toBe('note_required')
+
+    const ok = await hr().post(`/api/hr/leave/${ravi.firebaseUid}/entry`)
+      .send({ type: 'annual', kind: 'adjustment', days: -1, note: 'clerical correction' })
+    expect(ok.status).toBe(200)
+    expect(ok.body.balance.annual).toBe(-1)
+  })
+
+  test('a third of a day is refused — accrual only ever produces halves', async () => {
+    await enrol(ravi)
+    const res = await hr().post(`/api/hr/leave/${ravi.firebaseUid}/entry`)
+      .send({ type: 'casual', kind: 'adjustment', days: 0.3, note: 'x' })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('invalid_days')
+  })
+
+  test('a daily wager has no balance to adjust', async () => {
+    const daily = await makeUser(orgId, {
+      displayName: 'Suresh', joinedOn: new Date('2026-01-01'), wageType: 'daily',
+    })
+    await enrol(daily)
+    const res = await hr().post(`/api/hr/leave/${daily.firebaseUid}/entry`)
+      .send({ type: 'casual', kind: 'opening', days: 3 })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('daily_worker_has_no_balance')
+  })
+
+  test('a worker sees their own balance without HR rights', async () => {
+    await enrol(ravi)
+    await hr().post(`/api/hr/leave/${ravi.firebaseUid}/entry`).send({ type: 'casual', kind: 'opening', days: 5 })
+
+    const me = await as({ uid: ravi.firebaseUid, roles: ['packer'], orgId }).get('/api/hr/leave/me')
+    expect(me.status).toBe(200)
+    expect(me.body.balance.casual).toBe(5)
+  })
+})
+
+// Guards the User-vs-WorkerWage split: wage TYPE is a property of the person, so a worker with no
+// wageType set is monthly (resolveWageType's default) and does accrue.
+test('a worker with no wageType set is treated as monthly', async () => {
+  await User.updateOne({ firebaseUid: ravi.firebaseUid }, { $unset: { wageType: 1 } })
+  await enrol(ravi)
+  await setPolicy({ casualPerMonth: 1, annualPerMonth: 0, accrualFrom: '2026-06' })
+  await accrueThrough(orgId, 'actor')
+  expect((await balanceFor(orgId, ravi.firebaseUid)).casual).toBeGreaterThan(0)
+})

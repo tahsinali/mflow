@@ -8,6 +8,10 @@ import { materializeQueueWindow, orgToday, shiftDate, QUEUE_LOOKBACK_DAYS } from
 import { DISPOSITIONS, UNAUTHORISED_REASONS } from '../models/AttendanceDay'
 import { otState, otEligible, submitOt } from '../services/otApproval'
 import { ATTENDANCE_MANAGEMENT_ROLES } from '../services/roles'
+import { wageTypesForWorkers } from '../services/wages'
+import { debitLeaveDay, clearLeaveDay, leaveTrackingEnabled, LEAVE_TYPES, type LeaveType, leavePolicy } from '../services/leave'
+import PayrollMonth from '../models/PayrollMonth'
+import { enrolledWorkers, employedOn } from '../services/attendanceCalendar'
 
 // Geo-fenced attendance. Punching is open to every authenticated user (everyone on the floor has
 // to be able to mark themselves in). Reviewing/confirming attendance is management work, open to
@@ -61,6 +65,9 @@ const serializeDay = (d: any) => ({
   // The pay classification — null means nobody has decided yet, which is what the daily queue is.
   disposition: d.disposition ?? null,
   unauthorisedReason: d.unauthorisedReason ?? null,
+  // Which balance a paid-leave day came out of. Null on a day recorded before leave balances
+  // existed, which debits nothing — see AttendanceDay.leaveType.
+  leaveType: d.leaveType ?? null,
   dispositionSource: d.dispositionSource ?? 'auto',
   dispositionNote: d.dispositionNote ?? '',
   dispositionByName: d.dispositionByName ?? '',
@@ -72,6 +79,17 @@ const serializeDay = (d: any) => ({
     byName: d.resolution.byName ?? '', at: d.resolution.at,
   } : null,
   history: (d.history ?? []).map((h: any) => ({ event: h.event, byName: h.byName, at: h.at, note: h.note })),
+  // Null when nobody has ever claimed this day as WFH — the overwhelmingly common case, so the
+  // whole sub-document is collapsed away rather than shipping four empty fields on every day.
+  wfhRequest: d.wfhRequest?.state ? {
+    state: d.wfhRequest.state,
+    reason: d.wfhRequest.reason ?? '',
+    submittedByName: d.wfhRequest.submittedByName ?? '',
+    submittedAt: d.wfhRequest.submittedAt ?? null,
+    byName: d.wfhRequest.byName ?? '',
+    at: d.wfhRequest.at ?? null,
+    note: d.wfhRequest.note ?? '',
+  } : null,
 })
 
 // ── punching ─────────────────────────────────────────────────────────────────
@@ -167,8 +185,19 @@ router.get('/me/today', requireAuth, async (_req, res) => {
       staleOpenSession = Date.now() - new Date(last.at).getTime() > staleAfterMs
     }
 
+    // What the work-from-home affordance needs to know before offering itself. Both come from the
+    // server because both are policy: a daily wager has no WFH concept (they are paid for days
+    // present, and a day worked from home with no punches is a punch correction for them), and how
+    // far back a claim may reach is org config.
+    const [wageType, policy] = await Promise.all([
+      wageTypesForWorkers(orgId, [uid]).then(m => m.get(uid) ?? 'monthly'),
+      leavePolicy(orgId),
+    ])
+
     res.json({
       state: last?.type === 'in' ? 'in' : 'out',
+      wageType,
+      wfhBackdateDays: policy.wfhBackdateDays,
       staleOpenSession,
       openSince: last?.type === 'in' ? new Date(last.at).toISOString() : null,
       lastPunch: last ? serializePunch(last) : null,
@@ -287,7 +316,24 @@ router.get('/queue', requireAuth, async (_req, res) => {
       orgId, disposition: null, date: { $gte: from, $lt: today },
     }).sort({ date: 1, userName: 1 }).limit(500).lean() as any[]
 
-    res.json({ days: days.map(serializeDay), today, oldest: days[0]?.date ?? null })
+    // How the worker is paid decides what their leave options are CALLED: a daily wager's leave of
+    // either kind pays nothing, so neither may be offered as "Paid leave" (frontend
+    // attendance/api.ts dispositionLabel). The queue mixes wage types within one list, so it rides
+    // along per day rather than being a property of the response. Not part of serializeDay: that
+    // function is per-document and this needs a roster lookup the document can't do.
+    const [wageTypes, leaveTracking] = await Promise.all([
+      wageTypesForWorkers(orgId, days.map(d => d.userId)),
+      // Whether paid leave draws on a balance in this org — the card has to know before the
+      // supervisor taps, so it can ask which balance rather than being rejected after the fact.
+      leaveTrackingEnabled(orgId),
+    ])
+
+    res.json({
+      days: days.map(d => ({ ...serializeDay(d), wageType: wageTypes.get(d.userId) ?? 'monthly' })),
+      today,
+      leaveTracking,
+      oldest: days[0]?.date ?? null,
+    })
   } catch (err) {
     console.error('[attendance] queue failed', err)
     res.status(500).json({ error: 'attendance_load_failed' })
@@ -295,9 +341,12 @@ router.get('/queue', requireAuth, async (_req, res) => {
 })
 
 // POST /api/attendance/day/:id/disposition
-//   { disposition, unauthorisedReason?, note? }
+//   { disposition, unauthorisedReason?, leaveType?, note? }
 // Records what a day is WORTH. Distinct from /review/:id/resolve, which settles what the punches
 // mean; a day can need both (an irregular day still has to be classified for pay).
+//
+// Paid leave for a MONTHLY employee also moves a balance — see services/leave.ts. That is the only
+// side-effect here, and it is undone whenever the day stops being leave.
 router.post('/day/:id/disposition', requireAuth, async (req, res) => {
   if (!canReview(res)) { res.status(403).json({ error: 'forbidden' }); return }
   const orgId = res.locals.orgId as string
@@ -305,8 +354,17 @@ router.post('/day/:id/disposition', requireAuth, async (req, res) => {
   const byName = (res.locals.displayName as string) || ''
   const disposition = req.body?.disposition
   const reason = req.body?.unauthorisedReason ?? null
+  const leaveType = req.body?.leaveType ?? null
 
   if (!DISPOSITIONS.includes(disposition)) { res.status(400).json({ error: 'invalid_disposition' }); return }
+  if (leaveType !== null && !LEAVE_TYPES.includes(leaveType)) {
+    res.status(400).json({ error: 'invalid_leave_type' }); return
+  }
+  // A leave type on anything other than paid leave is a mis-click carried over from a previous
+  // selection, and it would debit a balance for a day that isn't leave.
+  if (leaveType && disposition !== 'approved_leave') {
+    res.status(400).json({ error: 'leave_type_not_allowed' }); return
+  }
   // The reason is required for an unauthorised absence and refused otherwise — a reason left over
   // from a mis-click, sitting on a day later reclassified as approved leave, would corrupt exactly
   // the absence-pattern reporting the field exists to support.
@@ -323,11 +381,26 @@ router.post('/day/:id/disposition', requireAuth, async (req, res) => {
     const changing = day.dispositionSource === 'human' && day.disposition !== disposition
     const at = new Date()
 
+    // Which balance paid leave comes out of. Monthly employees only: a daily wager earns per day
+    // present, so their leave already pays nothing and draws on nothing.
+    //
+    // Required for a monthly employee's paid leave, and only for NEW completions — a day recorded
+    // before balances existed carries no type, debits nothing and still costs nothing. That is the
+    // gate-on-a-field-the-new-form-sends rule, so no legacy day is touched by this deploy.
+    const tracking = await leaveTrackingEnabled(orgId)
+    const isMonthly = (await wageTypesForWorkers(orgId, [day.userId])).get(day.userId) !== 'daily'
+    const drawsOnBalance = disposition === 'approved_leave' && isMonthly && tracking
+    if (drawsOnBalance && !leaveType) {
+      res.status(400).json({ error: 'leave_type_required' }); return
+    }
+    const effectiveLeaveType: LeaveType | null = drawsOnBalance ? (leaveType as LeaveType | null) : null
+
     await AttendanceDay.updateOne(
       { _id: day._id, orgId },
       {
         $set: {
           disposition, unauthorisedReason: disposition === 'unauthorised_leave' ? reason : null,
+          leaveType: effectiveLeaveType,
           dispositionSource: 'human', dispositionNote: note,
           dispositionBy: uid, dispositionByName: byName, dispositionAt: at,
         },
@@ -335,11 +408,43 @@ router.post('/day/:id/disposition', requireAuth, async (req, res) => {
           history: {
             event: changing ? 'disposition_changed' : 'dispositioned',
             by: uid, byName, at,
-            note: [disposition, reason, note].filter(Boolean).join(' · '),
+            note: [disposition, reason, effectiveLeaveType, note].filter(Boolean).join(' · '),
           },
         },
       },
     )
+
+    // The balance moves only AFTER the day is safely recorded, and it is always brought into line
+    // with what the day now says — including being cleared when the day stops being leave. A day
+    // re-dispositioned from paid leave to present must give the balance back, or a correction costs
+    // the worker a day they never took.
+    if (effectiveLeaveType) await debitLeaveDay(day, effectiveLeaveType, uid)
+    else await clearLeaveDay(orgId, day._id)
+
+    // A day awaiting a work-from-home decision is ALSO an undecided day, so it shows up in both the
+    // WFH list and the ordinary confirm queue. Settling it here has to settle the claim too —
+    // otherwise a supervisor who marks the day from the ordinary queue leaves a pending request
+    // behind, and a pending request blocks month close with nothing left on screen to clear it.
+    //
+    // Deciding the day IS deciding the claim: 'wfh' grants it, anything else declines it. Recorded
+    // as a real decision by this person, not silently dropped.
+    if (day.wfhRequest?.state === 'pending') {
+      const granted = disposition === 'wfh'
+      await AttendanceDay.updateOne({ _id: day._id, orgId, 'wfhRequest.state': 'pending' }, {
+        $set: {
+          'wfhRequest.state': granted ? 'approved' : 'rejected',
+          'wfhRequest.by': uid, 'wfhRequest.byName': byName, 'wfhRequest.at': at,
+          'wfhRequest.note': `settled by marking the day ${disposition}`,
+        },
+        $push: {
+          history: {
+            event: granted ? 'wfh_approved' : 'wfh_rejected',
+            by: uid, byName, at, note: `day marked ${disposition}`,
+          },
+        },
+      })
+    }
+
     const fresh = await AttendanceDay.findOne({ _id: day._id }).lean() as any
     res.json({ day: serializeDay(fresh) })
   } catch (err) {
@@ -495,6 +600,190 @@ router.post('/mark', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[attendance] mark failed', err)
     res.status(500).json({ error: 'mark_failed' })
+  }
+})
+
+// ── work from home ───────────────────────────────────────────────────────────
+//
+// A monthly employee claiming a payable day on which no attendance was captured. The worker asks; a
+// supervisor or HR decides. See AttendanceDay.wfhRequest for why it is shaped like the overtime
+// approval rather than being a disposition anyone can simply set.
+
+const WFH_DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
+
+// POST /api/attendance/wfh  { date, reason? }
+// The worker requests for THEMSELVES. There is deliberately no userId in the body: a WFH claim is a
+// statement about your own day, and accepting one for somebody else would let anyone manufacture a
+// payable day for anyone.
+router.post('/wfh', requireAuth, async (req, res) => {
+  const orgId = res.locals.orgId as string
+  const uid = res.locals.uid as string
+  const byName = (res.locals.displayName as string) || ''
+  const date = String(req.body?.date ?? '')
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : ''
+
+  if (!WFH_DATE_RE.test(date)) { res.status(400).json({ error: 'invalid_date' }); return }
+
+  try {
+    const [policy, today, workers] = await Promise.all([
+      leavePolicy(orgId), orgToday(orgId), enrolledWorkers(orgId),
+    ])
+
+    // Not on the payroll roster ⇒ there is no day here to make payable. Same enrolment rule
+    // materialization uses, so a WFH claim can never invent attendance for somebody payroll does
+    // not account for.
+    const worker = workers.find(w => w.userId === uid)
+    if (!worker || !employedOn(worker, date)) { res.status(403).json({ error: 'not_enrolled' }); return }
+
+    // Monthly only. A daily wager is paid for days PRESENT, and a day worked from home is a day
+    // present that happens to have no punches — for them that is a punch correction (Attendance
+    // Review), not a separate payable category.
+    if ((await wageTypesForWorkers(orgId, [uid])).get(uid) === 'daily') {
+      res.status(400).json({ error: 'monthly_only' }); return
+    }
+
+    if (date > today) { res.status(400).json({ error: 'future_date' }); return }
+    if (date < shiftDate(today, -policy.wfhBackdateDays)) {
+      res.status(400).json({ error: 'too_old', backdateDays: policy.wfhBackdateDays }); return
+    }
+    // A closed month's payout is frozen. Adding a payable day to it would make the attendance
+    // record and the payslip disagree with no way to tell which is true.
+    if (await PayrollMonth.exists({ orgId, month: date.slice(0, 7) })) {
+      res.status(409).json({ error: 'month_closed' }); return
+    }
+
+    // The day may not exist yet — materialization deliberately stops at yesterday, so a worker
+    // claiming today has no row. Create it in the same shape materialization would.
+    const day = await AttendanceDay.findOneAndUpdate(
+      { orgId, userId: uid, date },
+      {
+        $setOnInsert: {
+          orgId, userId: uid, userName: byName, date,
+          status: 'absent', workedMinutes: 0, otMinutes: 0, exceptions: [],
+          reviewState: 'clean', disposition: null, dispositionSource: 'auto',
+          history: [], isTest: false, createdBy: uid,
+        },
+      },
+      { upsert: true, returnDocument: 'after' },
+    ).lean() as any
+
+    // The whole point of the feature is a day attendance did NOT capture. A day with punches is
+    // already attendance, and claiming it as WFH would be claiming it twice.
+    if (day.firstInAt || (day.workedMinutes ?? 0) > 0) {
+      res.status(409).json({ error: 'day_has_punches' }); return
+    }
+    // Somebody already decided what this day is worth. Re-opening that is a disposition change, and
+    // it belongs to the person who made the decision — not to a request.
+    if (day.dispositionSource === 'human') {
+      res.status(409).json({ error: 'already_decided' }); return
+    }
+    if (day.wfhRequest?.state === 'pending') { res.status(409).json({ error: 'already_requested' }); return }
+    if (day.wfhRequest?.state === 'approved') { res.status(409).json({ error: 'already_approved' }); return }
+
+    const at = new Date()
+    await AttendanceDay.updateOne({ _id: day._id }, {
+      $set: {
+        wfhRequest: {
+          state: 'pending', reason,
+          submittedBy: uid, submittedByName: byName, submittedAt: at,
+        },
+      },
+      $push: { history: { event: 'wfh_requested', by: uid, byName, at, note: reason } },
+    })
+    const fresh = await AttendanceDay.findOne({ _id: day._id }).lean() as any
+    res.json({ day: serializeDay(fresh) })
+  } catch (err) {
+    console.error('[attendance] wfh request failed', err)
+    res.status(500).json({ error: 'wfh_request_failed' })
+  }
+})
+
+// GET /api/attendance/wfh/mine — the worker's own recent requests and where each got to.
+// Declared BEFORE '/wfh/:id/...' style routes and distinct from the queue below; Express matches in
+// order, so a literal path must not sit behind a parameterised one.
+router.get('/wfh/mine', requireAuth, async (_req, res) => {
+  const orgId = res.locals.orgId as string
+  try {
+    const days = await AttendanceDay.find({
+      orgId, userId: res.locals.uid, 'wfhRequest.state': { $ne: null },
+    }).sort({ date: -1 }).limit(30).lean() as any[]
+    res.json({ days: days.map(serializeDay) })
+  } catch (err) {
+    console.error('[attendance] wfh mine failed', err)
+    res.status(500).json({ error: 'attendance_load_failed' })
+  }
+})
+
+// GET /api/attendance/wfh — everything waiting on a decision, oldest first.
+router.get('/wfh', requireAuth, async (_req, res) => {
+  if (!canReview(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  try {
+    const days = await AttendanceDay.find({ orgId, 'wfhRequest.state': 'pending' })
+      .sort({ date: 1, userName: 1 }).limit(500).lean() as any[]
+    res.json({ days: days.map(serializeDay) })
+  } catch (err) {
+    console.error('[attendance] wfh queue failed', err)
+    res.status(500).json({ error: 'attendance_load_failed' })
+  }
+})
+
+// POST /api/attendance/wfh/:id/decide  { action: 'approved'|'rejected', note? }
+// Approval is what makes the day payable. Nothing else does.
+router.post('/wfh/:id/decide', requireAuth, async (req, res) => {
+  if (!canReview(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  const uid = res.locals.uid as string
+  const byName = (res.locals.displayName as string) || ''
+  const action = req.body?.action
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : ''
+  if (action !== 'approved' && action !== 'rejected') { res.status(400).json({ error: 'invalid_action' }); return }
+
+  try {
+    const day = await AttendanceDay.findOne({ _id: req.params.id, orgId }).lean() as any
+    if (!day) { res.status(404).json({ error: 'not_found' }); return }
+    if (day.wfhRequest?.state !== 'pending') { res.status(409).json({ error: 'not_pending' }); return }
+    if (await PayrollMonth.exists({ orgId, month: String(day.date).slice(0, 7) })) {
+      res.status(409).json({ error: 'month_closed' }); return
+    }
+
+    const at = new Date()
+    // Approval writes the disposition as a HUMAN one, so no recompute and no materialization can
+    // undo it. Rejection deliberately writes NO disposition: the day goes back to being undecided,
+    // which is exactly where the ordinary confirm queue picks it up.
+    const set: Record<string, unknown> = {
+      'wfhRequest.state': action, 'wfhRequest.by': uid, 'wfhRequest.byName': byName,
+      'wfhRequest.at': at, 'wfhRequest.note': note,
+    }
+    if (action === 'approved') {
+      set.disposition = 'wfh'
+      set.dispositionSource = 'human'
+      set.dispositionBy = uid
+      set.dispositionByName = byName
+      set.dispositionAt = at
+      // A WFH day is WORKED, not leave: it draws on no balance and carries no absence reason.
+      set.leaveType = null
+      set.unauthorisedReason = null
+    }
+
+    // Conditioned on still being pending — two approvers acting at once must not both apply.
+    await AttendanceDay.updateOne({ _id: day._id, orgId, 'wfhRequest.state': 'pending' }, {
+      $set: set,
+      $push: {
+        history: {
+          event: action === 'approved' ? 'wfh_approved' : 'wfh_rejected',
+          by: uid, byName, at, note,
+        },
+      },
+    })
+    // The day just stopped being leave, if it ever was — so it must stop costing a balance.
+    if (action === 'approved') await clearLeaveDay(orgId, day._id)
+
+    const fresh = await AttendanceDay.findOne({ _id: day._id }).lean() as any
+    res.json({ day: serializeDay(fresh) })
+  } catch (err) {
+    console.error('[attendance] wfh decide failed', err)
+    res.status(500).json({ error: 'wfh_decide_failed' })
   }
 })
 

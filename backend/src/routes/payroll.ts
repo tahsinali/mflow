@@ -7,6 +7,8 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { materializeMonth, enrolledWorkers, employedInRange, eachDate, orgToday, calendarSettings, weekdayOf, shiftDate } from '../services/attendanceCalendar'
 import { monthBounds, openItems, hasBlockers, computeMonth, outstandingByWorker, applyRecoveries, reverseRecoveries } from '../services/payroll'
 import { otState, approvedOtMinutes, OT_UNSETTLED_OR } from '../services/otApproval'
+import { wageTypesForWorkers } from '../services/wages'
+import { accrueThrough, debitLeaveDay, leaveTrackingEnabled, LEAVE_TYPES, type LeaveType } from '../services/leave'
 import { notifyOtEvent } from '../services/otApprovalNotify'
 import { ATTENDANCE_MANAGEMENT_ROLES, HR_WAGES_ROLES } from '../services/roles'
 
@@ -145,6 +147,9 @@ router.get('/me/wage', requireAuth, async (_req, res) => {
       res.json({
         month, status: 'closed', history,
         current: line && {
+          // Frozen at close, like every other figure on this line — a worker's pay model can change
+          // later, and the labels on a closed month must keep describing what was actually paid.
+          wageType: line.wageType ?? 'monthly',
           monthlyWage: line.monthlyWage ?? 0,
           earned: line.earned ?? 0,
           deduction: line.deduction ?? 0,
@@ -212,6 +217,7 @@ router.get('/me/wage', requireAuth, async (_req, res) => {
     res.json({
       month, status: 'open', history,
       current: {
+        wageType: line.wageType,
         monthlyWage: line.monthlyWage,
         earned: line.earned,
         deduction: line.deduction,
@@ -244,13 +250,26 @@ router.get('/:month/grid', requireAuth, async (req, res) => {
   if (!MONTH_RE.test(month)) { res.status(400).json({ error: 'invalid_month' }); return }
 
   try {
+    // Both catch-ups are driven on READ, for the same reason (see attendanceCalendar.ts and
+    // leave.ts): a setInterval on Cloud Run loses a tick to an instance recycle, and neither a
+    // missing attendance day nor a missing month's leave credit announces itself.
     await materializeMonth(orgId, month, res.locals.uid as string)
+    await accrueThrough(orgId, res.locals.uid as string)
     const { first, last } = monthBounds(month)
-    const [workers, days, today] = await Promise.all([
-      enrolledWorkers(orgId),
+    const workers = await enrolledWorkers(orgId)
+    const [days, today, wageTypes, leaveTracking] = await Promise.all([
       AttendanceDay.find({ orgId, date: { $gte: first, $lte: last } })
         .sort({ userName: 1, date: 1 }).lean() as any,
       orgToday(orgId),
+      // What a leave day is CALLED depends on how the worker is paid — a daily wager's leave of
+      // either kind pays nothing, so it must never render as "Paid leave" (frontend
+      // attendance/api.ts dispositionLabel). The grid holds a whole roster of mixed wage types, so
+      // the label cannot be decided per-screen; it travels with the row.
+      wageTypesForWorkers(orgId, workers.map(w => w.userId)),
+      // Whether paid leave draws on a balance at all in this org. The grid has to know BEFORE the
+      // user picks, so it can ask which balance — discovering it from a rejected save would mean
+      // the supervisor picks twice.
+      leaveTrackingEnabled(orgId),
     ])
 
     const byUser = new Map<string, any[]>()
@@ -261,6 +280,7 @@ router.get('/:month/grid', requireAuth, async (req, res) => {
       return {
         userId: w.userId,
         userName: w.userName,
+        wageType: wageTypes.get(w.userId) ?? 'monthly',
         joinedOn: w.joinedOn ?? null,
         leftOn: w.leftOn ?? null,
         cells,
@@ -272,6 +292,7 @@ router.get('/:month/grid', requireAuth, async (req, res) => {
     res.json({
       month, first, last, today,
       dates: eachDate(first, last),
+      leaveTracking,
       rows,
       blockers: await openItems(orgId, month),
     })
@@ -297,10 +318,17 @@ router.post('/:month/bulk-disposition', requireAuth, async (req, res) => {
 
   const disposition = req.body?.disposition
   const reason = req.body?.unauthorisedReason ?? null
+  const leaveType = req.body?.leaveType ?? null
   if (!DISPOSITIONS.includes(disposition)) { res.status(400).json({ error: 'invalid_disposition' }); return }
   if (disposition === 'unauthorised_leave') {
     if (!UNAUTHORISED_REASONS.includes(reason)) { res.status(400).json({ error: 'reason_required' }); return }
   } else if (reason) { res.status(400).json({ error: 'reason_not_allowed' }); return }
+  if (leaveType !== null && !LEAVE_TYPES.includes(leaveType)) {
+    res.status(400).json({ error: 'invalid_leave_type' }); return
+  }
+  if (leaveType && disposition !== 'approved_leave') {
+    res.status(400).json({ error: 'leave_type_not_allowed' }); return
+  }
 
   const dates = Array.isArray(req.body?.dates) ? req.body.dates.map(String) : []
   const userIds = Array.isArray(req.body?.userIds) ? req.body.userIds.map(String) : null
@@ -315,6 +343,30 @@ router.post('/:month/bulk-disposition', requireAuth, async (req, res) => {
     const filter: any = { orgId, date: { $in: dates }, disposition: null }
     if (userIds?.length) filter.userId = { $in: userIds }
 
+    // The days this will actually touch, read BEFORE the write. Paid leave debits a balance per
+    // day (services/leave.ts) and updateMany does not say which rows it hit, so the set has to be
+    // known first. Only ever days that are still undecided, so none of them can already carry a
+    // debit to undo.
+    const targets = await AttendanceDay.find(filter)
+      .select('userId userName date').lean() as any[]
+
+    // Monthly employees only — a daily wager's leave already pays nothing and draws on nothing.
+    const [wageTypes, tracking] = await Promise.all([
+      wageTypesForWorkers(orgId, targets.map(d => d.userId)),
+      leaveTrackingEnabled(orgId),
+    ])
+    const monthlyTargets = tracking
+      ? targets.filter(d => (wageTypes.get(d.userId) ?? 'monthly') !== 'daily')
+      : []
+
+    // Same rule as the single-day route: a monthly employee's paid leave has to say which balance
+    // it comes from. Refused up front rather than silently recording untyped leave across a roster.
+    if (disposition === 'approved_leave' && monthlyTargets.length && !leaveType) {
+      res.status(400).json({ error: 'leave_type_required' }); return
+    }
+    const effectiveLeaveType: LeaveType | null =
+      disposition === 'approved_leave' && monthlyTargets.length ? (leaveType as LeaveType | null) : null
+
     const r = await AttendanceDay.updateMany(filter, {
       $set: {
         disposition, unauthorisedReason: disposition === 'unauthorised_leave' ? reason : null,
@@ -324,10 +376,24 @@ router.post('/:month/bulk-disposition', requireAuth, async (req, res) => {
       $push: {
         history: {
           event: 'dispositioned', by: uid, byName, at,
-          note: [disposition, reason, note, '(bulk)'].filter(Boolean).join(' · '),
+          note: [disposition, reason, effectiveLeaveType, note, '(bulk)'].filter(Boolean).join(' · '),
         },
       },
     })
+
+    // The leave type is stamped, and the balances moved, only for the monthly workers — a daily
+    // wager's day stays untyped, which is what "leave draws on nothing for them" looks like in the
+    // data.
+    if (effectiveLeaveType && monthlyTargets.length) {
+      await AttendanceDay.updateMany(
+        { _id: { $in: monthlyTargets.map(d => d._id) } },
+        { $set: { leaveType: effectiveLeaveType } },
+      )
+      for (const d of monthlyTargets) {
+        await debitLeaveDay({ ...d, orgId }, effectiveLeaveType, uid)
+      }
+    }
+
     res.json({ updated: r.modifiedCount })
   } catch (err) {
     console.error('[payroll] bulk disposition failed', err)

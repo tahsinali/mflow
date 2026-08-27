@@ -74,6 +74,11 @@ type GridRow = {
   shiftStart: string
   weeklyOffDay: string
   grace: string
+  // Per-worker leave accrual. BLANK means "follow the org default" and is not the same as '0',
+  // which is an explicit decision that this person accrues nothing — a distinction the wire format
+  // keeps too (omit / null / number, see WageWrite).
+  casual: string
+  annual: string
 }
 const gridRowOf = (emp: EmployeeRow, rate: WageRow | undefined): GridRow => ({
   daily: emp.wageType === 'daily',
@@ -82,10 +87,13 @@ const gridRowOf = (emp: EmployeeRow, rate: WageRow | undefined): GridRow => ({
   shiftStart: rate?.shiftStart != null ? minutesToClock(rate.shiftStart) : '',
   weeklyOffDay: rate?.weeklyOffDay != null ? String(rate.weeklyOffDay) : '',
   grace: String(rate?.absenceGraceDays ?? 0),
+  casual: rate?.casualPerMonth != null ? String(rate.casualPerMonth) : '',
+  annual: rate?.annualPerMonth != null ? String(rate.annualPerMonth) : '',
 })
 const sameRow = (a: GridRow, b: GridRow) =>
   a.daily === b.daily && a.rate === b.rate && a.dailyHours === b.dailyHours &&
-  a.shiftStart === b.shiftStart && a.weeklyOffDay === b.weeklyOffDay && a.grace === b.grace
+  a.shiftStart === b.shiftStart && a.weeklyOffDay === b.weeklyOffDay && a.grace === b.grace &&
+  a.casual === b.casual && a.annual === b.annual
 
 // The employee master — plant-manager + hr gated (it carries bank details and pay-driving fields,
 // stricter than the app's general money gate). Users & Roles keeps access (email, roles, login code,
@@ -284,6 +292,17 @@ export default function EmployeesPage() {
       else if (!Number.isFinite(hours) || hours < 1 || hours > 24) bad.push(`${r.displayName}: daily hours`)
       else if (!Number.isInteger(grace) || grace < 0 || grace > 31) bad.push(`${r.displayName}: grace days`)
       else if (g.shiftStart.trim() !== '' && clockToMinutes(g.shiftStart) == null) bad.push(`${r.displayName}: shift start`)
+
+      // Checked separately rather than folded into the else-if chain above: those fields are all
+      // one-per-row, these are two, and a bad accrual should be named even when the row already has
+      // another complaint.
+      for (const [label, raw] of [['casual leave', g.casual], ['annual leave', g.annual]] as const) {
+        if (g.daily || raw.trim() === '') continue
+        const n = Number(raw)
+        // Halves are allowed — 1.5 days a month is an ordinary annual-leave policy — but nothing
+        // finer, because accrual rounds to halves and a third of a day would silently vanish.
+        if (!Number.isFinite(n) || n < 0 || n > 31 || (n * 2) % 1 !== 0) bad.push(`${r.displayName}: ${label}`)
+      }
     }
     return bad
   }, [employedRows, grid])
@@ -306,6 +325,11 @@ export default function EmployeesPage() {
           shiftStart: g.shiftStart.trim() === '' ? null : clockToMinutes(g.shiftStart),
           weeklyOffDay: g.weeklyOffDay === '' ? null : Number(g.weeklyOffDay),
           absenceGraceDays: Number(g.grace) || 0,
+          // null clears the override and falls the worker back to the org default; a number pins
+          // their own rate. A daily wager accrues nothing whatever is typed, so their cells are
+          // disabled and always send null.
+          casualPerMonth: g.daily || g.casual.trim() === '' ? null : Number(g.casual),
+          annualPerMonth: g.daily || g.annual.trim() === '' ? null : Number(g.annual),
         }
       })
       const res = await bulkSaveWages(payload, month)
@@ -437,6 +461,8 @@ export default function EmployeesPage() {
                 <th className="px-3 py-2 font-normal" title="When this person's shift STARTS. Blank = the mill's default window. Used for late-arrival detection, so it is per-person: daily workers rarely start at the same time.">Shift start</th>
                 <th className="px-3 py-2 font-normal">Week off</th>
                 <th className="px-3 py-2 font-normal text-right">Grace</th>
+                <th className="px-3 py-2 font-normal text-right" title="Casual leave accrued per completed month. Blank follows the org default.">CL/mo</th>
+                <th className="px-3 py-2 font-normal text-right" title="Annual leave accrued per completed month. Blank follows the org default.">AL/mo</th>
                 <th className="px-3 py-2 font-normal text-right">Per day</th>
               </tr>
             </thead>
@@ -498,6 +524,21 @@ export default function EmployeesPage() {
                           so an allowance there would mean paying for a day not worked. */}
                       <input type="number" min="0" max="31" value={g.daily ? '' : g.grace} disabled={g.daily}
                         onChange={e => setCell(r.firebaseUid, { grace: e.target.value })}
+                        className="w-14 border border-line rounded-lg p-1 text-sm text-right tabular-nums disabled:bg-surface-alt disabled:border-line-soft" />
+                    </td>
+                    {/* Leave accrual is MONTHLY-only for the same reason grace is: a daily wager's
+                        leave already pays nothing, so a balance would price nothing. Blank = follow
+                        the org default; a number pins this worker's own rate. */}
+                    <td className="px-3 py-2">
+                      <input type="number" min="0" max="31" step="0.5" placeholder="—"
+                        value={g.daily ? '' : g.casual} disabled={g.daily}
+                        onChange={e => setCell(r.firebaseUid, { casual: e.target.value })}
+                        className="w-14 border border-line rounded-lg p-1 text-sm text-right tabular-nums disabled:bg-surface-alt disabled:border-line-soft" />
+                    </td>
+                    <td className="px-3 py-2">
+                      <input type="number" min="0" max="31" step="0.5" placeholder="—"
+                        value={g.daily ? '' : g.annual} disabled={g.daily}
+                        onChange={e => setCell(r.firebaseUid, { annual: e.target.value })}
                         className="w-14 border border-line rounded-lg p-1 text-sm text-right tabular-nums disabled:bg-surface-alt disabled:border-line-soft" />
                     </td>
                     <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums text-xs">
@@ -578,6 +619,8 @@ export default function EmployeesPage() {
                     {from.shiftStart !== to.shiftStart && <li>shift start {from.shiftStart || 'mill default'} → <b>{to.shiftStart || 'mill default'}</b></li>}
                     {from.weeklyOffDay !== to.weeklyOffDay && <li>week off {from.weeklyOffDay === '' ? 'not set' : DAYS_SHORT[Number(from.weeklyOffDay)]} → <b>{to.weeklyOffDay === '' ? 'not set' : DAYS_SHORT[Number(to.weeklyOffDay)]}</b></li>}
                     {from.grace !== to.grace && <li>grace days {from.grace} → <b>{to.grace}</b></li>}
+                    {from.casual !== to.casual && <li>casual leave/month {from.casual || 'default'} → <b>{to.casual || 'default'}</b></li>}
+                    {from.annual !== to.annual && <li>annual leave/month {from.annual || 'default'} → <b>{to.annual || 'default'}</b></li>}
                   </ul>
                 </div>
               ))}
@@ -742,7 +785,7 @@ export default function EmployeesPage() {
                               {DAYS.map((d, i) => <option key={d} value={String(i)}>{d}</option>)}
                             </select>
                           </label>
-                          <label className="text-[11px] text-ink-soft" title="Unauthorised days absorbed before pay is docked. Monthly workers only.">
+                          <label className="text-[11px] text-ink-soft" title="Unpaid-leave days absorbed before pay is docked. Monthly employees only.">
                             Grace days
                             <input className="mt-0.5 w-full border border-line rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" min="0" max="31"
                               disabled={draft.daily}

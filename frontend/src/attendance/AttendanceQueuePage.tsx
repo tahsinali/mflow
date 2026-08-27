@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarClock, Check } from 'lucide-react'
+import { CalendarClock, Check, Home } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
 import {
-  fetchQueue, setDisposition,
-  DISPOSITION_LABELS, REASON_LABELS, EXCEPTION_LABELS, fmtDuration,
-  type AttendanceDay, type Disposition, type UnauthorisedReason,
+  fetchQueue, setDisposition, fetchWfhQueue, decideWfh,
+  dispositionLabel, REASON_LABELS, LEAVE_TYPE_LABELS, EXCEPTION_LABELS, fmtDuration,
+  type QueueDay, type Disposition, type UnauthorisedReason, type LeaveType, type AttendanceDay,
 } from './api'
 
 // The daily attendance queue — the supervisor's minute of work each morning.
@@ -14,9 +14,11 @@ import {
 // reliable answer, and asked on the 30th about the 3rd, they guess. Month close is then a formality
 // over an already-clean register rather than a reconstruction.
 //
-// The three answers a supervisor can give map exactly onto pay: present and approved leave cost
-// nothing, unauthorised leave deducts a day at the org's divisor. The reason attached to an
-// unauthorised absence never changes the deduction — it's recorded so patterns are visible.
+// The three answers a supervisor can give map exactly onto pay, which is why they are LABELLED by
+// pay: for a monthly employee, paid leave costs nothing and unpaid leave deducts a day at their day
+// rate. For a daily wager neither pays — they earn only for days present — so their two leave
+// choices are worded to promise nothing (attendance/api.ts dispositionLabel). The reason attached
+// to an absence never changes the money either way; it's recorded so patterns are visible.
 
 const CHOICES: { key: Disposition; tone: string }[] = [
   { key: 'present', tone: 'bg-good text-white' },
@@ -25,13 +27,19 @@ const CHOICES: { key: Disposition; tone: string }[] = [
 ]
 
 const REASONS = Object.keys(REASON_LABELS) as UnauthorisedReason[]
+const LEAVE_TYPES = Object.keys(LEAVE_TYPE_LABELS) as LeaveType[]
 
 const fmtDate = (d: string) =>
   new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', {
     weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC',
   })
 
-function DayCard({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
+function DayCard({ day, leaveTracking, onDone }: {
+  day: QueueDay
+  /** Whether paid leave draws on a balance in this org. A daily wager's never does. */
+  leaveTracking: boolean
+  onDone: () => void
+}) {
   const [picked, setPicked] = useState<Disposition | null>(null)
   const [reason, setReason] = useState<UnauthorisedReason | ''>('')
   const [note, setNote] = useState('')
@@ -39,11 +47,17 @@ function DayCard({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
   const [err, setErr] = useState('')
 
   const needsReason = picked === 'unauthorised_leave'
+  const needsLeaveType = leaveTracking && day.wageType !== 'daily'
+  const askingLeaveType = picked === 'approved_leave' && needsLeaveType
 
-  async function commit(disposition: Disposition, unauthorisedReason?: UnauthorisedReason) {
+  async function commit(
+    disposition: Disposition,
+    unauthorisedReason?: UnauthorisedReason,
+    leaveType?: LeaveType,
+  ) {
     setBusy(true); setErr('')
     try {
-      await setDisposition(day._id, { disposition, unauthorisedReason, note: note || undefined })
+      await setDisposition(day._id, { disposition, unauthorisedReason, leaveType, note: note || undefined })
       onDone()
     } catch (e) {
       setErr(apiErrorMessage(e))
@@ -53,9 +67,11 @@ function DayCard({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
 
   const choose = (d: Disposition) => {
     setPicked(d)
-    // Everything except an unauthorised absence is a single tap — the reason is the only thing
-    // that needs a second question, and making the common case one tap is what keeps this daily.
-    if (d !== 'unauthorised_leave') void commit(d)
+    // Present is a single tap. An absence needs its reason, and paid leave needs to say which
+    // balance it comes out of — everything else stays one tap, which is what keeps this daily.
+    if (d === 'unauthorised_leave') return
+    if (d === 'approved_leave' && needsLeaveType) return
+    void commit(d)
   }
 
   return (
@@ -89,15 +105,38 @@ function DayCard({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
               picked === c.key ? c.tone : 'border border-line text-ink-soft hover:bg-surface-alt'
             }`}
           >
-            {DISPOSITION_LABELS[c.key]}
+            {dispositionLabel(c.key, day.wageType)}
           </button>
         ))}
       </div>
 
+      {askingLeaveType && (
+        <div className="mt-2 space-y-2 rounded-lg border border-accent bg-accent-soft p-3">
+          <p className="text-[11px] text-accent">Which balance does this come out of?</p>
+          <div className="flex flex-wrap gap-2">
+            {LEAVE_TYPES.map(t => (
+              <button
+                key={t}
+                onClick={() => void commit('approved_leave', undefined, t)}
+                disabled={busy}
+                className="rounded-lg border border-accent px-2.5 py-1 text-xs text-accent disabled:opacity-40"
+              >
+                {LEAVE_TYPE_LABELS[t]}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {needsReason && (
         <div className="mt-2 space-y-2 rounded-lg bg-warn-soft border border-warn p-3">
           <p className="text-[11px] text-warn">
-            Why? Recorded for the record — the deduction is the same either way.
+            {day.wageType === 'daily'
+              // A daily wager earns only for days present, so nothing is deducted — there is no
+              // deduction to be "the same either way", and saying otherwise describes a payslip
+              // they never receive.
+              ? 'Why? Recorded for the record — the day is unpaid either way.'
+              : 'Why? Recorded for the record — the deduction is the same either way.'}
           </p>
           <div className="flex flex-wrap gap-2">
             {REASONS.map(r => (
@@ -124,7 +163,7 @@ function DayCard({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
             disabled={busy || !reason}
             className="rounded-lg bg-warn px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
           >
-            {busy ? 'Saving…' : 'Confirm — deducts one day'}
+            {busy ? 'Saving…' : (day.wageType === 'daily' ? 'Confirm — unpaid day' : 'Confirm — deducts one day')}
           </button>
         </div>
       )}
@@ -134,17 +173,64 @@ function DayCard({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
   )
 }
 
+// A work-from-home claim waiting on a decision.
+//
+// Approval is what makes the day payable — nothing else does, and a pending claim blocks month
+// close, so it can never be silently forfeited (the worker loses a day's pay) or silently paid (the
+// mill does). Rejecting does NOT decide the day: it goes back to the ordinary confirm queue above.
+function WfhCard({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  async function decide(action: 'approved' | 'rejected') {
+    setBusy(true); setErr('')
+    try {
+      await decideWfh(day._id, action)
+      onDone()
+    } catch (e) { setErr(apiErrorMessage(e)); setBusy(false) }
+  }
+
+  return (
+    <li className="px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <span className="font-medium text-ink">{day.userName || day.userId}</span>
+          <span className="ml-2 text-xs text-ink-soft">{fmtDate(day.date)}</span>
+        </div>
+        <span className="text-xs text-ink-faint">No punches</span>
+      </div>
+      {day.wfhRequest?.reason && (
+        <p className="mt-1 text-xs text-ink-soft">“{day.wfhRequest.reason}”</p>
+      )}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button onClick={() => decide('approved')} disabled={busy}
+          className="rounded-lg bg-good px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40">
+          Approve — paid day
+        </button>
+        <button onClick={() => decide('rejected')} disabled={busy}
+          className="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-ink-soft disabled:opacity-40">
+          Reject
+        </button>
+      </div>
+      {err && <p className="mt-2 text-xs text-bad">{err}</p>}
+    </li>
+  )
+}
+
 export default function AttendanceQueuePage() {
-  const [days, setDays] = useState<AttendanceDay[]>([])
+  const [days, setDays] = useState<QueueDay[]>([])
   const [oldest, setOldest] = useState<string | null>(null)
+  const [leaveTracking, setLeaveTracking] = useState(false)
+  const [wfh, setWfh] = useState<AttendanceDay[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
 
   const load = useCallback(async () => {
     setErr('')
     try {
-      const r = await fetchQueue()
-      setDays(r.days); setOldest(r.oldest)
+      const [r, w] = await Promise.all([fetchQueue(), fetchWfhQueue()])
+      setDays(r.days); setOldest(r.oldest); setLeaveTracking(r.leaveTracking)
+      setWfh(w.days)
     } catch (e) {
       setErr(apiErrorMessage(e))
     } finally { setLoading(false) }
@@ -156,7 +242,7 @@ export default function AttendanceQueuePage() {
   const clear = (id: string) => setDays(ds => ds.filter(d => d._id !== id))
 
   const byDate = useMemo(() => {
-    const m = new Map<string, AttendanceDay[]>()
+    const m = new Map<string, QueueDay[]>()
     for (const d of days) m.set(d.date, [...(m.get(d.date) ?? []), d])
     return [...m.entries()]
   }, [days])
@@ -178,7 +264,24 @@ export default function AttendanceQueuePage() {
 
       {err && <p className="text-sm text-bad">{err}</p>}
 
-      {days.length === 0 && !err && (
+      {wfh.length > 0 && (
+        <div className="overflow-hidden rounded-lg bg-surface shadow-sm">
+          <div className="flex items-center gap-2 border-b border-line-soft px-4 py-2">
+            <Home className="h-4 w-4 text-ink-soft" />
+            <p className="text-sm font-medium text-ink-soft">
+              Work from home · {wfh.length} to decide
+            </p>
+          </div>
+          <ul className="divide-y divide-line">
+            {wfh.map(d => (
+              <WfhCard key={d._id} day={d}
+                onDone={() => setWfh(ws => ws.filter(w => w._id !== d._id))} />
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {days.length === 0 && wfh.length === 0 && !err && (
         <div className="rounded-lg bg-surface p-6 text-center shadow-sm">
           <Check className="mx-auto h-6 w-6 text-good" />
           <p className="mt-2 text-sm text-ink-soft">Nothing to confirm.</p>
@@ -204,7 +307,7 @@ export default function AttendanceQueuePage() {
                 <p className="text-sm font-medium text-ink-soft">{fmtDate(date)}</p>
               </div>
               <ul className="divide-y divide-line">
-                {rows.map(d => <DayCard key={d._id} day={d} onDone={() => clear(d._id)} />)}
+                {rows.map(d => <DayCard key={d._id} day={d} leaveTracking={leaveTracking} onDone={() => clear(d._id)} />)}
               </ul>
             </div>
           ))}

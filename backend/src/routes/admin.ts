@@ -5,6 +5,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { seedDemo, DEMO_ORG } from '../demo/seedDemo'
 import { DEFAULT_EXPENSE_CATEGORIES } from './reimbursements'
 import { MIS_LINE_KEYS } from '../services/pnlLines'
+import { holidayDates } from '../services/attendanceCalendar'
 
 const router = Router()
 const requirePlantManager = (res: any) => hasRole(res, 'plant_manager')
@@ -33,7 +34,10 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
   res.json({
     leadTimeOffsetDays: s?.leadTimeOffsetDays ?? DEFAULT_OFFSETS,
     weeklyOffDays: s?.weeklyOffDays ?? [0],
-    holidays: s?.holidays ?? [],
+    // Read-only here now: the holiday calendar is edited on the HR tab (routes/holidays.ts), which
+    // is the single editor. Still SHIPPED because this endpoint's consumers use it to compute
+    // working days on screen; dates only — the names live with the editor.
+    holidays: [...holidayDates(s)],
     stockHorizonDays: s?.stockHorizonDays ?? 3,
     runHorizonDays: s?.runHorizonDays ?? 3,
     expiryWarnDays: s?.expiryWarnDays ?? 14,
@@ -80,7 +84,6 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
 // A sender allowlist entry is a full address (jo@acme.com) or a whole domain (@acme.com).
 const INBOUND_SENDER = /^(@[^\s@]+\.[^\s@]+|[^\s@]+@[^\s@]+\.[^\s@]+)$/
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 router.patch('/scheduling-config', requireAuth, async (req, res) => {
@@ -106,12 +109,11 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     }
     set['settings.weeklyOffDays'] = body.weeklyOffDays
   }
-  if (body.holidays) {
-    if (!Array.isArray(body.holidays) || !body.holidays.every((h: unknown) => typeof h === 'string' && ISO_DATE.test(h))) {
-      return res.status(400).json({ error: 'invalid_holidays' })
-    }
-    set['settings.holidays'] = body.holidays
-  }
+  // `holidays` is deliberately NOT writable here any more. The calendar moved to the HR tab
+  // (PUT /api/hr/holidays), which is the only editor: it stores names alongside the dates and it
+  // refuses an edit that would reprice an already-closed payroll month. Accepting a write here too
+  // would let this endpoint overwrite that calendar with a bare date list, silently dropping every
+  // name and bypassing the close guard.
   if (body.stockHorizonDays !== undefined) {
     const h = Number(body.stockHorizonDays)
     if (!Number.isInteger(h) || h < 1 || h > 30) return res.status(400).json({ error: 'invalid_horizon' })

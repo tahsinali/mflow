@@ -152,6 +152,29 @@ export async function wageTypeForWorker(orgId: string, userId: string): Promise<
   return resolveWageType(user?.wageType)
 }
 
+/** The BATCH form of wageTypeForWorker: userId -> pay model, in one query.
+ *
+ *  Wage type is a property of the PERSON (`User.wageType`), not effective-dated on WorkerWage the
+ *  way a RATE is — so unlike `wageForMonth` this takes no month and is valid across any window the
+ *  caller happens to be rendering (the 45-day queue straddles months routinely). That is why it can
+ *  be a flat map without the per-month resolution `offDaysForMonth` needs.
+ *
+ *  Exists for the SCREENS: what a leave day is called depends on how the worker is paid (a daily
+ *  wager's leave pays nothing, so it must never be labelled "Paid leave" — see
+ *  frontend/src/attendance/api.ts dispositionLabel). Anyone missing from the result is 'monthly',
+ *  the same default resolveWageType applies everywhere else. */
+export async function wageTypesForWorkers(
+  orgId: string, userIds: string[],
+): Promise<Map<string, WageType>> {
+  const out = new Map<string, WageType>()
+  const ids = [...new Set(userIds.filter(Boolean))]
+  if (!ids.length) return out
+  const users = await User.find({ orgId, firebaseUid: { $in: ids } })
+    .select('firebaseUid wageType').lean() as any[]
+  for (const u of users) out.set(String(u.firebaseUid), resolveWageType(u.wageType))
+  return out
+}
+
 interface BaseEmployedWage { worker: EnrolledWorker; amount: number }
 
 /** Per-worker monthly-equivalent wage for `month`, bounded by EMPLOYMENT — the roster is `Users

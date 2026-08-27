@@ -44,3 +44,13 @@ export const ATTENDANCE_MANAGEMENT_ROLES = [
   'plant_manager', 'hr', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor',
 ]
 export const HR_WAGES_ROLES = ['plant_manager', 'hr']
+
+// The HOLIDAY CALENDAR (routes/holidays.ts). Same membership as HR_WAGES_ROLES today, and
+// deliberately a separate constant rather than a reuse: the reason is different. Holidays carry no
+// ₹ and no PII — this list is narrow because a holiday is a PAY INPUT (it moves every worker's
+// working-day denominator, and with it their day rate), not because the screen shows money. If the
+// wages audience ever widens or narrows, the calendar's should not follow it by accident.
+//
+// Editing the calendar used to be plant_manager-only, buried in System Admin as bare dates with no
+// names. HR owns the mill's calendar, so HR enters it (Shobhit, 2026-08-27).
+export const HR_CALENDAR_ROLES = ['plant_manager', 'hr']

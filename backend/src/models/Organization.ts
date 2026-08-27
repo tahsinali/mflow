@@ -40,6 +40,30 @@ const OrgSchema = new mongoose.Schema({
       inbound:  { type: Number, default: 2 },  // outsourced receive/inspect lead time
     },
     weeklyOffDays: { type: [Number], default: [0] }, // JS getDay(): 0=Sun … 6=Sat
+    // The mill's holiday calendar — NAMED days, entered by HR (routes/holidays.ts).
+    //
+    // This is not cosmetic data. A holiday is subtracted from every worker's working days for the
+    // month (services/attendanceCalendar.ts workingDaysForWorker), which is the denominator of their
+    // day rate — so it prices their absence deduction, their overtime hour, and a daily wager's
+    // whole payslip. It also auto-marks the day `holiday` on the attendance grid. Adding one
+    // reprices an OPEN month for everybody, which is correct; doing it to a CLOSED month would make
+    // the calendar disagree with the frozen PayrollMonth lines, so the route refuses that.
+    //
+    // Replaces the bare `holidays: [String]` below, which carried dates with no names and was
+    // editable only by plant_manager in System Admin. See migrate-holiday-calendar.ts.
+    holidayCalendar: {
+      type: [{
+        _id: false,
+        date: { type: String, required: true },   // ISO 'yyyy-mm-dd'
+        label: { type: String, default: '' },     // 'Independence Day' — free text, may be blank
+      }],
+      default: [],
+    },
+    // LEGACY, superseded by holidayCalendar. Kept as a schema field ONLY so an org that has not yet
+    // been migrated still reads its holidays (calendarSettings falls back to it) rather than
+    // silently losing them — losing them would count every holiday as a working day and cut every
+    // worker's day rate with nothing on screen to show for it. Delete this field, and the fallback,
+    // once every org is migrated.
     holidays: { type: [String], default: [] },       // ISO 'yyyy-mm-dd'
     stockHorizonDays: { type: Number, default: 3 },  // shortfall look-ahead; set >= outsource lead
     runHorizonDays: { type: Number, default: 3 },    // miller/siever consolidated-run "to do now" horizon
@@ -219,6 +243,31 @@ const OrgSchema = new mongoose.Schema({
       // nudge goes out on every cold start. See services/payrollNudge.ts.
       lastBacklogNudgeOn: { type: String },
       lastOtNudgeOn: { type: String },
+    },
+    // ── leave policy (monthly employees only) ────────────────────────────────
+    //
+    // A daily wager earns per day PRESENT, so leave of any kind already pays them nothing and a
+    // balance would mean nothing. Everything here is read only for a monthly employee.
+    //
+    // Both accrual rates default to 0, deliberately: the deploy that ships this grants nobody any
+    // leave until somebody sets a policy. That is the same reasoning as WorkerWage.absenceGraceDays
+    // — a default that quietly hands the roster an allowance nobody decided on is a pay rise
+    // nobody approved. Per-worker overrides live on WorkerWage (effective-dated).
+    leave: {
+      casualPerMonth: { type: Number, default: 0, min: 0, max: 31 },
+      annualPerMonth: { type: Number, default: 0, min: 0, max: 31 },
+      // The first month leave is ever accrued for. Days/months before this are never credited.
+      //
+      // This is a HARD FLOOR and it must be set before the feature is used in earnest, for exactly
+      // the reason `attendance.dispositionsFrom` above exists: accrual is driven on read and walks
+      // back to each worker's joining month, so without a floor the first page load back-credits
+      // every month since each person joined and hands the whole roster a windfall. Null means "no
+      // floor", which is only correct for an org that has always had this feature.
+      accrualFrom: { type: String },              // 'YYYY-MM'
+      // How far back a worker may claim a work-from-home day. Not unbounded: a WFH claim is a
+      // payable day with no punches behind it, so it has to be made while somebody can still
+      // remember whether it happened. A closed month is refused regardless of this number.
+      wfhBackdateDays: { type: Number, default: 7, min: 0, max: 60 },
     },
   },
   isActive: { type: Boolean, default: true },

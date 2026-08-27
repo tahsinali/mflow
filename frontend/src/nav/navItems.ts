@@ -30,6 +30,8 @@ import {
   HardHat,
   ClipboardCheck,
   CalendarClock,
+  CalendarDays,
+  CalendarHeart,
   Grid3x3,
   Timer,
   HandCoins,
@@ -205,6 +207,12 @@ export const NAV: NavSectionDef[] = [
       // block — plant_manager + hr, NOT accountant.
       // See docs/superpowers/specs/2026-08-12-attendance-wages-employees-design.md §1.
       { label: 'Employees', path: '/hr/employees', icon: Contact, roles: HR_WAGES_ROLES },
+      // The mill's holiday calendar. Same audience as the wages surfaces (plant_manager + hr) but
+      // for a different reason — it carries no ₹, it is narrow because a holiday is a PAY INPUT:
+      // it moves every worker's working-day denominator. Mirrors backend HR_CALENDAR_ROLES.
+      { label: 'Holiday Calendar', path: '/hr/holidays', icon: CalendarDays, roles: HR_WAGES_ROLES },
+      // Leave balances. Monthly employees only — a daily wager's leave already pays nothing.
+      { label: 'Leave Balances', path: '/hr/leave', icon: CalendarHeart, roles: HR_WAGES_ROLES },
     ],
   },
   {
