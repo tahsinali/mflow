@@ -2,37 +2,35 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 
-// Per-PO dispatch detail (spec §2): every SKU line for one PO, ship-now pre-filled from live
+// Per-PO dispatch detail (spec §2): one line per SKU for one PO, ship-now pre-filled from live
 // PackTally (decision #10 — not job.packedUnits, which is only real once the terminal task is
 // marked done), inline loose-job cancel (decision #11), and one consolidated dispatch action
 // (decision #9) that commits everything entered at once. Reached from SO Dispatch's "Dispatch" button.
+//
+// Rows are per SKU, NOT per production job. A SKU can be produced by several runs (an original plus
+// the makeup child that covered its shortfall), but ordered/dispatched/remaining are all properties of
+// the PO+SKU — showing a row per run repeated those same totals on each one and read as if each row
+// had its own balance to ship. The runs still exist in the payload: the challan books per job, and an
+// unfinished run is the thing an operator cancels. They surface as notes on the SKU's row, not as rows.
 
+interface Run {
+  jobId: string; batchCode: string | null
+  packedSoFar: number; availableUnits: number
+  taskOpen: boolean; jobStatus: string; isMakeup: boolean
+}
 interface Line {
-  jobId: string; clientSku: string; productLabel: string; batchCode: string | null
+  clientSku: string; productLabel: string
   orderedUnits: number; dispatchedUnits: number; remainingUnits: number
-  suggestedUnits: number; packedSoFar: number; taskOpen: boolean; jobStatus: string; isMakeup: boolean
+  suggestedUnits: number; packedSoFar: number
+  runs: Run[]
   unitSellPrice: number | null; hsn: string | null; gstRate: number | null
 }
 interface Header { poNumber: string; clientGstin: string; clientName: string | null; draftId: string }
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
-
-// One SKU can have several job rows (a makeup child inherits its parent's PO allocation), and every
-// one of them carries the SAME per-SKU ordered/dispatched/remaining totals. So the remaining units are
-// ONE budget shared by the sibling rows, not a per-row allowance — split it top-down (oldest job
-// first, the backend's sort order) instead of offering the full amount on each row, which pre-filled a
-// double-ship: two 400 g rows both suggesting the whole 294-unit balance of a 294-unit order.
-function suggestShipNow(lines: Line[]): Record<string, string> {
-  const budgetLeft = new Map<string, number>()
-  const out: Record<string, string> = {}
-  for (const l of lines) {
-    const left = budgetLeft.get(l.clientSku) ?? l.remainingUnits
-    const take = Math.max(0, Math.min(left, l.packedSoFar))
-    budgetLeft.set(l.clientSku, left - take)
-    out[l.jobId] = take > 0 ? String(take) : ''
-  }
-  return out
-}
+const availableOn = (l: Line) => l.runs.reduce((s, r) => s + r.availableUnits, 0)
+const suggestShipNow = (lines: Line[]): Record<string, string> =>
+  Object.fromEntries(lines.map(l => [l.clientSku, l.suggestedUnits > 0 ? String(l.suggestedUnits) : '']))
 
 export default function PoDispatchDetailPage() {
   const [params] = useSearchParams()
@@ -42,7 +40,7 @@ export default function PoDispatchDetailPage() {
 
   const [header, setHeader] = useState<Header | null>(null)
   const [lines, setLines] = useState<Line[]>([])
-  const [shipNow, setShipNow] = useState<Record<string, string>>({})   // jobId -> entered qty (string, editable)
+  const [shipNow, setShipNow] = useState<Record<string, string>>({})   // clientSku -> entered qty (string, editable)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
   const [invoiceNo, setInvoiceNo] = useState('')
@@ -60,8 +58,8 @@ export default function PoDispatchDetailPage() {
         `/challans/po-dispatch-lines?poNumber=${encodeURIComponent(poNumber)}&clientGstin=${encodeURIComponent(clientGstin)}`)
       setHeader(res.header)
       setLines(res.lines)
-      // Pre-fill every line with its live suggestion (decision #10) — most jobs are fully packed and
-      // should need zero manual entry; a task genuinely in progress just suggests less than remaining.
+      // Pre-fill every line with its live suggestion (decision #10) — most SKUs are fully packed and
+      // should need zero manual entry; a run genuinely in progress just suggests less than remaining.
       setShipNow(suggestShipNow(res.lines))
     } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setLoading(false) }
   }
@@ -69,24 +67,10 @@ export default function PoDispatchDetailPage() {
 
   const resetToSuggested = () => setShipNow(suggestShipNow(lines))
 
-  // Per-SKU roll-up: how many rows share this SKU's budget, and how much of it is currently spoken for
-  // across ALL of them. The over-limit check has to be the group total vs. the shared remaining — a
-  // per-row check can't see a sibling row spending the same units.
-  const skuGroups = useMemo(() => {
-    const m = new Map<string, { rows: number; entered: number; firstJobId: string }>()
-    for (const l of lines) {
-      const g = m.get(l.clientSku) ?? { rows: 0, entered: 0, firstJobId: l.jobId }
-      g.rows += 1
-      g.entered += Number(shipNow[l.jobId]) || 0
-      m.set(l.clientSku, g)
-    }
-    return m
-  }, [lines, shipNow])
-
   const totals = useMemo(() => {
     let units = 0, value = 0
     for (const l of lines) {
-      const n = Number(shipNow[l.jobId]) || 0
+      const n = Number(shipNow[l.clientSku]) || 0
       units += n
       value += n * (l.unitSellPrice ?? 0)
     }
@@ -96,7 +80,7 @@ export default function PoDispatchDetailPage() {
   async function dispatch() {
     setErr('')
     const entries = lines
-      .map(l => ({ jobId: l.jobId, units: Number(shipNow[l.jobId]) || 0 }))
+      .map(l => ({ clientSku: l.clientSku, units: Number(shipNow[l.clientSku]) || 0 }))
       .filter(l => l.units > 0)
     if (!entries.length) { setErr('Enter at least one ship-now quantity.'); return }
     if (!invoiceNo.trim()) { setErr('Invoice number is required.'); return }
@@ -114,6 +98,8 @@ export default function PoDispatchDetailPage() {
       try {
         const j = JSON.parse((e as Error).message)
         if (j.error === 'exceeds_remaining') msg = `${j.clientSku}: only ${j.remainingUnits} left to ship, entered ${j.entered}.`
+        else if (j.error === 'exceeds_packed') msg = `${j.clientSku}: only ${j.availableUnits} packed and not yet shipped, entered ${j.entered}.`
+        else if (j.error === 'sku_not_on_po') msg = `${j.clientSku} isn't on this PO — refresh and try again.`
         else if (j.error === 'po_closed') msg = 'This PO is already closed.'
         else if (j.error === 'validation') msg = 'One or more lines exceed what was actually packed or ordered — refresh and re-check the amounts.'
         else if (j.error === 'pricing_missing') msg = `Missing price/HSN/GST for: ${(j.skus ?? []).join(', ')} — set pricing on the PO first.`
@@ -174,63 +160,60 @@ export default function PoDispatchDetailPage() {
           </tr></thead>
           <tbody>
             {lines.map(l => {
-              const group = skuGroups.get(l.clientSku)
-              const shared = (group?.rows ?? 1) > 1
-              const firstOfGroup = group?.firstJobId === l.jobId
-              // Over-limit is a property of the SKU group, so every sibling row flags together.
-              const overRemaining = (group?.entered ?? 0) > l.remainingUnits
+              const entered = Number(shipNow[l.clientSku]) || 0
+              const available = availableOn(l)
+              const overRemaining = entered > l.remainingUnits
+              const overPacked = entered > available
+              // Batch codes are per run, so a SKU made across two runs can carry two. Distinct only —
+              // a makeup child usually reuses its parent's code, which would otherwise print twice.
+              const batches = [...new Set(l.runs.map(r => r.batchCode).filter(Boolean))]
+              // Only runs that still need a decision get a note. When everything is packed and done —
+              // the normal case — the row stays a single clean line.
+              const openRuns = l.runs.filter(r => r.taskOpen)
+              const cancelledRuns = l.runs.filter(r => r.jobStatus === 'cancelled')
               return (
-                <tr key={l.jobId} className="border-t border-line-soft align-top">
+                <tr key={l.clientSku} className="border-t border-line-soft align-top">
                   <td className={td}>
                     <div className="font-medium">{l.productLabel}</div>
                     <div className="text-[11px] text-ink-faint">
-                      {l.clientSku}{l.batchCode ? ` · ${l.batchCode}` : ''}
-                      {l.isMakeup && <span className="ml-1 text-ink-soft">· makeup run</span>}
+                      {l.clientSku}{batches.length ? ` · ${batches.join(', ')}` : ''}
                     </div>
-                    {l.taskOpen && (
-                      <div className="mt-1 text-[11px] text-warn bg-warn-soft border border-warn rounded px-1.5 py-1 inline-block">
-                        Packing not marked done — {l.packedSoFar} logged so far.
-                        {cancelOpenFor === l.jobId ? (
+                    {openRuns.map(r => (
+                      <div key={r.jobId} className="mt-1 text-[11px] text-warn bg-warn-soft border border-warn rounded px-1.5 py-1 inline-block">
+                        {r.isMakeup ? 'Makeup run' : 'Run'} not marked done — {r.packedSoFar} logged so far.
+                        {cancelOpenFor === r.jobId ? (
                           <span className="ml-1 inline-flex items-center gap-1">
-                            <input value={cancelReason[l.jobId] ?? ''} placeholder="reason"
-                              onChange={e => setCancelReason(prev => ({ ...prev, [l.jobId]: e.target.value }))}
+                            <input value={cancelReason[r.jobId] ?? ''} placeholder="reason"
+                              onChange={e => setCancelReason(prev => ({ ...prev, [r.jobId]: e.target.value }))}
                               className="border border-warn rounded px-1 py-0.5 text-[11px] w-24" />
-                            <button disabled={cancelling === l.jobId || !(cancelReason[l.jobId] ?? '').trim()}
-                              onClick={() => cancelJob(l.jobId)} className="underline font-medium disabled:opacity-40">Confirm</button>
+                            <button disabled={cancelling === r.jobId || !(cancelReason[r.jobId] ?? '').trim()}
+                              onClick={() => cancelJob(r.jobId)} className="underline font-medium disabled:opacity-40">Confirm</button>
                             <button onClick={() => setCancelOpenFor(null)} className="underline">×</button>
                           </span>
                         ) : (
-                          <button onClick={() => setCancelOpenFor(l.jobId)} className="ml-1 underline font-medium">Cancel job</button>
+                          <button onClick={() => setCancelOpenFor(r.jobId)} className="ml-1 underline font-medium">Cancel run</button>
                         )}
                       </div>
-                    )}
-                    {l.jobStatus === 'cancelled' && (
-                      <div className="mt-1 text-[11px] text-ink-soft">
-                        Cancelled.{' '}
-                        <button disabled={cancelling === l.jobId} onClick={() => reopenJob(l.jobId)} className="underline font-medium disabled:opacity-40">Reopen</button>
+                    ))}
+                    {cancelledRuns.map(r => (
+                      <div key={r.jobId} className="mt-1 text-[11px] text-ink-soft">
+                        {r.isMakeup ? 'Makeup run' : 'Run'} cancelled.{' '}
+                        <button disabled={cancelling === r.jobId} onClick={() => reopenJob(r.jobId)} className="underline font-medium disabled:opacity-40">Reopen</button>
                       </div>
-                    )}
+                    ))}
                   </td>
-                  {/* The order totals belong to the SKU, not to this job row. When several runs share
-                      one SKU, print them ONCE on the first row — repeating them made each row look
-                      like it had its own full balance to ship. */}
-                  <td className={`${td} text-right text-ink-soft`}>{firstOfGroup ? l.orderedUnits : '—'}</td>
-                  <td className={`${td} text-right text-ink-soft`}>{firstOfGroup ? l.dispatchedUnits : '—'}</td>
-                  <td className={`${td} text-right text-ink-soft`}>
-                    {firstOfGroup ? l.remainingUnits : '—'}
-                    {shared && (firstOfGroup
-                      ? <div className={`text-[10px] mt-0.5 ${overRemaining ? 'text-bad' : 'text-ink-faint'}`}>
-                          {overRemaining
-                            ? `${group!.entered} entered across ${group!.rows} runs — ${group!.entered - l.remainingUnits} over`
-                            : `shared across ${group!.rows} runs`}
-                        </div>
-                      : <div className="text-[10px] text-ink-faint mt-0.5">shares the line above</div>)}
-                  </td>
+                  <td className={`${td} text-right text-ink-soft`}>{l.orderedUnits}</td>
+                  <td className={`${td} text-right text-ink-soft`}>{l.dispatchedUnits}</td>
+                  <td className={`${td} text-right text-ink-soft`}>{l.remainingUnits}</td>
                   <td className={`${td} text-right`}>
-                    <input type="number" min={0} value={shipNow[l.jobId] ?? ''}
-                      onChange={e => setShipNow(prev => ({ ...prev, [l.jobId]: e.target.value }))}
-                      className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${overRemaining ? 'border-bad bg-bad-soft' : 'border-line'}`} />
-                    {l.packedSoFar > 0 && <div className="text-[10px] text-ink-faint mt-0.5">from live pack-tally</div>}
+                    <input type="number" min={0} value={shipNow[l.clientSku] ?? ''}
+                      onChange={e => setShipNow(prev => ({ ...prev, [l.clientSku]: e.target.value }))}
+                      className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${overRemaining || overPacked ? 'border-bad bg-bad-soft' : 'border-line'}`} />
+                    <div className={`text-[10px] mt-0.5 ${overRemaining || overPacked ? 'text-bad' : 'text-ink-faint'}`}>
+                      {overRemaining ? `${entered - l.remainingUnits} over the order`
+                        : overPacked ? `only ${available} packed`
+                        : `${available} packed, unshipped`}
+                    </div>
                   </td>
                 </tr>
               )

@@ -21,7 +21,7 @@ import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { shortNameMap } from '../services/clientShortNames'
-import { getPoDispatchLines } from '../services/poDispatchDetail'
+import { getPoDispatchLines, allocateAcrossRuns } from '../services/poDispatchDetail'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -585,36 +585,44 @@ router.post('/po-draft', requireAuth, async (req, res) => {
   try {
     if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed' })
     const { header, lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
-    const byJob = new Map(lines.map(l => [l.jobId, l]))
-    const wanted = new Map<string, number>(inLines.map((l: any) => [String(l.jobId), Number(l.units) || 0]).filter((x: [string, number]) => x[1] > 0))
+    const bySku = new Map(lines.map(l => [l.clientSku, l]))
+    // The operator dispatches per SKU — one number per line, the way the PO is written. Which
+    // production runs those units come off is decided HERE, not by the client: a SKU can be served by
+    // several jobs (an original plus the makeup child that covered its shortfall), and letting the
+    // caller name the job is what allowed the same units to be spent twice.
+    const wanted = new Map<string, number>()
+    for (const l of inLines) {
+      const sku = String(l?.clientSku ?? '')
+      const units = Number(l?.units) || 0
+      if (units > 0) wanted.set(sku, (wanted.get(sku) ?? 0) + units)
+    }
     if (!wanted.size) return res.status(400).json({ error: 'nothing_to_dispatch' })
-    // The operator's own upper bound is what's actually owed — never let a typo ship more than the PO
-    // ordered (the SAME cap /finalize re-checks at commit; enforced here too so the draft itself is
-    // never created wrong). Summed PER SKU, not per line: several jobs can serve one PO+SKU (a makeup
-    // child copies its parent's sourceAllocations and so carries the SAME remainingUnits as its
-    // parent), and a per-line check let each sibling spend the whole budget — two 294-unit lines both
-    // passing a 294-unit order.
-    const enteredBySku = new Map<string, number>()
-    for (const [jobId, units] of wanted) {
-      const line = byJob.get(jobId)
-      if (!line) return res.status(400).json({ error: 'job_not_on_po', jobId })
-      enteredBySku.set(line.clientSku, (enteredBySku.get(line.clientSku) ?? 0) + units)
-    }
-    for (const [sku, total] of enteredBySku) {
-      const remaining = lines.find(l => l.clientSku === sku)!.remainingUnits
-      if (total > remaining + 1e-6) {
-        return res.status(409).json({ error: 'exceeds_remaining', clientSku: sku, remainingUnits: remaining, entered: total })
-      }
-    }
     const challanLines: any[] = []
-    for (const [jobId, units] of wanted) {
-      const line = byJob.get(jobId)!
-      challanLines.push({
-        jobId, clientSku: line.clientSku, productLabel: line.productLabel, batchCode: line.batchCode,
-        packSizeGrams: line.packSizeGrams, dispatchedUnits: units,
-        dispatchedWeightKg: line.packSizeGrams ? (units * line.packSizeGrams) / 1000 : undefined,
-        unitSellPrice: line.unitSellPrice, hsn: line.hsn, gstRate: line.gstRate, coo: line.coo,
-      })
+    for (const [sku, units] of wanted) {
+      const line = bySku.get(sku)
+      if (!line) return res.status(400).json({ error: 'sku_not_on_po', clientSku: sku })
+      // The operator's upper bound is what's actually owed — never let a typo ship more than the PO
+      // ordered (the SAME cap /finalize re-checks at commit; enforced here too so the draft itself is
+      // never created wrong).
+      if (units > line.remainingUnits + 1e-6) {
+        return res.status(409).json({ error: 'exceeds_remaining', clientSku: sku, remainingUnits: line.remainingUnits, entered: units })
+      }
+      // Second, independent ceiling: you cannot ship units nobody has packed yet. allocateAcrossRuns
+      // draws oldest-run-first and returns nothing if the runs can't cover the ask.
+      const alloc = allocateAcrossRuns(line.runs, units)
+      if (!alloc.length) {
+        const available = line.runs.reduce((s, r) => s + r.availableUnits, 0)
+        return res.status(409).json({ error: 'exceeds_packed', clientSku: sku, availableUnits: available, entered: units })
+      }
+      for (const a of alloc) {
+        challanLines.push({
+          jobId: a.jobId, clientSku: sku, productLabel: line.productLabel,
+          batchCode: line.runs.find(r => r.jobId === a.jobId)?.batchCode ?? null,
+          packSizeGrams: line.packSizeGrams, dispatchedUnits: a.units,
+          dispatchedWeightKg: line.packSizeGrams ? (a.units * line.packSizeGrams) / 1000 : undefined,
+          unitSellPrice: line.unitSellPrice, hsn: line.hsn, gstRate: line.gstRate, coo: line.coo,
+        })
+      }
     }
     const challan = await Challan.create({
       orgId, clientGstin, clientName: header.clientName, poNumbers: [poNumber],
