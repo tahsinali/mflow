@@ -3,7 +3,7 @@
 
 export type LaunchStage =
   | 'concept' | 'formulation' | 'sourcing' | 'costing' | 'packaging'
-  | 'compliance' | 'listing' | 'pilot' | 'live'
+  | 'compliance' | 'listing' | 'pilot' | 'marketing' | 'live'
 
 export type ItemStatus = 'open' | 'done' | 'blocked' | 'na'
 export type LaunchStatus = 'active' | 'live' | 'parked' | 'killed'
@@ -56,7 +56,7 @@ export interface Launch {
   status: LaunchStatus
   statusNote: string
   counts: LaunchCounts
-  /** Always nine, in display order. A launch itself carries NO stage — by design. */
+  /** Always ten, in display order. A launch itself carries NO stage — by design. */
   stages: LaunchStageBlock[]
 }
 

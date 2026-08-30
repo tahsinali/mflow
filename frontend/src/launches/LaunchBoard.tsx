@@ -174,9 +174,9 @@ export default function LaunchBoard({ launch, onItem, onHeader, onAddItem, filte
           {target && <span className="text-[11.5px] font-semibold text-ink-soft">target <b className="font-extrabold text-ink">{target}</b></span>}
         </div>
       </div>
-      {/* Nine columns is a desktop shape. On a phone the tiles STACK VERTICALLY instead — one
+      {/* Ten columns is a desktop shape. On a phone the tiles STACK VERTICALLY instead — one
           full-width tile per stage, read top to bottom — rather than forcing a sideways scrag
-          through a 1000px board. The left-to-right reading is a desktop affordance, not the
+          through a wide board. The left-to-right reading is a desktop affordance, not the
           meaning: the meaning is per-tile and survives either orientation.
 
           While FILTERING, stages with no surviving task are dropped rather than drawn empty, and
@@ -187,7 +187,7 @@ export default function LaunchBoard({ launch, onItem, onHeader, onAddItem, filte
       <div className={`-mx-1 px-1 pb-1 ${filtered ? '' : 'lg:overflow-x-auto'}`}>
         <div className={filtered
           ? 'grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]'
-          : 'grid grid-cols-1 gap-2 lg:min-w-[1000px] lg:grid-cols-9 lg:items-stretch'}>
+          : 'grid grid-cols-1 gap-2 lg:min-w-[1120px] lg:grid-cols-10 lg:items-stretch'}>
           {visible.map(block => (
             <StageColumn key={block.stage} block={block} onItem={onItem} onAdd={onAddItem} filtered={filtered} />
           ))}

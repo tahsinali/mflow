@@ -48,5 +48,15 @@ export const LAUNCH_TEMPLATE: LaunchTemplateItem[] = [
 
   { key: 'pilot_batch',          stage: 'pilot',       title: 'Pilot batch produced & QC passed', link: '/quality' },
 
+  // Only the four that happen on EVERY launch are seeded. Influencer tie-ups, recurring message
+  // series, per-channel reels and banners are added per launch with "+ Add task" — seeding the full
+  // marketing menu would hand every new launch a column of items to mark n/a, which is busywork on
+  // every launch to describe the exception. Note 'intro offer DECIDED': the decision always happens
+  // even when the answer is no, so it is a real checkbox; "run a coupon" would not be.
+  { key: 'launch_creatives',     stage: 'marketing',   title: 'Launch creatives (reel, banner, carousel)' },
+  { key: 'whatsapp_announcement',stage: 'marketing',   title: 'Launch announcement — WhatsApp' },
+  { key: 'email_push_announcement', stage: 'marketing', title: 'Launch announcement — email + push' },
+  { key: 'intro_offer',          stage: 'marketing',   title: 'Intro offer / coupon decided' },
+
   { key: 'config_rows_created',  stage: 'live',        title: 'Config rows created + first commercial dispatch' },
 ]

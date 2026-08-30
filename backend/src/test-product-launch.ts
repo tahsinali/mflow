@@ -57,11 +57,29 @@ describe('launchCounts — n/a is not work', () => {
   })
 })
 
+describe('marketing stage', () => {
+  it('seeds only the four that happen on EVERY launch — the rest are added per launch', () => {
+    const marketing = seedItemsFromTemplate().filter(i => i.stage === 'marketing')
+    expect(marketing).toHaveLength(4)
+    // Influencer tie-ups / recurring series / per-channel creatives are deliberately NOT seeded:
+    // they apply to a minority of launches, and seeding them would make marking n/a routine work.
+    expect(marketing.map(i => i.title).join(' ').toLowerCase()).not.toContain('influencer')
+  })
+  it('sits between pilot and live — the campaign is ready before the product goes live', () => {
+    expect(LAUNCH_STAGES.indexOf('marketing')).toBe(LAUNCH_STAGES.indexOf('pilot') + 1)
+    expect(LAUNCH_STAGES.indexOf('live')).toBe(LAUNCH_STAGES.indexOf('marketing') + 1)
+  })
+  it('is a CHECKLIST — no marketing item links into the storefront send paths', () => {
+    // WhatsApp/push/coupons exist for real (WATI, FCM). This tile must never reach into them.
+    for (const t of LAUNCH_TEMPLATE.filter(t => t.stage === 'marketing')) expect(t.link).toBeUndefined()
+  })
+})
+
 describe('template', () => {
-  it('seeds 17 open items with unique keys across the nine stages', () => {
+  it('seeds 21 open items with unique keys across the ten stages', () => {
     const items = seedItemsFromTemplate()
-    expect(items).toHaveLength(17)
-    expect(new Set(items.map(i => i.key)).size).toBe(17)
+    expect(items).toHaveLength(21)
+    expect(new Set(items.map(i => i.key)).size).toBe(21)
     expect(items.every(i => i.status === 'open')).toBe(true)
     expect(new Set(items.map(i => i.stage))).toEqual(new Set(LAUNCH_STAGES))
     // Every declared link is a real canonical path, not a redirect.
@@ -115,8 +133,8 @@ describe('create + read model', () => {
   it('seeds the template, carries no launch-level stage, and returns per-stage tone + counts', async () => {
     const r = await create({ targetLaunchDate: '2026-11-14' })
     expect(r.status).toBe(201)
-    expect(r.body.counts).toEqual({ total: 17, done: 0, open: 17, blocked: 0, overdue: 0 })
-    expect(r.body.stages).toHaveLength(9)
+    expect(r.body.counts).toEqual({ total: 21, done: 0, open: 21, blocked: 0, overdue: 0 })
+    expect(r.body.stages).toHaveLength(10)
     expect(r.body.stages.every((s: any) => s.tone === 'idle')).toBe(true)
     expect(r.body.stage).toBeUndefined()               // a launch has NO stage, by design
     const doc = await ProductLaunch.findById(r.body._id).lean() as any
@@ -132,7 +150,7 @@ describe('create + read model', () => {
     expect(doc.createdBy).toBe('pm')
     expect(doc.isTest).toBe(false)
     expect(doc.status).toBe('active')
-    expect(doc.items).toHaveLength(17)
+    expect(doc.items).toHaveLength(21)
     // The config-side fields are gone from the model entirely, not merely ignored.
     expect(doc.clientSku).toBeUndefined()
     expect(doc.grainVariety).toBeUndefined()
@@ -230,7 +248,7 @@ describe('items', () => {
     const id = (await create()).body._id
     const r = await pm().delete(`/api/launches/${id}/items/price_point`)
     expect(r.status).toBe(200)
-    expect(r.body.counts.total).toBe(16)
+    expect(r.body.counts.total).toBe(20)
     expect((await pm().delete(`/api/launches/${id}/items/price_point`)).status).toBe(404)
   })
 })

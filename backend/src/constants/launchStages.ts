@@ -12,7 +12,7 @@
 // nobody controls, and the item most likely to be forgotten and then block a launch by weeks).
 export const LAUNCH_STAGES = [
   'concept', 'formulation', 'sourcing', 'costing', 'packaging',
-  'compliance', 'listing', 'pilot', 'live',
+  'compliance', 'listing', 'pilot', 'marketing', 'live',
 ] as const
 
 export type LaunchStage = typeof LAUNCH_STAGES[number]
@@ -26,6 +26,7 @@ export const STAGE_LABELS: Record<LaunchStage, string> = {
   compliance: 'Compliance',
   listing: 'Listing',
   pilot: 'Pilot',
+  marketing: 'Marketing',
   live: 'Live',
 }
 
