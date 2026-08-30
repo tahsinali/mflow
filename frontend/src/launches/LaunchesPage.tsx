@@ -4,6 +4,8 @@ import LaunchBoard from './LaunchBoard'
 import LaunchItemSheet from './LaunchItemSheet'
 import LaunchSheet from './LaunchSheet'
 import LaunchFilterBar from './LaunchFilterBar'
+import LaunchCalendar from './LaunchCalendar'
+import SegmentedControl from '../ui/SegmentedControl'
 import { applyFilters, categoriesOf, ownerNamesOf, EMPTY_FILTERS, isItemFiltered, isAnyFiltered, type Filters } from './filter'
 import { type Launch, type LaunchItem, type LaunchStage, type LaunchStatus } from './types'
 
@@ -40,6 +42,9 @@ export default function LaunchesPage() {
   // Every launch starts COLLAPSED: the page is a stack of launches and ten tiles each is a wall.
   // The header row alone (counts, badges, target date) is enough to see where a launch stands.
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  // Board = "where does this launch stand". Calendar = "what is coming up across everything".
+  // Same page, same filters — so "Priya's week" is just the assignee filter with Calendar selected.
+  const [view, setView] = useState<'board' | 'calendar'>('board')
 
   useEffect(() => { getDirectory().then(setDirectory).catch(() => setDirectory([])) }, [])
 
@@ -70,7 +75,7 @@ export default function LaunchesPage() {
   // the data is a handful of launches. Options come from the data in use, not a config collection.
   const categories = useMemo(() => categoriesOf(launches), [launches])
   const externalOwners = useMemo(() => ownerNamesOf(launches), [launches])
-  const view = useMemo(() => applyFilters(launches, filters), [launches, filters])
+  const shown = useMemo(() => applyFilters(launches, filters), [launches, filters])
   const itemFiltered = isItemFiltered(filters)
   // While filtering, everything shown is already a match — collapsing those would make search look
   // broken, since the hits are the whole point of having searched.
@@ -91,8 +96,8 @@ export default function LaunchesPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {!forceOpen && !!view.launches.length && (
-            <button onClick={() => setExpanded(expanded.size ? new Set() : new Set(view.launches.map(l => l._id)))}
+          {view === 'board' && !forceOpen && !!shown.launches.length && (
+            <button onClick={() => setExpanded(expanded.size ? new Set() : new Set(shown.launches.map(l => l._id)))}
               className="rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-bold text-ink-soft backdrop-blur-lg hover:border-accent hover:text-ink">
               {expanded.size ? 'Collapse all' : 'Expand all'}
             </button>
@@ -104,7 +109,9 @@ export default function LaunchesPage() {
         </div>
       </div>
 
-      <div className="mb-4 flex flex-wrap gap-1.5">
+      <div className="mb-4 flex flex-wrap items-center gap-1.5">
+        <SegmentedControl className="mr-1" value={view} onChange={setView}
+          options={[{ value: 'board', label: 'Board' }, { value: 'calendar', label: 'Calendar' }]} />
         {TABS.map(t => (
           <button key={t.key} onClick={() => setTab(t.key)}
             className={`rounded-full border px-3 py-1 text-xs font-bold backdrop-blur-lg ${
@@ -117,7 +124,7 @@ export default function LaunchesPage() {
 
       {!!launches.length && (
         <LaunchFilterBar value={filters} onChange={setFilters} directory={directory}
-          owners={externalOwners} categories={categories} shown={view.shown} total={view.total} />
+          owners={externalOwners} categories={categories} shown={shown.shown} total={shown.total} />
       )}
 
       {loading && <p className="text-sm text-ink-soft">Loading…</p>}
@@ -126,13 +133,18 @@ export default function LaunchesPage() {
           No {tab} launches.
         </p>
       )}
-      {!loading && !!launches.length && !view.launches.length && (
+      {!loading && !!launches.length && !shown.launches.length && (
         <p className="rounded-2xl border border-line bg-surface p-6 text-center text-sm text-ink-soft backdrop-blur-lg">
           Nothing matches these filters.
         </p>
       )}
 
-      {view.launches.map(l => (
+      {view === 'calendar' && !loading && !!shown.launches.length && (
+        <LaunchCalendar launches={shown.launches}
+          onItem={(launch, item) => setItemSheet({ launch, item })} />
+      )}
+
+      {view === 'board' && shown.launches.map(l => (
         <LaunchBoard key={l._id} launch={l} filtered={itemFiltered}
           open={forceOpen || expanded.has(l._id)} onToggle={() => toggle(l._id)}
           onItem={item => setItemSheet({ launch: l, item })}
@@ -142,7 +154,7 @@ export default function LaunchesPage() {
           }} />
       ))}
 
-      {!!view.launches.length && (
+      {view === 'board' && !!shown.launches.length && (
         <div className="mt-1 flex flex-wrap items-center gap-4 border-t border-line pt-3.5 text-[11px] font-semibold text-ink-soft">
           {LEGEND.map(l => (
             <span key={l.label} className="flex items-center gap-1.5">

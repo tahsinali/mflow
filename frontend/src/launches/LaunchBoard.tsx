@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import Badge from '../ui/Badge'
 import { isExternalLink, linkLabel } from './links'
+import { itemTone } from './itemState'
 import type { Launch, LaunchItem, LaunchStage, LaunchStageBlock, StageTone } from './types'
 
 // One launch, rendered as its OWN nine-stage board. There is no roll-up strip and no separate detail
@@ -36,15 +37,17 @@ const ITEM_MARK: Record<string, string> = { done: '✓', blocked: '⛔', na: '�
 // ground — otherwise the exception it sits beside stops reading as the exception.
 function itemClasses(item: LaunchItem, tone: StageTone): { row: string; mark: string } {
   const loudColumn = tone === 'late' || tone === 'blocked'
-  if (item.status === 'na') return { row: 'text-ink-faint font-medium', mark: 'text-ink-faint' }
-  if (item.status === 'blocked') return { row: 'text-bad font-extrabold', mark: 'text-bad' }
-  if (item.status === 'done') {
-    return loudColumn
+  // WHAT the state is comes from the shared classifier (itemState.ts); only HOW it is painted is
+  // the board's own business — hence the loud-column exception below, which has no calendar analogue.
+  switch (itemTone(item)) {
+    case 'na': return { row: 'text-ink-faint font-medium', mark: 'text-ink-faint' }
+    case 'blocked': return { row: 'text-bad font-extrabold', mark: 'text-bad' }
+    case 'done': return loudColumn
       ? { row: 'text-ink-soft font-semibold', mark: 'text-ink-soft' }
       : { row: 'text-good-ink font-semibold', mark: 'text-good' }
+    case 'late': return { row: 'text-warn font-bold', mark: 'text-warn' }
+    default: return { row: 'text-ink-soft font-semibold', mark: 'text-ink-faint' }
   }
-  if (item.overdue) return { row: 'text-warn font-bold', mark: 'text-warn' }
-  return { row: 'text-ink-soft font-semibold', mark: 'text-ink-faint' }
 }
 
 // Exceptions read INLINE in the item text, so a healthy board stays quiet and only problems get wordy.
