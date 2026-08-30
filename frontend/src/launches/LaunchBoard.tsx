@@ -150,6 +150,9 @@ export default function LaunchBoard({ launch, onItem, onHeader, onAddItem, filte
   const meta = [launch.category, launch.targetChannel, launch.ownerName, `${c.done} of ${c.total} done`]
     .filter(Boolean).join(' · ')
   const target = fmtDate(launch.targetLaunchDate)
+  // A stage with nothing left to show is noise once you are filtering; unfiltered, every stage
+  // stays visible even when empty, because an empty column is itself information about the launch.
+  const visible = filtered ? launch.stages.filter(s => s.items.length) : launch.stages
 
   return (
     <section className="mb-5">
@@ -174,10 +177,18 @@ export default function LaunchBoard({ launch, onItem, onHeader, onAddItem, filte
       {/* Nine columns is a desktop shape. On a phone the tiles STACK VERTICALLY instead — one
           full-width tile per stage, read top to bottom — rather than forcing a sideways scrag
           through a 1000px board. The left-to-right reading is a desktop affordance, not the
-          meaning: the meaning is per-tile and survives either orientation. */}
-      <div className="-mx-1 px-1 pb-1 lg:overflow-x-auto">
-        <div className="grid grid-cols-1 gap-2 lg:min-w-[1000px] lg:grid-cols-9 lg:items-stretch">
-          {launch.stages.map(block => (
+          meaning: the meaning is per-tile and survives either orientation.
+
+          While FILTERING, stages with no surviving task are dropped rather than drawn empty, and
+          the grid stops reserving nine fixed tracks so the survivors reflow and fill the width.
+          Holding the nine-column shape would leave a row of blank tiles and gaps behind every
+          search — clutter that only grows as launches do. Unfiltered, the board keeps its exact
+          approved nine-column form. */}
+      <div className={`-mx-1 px-1 pb-1 ${filtered ? '' : 'lg:overflow-x-auto'}`}>
+        <div className={filtered
+          ? 'grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]'
+          : 'grid grid-cols-1 gap-2 lg:min-w-[1000px] lg:grid-cols-9 lg:items-stretch'}>
+          {visible.map(block => (
             <StageColumn key={block.stage} block={block} onItem={onItem} onAdd={onAddItem} filtered={filtered} />
           ))}
         </div>
