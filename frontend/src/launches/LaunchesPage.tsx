@@ -4,7 +4,7 @@ import LaunchBoard from './LaunchBoard'
 import LaunchItemSheet from './LaunchItemSheet'
 import LaunchSheet from './LaunchSheet'
 import LaunchFilterBar from './LaunchFilterBar'
-import { applyFilters, categoriesOf, ownerNamesOf, EMPTY_FILTERS, isItemFiltered, type Filters } from './filter'
+import { applyFilters, categoriesOf, ownerNamesOf, EMPTY_FILTERS, isItemFiltered, isAnyFiltered, type Filters } from './filter'
 import { type Launch, type LaunchItem, type LaunchStage, type LaunchStatus } from './types'
 
 // The Product Launch tracker: every launch in flight, each rendered as its own nine-stage board.
@@ -37,6 +37,9 @@ export default function LaunchesPage() {
   const [itemSheet, setItemSheet] = useState<{ launch: Launch; item: LaunchItem } | null>(null)
   const [launchSheet, setLaunchSheet] = useState<{ launch?: Launch } | null>(null)
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
+  // Every launch starts COLLAPSED: the page is a stack of launches and ten tiles each is a wall.
+  // The header row alone (counts, badges, target date) is enough to see where a launch stands.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   useEffect(() => { getDirectory().then(setDirectory).catch(() => setDirectory([])) }, [])
 
@@ -69,6 +72,14 @@ export default function LaunchesPage() {
   const externalOwners = useMemo(() => ownerNamesOf(launches), [launches])
   const view = useMemo(() => applyFilters(launches, filters), [launches, filters])
   const itemFiltered = isItemFiltered(filters)
+  // While filtering, everything shown is already a match — collapsing those would make search look
+  // broken, since the hits are the whole point of having searched.
+  const forceOpen = isAnyFiltered(filters)
+  const toggle = (id: string) => setExpanded(s => {
+    const next = new Set(s)
+    next.has(id) ? next.delete(id) : next.add(id)
+    return next
+  })
 
   return (
     <div className="mx-auto max-w-[1400px] p-4">
@@ -79,10 +90,18 @@ export default function LaunchesPage() {
             {statusCounts.active} active · {statusCounts.live} live
           </p>
         </div>
-        <button onClick={() => setLaunchSheet({})}
-          className="rounded-full bg-linear-to-r from-accent to-accent-2 px-4 py-1.5 text-xs font-extrabold text-white">
-          + New launch
-        </button>
+        <div className="flex items-center gap-2">
+          {!forceOpen && !!view.launches.length && (
+            <button onClick={() => setExpanded(expanded.size ? new Set() : new Set(view.launches.map(l => l._id)))}
+              className="rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-bold text-ink-soft backdrop-blur-lg hover:border-accent hover:text-ink">
+              {expanded.size ? 'Collapse all' : 'Expand all'}
+            </button>
+          )}
+          <button onClick={() => setLaunchSheet({})}
+            className="rounded-full bg-linear-to-r from-accent to-accent-2 px-4 py-1.5 text-xs font-extrabold text-white">
+            + New launch
+          </button>
+        </div>
       </div>
 
       <div className="mb-4 flex flex-wrap gap-1.5">
@@ -115,6 +134,7 @@ export default function LaunchesPage() {
 
       {view.launches.map(l => (
         <LaunchBoard key={l._id} launch={l} filtered={itemFiltered}
+          open={forceOpen || expanded.has(l._id)} onToggle={() => toggle(l._id)}
           onItem={item => setItemSheet({ launch: l, item })}
           onHeader={() => setLaunchSheet({ launch: l })}
           onAddItem={async (stage: LaunchStage, title: string) => {

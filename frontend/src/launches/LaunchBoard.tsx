@@ -139,12 +139,15 @@ function StageColumn({ block, onItem, onAdd, filtered }: {
   )
 }
 
-export default function LaunchBoard({ launch, onItem, onHeader, onAddItem, filtered = false }: {
+export default function LaunchBoard({ launch, onItem, onHeader, onAddItem, filtered = false, open, onToggle }: {
   launch: Launch
   onItem: (item: LaunchItem) => void
   onHeader: () => void
   onAddItem: (stage: LaunchStage, title: string) => Promise<void>
   filtered?: boolean
+  /** Collapsed by default — the page is a stack of launches, and ten tiles each is a wall. */
+  open: boolean
+  onToggle: () => void
 }) {
   const c = launch.counts
   const meta = [launch.category, launch.targetChannel, launch.ownerName, `${c.done} of ${c.total} done`]
@@ -156,13 +159,22 @@ export default function LaunchBoard({ launch, onItem, onHeader, onAddItem, filte
 
   return (
     <section className="mb-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-1 pb-2.5">
-        <div>
-          <button type="button" onClick={onHeader}
-            className="font-display text-[15px] font-semibold tracking-[-0.2px] text-ink hover:underline">
-            {launch.name}
-          </button>
-          <div className="mt-0.5 text-[11.5px] font-medium text-ink-faint">{meta}</div>
+      {/* The whole header row toggles the board — a big target, since expanding is now the common
+          action. The NAME keeps its own job (opening the edit sheet) and stops the click there. */}
+      <div onClick={onToggle} role="button" tabIndex={0}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle() } }}
+        aria-expanded={open}
+        className="flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl px-1 py-1 pb-2.5 hover:bg-line-soft">
+        <div className="flex items-center gap-2">
+          <span aria-hidden="true"
+            className={`flex-none text-[10px] text-ink-faint transition-transform ${open ? 'rotate-90' : ''}`}>▶</span>
+          <div>
+            <button type="button" onClick={e => { e.stopPropagation(); onHeader() }}
+              className="font-display text-[15px] font-semibold tracking-[-0.2px] text-ink hover:underline">
+              {launch.name}
+            </button>
+            <div className="mt-0.5 text-[11.5px] font-medium text-ink-faint">{meta}</div>
+          </div>
         </div>
         <div className="flex flex-none items-center gap-2">
           {c.blocked > 0 && <Badge tone="bad">{c.blocked} blocked</Badge>}
@@ -184,6 +196,7 @@ export default function LaunchBoard({ launch, onItem, onHeader, onAddItem, filte
           Holding the nine-column shape would leave a row of blank tiles and gaps behind every
           search — clutter that only grows as launches do. Unfiltered, the board keeps its exact
           approved nine-column form. */}
+      {open && (
       <div className={`-mx-1 px-1 pb-1 ${filtered ? '' : 'lg:overflow-x-auto'}`}>
         <div className={filtered
           ? 'grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]'
@@ -193,6 +206,7 @@ export default function LaunchBoard({ launch, onItem, onHeader, onAddItem, filte
           ))}
         </div>
       </div>
+      )}
     </section>
   )
 }
