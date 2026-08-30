@@ -9,13 +9,10 @@ export const listLaunches = (status?: LaunchStatus) =>
 export interface LaunchDraft {
   name: string
   targetChannel?: string
-  clientGstin?: string | null
   ownerUid?: string
   ownerName?: string
   targetLaunchDate?: string | null
-  clientSku?: string | null
-  grainVariety?: string | null
-  status?: Exclude<LaunchStatus, 'live'>      // 'live' only via goLive() — it verifies config first
+  status?: LaunchStatus       // including 'live' — that is a plain flip, nothing is verified
   statusNote?: string
 }
 
@@ -39,10 +36,6 @@ export const addItem = (id: string, body: { stage: LaunchStage; title: string; d
 
 export const removeItem = (id: string, key: string) =>
   apiDelete<Launch>(`/launches/${id}/items/${encodeURIComponent(key)}`)
-
-/** Verified transition to live. Throws on 409; the caller parses the body for `missing`. */
-export const goLive = (id: string, body: { force?: boolean; reason?: string } = {}) =>
-  apiPost<Launch>(`/launches/${id}/go-live`, body)
 
 // The owner picker's list of real MFlow users (an item may instead carry an external owner by name).
 export interface DirectoryUser { uid: string; name: string; roles: string[] }

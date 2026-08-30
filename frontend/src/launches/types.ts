@@ -40,7 +40,7 @@ export interface LaunchItem {
   overdue: boolean
   /** Whole IST days past due: 0 = due today, >0 = late, null = nothing to say. */
   daysLate: number | null
-  /** Already resolved; null when the launch does not yet carry the token's value. */
+  /** Page where this work happens — a plain hyperlink, not an integration. */
   link: string | null
 }
 
@@ -55,19 +55,17 @@ export interface LaunchStageBlock {
 
 export interface LaunchCounts { done: number; total: number; open: number; blocked: number; overdue: number }
 
+// Deliberately carries NO clientSku, grainVariety or client FK, and nothing is verified against
+// MFlow's config rows. This plans launches; creating the product/SKU entries is separate work, later.
 export interface Launch {
   _id: string
   name: string
   targetChannel: string
-  clientGstin: string | null
   ownerUid: string
   ownerName: string
   targetLaunchDate: string | null
   status: LaunchStatus
   statusNote: string
-  clientSku: string | null
-  grainVariety: string | null
-  goLiveOverride: { by: string; at: string; reason: string; missing: string[] } | null
   counts: LaunchCounts
   /** Always nine, in display order. A launch itself carries NO stage — by design. */
   stages: LaunchStageBlock[]
@@ -77,5 +75,3 @@ export interface LaunchListResponse {
   launches: Launch[]
   statusCounts: Record<LaunchStatus, number>
 }
-
-export interface MissingRow { row: string; label: string; link: string }

@@ -1,8 +1,7 @@
 import { Router } from 'express'
 import ProductLaunch from '../models/ProductLaunch'
-import { LAUNCH_STAGES, LAUNCH_ITEM_STATUSES, STAGE_LABELS, type LaunchStage, type LaunchItemStatus } from '../constants/launchStages'
-import { launchCounts, stageTone, resolveItemLink, seedItemsFromTemplate, isOverdue, daysLate } from '../services/productLaunch'
-import { checkGoLiveConfig } from '../services/launchGoLive'
+import { LAUNCH_STAGES, LAUNCH_ITEM_STATUSES, LAUNCH_STATUSES, STAGE_LABELS, type LaunchStage, type LaunchItemStatus, type LaunchStatus } from '../constants/launchStages'
+import { launchCounts, stageTone, itemLink, seedItemsFromTemplate, isOverdue, daysLate } from '../services/productLaunch'
 import { requireAuth, hasRole } from '../middleware/auth'
 
 const router = Router()
@@ -12,7 +11,6 @@ const MANAGER_ROLES = ['plant_manager', 'ops_manager']
 const isManager = (res: any) => MANAGER_ROLES.some(r => hasRole(res, r))
 
 const str = (v: unknown) => String(v ?? '').trim()
-const nullableStr = (v: unknown) => (str(v) || null)
 const dateOrNull = (v: unknown) => {
   if (v === null || v === undefined || v === '') return null
   const d = new Date(String(v))
@@ -40,21 +38,16 @@ function present(launch: any, now = new Date()) {
         completedAt: i.completedAt ?? null, completedBy: i.completedBy ?? null,
         overdue: isOverdue(i, now),
         daysLate: daysLate(i, now),
-        // Stored unresolved; substituted here, at read time, because clientSku/grainVariety usually
-        // arrive weeks after the launch is created. An unresolved token yields no link.
-        link: resolveItemLink(i.link, launch),
+        link: itemLink(i.link),
       })),
     }
   })
   return {
     _id: String(launch._id),
     name: launch.name, targetChannel: launch.targetChannel ?? '',
-    clientGstin: launch.clientGstin ?? null,
     ownerUid: launch.ownerUid ?? '', ownerName: launch.ownerName ?? '',
     targetLaunchDate: launch.targetLaunchDate ?? null,
     status: launch.status, statusNote: launch.statusNote ?? '',
-    clientSku: launch.clientSku ?? null, grainVariety: launch.grainVariety ?? null,
-    goLiveOverride: launch.goLiveOverride ?? null,
     counts: launchCounts(items, now),
     stages,
   }
@@ -94,12 +87,9 @@ router.post('/', requireAuth, async (req, res) => {
     orgId: res.locals.orgId,
     name,
     targetChannel: str(b.targetChannel),
-    clientGstin: nullableStr(b.clientGstin),
     ownerUid: str(b.ownerUid),
     ownerName: str(b.ownerName),
     targetLaunchDate,
-    clientSku: nullableStr(b.clientSku),
-    grainVariety: nullableStr(b.grainVariety),
     items: seedItemsFromTemplate(),          // snapshot; editing the constant never rewrites this
     createdBy: res.locals.uid,
     updatedBy: res.locals.uid,
@@ -118,11 +108,8 @@ router.patch('/:id', requireAuth, async (req, res) => {
     set.name = str(b.name)
   }
   if (b.targetChannel !== undefined) set.targetChannel = str(b.targetChannel)
-  if (b.clientGstin !== undefined) set.clientGstin = nullableStr(b.clientGstin)
   if (b.ownerUid !== undefined) set.ownerUid = str(b.ownerUid)
   if (b.ownerName !== undefined) set.ownerName = str(b.ownerName)
-  if (b.clientSku !== undefined) set.clientSku = nullableStr(b.clientSku)
-  if (b.grainVariety !== undefined) set.grainVariety = nullableStr(b.grainVariety)
   if (b.statusNote !== undefined) set.statusNote = str(b.statusNote)
   if (b.targetLaunchDate !== undefined) {
     const d = dateOrNull(b.targetLaunchDate)
@@ -130,9 +117,9 @@ router.patch('/:id', requireAuth, async (req, res) => {
     set.targetLaunchDate = d
   }
   if (b.status !== undefined) {
-    // 'live' is NOT settable here — it is the one transition that verifies config rows first.
-    const allowed = ['active', 'parked', 'killed']
-    if (!allowed.includes(str(b.status))) return res.status(400).json({ error: 'invalid_status' })
+    // Including 'live': marking a launch live is a plain status flip. This tracker deliberately
+    // verifies nothing against MFlow's config rows — see models/ProductLaunch.ts.
+    if (!LAUNCH_STATUSES.includes(str(b.status) as LaunchStatus)) return res.status(400).json({ error: 'invalid_status' })
     set.status = str(b.status)
   }
 
@@ -226,37 +213,6 @@ router.delete('/:id/items/:key', requireAuth, async (req, res) => {
     { new: true },
   ).lean()
   if (!doc) return res.status(404).json({ error: 'not_found' })
-  res.json(present(doc))
-})
-
-// ---- go live ----------------------------------------------------------------------------------
-// The one place this module can stop a half-configured product reaching the floor. Following the
-// `possible_duplicate` idiom in routes/skuCatalog.ts, a 409 can be resubmitted with force:true —
-// which records goLiveOverride so a knowingly incomplete go-live is auditable, not invisible.
-router.post('/:id/go-live', requireAuth, async (req, res) => {
-  if (!isManager(res)) return res.status(403).json({ error: 'forbidden' })
-  const launch = await ProductLaunch.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
-  if (!launch) return res.status(404).json({ error: 'not_found' })
-  if (launch.status === 'live') return res.status(409).json({ error: 'already_live' })
-
-  // Not forceable: with no SKU there is nothing to check against, and it is a five-second fix.
-  if (!launch.clientSku) return res.status(409).json({ error: 'sku_not_linked' })
-
-  const check = await checkGoLiveConfig(res.locals.orgId, launch)
-  const force = req.body?.force === true
-  if (!check.ok && !force) {
-    return res.status(409).json({ error: 'config_incomplete', missing: check.missing, productionMode: check.productionMode })
-  }
-
-  const set: Record<string, unknown> = { status: 'live', updatedBy: res.locals.uid }
-  set.goLiveOverride = check.ok ? null : {
-    by: res.locals.uid, at: new Date(),
-    reason: str(req.body?.reason),
-    missing: check.missing.map(m => m.row),
-  }
-  const doc = await ProductLaunch.findOneAndUpdate(
-    { _id: launch._id, orgId: res.locals.orgId }, { $set: set }, { new: true },
-  ).lean()
   res.json(present(doc))
 })
 

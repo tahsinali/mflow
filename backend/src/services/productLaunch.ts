@@ -75,24 +75,11 @@ export function stageTones(items: LaunchItemLike[], now = new Date()): Record<La
   return out
 }
 
-// Links are stored unresolved and substituted AT READ TIME, not at seed time, because clientSku /
-// grainVariety usually arrive weeks after the launch is created. An unresolved token yields NO link
-// rather than a broken path — an unlinked item is a normal early state, not an error.
-export function resolveItemLink(
-  link: string | undefined | null,
-  launch: { clientSku?: string | null; grainVariety?: string | null },
-): string | null {
-  if (!link) return null
-  const values: Record<string, string | null | undefined> = {
-    clientSku: launch.clientSku, grainVariety: launch.grainVariety,
-  }
-  let unresolved = false
-  const out = link.replace(/:(clientSku|grainVariety)\b/g, (_m, token: string) => {
-    const v = values[token]
-    if (!v) { unresolved = true; return '' }
-    return encodeURIComponent(v)
-  })
-  return unresolved ? null : out
+// An item's link is a plain pointer to the page where that work happens — a hyperlink, not an
+// integration. There is no token substitution: the launch carries no clientSku / grainVariety to
+// substitute, by design (see models/ProductLaunch.ts).
+export function itemLink(link: string | undefined | null): string | null {
+  return link ? link : null
 }
 
 /** Snapshot the template onto a new launch. */

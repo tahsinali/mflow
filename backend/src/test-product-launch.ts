@@ -1,20 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import mongoose from 'mongoose'
 import { connectDB } from './db'
 import ProductLaunch from './models/ProductLaunch'
-import ClientSkuMapping from './models/ClientSkuMapping'
-import ProductConfig from './models/ProductConfig'
-import MaterialBom from './models/MaterialBom'
-import CartonConfig from './models/CartonConfig'
-import QualitySpec from './models/QualitySpec'
 import { LAUNCH_STAGES } from './constants/launchStages'
 import { LAUNCH_TEMPLATE } from './constants/launchTemplate'
-import { stageTone, launchCounts, resolveItemLink, seedItemsFromTemplate } from './services/productLaunch'
+import { stageTone, launchCounts, itemLink, seedItemsFromTemplate } from './services/productLaunch'
 import { as, anon, expectDenied, makeOrg } from './test/http'
 
 // Product Launch tracker (NPD pipeline). Two layers:
-//   L1 — the pure read model (stageTone / launchCounts / link resolution / template seeding)
-//   L2 — the HTTP contract: role gating, tenant isolation, atomic item writes, verified go-live.
+//   L1 — the pure read model (stageTone / launchCounts / template seeding)
+//   L2 — the HTTP contract: role gating, tenant isolation, atomic item writes.
+//
+// This tracker is deliberately NOT tied to MFlow's config/production side: no clientSku, no
+// grainVariety, no client FK, and marking a launch live verifies nothing. See ProductLaunch.ts.
 
 const DAY = 24 * 60 * 60 * 1000
 const now = new Date('2026-08-30T06:00:00Z')          // 11:30 IST — mid-day, so IST-day maths is visible
@@ -74,19 +71,11 @@ describe('template', () => {
   })
 })
 
-describe('link resolution', () => {
-  const launch = { clientSku: 'SKU-1 A', grainVariety: 'ragi' }
-  it('substitutes tokens from the launch and url-encodes them', () => {
-    expect(resolveItemLink('/finished-goods/config?sku=:clientSku', launch)).toBe('/finished-goods/config?sku=SKU-1%20A')
-    expect(resolveItemLink('/intermediate-goods/config?p=:grainVariety', launch)).toBe('/intermediate-goods/config?p=ragi')
-  })
-  it('yields NO link (not a broken path) when the launch does not carry the value yet', () => {
-    expect(resolveItemLink('/finished-goods/config?sku=:clientSku', { clientSku: null, grainVariety: 'ragi' })).toBeNull()
-  })
-  it('passes a token-free link through unchanged, and an empty one as null', () => {
-    expect(resolveItemLink('/quality/lab-orders', launch)).toBe('/quality/lab-orders')
-    expect(resolveItemLink('', launch)).toBeNull()
-    expect(resolveItemLink(undefined, launch)).toBeNull()
+describe('item links', () => {
+  it('passes a page link straight through, and an absent one as null', () => {
+    expect(itemLink('/quality/lab-orders')).toBe('/quality/lab-orders')
+    expect(itemLink('')).toBeNull()
+    expect(itemLink(undefined)).toBeNull()
   })
 })
 
@@ -119,7 +108,6 @@ describe('access', () => {
     expectDenied(await qm().post(`/api/launches/${id}/items`).send({ stage: 'concept', title: 'X' }), [403])
     expectDenied(await qm().patch(`/api/launches/${id}/items/bench_trial`).send({ status: 'done' }), [403])
     expectDenied(await qm().delete(`/api/launches/${id}/items/bench_trial`), [403])
-    expectDenied(await qm().post(`/api/launches/${id}/go-live`).send({}), [403])
   })
 })
 
@@ -136,14 +124,19 @@ describe('create + read model', () => {
     expect(doc.createdBy).toBe('pm')
     expect(doc.isTest).toBe(false)                     // master/config-like — purge must never touch it
   })
-  it('ignores orgId/createdBy/isTest/status sent in the body', async () => {
-    const r = await create({ orgId: orgB, createdBy: 'someone-else', isTest: true, status: 'live', items: [] })
+  it('ignores orgId/createdBy/isTest/status and any config fields sent in the body', async () => {
+    const r = await create({ orgId: orgB, createdBy: 'someone-else', isTest: true, status: 'live', items: [],
+      clientSku: 'SKU-1', grainVariety: 'ragi', clientGstin: '29AAAAA0000A1Z5' })
     const doc = await ProductLaunch.findById(r.body._id).lean() as any
     expect(doc.orgId).toBe(orgId)
     expect(doc.createdBy).toBe('pm')
     expect(doc.isTest).toBe(false)
     expect(doc.status).toBe('active')
     expect(doc.items).toHaveLength(17)
+    // The config-side fields are gone from the model entirely, not merely ignored.
+    expect(doc.clientSku).toBeUndefined()
+    expect(doc.grainVariety).toBeUndefined()
+    expect(doc.clientGstin).toBeUndefined()
   })
   it('requires a name and rejects an unparseable date', async () => {
     expect((await pm().post('/api/launches').send({ name: '  ' })).status).toBe(400)
@@ -207,11 +200,18 @@ describe('items', () => {
 })
 
 describe('launch status', () => {
-  it('parks and kills, but refuses to set live directly — that transition verifies config', async () => {
+  it('parks, kills and goes live — marking live is a PLAIN status flip that verifies nothing', async () => {
     const id = (await create()).body._id
     expect((await pm().patch(`/api/launches/${id}`).send({ status: 'parked', statusNote: 'buyer paused' })).body.status).toBe('parked')
     expect((await pm().patch(`/api/launches/${id}`).send({ status: 'killed' })).body.status).toBe('killed')
-    expect((await pm().patch(`/api/launches/${id}`).send({ status: 'live' })).status).toBe(400)
+    // No SKU, no recipe, no BOM, no carton, no quality spec anywhere — and it still goes live. This
+    // tracker plans launches; creating the MFlow config rows is separate work, done later.
+    expect((await pm().patch(`/api/launches/${id}`).send({ status: 'live' })).body.status).toBe('live')
+    expect((await pm().patch(`/api/launches/${id}`).send({ status: 'shipped' })).status).toBe(400)
+  })
+  it('exposes no go-live endpoint at all', async () => {
+    const id = (await create()).body._id
+    expect((await pm().post(`/api/launches/${id}/go-live`).send({})).status).toBe(404)
   })
   it('has no hard delete — killed is terminal and stays legible', async () => {
     const id = (await create()).body._id
@@ -229,125 +229,7 @@ describe('tenant isolation', () => {
     expect((await pmB().patch(`/api/launches/${id}`).send({ name: 'stolen' })).status).toBe(404)
     expect((await pmB().patch(`/api/launches/${id}/items/bench_trial`).send({ status: 'done' })).status).toBe(404)
     expect((await pmB().delete(`/api/launches/${id}/items/bench_trial`)).status).toBe(404)
-    expect((await pmB().post(`/api/launches/${id}/go-live`).send({})).status).toBe(404)
     expect((await ProductLaunch.findById(id).lean() as any).name).toBe('Ragi Pancake Mix 250g')
-  })
-})
-
-// ---- go-live ------------------------------------------------------------------------------------
-
-const SKU = 'SKU-RAGI-250'
-const seedMapping = (over: Record<string, unknown> = {}) => ClientSkuMapping.create({
-  orgId, clientGstin: '29AAAAA0000A1Z5', clientSku: SKU, productLabel: 'Ragi Pancake Mix 250g',
-  grainVariety: 'ragi', packSizeGrams: 250, productionMode: 'in_house', status: 'confirmed', ...over,
-})
-const seedConfig = (over: Record<string, unknown> = {}) => ProductConfig.create({
-  orgId, productKey: 'ragi', rawMaterialId: new mongoose.Types.ObjectId(), needsReview: false, updatedBy: 'seed', ...over,
-})
-const seedBom = () => MaterialBom.create({
-  orgId, productSku: SKU, lines: [{ materialId: new mongoose.Types.ObjectId(), qty: 1 }], updatedBy: 'seed',
-})
-const seedCarton = () => CartonConfig.create({ orgId, packSizeGrams: 250, packsPerCarton: 20 })
-const seedSpec = (over: Record<string, unknown> = {}) => QualitySpec.create({
-  orgId, stage: 'intermediate_goods', subjectType: 'product', subjectRef: 'ragi',
-  parameter: 'moisture', max: 14, active: true, needsReview: false, ...over,
-})
-const launchFor = () => create({ clientSku: SKU, clientGstin: '29AAAAA0000A1Z5', grainVariety: 'ragi' })
-const missingRows = (body: any) => body.missing.map((m: any) => m.row).sort()
-
-describe('go-live — the one place a half-configured product is stopped', () => {
-  it('needs a linked SKU first, and that is not forceable', async () => {
-    const id = (await create()).body._id
-    const r = await pm().post(`/api/launches/${id}/go-live`).send({ force: true })
-    expect(r.status).toBe(409)
-    expect(r.body.error).toBe('sku_not_linked')
-    expect((await ProductLaunch.findById(id).lean() as any).status).toBe('active')
-  })
-
-  it('409s naming EVERY missing row, each with a link to the page that creates it', async () => {
-    await seedMapping()
-    const id = (await launchFor()).body._id
-    const r = await pm().post(`/api/launches/${id}/go-live`).send({})
-    expect(r.status).toBe(409)
-    expect(r.body.error).toBe('config_incomplete')
-    expect(missingRows(r.body)).toEqual(['CartonConfig', 'MaterialBom', 'ProductConfig', 'QualitySpec'])
-    expect(r.body.missing.every((m: any) => typeof m.link === 'string' && m.link.startsWith('/'))).toBe(true)
-    expect((await ProductLaunch.findById(id).lean() as any).status).toBe('active')
-  })
-
-  it('an unconfirmed SKU mapping is the only thing reported — nothing downstream can be scoped', async () => {
-    await seedMapping({ status: 'pending' })
-    const id = (await launchFor()).body._id
-    const r = await pm().post(`/api/launches/${id}/go-live`).send({})
-    expect(missingRows(r.body)).toEqual(['ClientSkuMapping'])
-  })
-
-  it('passes for in_house with the full row set', async () => {
-    await Promise.all([seedMapping(), seedConfig(), seedBom(), seedCarton(), seedSpec()])
-    const id = (await launchFor()).body._id
-    const r = await pm().post(`/api/launches/${id}/go-live`).send({})
-    expect(r.status).toBe(200)
-    expect(r.body.status).toBe('live')
-    expect(r.body.goLiveOverride).toBeNull()
-    expect((await pm().post(`/api/launches/${id}/go-live`).send({})).status).toBe(409)  // already_live
-  })
-
-  it('rejects a needsReview ProductConfig stub and a recipe-less config', async () => {
-    await Promise.all([seedMapping(), seedBom(), seedCarton(), seedSpec()])
-    await seedConfig({ needsReview: true })
-    const id = (await launchFor()).body._id
-    expect(missingRows((await pm().post(`/api/launches/${id}/go-live`).send({})).body)).toEqual(['ProductConfig'])
-
-    await ProductConfig.updateOne({ orgId, productKey: 'ragi' }, { $set: { needsReview: false }, $unset: { rawMaterialId: 1 } })
-    expect(missingRows((await pm().post(`/api/launches/${id}/go-live`).send({})).body)).toEqual(['ProductConfig'])
-  })
-
-  it('rejects an UNREVIEWED quality spec — these numbers end up on a customer certificate', async () => {
-    await Promise.all([seedMapping(), seedConfig(), seedBom(), seedCarton()])
-    await seedSpec({ needsReview: true })
-    const id = (await launchFor()).body._id
-    expect(missingRows((await pm().post(`/api/launches/${id}/go-live`).send({})).body)).toEqual(['QualitySpec'])
-    // …and an inactive one is no spec either.
-    await QualitySpec.updateOne({ orgId, subjectRef: 'ragi' }, { $set: { needsReview: false, active: false } })
-    expect(missingRows((await pm().post(`/api/launches/${id}/go-live`).send({})).body)).toEqual(['QualitySpec'])
-  })
-
-  it('repack skips the quality spec; outsourced needs only a confirmed mapping', async () => {
-    await seedMapping({ productionMode: 'repack' })
-    await Promise.all([seedConfig(), seedBom(), seedCarton()])
-    const repack = (await launchFor()).body._id
-    expect((await pm().post(`/api/launches/${repack}/go-live`).send({})).status).toBe(200)
-
-    await ClientSkuMapping.updateOne({ orgId, clientSku: SKU }, { $set: { productionMode: 'outsourced' } })
-    await Promise.all([MaterialBom.deleteMany({ orgId }), CartonConfig.deleteMany({ orgId }), ProductConfig.deleteMany({ orgId })])
-    const out = (await launchFor()).body._id
-    expect((await pm().post(`/api/launches/${out}/go-live`).send({})).status).toBe(200)
-  })
-
-  it('force:true goes live but RECORDS the override — knowingly incomplete, not invisible', async () => {
-    await seedMapping()
-    const id = (await launchFor()).body._id
-    const r = await pm().post(`/api/launches/${id}/go-live`).send({ force: true, reason: 'buyer needs stock this week' })
-    expect(r.status).toBe(200)
-    expect(r.body.status).toBe('live')
-    expect(r.body.goLiveOverride.by).toBe('pm')
-    expect(r.body.goLiveOverride.reason).toBe('buyer needs stock this week')
-    expect([...r.body.goLiveOverride.missing].sort()).toEqual(['CartonConfig', 'MaterialBom', 'ProductConfig', 'QualitySpec'])
-  })
-
-  it('never reads another org config rows to satisfy the check', async () => {
-    await seedMapping()
-    // Everything else exists — but in org B.
-    const otherOrg = orgB
-    await Promise.all([
-      ProductConfig.create({ orgId: otherOrg, productKey: 'ragi', rawMaterialId: new mongoose.Types.ObjectId(), updatedBy: 's' }),
-      MaterialBom.create({ orgId: otherOrg, productSku: SKU, lines: [{ materialId: new mongoose.Types.ObjectId(), qty: 1 }], updatedBy: 's' }),
-      CartonConfig.create({ orgId: otherOrg, packSizeGrams: 250, packsPerCarton: 20 }),
-      QualitySpec.create({ orgId: otherOrg, stage: 'intermediate_goods', subjectType: 'product', subjectRef: 'ragi', parameter: 'moisture', max: 14 }),
-    ])
-    const id = (await launchFor()).body._id
-    expect(missingRows((await pm().post(`/api/launches/${id}/go-live`).send({})).body))
-      .toEqual(['CartonConfig', 'MaterialBom', 'ProductConfig', 'QualitySpec'])
   })
 })
 

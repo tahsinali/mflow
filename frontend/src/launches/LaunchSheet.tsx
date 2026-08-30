@@ -1,15 +1,9 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { createLaunch, updateLaunch, goLive, addItem, type DirectoryUser } from './launchApi'
-import type { Launch, LaunchStage, MissingRow } from './types'
+import { createLaunch, updateLaunch, addItem, type DirectoryUser } from './launchApi'
+import type { Launch, LaunchStage, LaunchStatus } from './types'
 
 const EXTERNAL = '__external__'
 const asDateInput = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : '')
-
-// apiPost throws with the raw response body as its message; the go-live 409 carries the missing rows.
-function parseError(e: unknown): { error?: string; missing?: MissingRow[] } {
-  try { return JSON.parse((e as Error).message) } catch { return {} }
-}
 
 export default function LaunchSheet({ launch, stages, directory, onClose, onSaved }: {
   launch?: Launch
@@ -24,9 +18,7 @@ export default function LaunchSheet({ launch, stages, directory, onClose, onSave
   const [ownerMode, setOwnerMode] = useState(launch?.ownerUid ? launch.ownerUid : launch?.ownerName ? EXTERNAL : '')
   const [externalName, setExternalName] = useState(launch?.ownerUid ? '' : launch?.ownerName ?? '')
   const [targetLaunchDate, setTargetLaunchDate] = useState(asDateInput(launch?.targetLaunchDate))
-  const [clientSku, setClientSku] = useState(launch?.clientSku ?? '')
-  const [grainVariety, setGrainVariety] = useState(launch?.grainVariety ?? '')
-  const [status, setStatus] = useState(launch?.status ?? 'active')
+  const [status, setStatus] = useState<LaunchStatus>(launch?.status ?? 'active')
   const [statusNote, setStatusNote] = useState(launch?.statusNote ?? '')
 
   const [newStage, setNewStage] = useState<LaunchStage>('packaging')
@@ -34,10 +26,6 @@ export default function LaunchSheet({ launch, stages, directory, onClose, onSave
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  // Set when go-live 409s: the config rows this product still needs, each with a link to the page
-  // that creates it. Forcing past this is allowed but recorded.
-  const [missing, setMissing] = useState<MissingRow[] | null>(null)
-  const [forceReason, setForceReason] = useState('')
 
   const owner = () => {
     const external = ownerMode === EXTERNAL
@@ -53,13 +41,10 @@ export default function LaunchSheet({ launch, stages, directory, onClose, onSave
     const body = {
       name: name.trim(), targetChannel: targetChannel.trim(), ...owner(),
       targetLaunchDate: targetLaunchDate || null,
-      clientSku: clientSku.trim() || null,
-      grainVariety: grainVariety.trim() || null,
     }
     try {
-      // 'live' is never set here — that transition verifies the config rows first (Mark live, below).
       const saved = editing
-        ? await updateLaunch(launch!._id, { ...body, status: status === 'live' ? undefined : status, statusNote })
+        ? await updateLaunch(launch!._id, { ...body, status, statusNote })
         : await createLaunch(body)
       onSaved(saved); onClose()
     } catch { setError('Could not save this launch.') } finally { setBusy(false) }
@@ -72,20 +57,6 @@ export default function LaunchSheet({ launch, stages, directory, onClose, onSave
       const r = await addItem(launch!._id, { stage: newStage, title: newTitle.trim() })
       setNewTitle(''); onSaved(r.launch)
     } catch { setError('Could not add that item.') } finally { setBusy(false) }
-  }
-
-  async function markLive(force: boolean) {
-    setBusy(true); setError(''); 
-    try {
-      const saved = await goLive(launch!._id, force ? { force: true, reason: forceReason.trim() } : {})
-      onSaved(saved); onClose()
-    } catch (e) {
-      const body = parseError(e)
-      if (body.error === 'config_incomplete') setMissing(body.missing ?? [])
-      else if (body.error === 'sku_not_linked') setError('Link the client SKU above (and save) before marking this launch live.')
-      else if (body.error === 'already_live') setError('This launch is already live.')
-      else setError('Could not mark this launch live.')
-    } finally { setBusy(false) }
   }
 
   return (
@@ -129,25 +100,14 @@ export default function LaunchSheet({ launch, stages, directory, onClose, onSave
                   placeholder="Zara (ext)" value={externalName} onChange={e => setExternalName(e.target.value)} />
               )}
             </div>
-            <div className="flex gap-2">
-              <div className="flex-1">
-                <label className="text-[11px] font-semibold text-ink-soft">Client SKU</label>
-                <input className="mt-1 w-full rounded border border-line bg-surface-solid p-2 text-sm text-ink"
-                  placeholder="set once issued" value={clientSku} onChange={e => setClientSku(e.target.value)} />
-              </div>
-              <div className="flex-1">
-                <label className="text-[11px] font-semibold text-ink-soft">Grain variety</label>
-                <input className="mt-1 w-full rounded border border-line bg-surface-solid p-2 text-sm text-ink"
-                  placeholder="ragi" value={grainVariety} onChange={e => setGrainVariety(e.target.value)} />
-              </div>
-            </div>
-            {editing && launch!.status !== 'live' && (
+            {editing && (
               <div className="flex gap-2">
                 <div className="flex-1">
                   <label className="text-[11px] font-semibold text-ink-soft">Status</label>
                   <select className="mt-1 w-full rounded border border-line bg-surface-solid p-2 text-sm text-ink"
-                    value={status} onChange={e => setStatus(e.target.value as typeof status)}>
+                    value={status} onChange={e => setStatus(e.target.value as LaunchStatus)}>
                     <option value="active">Active</option>
+                    <option value="live">Live</option>
                     <option value="parked">Parked</option>
                     <option value="killed">Killed</option>
                   </select>
@@ -175,46 +135,6 @@ export default function LaunchSheet({ launch, stages, directory, onClose, onSave
                   className="rounded-full border border-line px-3 text-xs font-bold text-ink-soft disabled:opacity-40">Add</button>
               </div>
             </div>
-          )}
-
-          {editing && launch!.status !== 'live' && (
-            <div className="space-y-2 rounded-xl border border-line bg-surface p-3">
-              <p className="text-[11px] font-semibold text-ink-soft">Go live</p>
-              <p className="text-[11px] text-ink-faint">
-                Checks that the config rows this product needs actually exist before it reaches the floor.
-              </p>
-              {missing && (
-                <div className="space-y-1.5 rounded-lg border border-bad bg-bad-soft p-2">
-                  <p className="text-[11px] font-extrabold text-bad">Still missing:</p>
-                  {missing.map(m => (
-                    <div key={m.row} className="flex items-start justify-between gap-2 text-[11px] text-ink">
-                      <span>{m.label}</span>
-                      <Link to={m.link} className="flex-none font-bold text-accent hover:underline">fix →</Link>
-                    </div>
-                  ))}
-                  <input className="mt-1 w-full rounded border border-line bg-surface-solid p-1.5 text-[11px] text-ink"
-                    placeholder="Reason for going live anyway (recorded)" value={forceReason}
-                    onChange={e => setForceReason(e.target.value)} />
-                  <button disabled={busy} onClick={() => markLive(true)}
-                    className="w-full rounded-full border border-bad py-1.5 text-xs font-bold text-bad disabled:opacity-40">
-                    Go live anyway
-                  </button>
-                </div>
-              )}
-              {!missing && (
-                <button disabled={busy} onClick={() => markLive(false)}
-                  className="w-full rounded-full border border-line py-1.5 text-xs font-bold text-ink-soft hover:border-accent hover:text-ink disabled:opacity-40">
-                  Mark live
-                </button>
-              )}
-            </div>
-          )}
-
-          {launch?.goLiveOverride && (
-            <p className="rounded-xl border border-warn bg-warn-soft p-2 text-[11px] font-semibold text-warn">
-              Went live with {launch.goLiveOverride.missing.join(', ')} missing
-              {launch.goLiveOverride.reason ? ` — ${launch.goLiveOverride.reason}` : ''}
-            </p>
           )}
 
           {error && <p className="text-xs font-semibold text-bad">{error}</p>}
