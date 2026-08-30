@@ -138,6 +138,15 @@ describe('create + read model', () => {
     expect(doc.grainVariety).toBeUndefined()
     expect(doc.clientGstin).toBeUndefined()
   })
+  it('carries a free-text product category, set at create and editable after', async () => {
+    const r = await create({ category: 'mix' })
+    expect(r.body.category).toBe('mix')
+    const id = r.body._id
+    expect((await pm().patch(`/api/launches/${id}`).send({ category: 'snack' })).body.category).toBe('snack')
+    expect((await pm().patch(`/api/launches/${id}`).send({ category: '' })).body.category).toBe('')
+    // Uncategorised is the default, not an error — the field is optional.
+    expect((await create()).body.category).toBe('')
+  })
   it('requires a name and rejects an unparseable date', async () => {
     expect((await pm().post('/api/launches').send({ name: '  ' })).status).toBe(400)
     expect((await create({ targetLaunchDate: 'someday' })).status).toBe(400)

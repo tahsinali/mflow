@@ -61,6 +61,8 @@ export interface Launch {
   _id: string
   name: string
   targetChannel: string
+  /** Product category — 'flour', 'mix', 'snack'. Free text; '' = uncategorised. */
+  category: string
   ownerUid: string
   ownerName: string
   targetLaunchDate: string | null

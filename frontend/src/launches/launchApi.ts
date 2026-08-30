@@ -9,6 +9,7 @@ export const listLaunches = (status?: LaunchStatus) =>
 export interface LaunchDraft {
   name: string
   targetChannel?: string
+  category?: string
   ownerUid?: string
   ownerName?: string
   targetLaunchDate?: string | null

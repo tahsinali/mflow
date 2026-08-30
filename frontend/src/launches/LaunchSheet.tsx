@@ -5,16 +5,23 @@ import type { Launch, LaunchStage, LaunchStatus } from './types'
 const EXTERNAL = '__external__'
 const asDateInput = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : '')
 
-export default function LaunchSheet({ launch, stages, directory, onClose, onSaved }: {
+const NEW_CATEGORY = '__new__'
+
+export default function LaunchSheet({ launch, stages, directory, categories, onClose, onSaved }: {
   launch?: Launch
   stages: { stage: LaunchStage; label: string }[]
   directory: DirectoryUser[]
+  /** Product categories already in use — the dropdown's options. "+ Add New Category" coins one. */
+  categories: string[]
   onClose: () => void
   onSaved: (l: Launch) => void
 }) {
   const editing = !!launch
   const [name, setName] = useState(launch?.name ?? '')
   const [targetChannel, setTargetChannel] = useState(launch?.targetChannel ?? '')
+  const [category, setCategory] = useState(launch?.category ?? '')
+  const [newCategory, setNewCategory] = useState('')
+  const [coining, setCoining] = useState(false)
   const [ownerMode, setOwnerMode] = useState(launch?.ownerUid ? launch.ownerUid : launch?.ownerName ? EXTERNAL : '')
   const [externalName, setExternalName] = useState(launch?.ownerUid ? '' : launch?.ownerName ?? '')
   const [targetLaunchDate, setTargetLaunchDate] = useState(asDateInput(launch?.targetLaunchDate))
@@ -40,6 +47,7 @@ export default function LaunchSheet({ launch, stages, directory, onClose, onSave
     setBusy(true); setError('')
     const body = {
       name: name.trim(), targetChannel: targetChannel.trim(), ...owner(),
+      category: (coining ? newCategory : category).trim(),
       targetLaunchDate: targetLaunchDate || null,
     }
     try {
@@ -74,6 +82,26 @@ export default function LaunchSheet({ launch, stages, directory, onClose, onSave
               <label className="text-[11px] font-semibold text-ink-soft">Product *</label>
               <input className="mt-1 w-full rounded border border-line bg-surface-solid p-2 text-sm text-ink"
                 placeholder="Ragi Pancake Mix 250g" value={name} onChange={e => setName(e.target.value)} />
+            </div>
+            <div>
+              <label className="text-[11px] font-semibold text-ink-soft">Product category</label>
+              <select className="mt-1 w-full rounded border border-line bg-surface-solid p-2 text-sm text-ink"
+                value={coining ? NEW_CATEGORY : category}
+                onChange={e => {
+                  if (e.target.value === NEW_CATEGORY) { setCoining(true); return }
+                  setCoining(false); setCategory(e.target.value)
+                }}>
+                <option value="">Uncategorised</option>
+                {/* An existing launch's category may predate this list if it was later renamed away. */}
+                {category && !categories.includes(category) && <option value={category}>{category}</option>}
+                {categories.map(c => <option key={c} value={c}>{c}</option>)}
+                <option value={NEW_CATEGORY}>+ Add New Category</option>
+              </select>
+              {coining && (
+                <input autoFocus className="mt-1.5 w-full rounded border border-line bg-surface-solid p-2 text-sm text-ink"
+                  placeholder="flour · mix · snack" value={newCategory}
+                  onChange={e => setNewCategory(e.target.value)} />
+              )}
             </div>
             <div className="flex gap-2">
               <div className="flex-1">

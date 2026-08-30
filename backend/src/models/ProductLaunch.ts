@@ -28,6 +28,10 @@ const ProductLaunchSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   name: { type: String, required: true },             // 'Ragi Pancake Mix 250g'
   targetChannel: { type: String, default: '' },       // free text: 'FirstClub' | 'D2C' | 'Blinkit'
+  // PRODUCT category — 'flour', 'mix', 'snack'. A launch-level grouping, so the page can be filtered
+  // to one kind of product. Free text: the UI offers a dropdown built from the values already in use
+  // plus "+ Add New Category", so no fixed list and no config collection to maintain.
+  category: { type: String, default: '' },
   ownerUid: { type: String, default: '' },            // overall DRI (Firebase uid)
   ownerName: { type: String, default: '' },           // denormalised for display
   targetLaunchDate: { type: Date },

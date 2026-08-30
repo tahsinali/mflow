@@ -59,10 +59,12 @@ function exceptionOf(item: LaunchItem): string {
 const fmtDate = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : null
 
-function StageColumn({ block, onItem, onAdd }: {
+function StageColumn({ block, onItem, onAdd, filtered }: {
   block: LaunchStageBlock
   onItem: (i: LaunchItem) => void
   onAdd: (stage: LaunchStage, title: string) => Promise<void>
+  /** Item-level filter active: the tile shows a subset, so it reports a match count, not progress. */
+  filtered: boolean
 }) {
   const tone = block.tone
   // Adding a task happens IN the column it belongs to, so the stage is implied by where you clicked
@@ -84,7 +86,9 @@ function StageColumn({ block, onItem, onAdd }: {
     <div className={`overflow-hidden rounded-2xl border bg-surface backdrop-blur-lg ${COL[tone]}`}>
       <div className={`flex items-center justify-between gap-1 px-2 py-1.5 text-[9.5px] font-extrabold uppercase tracking-[0.6px] ${HEAD[tone]}`}>
         <span className="truncate">{block.label}</span>
-        <span className="flex-none tabular-nums">{tone === 'na' ? 'n/a' : `${block.done}/${block.total}`}</span>
+        <span className="flex-none tabular-nums">
+          {filtered ? block.items.length : tone === 'na' ? 'n/a' : `${block.done}/${block.total}`}
+        </span>
       </div>
       <div className={`space-y-1.5 p-2 ${BODY[tone]}`}>
         {block.items.map(item => {
@@ -106,7 +110,8 @@ function StageColumn({ block, onItem, onAdd }: {
         })}
         {!block.items.length && !adding && <p className="text-[11px] font-medium text-ink-faint">—</p>}
 
-        {adding ? (
+        {/* Hidden while filtering: a task added into a filtered view would usually vanish on save. */}
+        {filtered ? null : adding ? (
           <input autoFocus disabled={busy} value={draft}
             onChange={e => setDraft(e.target.value)}
             onKeyDown={e => {
@@ -128,14 +133,16 @@ function StageColumn({ block, onItem, onAdd }: {
   )
 }
 
-export default function LaunchBoard({ launch, onItem, onHeader, onAddItem }: {
+export default function LaunchBoard({ launch, onItem, onHeader, onAddItem, filtered = false }: {
   launch: Launch
   onItem: (item: LaunchItem) => void
   onHeader: () => void
   onAddItem: (stage: LaunchStage, title: string) => Promise<void>
+  filtered?: boolean
 }) {
   const c = launch.counts
-  const meta = [launch.targetChannel, launch.ownerName, `${c.done} of ${c.total} done`].filter(Boolean).join(' · ')
+  const meta = [launch.category, launch.targetChannel, launch.ownerName, `${c.done} of ${c.total} done`]
+    .filter(Boolean).join(' · ')
   const target = fmtDate(launch.targetLaunchDate)
 
   return (
@@ -158,12 +165,14 @@ export default function LaunchBoard({ launch, onItem, onHeader, onAddItem }: {
           {target && <span className="text-[11.5px] font-semibold text-ink-soft">target <b className="font-extrabold text-ink">{target}</b></span>}
         </div>
       </div>
-      {/* Nine columns is a desktop shape; below that the board scrolls sideways rather than
-          collapsing, so the left-to-right reading the design depends on survives on a phone. */}
-      <div className="-mx-1 overflow-x-auto px-1 pb-1">
-        <div className="grid min-w-[1000px] grid-cols-9 items-stretch gap-2">
+      {/* Nine columns is a desktop shape. On a phone the tiles STACK VERTICALLY instead — one
+          full-width tile per stage, read top to bottom — rather than forcing a sideways scrag
+          through a 1000px board. The left-to-right reading is a desktop affordance, not the
+          meaning: the meaning is per-tile and survives either orientation. */}
+      <div className="-mx-1 px-1 pb-1 lg:overflow-x-auto">
+        <div className="grid grid-cols-1 gap-2 lg:min-w-[1000px] lg:grid-cols-9 lg:items-stretch">
           {launch.stages.map(block => (
-            <StageColumn key={block.stage} block={block} onItem={onItem} onAdd={onAddItem} />
+            <StageColumn key={block.stage} block={block} onItem={onItem} onAdd={onAddItem} filtered={filtered} />
           ))}
         </div>
       </div>

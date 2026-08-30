@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { listLaunches, addItem, getDirectory, type DirectoryUser } from './launchApi'
 import LaunchBoard from './LaunchBoard'
 import LaunchItemSheet from './LaunchItemSheet'
 import LaunchSheet from './LaunchSheet'
+import LaunchFilterBar from './LaunchFilterBar'
+import { applyFilters, categoriesOf, ownerNamesOf, EMPTY_FILTERS, isItemFiltered, type Filters } from './filter'
 import { STAGE_DEFS, type Launch, type LaunchItem, type LaunchStage, type LaunchStatus } from './types'
 
 // The Product Launch tracker: every launch in flight, each rendered as its own nine-stage board.
@@ -34,6 +36,7 @@ export default function LaunchesPage() {
   const [loading, setLoading] = useState(true)
   const [itemSheet, setItemSheet] = useState<{ launch: Launch; item: LaunchItem } | null>(null)
   const [launchSheet, setLaunchSheet] = useState<{ launch?: Launch } | null>(null)
+  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
 
   useEffect(() => { getDirectory().then(setDirectory).catch(() => setDirectory([])) }, [])
 
@@ -59,6 +62,13 @@ export default function LaunchesPage() {
     setLaunchSheet(s => (s?.launch && s.launch._id === saved._id ? { launch: saved } : s))
     load()
   }
+
+  // Filtering is client-side over the already-loaded tab: the whole point is instant narrowing, and
+  // the data is a handful of launches. Options come from the data in use, not a config collection.
+  const categories = useMemo(() => categoriesOf(launches), [launches])
+  const externalOwners = useMemo(() => ownerNamesOf(launches), [launches])
+  const view = useMemo(() => applyFilters(launches, filters), [launches, filters])
+  const itemFiltered = isItemFiltered(filters)
 
   return (
     <div className="mx-auto max-w-[1400px] p-4">
@@ -86,15 +96,25 @@ export default function LaunchesPage() {
         ))}
       </div>
 
+      {!!launches.length && (
+        <LaunchFilterBar value={filters} onChange={setFilters} directory={directory}
+          owners={externalOwners} categories={categories} shown={view.shown} total={view.total} />
+      )}
+
       {loading && <p className="text-sm text-ink-soft">Loading…</p>}
       {!loading && !launches.length && (
         <p className="rounded-2xl border border-line bg-surface p-6 text-center text-sm text-ink-soft backdrop-blur-lg">
           No {tab} launches.
         </p>
       )}
+      {!loading && !!launches.length && !view.launches.length && (
+        <p className="rounded-2xl border border-line bg-surface p-6 text-center text-sm text-ink-soft backdrop-blur-lg">
+          Nothing matches these filters.
+        </p>
+      )}
 
-      {launches.map(l => (
-        <LaunchBoard key={l._id} launch={l}
+      {view.launches.map(l => (
+        <LaunchBoard key={l._id} launch={l} filtered={itemFiltered}
           onItem={item => setItemSheet({ launch: l, item })}
           onHeader={() => setLaunchSheet({ launch: l })}
           onAddItem={async (stage: LaunchStage, title: string) => {
@@ -102,7 +122,7 @@ export default function LaunchesPage() {
           }} />
       ))}
 
-      {!!launches.length && (
+      {!!view.launches.length && (
         <div className="mt-1 flex flex-wrap items-center gap-4 border-t border-line pt-3.5 text-[11px] font-semibold text-ink-soft">
           {LEGEND.map(l => (
             <span key={l.label} className="flex items-center gap-1.5">
@@ -121,7 +141,7 @@ export default function LaunchesPage() {
           item (which saves without finishing) would dismiss the form mid-edit. */}
       {launchSheet && (
         <LaunchSheet launch={launchSheet.launch} stages={STAGE_DEFS} directory={directory}
-          onClose={() => setLaunchSheet(null)} onSaved={applySaved} />
+          categories={categories} onClose={() => setLaunchSheet(null)} onSaved={applySaved} />
       )}
     </div>
   )

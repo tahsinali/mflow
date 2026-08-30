@@ -44,7 +44,7 @@ function present(launch: any, now = new Date()) {
   })
   return {
     _id: String(launch._id),
-    name: launch.name, targetChannel: launch.targetChannel ?? '',
+    name: launch.name, targetChannel: launch.targetChannel ?? '', category: launch.category ?? '',
     ownerUid: launch.ownerUid ?? '', ownerName: launch.ownerName ?? '',
     targetLaunchDate: launch.targetLaunchDate ?? null,
     status: launch.status, statusNote: launch.statusNote ?? '',
@@ -87,6 +87,7 @@ router.post('/', requireAuth, async (req, res) => {
     orgId: res.locals.orgId,
     name,
     targetChannel: str(b.targetChannel),
+    category: str(b.category),
     ownerUid: str(b.ownerUid),
     ownerName: str(b.ownerName),
     targetLaunchDate,
@@ -108,6 +109,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
     set.name = str(b.name)
   }
   if (b.targetChannel !== undefined) set.targetChannel = str(b.targetChannel)
+  if (b.category !== undefined) set.category = str(b.category)
   if (b.ownerUid !== undefined) set.ownerUid = str(b.ownerUid)
   if (b.ownerName !== undefined) set.ownerName = str(b.ownerName)
   if (b.statusNote !== undefined) set.statusNote = str(b.statusNote)
