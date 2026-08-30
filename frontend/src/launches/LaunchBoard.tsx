@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import Badge from '../ui/Badge'
-import type { Launch, LaunchItem, LaunchStageBlock, StageTone } from './types'
+import type { Launch, LaunchItem, LaunchStage, LaunchStageBlock, StageTone } from './types'
 
 // One launch, rendered as its OWN nine-stage board. There is no roll-up strip and no separate detail
 // page: every launch on the page shows all nine columns with all items visible.
@@ -58,8 +59,27 @@ function exceptionOf(item: LaunchItem): string {
 const fmtDate = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : null
 
-function StageColumn({ block, onItem }: { block: LaunchStageBlock; onItem: (i: LaunchItem) => void }) {
+function StageColumn({ block, onItem, onAdd }: {
+  block: LaunchStageBlock
+  onItem: (i: LaunchItem) => void
+  onAdd: (stage: LaunchStage, title: string) => Promise<void>
+}) {
   const tone = block.tone
+  // Adding a task happens IN the column it belongs to, so the stage is implied by where you clicked
+  // rather than picked from a dropdown. Enter saves and keeps the box open for the next one; Escape
+  // (or clicking away from an empty box) closes it. Blur deliberately does NOT save — a stray click
+  // shouldn't create a half-typed task.
+  const [adding, setAdding] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit() {
+    const title = draft.trim()
+    if (!title || busy) return
+    setBusy(true)
+    try { await onAdd(block.stage, title); setDraft('') } finally { setBusy(false) }
+  }
+
   return (
     <div className={`overflow-hidden rounded-2xl border bg-surface backdrop-blur-lg ${COL[tone]}`}>
       <div className={`flex items-center justify-between gap-1 px-2 py-1.5 text-[9.5px] font-extrabold uppercase tracking-[0.6px] ${HEAD[tone]}`}>
@@ -84,16 +104,35 @@ function StageColumn({ block, onItem }: { block: LaunchStageBlock; onItem: (i: L
             </div>
           )
         })}
-        {!block.items.length && <p className="text-[11px] font-medium text-ink-faint">—</p>}
+        {!block.items.length && !adding && <p className="text-[11px] font-medium text-ink-faint">—</p>}
+
+        {adding ? (
+          <input autoFocus disabled={busy} value={draft}
+            onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') { e.preventDefault(); void submit() }
+              if (e.key === 'Escape') { setDraft(''); setAdding(false) }
+            }}
+            onBlur={() => { if (!draft.trim()) setAdding(false) }}
+            placeholder="New task…"
+            className="w-full rounded border border-line bg-surface-solid px-1.5 py-1 text-[11px] leading-[1.35] text-ink placeholder:text-ink-faint focus:border-accent focus:outline-none disabled:opacity-50" />
+        ) : (
+          <button type="button" onClick={() => setAdding(true)}
+            className="flex w-full items-center gap-1.5 text-left text-[11px] font-semibold leading-[1.35] text-ink-faint hover:text-accent">
+            <span className="flex-none text-[10px] leading-[1.25]">+</span>
+            <span>Add task</span>
+          </button>
+        )}
       </div>
     </div>
   )
 }
 
-export default function LaunchBoard({ launch, onItem, onHeader }: {
+export default function LaunchBoard({ launch, onItem, onHeader, onAddItem }: {
   launch: Launch
   onItem: (item: LaunchItem) => void
   onHeader: () => void
+  onAddItem: (stage: LaunchStage, title: string) => Promise<void>
 }) {
   const c = launch.counts
   const meta = [launch.targetChannel, launch.ownerName, `${c.done} of ${c.total} done`].filter(Boolean).join(' · ')
@@ -123,7 +162,9 @@ export default function LaunchBoard({ launch, onItem, onHeader }: {
           collapsing, so the left-to-right reading the design depends on survives on a phone. */}
       <div className="-mx-1 overflow-x-auto px-1 pb-1">
         <div className="grid min-w-[1000px] grid-cols-9 items-stretch gap-2">
-          {launch.stages.map(block => <StageColumn key={block.stage} block={block} onItem={onItem} />)}
+          {launch.stages.map(block => (
+            <StageColumn key={block.stage} block={block} onItem={onItem} onAdd={onAddItem} />
+          ))}
         </div>
       </div>
     </section>

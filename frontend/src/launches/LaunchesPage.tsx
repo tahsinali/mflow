@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { listLaunches, getDirectory, type DirectoryUser } from './launchApi'
+import { listLaunches, addItem, getDirectory, type DirectoryUser } from './launchApi'
 import LaunchBoard from './LaunchBoard'
 import LaunchItemSheet from './LaunchItemSheet'
 import LaunchSheet from './LaunchSheet'
-import { STAGE_DEFS, type Launch, type LaunchItem, type LaunchStatus } from './types'
+import { STAGE_DEFS, type Launch, type LaunchItem, type LaunchStage, type LaunchStatus } from './types'
 
 // The Product Launch tracker: every launch in flight, each rendered as its own nine-stage board.
 //
@@ -96,7 +96,10 @@ export default function LaunchesPage() {
       {launches.map(l => (
         <LaunchBoard key={l._id} launch={l}
           onItem={item => setItemSheet({ launch: l, item })}
-          onHeader={() => setLaunchSheet({ launch: l })} />
+          onHeader={() => setLaunchSheet({ launch: l })}
+          onAddItem={async (stage: LaunchStage, title: string) => {
+            applySaved((await addItem(l._id, { stage, title })).launch)
+          }} />
       ))}
 
       {!!launches.length && (
