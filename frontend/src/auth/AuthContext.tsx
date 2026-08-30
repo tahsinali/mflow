@@ -5,7 +5,7 @@ import { apiPostPublic } from '../api/client'
 import { primaryRole } from './roles'
 
 export type Role = 'plant_manager' | 'ops_manager' | 'accountant' | 'analyst' | 'quality_manager' | 'supervisor' |
-            'inventory_manager' | 'miller' | 'siever' | 'packer' | 'housekeeping' | 'hr'
+            'inventory_manager' | 'miller' | 'siever' | 'packer' | 'housekeeping' | 'hr' | 'npd_manager'
 
 interface AuthUser {
   uid: string

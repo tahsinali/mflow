@@ -3,12 +3,15 @@ import ProductLaunch from '../models/ProductLaunch'
 import { LAUNCH_STAGES, LAUNCH_ITEM_STATUSES, LAUNCH_STATUSES, STAGE_LABELS, type LaunchStage, type LaunchItemStatus, type LaunchStatus } from '../constants/launchStages'
 import { launchCounts, stageTone, itemLink, seedItemsFromTemplate, isOverdue, daysLate } from '../services/productLaunch'
 import { requireAuth, hasRole } from '../middleware/auth'
+import { NPD_ROLES } from '../services/roles'
+import { sweepDueToday, sendWeeklyDigest } from '../services/launchNotify'
+import Organization from '../models/Organization'
 
 const router = Router()
-// Managers only — matching MANAGER_ROLES in routes/skuCatalog.ts. quality_manager is deliberately
-// excluded (Tahsin's call): a launch is a commercial pipeline, not a quality record.
-const MANAGER_ROLES = ['plant_manager', 'ops_manager']
-const isManager = (res: any) => MANAGER_ROLES.some(r => hasRole(res, r))
+// Who can OPEN the tracker. quality_manager is deliberately excluded (Tahsin's call): a launch is a
+// commercial pipeline, not a quality record. Distinct from who gets EMAILED about it — the nudges
+// and weekly digest go to npd_manager alone (NPD_NOTIFY_ROLES in services/roles.ts).
+const isManager = (res: any) => NPD_ROLES.some(r => hasRole(res, r))
 
 const str = (v: unknown) => String(v ?? '').trim()
 // A link is either an in-app path or an external http(s) URL — nothing else. This is a security
@@ -226,5 +229,31 @@ router.delete('/:id/items/:key', requireAuth, async (req, res) => {
   if (!doc) return res.status(404).json({ error: 'not_found' })
   res.json(present(doc))
 })
+
+// ---- sweeps ------------------------------------------------------------------------------------
+// Two entry paths, the convention every other sweep in this app follows (cf. routes/labOrders.ts):
+//   1. Cron: Cloud Scheduler sends `x-cron-secret: <CRON_SECRET>` -> run every org.
+//   2. A signed-in NPD/manager user -> their own org only, so the mail can be tested by hand.
+// requireAuth is invoked EXPLICITLY on the second path rather than mounted on the route: without it
+// res.locals.roles is undefined and the role check would throw on an unauthenticated POST.
+const runSweep = (run: (orgId: string) => Promise<unknown>) => async (req: any, res: any) => {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
+    const orgs = await Organization.find({}).select('slug').lean()
+    const results = []
+    for (const o of orgs as any[]) results.push(await run(o.slug))
+    return res.json({ results })
+  }
+  requireAuth(req, res, async () => {
+    if (!isManager(res)) return res.status(403).json({ error: 'forbidden' })
+    res.json({ results: [await run(res.locals.orgId)] })
+  })
+}
+
+/** Nudge every task falling due TODAY that is still open - owner + NPD manager. Once per day. */
+router.post('/sweep', runSweep(orgId => sweepDueToday(orgId)))
+
+/** Monday-morning summary to the NPD manager. */
+router.post('/weekly-digest', runSweep(orgId => sendWeeklyDigest(orgId)))
 
 export default router

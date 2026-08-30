@@ -10,14 +10,29 @@ export const ROLES = [
   // open wider, to every manager role + supervisor — see ATTENDANCE_MANAGEMENT_ROLES /
   // HR_WAGES_ROLES below, Tahsin's explicit design call.
   'hr',
+  // The NPD seat (2026-08-30). A NARROW role: Product Launches and nothing else. New-product
+  // development is run by people who are not otherwise in the plant's chain — it owns no tasks, no
+  // stock, no money, so it deliberately does NOT inherit any other manager surface. It exists so the
+  // launch tracker has an owner to notify (due-date nudges + the weekly digest) without handing that
+  // person the rest of the app.
+  'npd_manager',
 ] as const
 
 // Landing/display precedence (high → low). A multi-role user lands on the
 // highest-priority role's screen; this never affects gating (membership does).
 export const ROLE_PRIORITY = [
+  // npd_manager sits below the plant/ops seats on purpose: Tahsin holds both, and a plant_manager
+  // must still land on the plant screen. Someone holding ONLY npd_manager lands on Product Launches.
   'plant_manager', 'ops_manager', 'hr', 'accountant', 'analyst', 'quality_manager', 'inventory_manager',
-  'supervisor', 'miller', 'siever', 'packer', 'housekeeping',
+  'npd_manager', 'supervisor', 'miller', 'siever', 'packer', 'housekeeping',
 ]
+
+// Who owns the NPD pipeline: the launch tracker's audience, and the recipients of its due-date
+// nudges and weekly digest. plant_manager is included so the tracker is never unowned if the
+// dedicated seat is vacant.
+export const NPD_ROLES = ['plant_manager', 'ops_manager', 'npd_manager']
+/** Digest/nudge recipients — the dedicated seat only, not every manager. */
+export const NPD_NOTIFY_ROLES = ['npd_manager']
 
 export function primaryRole(roles: string[]): string {
   for (const r of ROLE_PRIORITY) if (roles.includes(r)) return r

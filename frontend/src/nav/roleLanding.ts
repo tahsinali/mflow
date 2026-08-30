@@ -22,6 +22,8 @@ export const ROLE_LANDING: Record<Role, string> = {
   packer: '/tasks',
   // Housekeeping does no production work — compliance IS the job, so land them there.
   housekeeping: '/compliance',
+  // A narrow seat: the launch tracker is the whole job, so it is also the landing page.
+  npd_manager: '/launches',
 }
 
 export const FALLBACK_LANDING = '/tasks'

@@ -22,6 +22,9 @@ const LaunchItemSchema = new mongoose.Schema({
   link: { type: String, default: '' },                // UNRESOLVED pattern; see services/productLaunch
   completedAt: { type: Date },
   completedBy: { type: String },
+  // IST day-key ('2026-08-30') of the last due-date nudge sent for this item. Dedup only: the sweep
+  // is idempotent within a day, so a re-run (or a second Scheduler delivery) can't mail twice.
+  dueNotifiedOn: { type: String, default: '' },
 }, { _id: false })
 
 const ProductLaunchSchema = new mongoose.Schema({

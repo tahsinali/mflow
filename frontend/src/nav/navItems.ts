@@ -93,6 +93,12 @@ const ALL_ROLES: Role[] = [
 const WORKFLOW_ROLES: Role[] = ALL_ROLES.filter(r => r !== 'housekeeping' && r !== 'hr')
 
 const MGRS: Role[] = ['plant_manager', 'ops_manager']
+// The NPD pipeline's audience. `npd_manager` is a NARROW seat that appears in no other nav entry —
+// Product Launches is its whole job, which is why it is deliberately absent from ALL_ROLES above.
+// Mirrors NPD_ROLES in backend/src/services/roles.ts. Note this is ACCESS, not notification: the
+// due-date nudges and weekly digest go to npd_manager alone (NPD_NOTIFY_ROLES), never to every
+// manager here — Tahsin, 2026-08-30: "i dont want plant manager to get it".
+const NPD: Role[] = ['plant_manager', 'ops_manager', 'npd_manager']
 const TODO_ROLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor', 'analyst', 'quality_manager', 'accountant']
 const INV: Role[] = ['inventory_manager', 'supervisor', 'plant_manager']
 const INV_CONFIG: Role[] = ['inventory_manager', 'plant_manager']
@@ -165,7 +171,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
       // NPD pipeline: what is in flight before a product exists in config. Managers only —
       // mirrors MANAGER_ROLES in backend/src/routes/productLaunches.ts.
-      { label: 'Product Launches', path: '/launches', icon: Rocket, roles: MGRS },
+      { label: 'Product Launches', path: '/launches', icon: Rocket, roles: NPD },
     ],
   },
   {
