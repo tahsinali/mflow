@@ -45,6 +45,7 @@ import {
   Target,
   Wheat,
   ListOrdered,
+  Rocket,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -162,6 +163,9 @@ export const NAV: NavSectionDef[] = [
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
+      // NPD pipeline: what is in flight before a product exists in config. Managers only —
+      // mirrors MANAGER_ROLES in backend/src/routes/productLaunches.ts.
+      { label: 'Product Launches', path: '/launches', icon: Rocket, roles: MGRS },
     ],
   },
   {

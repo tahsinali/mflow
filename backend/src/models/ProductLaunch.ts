@@ -1,0 +1,60 @@
+import mongoose from 'mongoose'
+import { LAUNCH_STAGES, LAUNCH_ITEM_STATUSES, LAUNCH_STATUSES } from '../constants/launchStages'
+
+// One new-product launch, with its NPD checklist embedded. At the expected volume (a handful in
+// flight, maybe a dozen a year) a separate item collection buys nothing.
+//
+// NOTE: there is deliberately NO `stage` field on the launch — see constants/launchStages.ts.
+const LaunchItemSchema = new mongoose.Schema({
+  key: { type: String, required: true },              // stable slug, unique within the launch
+  stage: { type: String, enum: LAUNCH_STAGES, required: true },
+  title: { type: String, required: true },
+  status: { type: String, enum: LAUNCH_ITEM_STATUSES, default: 'open' },
+  // THE OWNER PAIR IS LOAD-BEARING. Marketing and lab work belongs in this tracker, but the nine
+  // seeded roles are all ops and there is no marketing role. `ownerUid` set means a real MFlow user;
+  // `ownerName` alone means an external owner — 'Sigma Lab (ext)', 'Zara (ext)'. No new role, and no
+  // login issued to anyone who does not otherwise need one.
+  ownerUid: { type: String, default: '' },
+  ownerName: { type: String, default: '' },
+  dueDate: { type: Date },
+  notes: { type: String, default: '' },               // costing lives here — no structured ₹ fields
+  blockedReason: { type: String, default: '' },
+  link: { type: String, default: '' },                // UNRESOLVED pattern; see services/productLaunch
+  completedAt: { type: Date },
+  completedBy: { type: String },
+}, { _id: false })
+
+const ProductLaunchSchema = new mongoose.Schema({
+  orgId: { type: String, required: true, index: true },
+  name: { type: String, required: true },             // 'Ragi Pancake Mix 250g'
+  targetChannel: { type: String, default: '' },       // free text: 'FirstClub' | 'D2C' | 'Blinkit'
+  clientGstin: { type: String, default: null },       // optional; links to the client
+  ownerUid: { type: String, default: '' },            // overall DRI (Firebase uid)
+  ownerName: { type: String, default: '' },           // denormalised for display
+  targetLaunchDate: { type: Date },
+  status: { type: String, enum: LAUNCH_STATUSES, default: 'active' },
+  statusNote: { type: String, default: '' },          // why parked / killed
+  clientSku: { type: String, default: null },         // set once the SKU exists; required to mark live
+  grainVariety: { type: String, default: null },      // ProductConfig.productKey, once known
+  // Recorded ONLY when the go-live config check was forced, so a knowingly incomplete go-live is
+  // auditable rather than invisible.
+  goLiveOverride: {
+    type: new mongoose.Schema({
+      by: { type: String, required: true },
+      at: { type: Date, required: true },
+      reason: { type: String, default: '' },
+      missing: { type: [String], default: [] },
+    }, { _id: false }),
+    default: null,
+  },
+  // Master/config-like data (like Vendor, PackingMaterial): defaults FALSE and "Purge test data"
+  // never touches it. Not job-linked — must NOT be added to services/testData.ts.
+  isTest: { type: Boolean, default: false },
+  items: { type: [LaunchItemSchema], default: [] },
+  createdBy: { type: String, required: true },
+  updatedBy: { type: String },
+}, { timestamps: true })
+
+ProductLaunchSchema.index({ orgId: 1, status: 1 })
+
+export default mongoose.model('ProductLaunch', ProductLaunchSchema)

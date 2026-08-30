@@ -57,6 +57,7 @@ import leaveRouter from './routes/leave'
 import reportsRouter from './routes/reports'
 import planRouter from './routes/plan'
 import productionRouter from './routes/production'
+import productLaunchesRouter from './routes/productLaunches'
 
 // Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
 // `index.ts` wires those for prod; tests import this directly via supertest (L2 route-contract).
@@ -141,6 +142,7 @@ export function createApp() {
   app.use('/api/reports/wages', workerWagesRouter)
   app.use('/api/plan', planRouter)
   app.use('/api/production', productionRouter)
+  app.use('/api/launches', productLaunchesRouter)
 
   return app
 }

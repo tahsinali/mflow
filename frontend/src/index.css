@@ -39,6 +39,12 @@
   --color-accent-ink: #4a2e99;
   --color-good: #1faa63;
   --color-good-soft: #dff5e7;
+  /* Completed-stage trio, added for the launch board. A complete stage is LIGHT GREEN, not grey and
+     not faded: `good-band` header, `good-soft` body, `good-edge` border, item text at `good-ink`.
+     An earlier low-opacity treatment washed out against the lavender canvas — don't reintroduce it. */
+  --color-good-ink: #137346;
+  --color-good-band: #c2ebd3;
+  --color-good-edge: #8fd9b0;
   --color-warn: #d97a16;
   --color-warn-soft: #fcebd2;
   --color-bad: #e13f56;
@@ -67,6 +73,9 @@
     --color-accent-ink: #e6d4ff;
     --color-good: #3ddc84;
     --color-good-soft: rgba(61, 220, 132, 0.14);
+    --color-good-ink: #8bf0b6;
+    --color-good-band: rgba(61, 220, 132, 0.26);
+    --color-good-edge: rgba(61, 220, 132, 0.45);
     --color-warn: #ffb454;
     --color-warn-soft: rgba(255, 180, 84, 0.14);
     --color-bad: #ff5c7a;
@@ -91,6 +100,9 @@
   --color-accent-ink: #e6d4ff;
   --color-good: #3ddc84;
   --color-good-soft: rgba(61, 220, 132, 0.14);
+  --color-good-ink: #8bf0b6;
+  --color-good-band: rgba(61, 220, 132, 0.26);
+  --color-good-edge: rgba(61, 220, 132, 0.45);
   --color-warn: #ffb454;
   --color-warn-soft: rgba(255, 180, 84, 0.14);
   --color-bad: #ff5c7a;

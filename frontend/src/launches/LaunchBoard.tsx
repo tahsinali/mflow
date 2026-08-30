@@ -1,0 +1,131 @@
+import { Link } from 'react-router-dom'
+import Badge from '../ui/Badge'
+import type { Launch, LaunchItem, LaunchStageBlock, StageTone } from './types'
+
+// One launch, rendered as its OWN nine-stage board. There is no roll-up strip and no separate detail
+// page: every launch on the page shows all nine columns with all items visible.
+//
+// The nine stages are columns, never a position — a launch carries no stage field. Read left to
+// right this looks like progress; it never claims to be, because each column's colour is computed
+// from its own items alone with no ordering between them.
+
+// --- tone → chrome. Mirrors the approved mockup exactly. ---
+const COL: Record<StageTone, string> = {
+  ok: 'border-good-edge',
+  idle: 'border-line',
+  na: 'border-line border-dashed',
+  late: 'border-[1.5px] border-warn shadow-[0_0_0_3px_var(--color-warn-soft)]',
+  blocked: 'border-[1.5px] border-bad shadow-[0_0_0_3px_var(--color-bad-soft)]',
+}
+const HEAD: Record<StageTone, string> = {
+  ok: 'bg-good-band text-good-ink',
+  idle: 'bg-line-soft text-ink-soft',
+  na: 'bg-line-soft text-ink-faint',
+  late: 'bg-warn text-white',
+  blocked: 'bg-bad text-white',
+}
+const BODY: Record<StageTone, string> = {
+  ok: 'bg-good-soft', idle: '', na: '', late: 'bg-warn-soft', blocked: 'bg-bad-soft',
+}
+
+const ITEM_MARK: Record<string, string> = { done: '✓', blocked: '⛔', na: '—', open: '○' }
+
+// A done item inside an amber or red column keeps neutral ink rather than going green on a pink
+// ground — otherwise the exception it sits beside stops reading as the exception.
+function itemClasses(item: LaunchItem, tone: StageTone): { row: string; mark: string } {
+  const loudColumn = tone === 'late' || tone === 'blocked'
+  if (item.status === 'na') return { row: 'text-ink-faint font-medium', mark: 'text-ink-faint' }
+  if (item.status === 'blocked') return { row: 'text-bad font-extrabold', mark: 'text-bad' }
+  if (item.status === 'done') {
+    return loudColumn
+      ? { row: 'text-ink-soft font-semibold', mark: 'text-ink-soft' }
+      : { row: 'text-good-ink font-semibold', mark: 'text-good' }
+  }
+  if (item.overdue) return { row: 'text-warn font-bold', mark: 'text-warn' }
+  return { row: 'text-ink-soft font-semibold', mark: 'text-ink-faint' }
+}
+
+// Exceptions read INLINE in the item text, so a healthy board stays quiet and only problems get wordy.
+function exceptionOf(item: LaunchItem): string {
+  if (item.status === 'done' || item.status === 'na') return ''
+  const who = item.ownerName || ''
+  const when = item.daysLate === null ? '' : item.daysLate === 0 ? 'due today' : `${item.daysLate}d late`
+  const parts = [who, when].filter(Boolean)
+  if (item.status === 'blocked' && !parts.length) return item.blockedReason ? ` — ${item.blockedReason}` : ' — blocked'
+  return parts.length ? ` — ${parts.join(', ')}` : ''
+}
+
+const fmtDate = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : null
+
+function StageColumn({ block, onItem }: { block: LaunchStageBlock; onItem: (i: LaunchItem) => void }) {
+  const tone = block.tone
+  return (
+    <div className={`overflow-hidden rounded-2xl border bg-surface backdrop-blur-lg ${COL[tone]}`}>
+      <div className={`flex items-center justify-between gap-1 px-2 py-1.5 text-[9.5px] font-extrabold uppercase tracking-[0.6px] ${HEAD[tone]}`}>
+        <span className="truncate">{block.label}</span>
+        <span className="flex-none tabular-nums">{tone === 'na' ? 'n/a' : `${block.done}/${block.total}`}</span>
+      </div>
+      <div className={`space-y-1.5 p-2 ${BODY[tone]}`}>
+        {block.items.map(item => {
+          const cls = itemClasses(item, tone)
+          return (
+            <div key={item.key} className={`flex items-start gap-1.5 text-[11px] leading-[1.35] ${cls.row}`}>
+              <span className={`flex-none text-[10px] leading-[1.25] ${cls.mark}`}>{ITEM_MARK[item.status]}</span>
+              <button type="button" onClick={() => onItem(item)}
+                className={`flex-1 text-left hover:underline ${item.status === 'na' ? 'line-through' : ''}`}>
+                {item.title}{exceptionOf(item)}
+              </button>
+              {/* The text opens the sheet; the arrow goes straight to the page the work happens on. */}
+              {item.link && (
+                <Link to={item.link} title="Open the page this item lives on"
+                  className="flex-none text-[10px] text-ink-faint hover:text-accent">↗</Link>
+              )}
+            </div>
+          )
+        })}
+        {!block.items.length && <p className="text-[11px] font-medium text-ink-faint">—</p>}
+      </div>
+    </div>
+  )
+}
+
+export default function LaunchBoard({ launch, onItem, onHeader }: {
+  launch: Launch
+  onItem: (item: LaunchItem) => void
+  onHeader: () => void
+}) {
+  const c = launch.counts
+  const meta = [launch.targetChannel, launch.ownerName, `${c.done} of ${c.total} done`].filter(Boolean).join(' · ')
+  const target = fmtDate(launch.targetLaunchDate)
+
+  return (
+    <section className="mb-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-1 pb-2.5">
+        <div>
+          <button type="button" onClick={onHeader}
+            className="font-display text-[15px] font-semibold tracking-[-0.2px] text-ink hover:underline">
+            {launch.name}
+          </button>
+          <div className="mt-0.5 text-[11.5px] font-medium text-ink-faint">{meta}</div>
+        </div>
+        <div className="flex flex-none items-center gap-2">
+          {c.blocked > 0 && <Badge tone="bad">{c.blocked} blocked</Badge>}
+          {c.overdue > 0 && <Badge tone="warn">{c.overdue} overdue</Badge>}
+          {!c.blocked && !c.overdue && launch.status === 'active' && <Badge tone="good">On track</Badge>}
+          {launch.status === 'live' && <Badge tone="good">Live</Badge>}
+          {launch.status === 'parked' && <Badge tone="neutral">Parked</Badge>}
+          {launch.status === 'killed' && <Badge tone="neutral">Killed</Badge>}
+          {target && <span className="text-[11.5px] font-semibold text-ink-soft">target <b className="font-extrabold text-ink">{target}</b></span>}
+        </div>
+      </div>
+      {/* Nine columns is a desktop shape; below that the board scrolls sideways rather than
+          collapsing, so the left-to-right reading the design depends on survives on a phone. */}
+      <div className="-mx-1 overflow-x-auto px-1 pb-1">
+        <div className="grid min-w-[1000px] grid-cols-9 items-stretch gap-2">
+          {launch.stages.map(block => <StageColumn key={block.stage} block={block} onItem={onItem} />)}
+        </div>
+      </div>
+    </section>
+  )
+}

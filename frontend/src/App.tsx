@@ -73,6 +73,7 @@ import RateReportPage from './watchtower/RateReportPage'
 import InventoryValuationPage from './inventory/InventoryValuationPage'
 import FlagsPage from './flags/FlagsPage'
 import AllTodosPage from './todos/AllTodosPage'
+import LaunchesPage from './launches/LaunchesPage'
 import ProfitLossPage from './reports/ProfitLossPage'
 import SkuProfitPage from './reports/SkuProfitPage'
 import CashFlowStatementPage from './reports/CashFlowStatementPage'
@@ -112,6 +113,7 @@ export default function App() {
             <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route path="/tasks/all" element={<AllTasksPage />} />
             <Route path="/todos/all" element={<AllTodosPage />} />
+            <Route path="/launches" element={<LaunchesPage />} />
             {/* Empty role landings → redirect to each role's best existing page. */}
             <Route path="/ops" element={<Navigate to="/po/monitor" replace />} />
             <Route path="/quality" element={<QualityDashboardPage />} />
