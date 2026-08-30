@@ -110,7 +110,9 @@ export default function LaunchesPage() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-1.5">
-        <SegmentedControl className="mr-1" value={view} onChange={setView}
+        {/* Darker track than the default: against the glass cards this row sits on, bg-surface-alt
+            barely reads as a control, and the selected pill has nothing to stand out from. */}
+        <SegmentedControl className="mr-1" track="bg-line" value={view} onChange={setView}
           options={[{ value: 'board', label: 'Board' }, { value: 'calendar', label: 'Calendar' }]} />
         {TABS.map(t => (
           <button key={t.key} onClick={() => setTab(t.key)}
