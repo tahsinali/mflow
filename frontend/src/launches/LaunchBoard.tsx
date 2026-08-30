@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import Badge from '../ui/Badge'
+import { isExternalLink, linkLabel } from './links'
 import type { Launch, LaunchItem, LaunchStage, LaunchStageBlock, StageTone } from './types'
 
 // One launch, rendered as its OWN nine-stage board. There is no roll-up strip and no separate detail
@@ -100,11 +101,16 @@ function StageColumn({ block, onItem, onAdd, filtered }: {
                 className={`flex-1 text-left hover:underline ${item.status === 'na' ? 'line-through' : ''}`}>
                 {item.title}{exceptionOf(item)}
               </button>
-              {/* The text opens the sheet; the arrow goes straight to the page the work happens on. */}
-              {item.link && (
-                <Link to={item.link} title="Open the page this item lives on"
+              {/* The text opens the sheet; the arrow goes straight to where the work happens —
+                  an in-app page via the router, or a Canva/Figma document in a new tab. */}
+              {item.link && (isExternalLink(item.link) ? (
+                <a href={item.link} target="_blank" rel="noopener noreferrer"
+                  title={`Open in ${linkLabel(item.link)}`}
+                  className="flex-none text-[10px] text-ink-faint hover:text-accent">↗</a>
+              ) : (
+                <Link to={item.link} title={`Open ${linkLabel(item.link)}`}
                   className="flex-none text-[10px] text-ink-faint hover:text-accent">↗</Link>
-              )}
+              ))}
             </div>
           )
         })}

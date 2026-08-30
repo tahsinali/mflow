@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { patchItem, removeItem, type DirectoryUser } from './launchApi'
+import { isExternalLink, linkLabel } from './links'
 import type { Launch, LaunchItem, ItemStatus } from './types'
 
 const STATUSES: { key: ItemStatus; label: string }[] = [
@@ -11,21 +12,6 @@ const STATUSES: { key: ItemStatus; label: string }[] = [
 ]
 const EXTERNAL = '__external__'
 const asDateInput = (iso: string | null) => (iso ? iso.slice(0, 10) : '')
-const linkLabel = (path: string) => {
-  const p = path.split('?')[0]
-  return ({
-    '/intermediate-goods/config': 'Product Recipes',
-    '/raw-materials/config': 'Raw Materials Config',
-    '/materials/config': 'Packing Materials Config',
-    '/finished-goods/config': 'Finished Goods Config',
-    '/purchasing': 'Raise/Approve PO',
-    '/quality/lab-orders': 'Lab Test Orders',
-    '/quality': 'Quality',
-    '/quality/specs': 'Quality Specs',
-    '/reports/sku-profit': 'Profit Opportunity',
-    '/admin': 'Admin',
-  } as Record<string, string>)[p] ?? 'the linked page'
-}
 
 export default function LaunchItemSheet({ launch, item, directory, onClose, onSaved }: {
   launch: Launch
@@ -43,6 +29,7 @@ export default function LaunchItemSheet({ launch, item, directory, onClose, onSa
   const [dueDate, setDueDate] = useState(asDateInput(item.dueDate))
   const [notes, setNotes] = useState(item.notes)
   const [blockedReason, setBlockedReason] = useState(item.blockedReason)
+  const [link, setLink] = useState(item.link ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -57,6 +44,7 @@ export default function LaunchItemSheet({ launch, item, directory, onClose, onSa
         dueDate: dueDate || null,
         notes,
         blockedReason: status === 'blocked' ? blockedReason : '',
+        link: link.trim(),
       })
       onSaved(updated); onClose()
     } catch { setError('Could not save this item.') } finally { setBusy(false) }
@@ -127,6 +115,15 @@ export default function LaunchItemSheet({ launch, item, directory, onClose, onSa
             )}
 
             <div>
+              {/* Where the work actually lives. For artwork that is a Canva or Figma document: MFlow
+                  holds the LINK and never a copy, so it stays correct as the design iterates. */}
+              <label className="text-[11px] font-semibold text-ink-soft">Link</label>
+              <input className="mt-1 w-full rounded border border-line bg-surface-solid p-2 text-sm text-ink"
+                placeholder="https://canva.com/design/… or an MFlow page"
+                value={link} onChange={e => setLink(e.target.value)} />
+            </div>
+
+            <div>
               {/* Costing lives here. There are deliberately no ₹ fields on a launch — a structured
                   amount would pull in the whole money-gating rule for no gain at this volume. */}
               <label className="text-[11px] font-semibold text-ink-soft">Notes</label>
@@ -135,12 +132,17 @@ export default function LaunchItemSheet({ launch, item, directory, onClose, onSa
             </div>
           </div>
 
-          {item.link && (
+          {item.link && (isExternalLink(item.link) ? (
+            <a href={item.link} target="_blank" rel="noopener noreferrer"
+              className="block rounded-xl border border-line bg-surface px-3 py-2 text-center text-xs font-bold text-ink-soft hover:border-accent hover:text-ink">
+              Open in {linkLabel(item.link)} ↗
+            </a>
+          ) : (
             <Link to={item.link}
               className="block rounded-xl border border-line bg-surface px-3 py-2 text-center text-xs font-bold text-ink-soft hover:border-accent hover:text-ink">
               Open {linkLabel(item.link)} →
             </Link>
-          )}
+          ))}
 
           {error && <p className="text-xs font-semibold text-bad">{error}</p>}
 

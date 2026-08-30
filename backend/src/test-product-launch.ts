@@ -193,6 +193,33 @@ describe('items', () => {
     expect(pack.items.find((i: any) => i.key === 'artwork_brief').link).toBe('/purchasing')
     expect(pack.total).toBe(5)
   })
+  it('attaches an external artwork link to a task, and edits it later', async () => {
+    const id = (await create()).body._id
+    const canva = 'https://www.canva.com/design/DAF123/view'
+    const artworkOf = (body: any) => body.stages.find((s: any) => s.stage === 'packaging')
+      .items.find((i: any) => i.key === 'artwork_approved')
+
+    const r = await pm().patch(`/api/launches/${id}/items/artwork_approved`).send({ link: canva })
+    expect(artworkOf(r.body).link).toBe(canva)
+    // Re-pointing at a new design, and clearing it, both work.
+    const moved = await pm().patch(`/api/launches/${id}/items/artwork_approved`).send({ link: '/purchasing' })
+    expect(artworkOf(moved.body).link).toBe('/purchasing')
+    expect(artworkOf((await pm().patch(`/api/launches/${id}/items/artwork_approved`).send({ link: '' })).body).link).toBeNull()
+  })
+  it('refuses a link that is not an in-app path or an http(s) URL', async () => {
+    const id = (await create()).body._id
+    const linkOf = async () => (await pm().get(`/api/launches/${id}`)).body
+      .stages.find((s: any) => s.stage === 'packaging').items.find((i: any) => i.key === 'artwork_approved').link
+    // These land in an href — a javascript:/data: URL would be script injection. Stored as no link.
+    for (const bad of ['javascript:alert(1)', 'JavaScript:alert(1)', 'data:text/html,<script>x</script>', '//evil.example.com', 'ftp://x/y']) {
+      await pm().patch(`/api/launches/${id}/items/artwork_approved`).send({ link: bad })
+      expect(await linkOf(), `expected ${bad} to be rejected`).toBeNull()
+    }
+    // An ad-hoc item's link is gated the same way.
+    const adhoc = await pm().post(`/api/launches/${id}/items`).send({ stage: 'packaging', title: 'Bad', link: 'javascript:alert(1)' })
+    expect(adhoc.body.launch.stages.find((s: any) => s.stage === 'packaging')
+      .items.find((i: any) => i.key === 'bad').link).toBeNull()
+  })
   it('rejects an unknown stage or status, and 404s an unknown item key', async () => {
     const id = (await create()).body._id
     expect((await pm().post(`/api/launches/${id}/items`).send({ stage: 'launchpad', title: 'X' })).status).toBe(400)

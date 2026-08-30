@@ -11,6 +11,13 @@ const MANAGER_ROLES = ['plant_manager', 'ops_manager']
 const isManager = (res: any) => MANAGER_ROLES.some(r => hasRole(res, r))
 
 const str = (v: unknown) => String(v ?? '').trim()
+// A link is either an in-app path or an external http(s) URL — nothing else. This is a security
+// gate, not tidiness: the value is rendered into an href, so a `javascript:` or `data:` URL would
+// be a script-injection vector. Anything else is stored as '' (no link) rather than rejected.
+const safeLink = (v: unknown) => {
+  const l = str(v)
+  return /^\/(?!\/)/.test(l) || /^https?:\/\//i.test(l) ? l : ''
+}
 const dateOrNull = (v: unknown) => {
   if (v === null || v === undefined || v === '') return null
   const d = new Date(String(v))
@@ -159,7 +166,7 @@ router.post('/:id/items', requireAuth, async (req, res) => {
         key, stage, title, status: 'open',
         ownerUid: str(b.ownerUid), ownerName: str(b.ownerName),
         dueDate, notes: str(b.notes), blockedReason: '',
-        link: str(b.link),                       // ad-hoc items accept a free-text link
+        link: safeLink(b.link),                  // in-app path or external URL (Canva, Figma, Drive)
       } },
       $set: { updatedBy: res.locals.uid },
     },
@@ -187,6 +194,8 @@ router.patch('/:id/items/:key', requireAuth, async (req, res) => {
   if (b.ownerName !== undefined) set['items.$[it].ownerName'] = str(b.ownerName)
   if (b.notes !== undefined) set['items.$[it].notes'] = str(b.notes)
   if (b.blockedReason !== undefined) set['items.$[it].blockedReason'] = str(b.blockedReason)
+  // Editable: this is how a Canva/Figma link gets attached to an artwork task after the fact.
+  if (b.link !== undefined) set['items.$[it].link'] = safeLink(b.link)
   if (b.title !== undefined) {
     if (!str(b.title)) return res.status(400).json({ error: 'invalid_value' })
     set['items.$[it].title'] = str(b.title)

@@ -28,6 +28,7 @@ export interface ItemPatch {
   notes?: string
   blockedReason?: string
   title?: string
+  link?: string
 }
 export const patchItem = (id: string, key: string, patch: ItemPatch) =>
   apiPatch<Launch>(`/launches/${id}/items/${encodeURIComponent(key)}`, patch)

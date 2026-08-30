@@ -38,7 +38,10 @@ export function applyFilters(launches: Launch[], f: Filters): { launches: Launch
           : i.ownerUid === f.assignee || i.ownerName === f.assignee
         if (!mine) return false
       }
-      if (q && !launchMatches) return has(i.title, q) || has(i.ownerName, q) || has(i.notes, q) || has(i.blockedReason, q)
+      // The link is searchable too, so "canva" finds every task carrying a Canva document.
+      if (q && !launchMatches) {
+        return has(i.title, q) || has(i.ownerName, q) || has(i.notes, q) || has(i.blockedReason, q) || has(i.link, q)
+      }
       return true
     }
 
