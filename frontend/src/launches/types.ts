@@ -5,19 +5,6 @@ export type LaunchStage =
   | 'concept' | 'formulation' | 'sourcing' | 'costing' | 'packaging'
   | 'compliance' | 'listing' | 'pilot' | 'live'
 
-/** Display order only — the nine board columns. A launch itself carries NO stage. */
-export const STAGE_DEFS: { stage: LaunchStage; label: string }[] = [
-  { stage: 'concept', label: 'Concept' },
-  { stage: 'formulation', label: 'Formulation' },
-  { stage: 'sourcing', label: 'Sourcing' },
-  { stage: 'costing', label: 'Costing' },
-  { stage: 'packaging', label: 'Packaging' },
-  { stage: 'compliance', label: 'Compliance' },
-  { stage: 'listing', label: 'Listing' },
-  { stage: 'pilot', label: 'Pilot' },
-  { stage: 'live', label: 'Live' },
-]
-
 export type ItemStatus = 'open' | 'done' | 'blocked' | 'na'
 export type LaunchStatus = 'active' | 'live' | 'parked' | 'killed'
 

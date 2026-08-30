@@ -5,7 +5,7 @@ import LaunchItemSheet from './LaunchItemSheet'
 import LaunchSheet from './LaunchSheet'
 import LaunchFilterBar from './LaunchFilterBar'
 import { applyFilters, categoriesOf, ownerNamesOf, EMPTY_FILTERS, isItemFiltered, type Filters } from './filter'
-import { STAGE_DEFS, type Launch, type LaunchItem, type LaunchStage, type LaunchStatus } from './types'
+import { type Launch, type LaunchItem, type LaunchStage, type LaunchStatus } from './types'
 
 // The Product Launch tracker: every launch in flight, each rendered as its own nine-stage board.
 //
@@ -140,8 +140,7 @@ export default function LaunchesPage() {
       {/* The sheet closes ITSELF on save/go-live — onSaved must not close it, or adding an ad-hoc
           item (which saves without finishing) would dismiss the form mid-edit. */}
       {launchSheet && (
-        <LaunchSheet launch={launchSheet.launch} stages={STAGE_DEFS} directory={directory}
-          categories={categories} onClose={() => setLaunchSheet(null)} onSaved={applySaved} />
+        <LaunchSheet launch={launchSheet.launch} directory={directory} categories={categories} onClose={() => setLaunchSheet(null)} onSaved={applySaved} />
       )}
     </div>
   )

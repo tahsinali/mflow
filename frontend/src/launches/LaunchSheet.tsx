@@ -1,15 +1,14 @@
 import { useState } from 'react'
-import { createLaunch, updateLaunch, addItem, type DirectoryUser } from './launchApi'
-import type { Launch, LaunchStage, LaunchStatus } from './types'
+import { createLaunch, updateLaunch, type DirectoryUser } from './launchApi'
+import type { Launch, LaunchStatus } from './types'
 
 const EXTERNAL = '__external__'
 const asDateInput = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : '')
 
 const NEW_CATEGORY = '__new__'
 
-export default function LaunchSheet({ launch, stages, directory, categories, onClose, onSaved }: {
+export default function LaunchSheet({ launch, directory, categories, onClose, onSaved }: {
   launch?: Launch
-  stages: { stage: LaunchStage; label: string }[]
   directory: DirectoryUser[]
   /** Product categories already in use — the dropdown's options. "+ Add New Category" coins one. */
   categories: string[]
@@ -27,9 +26,6 @@ export default function LaunchSheet({ launch, stages, directory, categories, onC
   const [targetLaunchDate, setTargetLaunchDate] = useState(asDateInput(launch?.targetLaunchDate))
   const [status, setStatus] = useState<LaunchStatus>(launch?.status ?? 'active')
   const [statusNote, setStatusNote] = useState(launch?.statusNote ?? '')
-
-  const [newStage, setNewStage] = useState<LaunchStage>('packaging')
-  const [newTitle, setNewTitle] = useState('')
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -56,15 +52,6 @@ export default function LaunchSheet({ launch, stages, directory, categories, onC
         : await createLaunch(body)
       onSaved(saved); onClose()
     } catch { setError('Could not save this launch.') } finally { setBusy(false) }
-  }
-
-  async function add() {
-    if (!editing || !newTitle.trim()) return
-    setBusy(true); setError('')
-    try {
-      const r = await addItem(launch!._id, { stage: newStage, title: newTitle.trim() })
-      setNewTitle(''); onSaved(r.launch)
-    } catch { setError('Could not add that item.') } finally { setBusy(false) }
   }
 
   return (
@@ -148,22 +135,6 @@ export default function LaunchSheet({ launch, stages, directory, categories, onC
               </div>
             )}
           </div>
-
-          {editing && (
-            <div className="space-y-2 rounded-xl border border-line bg-surface p-3">
-              <label className="text-[11px] font-semibold text-ink-soft">Add an item</label>
-              <div className="flex gap-2">
-                <select className="w-2/5 rounded border border-line bg-surface-solid p-2 text-sm text-ink"
-                  value={newStage} onChange={e => setNewStage(e.target.value as LaunchStage)}>
-                  {stages.map(s => <option key={s.stage} value={s.stage}>{s.label}</option>)}
-                </select>
-                <input className="flex-1 rounded border border-line bg-surface-solid p-2 text-sm text-ink"
-                  placeholder="Artwork brief" value={newTitle} onChange={e => setNewTitle(e.target.value)} />
-                <button disabled={busy || !newTitle.trim()} onClick={add}
-                  className="rounded-full border border-line px-3 text-xs font-bold text-ink-soft disabled:opacity-40">Add</button>
-              </div>
-            </div>
-          )}
 
           {error && <p className="text-xs font-semibold text-bad">{error}</p>}
 
