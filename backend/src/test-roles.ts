@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import mongoose from 'mongoose'
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import { ROLES, ROLE_PRIORITY, primaryRole } from './services/roles'
 import User from './models/User'
 
@@ -25,6 +27,22 @@ describe('role set stays internally consistent', () => {
 
   it('primaryRole resolves every role to itself, never to empty', () => {
     for (const r of ROLES) expect(primaryRole([r])).toBe(r)
+  })
+
+  // The FOURTH copy of the role list: frontend/src/auth/roles.ts. It is not a backend module, but it
+  // is load-bearing twice — it is the grantable-role list in Users & Roles, and its primaryRole()
+  // drives landing — so a role missing there is un-assignable in the UI and strands its holder on the
+  // fallback screen. That is exactly how npd_manager shipped broken (2026-08-30), caught only because
+  // Tahsin went looking for it in the dropdown. Reaching across the boundary is worth it here.
+  // Read as TEXT, not imported: importing across the workspace boundary puts a frontend file
+  // outside the backend tsconfig's rootDir and breaks `tsc --noEmit`. Parsing the literal keeps the
+  // guard while leaving the two compilations independent.
+  it('the FRONTEND role list matches the backend one', () => {
+    const src = readFileSync(join(__dirname, '../../frontend/src/auth/roles.ts'), 'utf8')
+    const literal = src.match(/export const ROLE_PRIORITY = \[([\s\S]*?)\]/)
+    expect(literal, 'could not find ROLE_PRIORITY in frontend/src/auth/roles.ts').toBeTruthy()
+    const feRoles = [...literal![1].matchAll(/'([a-z_]+)'/g)].map(m => m[1])
+    expect(feRoles.sort()).toEqual([...ROLE_PRIORITY].sort())
   })
 
   it('housekeeping is a real, assignable role', () => {
