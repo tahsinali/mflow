@@ -43,7 +43,8 @@ export interface PnlReport {
   costGapFlags?: CostGapFlag[]
   costWarnings?: CostWarning[]
   unmappedExpenses?: UnmappedExpense[]
-  unlogged: UnloggedBlock
+  // Optional so the page still renders against an older API that does not send it yet.
+  unlogged?: UnloggedBlock
 }
 export type PnlOverrides = Record<string, Record<string, number>>   // lineKey -> channelKey -> ₹
 

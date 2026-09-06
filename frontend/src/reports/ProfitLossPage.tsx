@@ -521,32 +521,32 @@ export default function ProfitLossPage() {
           committed statement (bank total − logged total, clamped at zero), so a payment logged with a
           rounded amount or paid net of TDS can never be counted twice. Opt-in per month: until it is
           added, the figures above exclude it. */}
-      {report && mode === 'actuals' && (
+      {report?.unlogged && mode === 'actuals' && (
         <div className="mt-4 border rounded-lg p-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-semibold">Unlogged Expenses</h2>
             <span className="text-xs text-ink-soft">
-              {report.unlogged.statementsFound > 0
-                ? `from ${report.unlogged.accounts.join(' + ')} · ${monthLabel(month)}`
+              {report.unlogged!.statementsFound > 0
+                ? `from ${report.unlogged!.accounts.join(' + ')} · ${monthLabel(month)}`
                 : monthLabel(month)}
             </span>
           </div>
 
-          {report.unlogged.statementsFound === 0 ? (
+          {report.unlogged!.statementsFound === 0 ? (
             <p className="text-sm text-ink-soft mt-2">
               No bank statement has been committed for {monthLabel(month)}, so there is nothing to compare against.
               Upload and commit it on the Bank Statements page to see what the team missed logging.
             </p>
-          ) : report.unlogged.total === 0 ? (
+          ) : report.unlogged!.total === 0 ? (
             <p className="text-sm text-good mt-2">
               Every bank debit that would affect this P&L is already logged as an expense. Nothing to add.
             </p>
           ) : (
             <>
               <p className="text-sm text-ink-soft mt-2">
-                The bank shows <b>{rupees(report.unlogged.total)}</b> of spend in {report.unlogged.rows.length} categor
-                {report.unlogged.rows.length === 1 ? 'y' : 'ies'} beyond what was logged as expenses.
-                {report.unlogged.applied
+                The bank shows <b>{rupees(report.unlogged!.total)}</b> of spend in {report.unlogged!.rows.length} categor
+                {report.unlogged!.rows.length === 1 ? 'y' : 'ies'} beyond what was logged as expenses.
+                {report.unlogged!.applied
                   ? ' It is included in the figures above, spread across channels by revenue share.'
                   : ' It is NOT in the figures above — the P&L understates cost by this much.'}
                 {' '}Categories costed elsewhere (raw materials, packing, wages, capex, transfers) are never counted here.
@@ -563,7 +563,7 @@ export default function ProfitLossPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {report.unlogged.rows.map(r => (
+                    {report.unlogged!.rows.map(r => (
                       <tr key={r.categoryKey} className="border-t border-line">
                         <td className="p-1 pr-4">{r.categoryLabel}</td>
                         <td className="p-1 pr-4 text-ink-soft">{lineLabel(r.misLine)}</td>
@@ -574,23 +574,23 @@ export default function ProfitLossPage() {
                     ))}
                     <tr className="border-t border-line font-semibold">
                       <td className="p-1 pr-4" colSpan={4}>Total</td>
-                      <td className="p-1 pr-4 text-right tabular-nums">{rupees(report.unlogged.total)}</td>
+                      <td className="p-1 pr-4 text-right tabular-nums">{rupees(report.unlogged!.total)}</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
               <div className="mt-3 flex items-center gap-3">
                 <button
-                  onClick={() => toggleUnlogged(!report.unlogged.applied)}
+                  onClick={() => toggleUnlogged(!report.unlogged!.applied)}
                   disabled={unloggedBusy}
                   className={`px-3 py-1.5 rounded text-sm font-medium disabled:opacity-50 ${
-                    report.unlogged.applied ? 'border border-line' : 'bg-ink text-canvas'}`}
+                    report.unlogged!.applied ? 'border border-line' : 'bg-ink text-canvas'}`}
                 >
                   {unloggedBusy ? 'Working…'
-                    : report.unlogged.applied ? 'Remove from MIS'
-                    : `Add unlogged expenses from bank statement (${rupees(report.unlogged.total)})`}
+                    : report.unlogged!.applied ? 'Remove from MIS'
+                    : `Add unlogged expenses from bank statement (${rupees(report.unlogged!.total)})`}
                 </button>
-                {report.unlogged.applied && <span className="text-xs text-good">Included in the figures above.</span>}
+                {report.unlogged!.applied && <span className="text-xs text-good">Included in the figures above.</span>}
               </div>
             </>
           )}
