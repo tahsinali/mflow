@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides } from './api'
+import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const lakh = (n: number) => `₹${(Math.round(Number(n) || 0) / 100000).toFixed(2)}L`
@@ -67,6 +67,21 @@ export default function ProfitLossPage() {
     (key: string) => report?.lines.find(l => l.key === key)?.label ?? key,
     [report],
   )
+  // Unlogged rows grouped by the P&L line they feed. Several categories can share one line
+  // (Electricity + Generator/Diesel → Electric Bill; six categories → Others), so a category row on
+  // its own never reconciles against the line above — the group total is what moves the waterfall.
+  const unloggedGroups = useMemo(() => {
+    const by = new Map<string, UnloggedExpense[]>()
+    for (const r of report?.unlogged?.rows ?? []) by.set(r.misLine, [...(by.get(r.misLine) ?? []), r])
+    return [...by.entries()]
+      .map(([misLine, rows]) => ({
+        misLine, rows,
+        bank: rows.reduce((t, r) => t + r.bankTotal, 0),
+        logged: rows.reduce((t, r) => t + r.loggedTotal, 0),
+        adjustment: rows.reduce((t, r) => t + r.adjustment, 0),
+      }))
+      .sort((a, b) => Math.abs(b.adjustment) - Math.abs(a.adjustment))
+  }, [report])
   const channels = useMemo(() => report ? [...report.channels, ...addedChannels] : [], [report, addedChannels])
   const baseCell = useMemo(() => {
     const m: Record<string, Record<string, number>> = {}
@@ -548,6 +563,7 @@ export default function ProfitLossPage() {
                 and the expense log disagree by <b>{rupees(report.unlogged!.total)}</b> net.
                 Applying it makes the <b>statement authoritative for every category it covers</b> — each one below is
                 restated to its bank total, while categories the statement does not mention keep what was logged.
+                Rows are grouped by the P&amp;L line they feed, since several categories can share one line.
                 {report.unlogged!.applied
                   ? ' It is included in the figures above, spread across channels by revenue share.'
                   : ' It is NOT in the figures above.'}
@@ -557,27 +573,37 @@ export default function ProfitLossPage() {
                 <table className="min-w-full text-sm">
                   <thead>
                     <tr className="text-left text-ink-faint text-[11px] uppercase tracking-wide">
-                      <th className="p-1 pr-4">Category</th>
-                      <th className="p-1 pr-4">MIS line</th>
+                      <th className="p-1 pr-4">MIS line / category</th>
                       <th className="p-1 pr-4 text-right">Bank</th>
                       <th className="p-1 pr-4 text-right">Logged</th>
                       <th className="p-1 pr-4 text-right">Difference</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {report.unlogged!.rows.map(r => (
-                      <tr key={r.categoryKey} className="border-t border-line">
-                        <td className="p-1 pr-4">{r.categoryLabel}</td>
-                        <td className="p-1 pr-4 text-ink-soft">{lineLabel(r.misLine)}</td>
-                        <td className="p-1 pr-4 text-right tabular-nums">{rupees(r.bankTotal)}</td>
-                        <td className="p-1 pr-4 text-right tabular-nums">{rupees(r.loggedTotal)}</td>
-                        <td className={`p-1 pr-4 text-right tabular-nums font-semibold ${r.adjustment < 0 ? 'text-ink-soft' : ''}`}>
-                          {r.adjustment > 0 ? '+' : ''}{rupees(r.adjustment)}
-                        </td>
-                      </tr>
+                    {unloggedGroups.map(g => (
+                      <Fragment key={g.misLine}>
+                        <tr className="border-t border-line font-semibold">
+                          <td className="p-1 pr-4">{lineLabel(g.misLine)}</td>
+                          <td className="p-1 pr-4 text-right tabular-nums">{rupees(g.bank)}</td>
+                          <td className="p-1 pr-4 text-right tabular-nums">{rupees(g.logged)}</td>
+                          <td className={`p-1 pr-4 text-right tabular-nums ${g.adjustment < 0 ? 'text-ink-soft' : ''}`}>
+                            {g.adjustment > 0 ? '+' : ''}{rupees(g.adjustment)}
+                          </td>
+                        </tr>
+                        {g.rows.length > 1 && g.rows.map(r => (
+                          <tr key={r.categoryKey} className="text-ink-soft">
+                            <td className="p-1 pr-4 pl-5">{r.categoryLabel}</td>
+                            <td className="p-1 pr-4 text-right tabular-nums">{rupees(r.bankTotal)}</td>
+                            <td className="p-1 pr-4 text-right tabular-nums">{rupees(r.loggedTotal)}</td>
+                            <td className="p-1 pr-4 text-right tabular-nums">
+                              {r.adjustment > 0 ? '+' : ''}{rupees(r.adjustment)}
+                            </td>
+                          </tr>
+                        ))}
+                      </Fragment>
                     ))}
-                    <tr className="border-t border-line font-semibold">
-                      <td className="p-1 pr-4" colSpan={4}>Net</td>
+                    <tr className="border-t-2 border-line font-semibold">
+                      <td className="p-1 pr-4" colSpan={3}>Net</td>
                       <td className="p-1 pr-4 text-right tabular-nums">
                         {report.unlogged!.total > 0 ? '+' : ''}{rupees(report.unlogged!.total)}
                       </td>
