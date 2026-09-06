@@ -244,7 +244,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   // that class of double-count impossible: if the logged total already covers the bank total, the
   // adjustment is zero regardless of whether any individual rows line up.
   //
-  //   adjustment = max(0, bankTotal − loggedTotal)   per category, per month
+  //   adjustment = bankTotal − loggedTotal   per category, per month (signed)
   //
   // Only categories whose misLine is set and NOT 'excluded' participate, which is precisely "this
   // rupee would have moved the P&L". That automatically skips raw materials and packing (costed from
@@ -252,9 +252,17 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   // and inter-account transfers — all of which appear as large bank debits and none of which belong
   // in an expense pool. No separate watch-list to maintain: remap a category and this follows.
   //
-  // Clamped at zero per category, never netted across them. A category logged ABOVE its bank total
-  // (cash payments, another account, a bill logged gross) is left alone — it is real cost with weak
-  // bank evidence, and letting it cancel a genuine shortfall elsewhere would hide the shortfall.
+  // SIGNED per category, not clamped: a category logged ABOVE its bank total contributes a NEGATIVE
+  // adjustment. The rule is that the statement is authoritative wherever it has data, so after the
+  // adjustment each in-scope category resolves to its BANK total if the statement covers it, and to
+  // its LOGGED total if it does not:
+  //
+  //   pool = Σ bank_c  (categories the statement covers)  +  Σ logged_c  (categories it does not)
+  //
+  // which is why a pool can never be driven negative by this. The cost of the rule is that a real
+  // payment made in cash, or from an account whose statement was not uploaded, reads as an
+  // over-log and pulls its line DOWN — so every account the business pays from should be uploaded
+  // for the month before the adjustment is applied.
   //
   // Reimbursement lines count toward loggedTotal alongside expenses: the claim already put the cost
   // in the pool, and its payout to the employee shows in the statement, so omitting it would add the
@@ -276,7 +284,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   for (const [key, bankTotal] of bankByCategory) {
     const loggedTotal = loggedByCategory.get(key) ?? 0
     const adjustment = bankTotal - loggedTotal
-    if (adjustment <= 0) continue
+    if (adjustment === 0) continue
     const line = misLineByKey.get(key)!
     if (unloggedApplied) expensePool.set(line, (expensePool.get(line) ?? 0) + adjustment)
     unloggedRows.push({ categoryKey: key, categoryLabel: catLabelByKey.get(key) ?? key, misLine: line, bankTotal, loggedTotal, adjustment })

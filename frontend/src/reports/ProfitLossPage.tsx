@@ -537,18 +537,20 @@ export default function ProfitLossPage() {
               No bank statement has been committed for {monthLabel(month)}, so there is nothing to compare against.
               Upload and commit it on the Bank Statements page to see what the team missed logging.
             </p>
-          ) : report.unlogged!.total === 0 ? (
+          ) : report.unlogged!.rows.length === 0 ? (
             <p className="text-sm text-good mt-2">
-              Every bank debit that would affect this P&L is already logged as an expense. Nothing to add.
+              Every bank debit that would affect this P&L is already logged as an expense, to the rupee. Nothing to adjust.
             </p>
           ) : (
             <>
               <p className="text-sm text-ink-soft mt-2">
-                The bank shows <b>{rupees(report.unlogged!.total)}</b> of spend in {report.unlogged!.rows.length} categor
-                {report.unlogged!.rows.length === 1 ? 'y' : 'ies'} beyond what was logged as expenses.
+                Across {report.unlogged!.rows.length} categor{report.unlogged!.rows.length === 1 ? 'y' : 'ies'} the bank
+                and the expense log disagree by <b>{rupees(report.unlogged!.total)}</b> net.
+                Applying it makes the <b>statement authoritative for every category it covers</b> — each one below is
+                restated to its bank total, while categories the statement does not mention keep what was logged.
                 {report.unlogged!.applied
                   ? ' It is included in the figures above, spread across channels by revenue share.'
-                  : ' It is NOT in the figures above — the P&L understates cost by this much.'}
+                  : ' It is NOT in the figures above.'}
                 {' '}Categories costed elsewhere (raw materials, packing, wages, capex, transfers) are never counted here.
               </p>
               <div className="overflow-x-auto mt-2">
@@ -559,7 +561,7 @@ export default function ProfitLossPage() {
                       <th className="p-1 pr-4">MIS line</th>
                       <th className="p-1 pr-4 text-right">Bank</th>
                       <th className="p-1 pr-4 text-right">Logged</th>
-                      <th className="p-1 pr-4 text-right">Unlogged</th>
+                      <th className="p-1 pr-4 text-right">Difference</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -569,12 +571,16 @@ export default function ProfitLossPage() {
                         <td className="p-1 pr-4 text-ink-soft">{lineLabel(r.misLine)}</td>
                         <td className="p-1 pr-4 text-right tabular-nums">{rupees(r.bankTotal)}</td>
                         <td className="p-1 pr-4 text-right tabular-nums">{rupees(r.loggedTotal)}</td>
-                        <td className="p-1 pr-4 text-right tabular-nums font-semibold">{rupees(r.adjustment)}</td>
+                        <td className={`p-1 pr-4 text-right tabular-nums font-semibold ${r.adjustment < 0 ? 'text-ink-soft' : ''}`}>
+                          {r.adjustment > 0 ? '+' : ''}{rupees(r.adjustment)}
+                        </td>
                       </tr>
                     ))}
                     <tr className="border-t border-line font-semibold">
-                      <td className="p-1 pr-4" colSpan={4}>Total</td>
-                      <td className="p-1 pr-4 text-right tabular-nums">{rupees(report.unlogged!.total)}</td>
+                      <td className="p-1 pr-4" colSpan={4}>Net</td>
+                      <td className="p-1 pr-4 text-right tabular-nums">
+                        {report.unlogged!.total > 0 ? '+' : ''}{rupees(report.unlogged!.total)}
+                      </td>
                     </tr>
                   </tbody>
                 </table>
@@ -588,7 +594,7 @@ export default function ProfitLossPage() {
                 >
                   {unloggedBusy ? 'Working…'
                     : report.unlogged!.applied ? 'Remove from MIS'
-                    : `Add unlogged expenses from bank statement (${rupees(report.unlogged!.total)})`}
+                    : `Add unlogged expenses from bank statement (${report.unlogged!.total > 0 ? '+' : ''}${rupees(report.unlogged!.total)})`}
                 </button>
                 {report.unlogged!.applied && <span className="text-xs text-good">Included in the figures above.</span>}
               </div>

@@ -482,19 +482,34 @@ describe('computePnlReport', () => {
       expect(line(on, 'outward_logistics').cells.G2).toBe(Math.round(8000 * 1 / 3))
     })
 
-    test('clamps per category: a category logged ABOVE its bank total never nets against another', async () => {
+    test('nets signed: the statement is authoritative for every category it covers', async () => {
       await seedTwoChannel(); await setCats()
-      await expense('electricity', 9000)                                    // logged >> bank
+      await expense('electricity', 9000)                                    // + seed's 1000 = 10000 logged
       await expense('outward_logistics', 1000)
       await stmt('2026-08', [debit('electricity', 1000), debit('outward_logistics', 4000)])
       const { setUnloggedApplied } = await import('./services/misOverride')
       await setUnloggedApplied(orgId, '2026-08', true, 'u')
       const rep = await report()
-      // electricity surplus (−8000) is dropped, NOT used to cancel outward's +3000 shortfall
-      expect(rep.unlogged.rows.map((r: any) => r.categoryKey)).toEqual(['outward_logistics'])
-      expect(rep.unlogged.total).toBe(3000)
-      expect(line(rep, 'outward_logistics').combined).toBe(4000)            // 1000 logged + 3000 adj
-      expect(line(rep, 'electricity').combined).toBe(9000 + 1000)           // seed's 1000 + this 9000, no adj
+      const row = (k: string) => rep.unlogged.rows.find((r: any) => r.categoryKey === k)!
+      expect(row('outward_logistics').adjustment).toBe(3000)                 // 4000 bank − 1000 logged
+      expect(row('electricity').adjustment).toBe(-9000)                      // 1000 bank − 10000 logged
+      expect(rep.unlogged.total).toBe(-6000)
+      // each covered category resolves to its BANK total — that is the whole rule
+      expect(line(rep, 'outward_logistics').combined).toBe(4000)
+      expect(line(rep, 'electricity').combined).toBe(1000)
+    })
+
+    test('a negative adjustment can never drive a pool below zero', async () => {
+      await seedTwoChannel(); await setCats()
+      // two categories share sga_others; one is covered by the statement, one is not
+      await expense('consumables', 3000)
+      await stmt('2026-08', [debit('consumables', 200)])
+      const { setUnloggedApplied } = await import('./services/misOverride')
+      await setUnloggedApplied(orgId, '2026-08', true, 'u')
+      const rep = await report()
+      expect(rep.unlogged.total).toBe(-2800)
+      expect(line(rep, 'sga_others').combined).toBe(200)                     // bank total, not negative
+      expect(line(rep, 'sga_others').combined).toBeGreaterThanOrEqual(0)
     })
 
     test("categories whose misLine is 'excluded' are ignored — raw materials are costed on dispatch", async () => {
