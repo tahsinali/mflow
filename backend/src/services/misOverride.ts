@@ -34,3 +34,25 @@ export async function setOverrides(orgId: string, month: string, overrides: Over
     { upsert: true },
   )
 }
+
+/** Whether the month's unlogged bank-spend adjustment is folded into the P&L (services/pnl.ts). */
+export async function getUnloggedApplied(orgId: string, month: string): Promise<boolean> {
+  const doc = await MisOverride.findOne({ orgId, month }).select('unloggedApplied').lean() as any
+  return !!doc?.unloggedApplied
+}
+
+/** Turn the month's unlogged adjustment on or off. Upserts the same one-doc-per-month record. */
+export async function setUnloggedApplied(orgId: string, month: string, applied: boolean, uid: string): Promise<void> {
+  await MisOverride.updateOne(
+    { orgId, month },
+    {
+      $set: {
+        unloggedApplied: applied, updatedBy: uid,
+        unloggedAppliedAt: applied ? new Date() : null,
+        unloggedAppliedBy: applied ? uid : '',
+      },
+      $setOnInsert: { orgId, month },
+    },
+    { upsert: true },
+  )
+}

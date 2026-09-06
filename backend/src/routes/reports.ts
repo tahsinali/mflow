@@ -1,7 +1,7 @@
 import { Router, Response } from 'express'
 import { requireAuth, hasMoneyAccess, hasRole } from '../middleware/auth'
 import { computePnlReport } from '../services/pnl'
-import { sanitizeOverrides, setOverrides } from '../services/misOverride'
+import { sanitizeOverrides, setOverrides, setUnloggedApplied } from '../services/misOverride'
 import { computeCashFlowStatement, redactIncome } from '../services/cashFlowStatement'
 import { istMonth } from '../services/recurringExpenses'
 import { computeSkuProfitReport } from '../services/skuProfit'
@@ -39,6 +39,19 @@ router.put('/pnl/overrides', requireAuth, async (req, res) => {
     await setOverrides(res.locals.orgId, month, clean, res.locals.uid)
     res.json({ ok: true, overrides: clean })
   } catch (err) { console.error('[reports.pnl.overrides]', err); res.status(400).json({ error: 'pnl_overrides_failed' }) }
+})
+
+// Pull the month's unlogged bank spend into (or back out of) the MIS cost lines. Opt-in per month —
+// see the unlogged-expense block in services/pnl.ts for how the adjustment is derived.
+router.put('/pnl/unlogged', requireAuth, async (req, res) => {
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const month = monthOrNull(req.body?.month)
+    if (!month) return res.status(400).json({ error: 'invalid_month' })
+    if (typeof req.body?.applied !== 'boolean') return res.status(400).json({ error: 'invalid_applied' })
+    await setUnloggedApplied(res.locals.orgId, month, req.body.applied, res.locals.uid)
+    res.json({ ok: true, applied: req.body.applied })
+  } catch (err) { console.error('[reports.pnl.unlogged]', err); res.status(400).json({ error: 'pnl_unlogged_failed' }) }
 })
 
 // ── Cash Flow Statement (direct method, bank-authoritative) ──────────────────

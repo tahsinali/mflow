@@ -22,9 +22,10 @@ import ClientSkuMapping from '../models/ClientSkuMapping'
 import Expense from '../models/Expense'
 import ReimbursementClaim from '../models/ReimbursementClaim'
 import Organization from '../models/Organization'
+import BankStatement from '../models/BankStatement'
 import { istMonthRange } from './misMonth'
 import { labourByRole } from './payroll'
-import { getOverrides } from './misOverride'
+import { getOverrides, getUnloggedApplied } from './misOverride'
 import {
   getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit,
   CostGapFlag, CostWarning, UnmappedExpense,
@@ -35,6 +36,20 @@ const DISPATCHED = [...DISPATCHED_STATUSES]
 const r0 = (n: number) => Math.round(n)
 
 export interface PnlChannel { key: string; name: string }
+// One category's bank-vs-MFlow shortfall for the month. `adjustment` is what was ADDED to the
+// P&L pool for `misLine` — see the unlogged-expense block in computeBase for the rationale.
+export interface UnloggedExpense {
+  categoryKey: string; categoryLabel: string; misLine: string
+  bankTotal: number; loggedTotal: number; adjustment: number
+}
+// Always present, so the UI can distinguish "nothing unlogged" from "no statement to check against".
+export interface UnloggedBlock {
+  statementsFound: number; accounts: string[]
+  /** True when this month's adjustment is folded into the cost lines. Off until pulled in. */
+  applied: boolean
+  /** Σ adjustment — what WOULD be added when off, what IS added when on. */
+  total: number; rows: UnloggedExpense[]
+}
 export interface PnlLineOut {
   key: string; label: string; tier: PnlTier | 'subtotal'; kind: 'line' | 'subtotal'
   manual: boolean; credit: boolean; cells: Record<string, number>; combined: number; pct: number; bps: number
@@ -56,6 +71,8 @@ export interface PnlReport {
   costWarnings?: CostWarning[]
   // Expenses whose category no longer exists in config → dropped from the P&L by accident. Absent when none.
   unmappedExpenses?: UnmappedExpense[]
+  // Bank spend the team never logged as an Expense, folded into the cost lines. Always present.
+  unlogged: UnloggedBlock
 }
 
 const prevMonth = (month: string): string => {
@@ -76,6 +93,7 @@ interface PnlBase {
   costGapFlags: CostGapFlag[]
   costWarnings: CostWarning[]
   unmappedExpenses: UnmappedExpense[]
+  unlogged: UnloggedBlock
 }
 
 async function computeBase(orgId: string, month: string, now: Date = new Date()): Promise<PnlBase> {
@@ -174,7 +192,12 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   // the SAME explicit, user-defined map for either source. No AI/heuristic matching: it's a plain dict.
   const org = await Organization.findOne({ slug: orgId }).select('settings.expenseCategories').lean() as any
   const misLineByKey = new Map<string, string>((org?.settings?.expenseCategories || []).map((c: any) => [c.key, c.misLine || 'excluded']))
+  const catLabelByKey = new Map<string, string>((org?.settings?.expenseCategories || []).map((c: any) => [c.key, c.label || c.key]))
   const expensePool = new Map<string, number>()
+  // Per-CATEGORY logged total, for the unlogged-expense reconciliation below. Kept separately from
+  // expensePool (which is keyed by misLine) because several categories share one P&L line — netting
+  // against the bank has to happen at the category the statement was tagged with, not the line.
+  const loggedByCategory = new Map<string, number>()
   // Hardening: a line whose categoryKey isn't in the config at all (renamed/deleted category —
   // categoryKey is snapshotted at log time) would silently resolve to 'excluded' and drop out of the
   // P&L. Collect those separately and disclose them, so accidental drops can't hide as intentional
@@ -195,6 +218,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       if (line === 'excluded') continue          // deliberate: not in P&L (costed elsewhere)
       if (!line) { flagUnmapped(l, 'unmapped_misline'); continue }  // category exists but misLine never chosen
       expensePool.set(line, (expensePool.get(line) ?? 0) + (l.amount || 0))
+      loggedByCategory.set(l.categoryKey, (loggedByCategory.get(l.categoryKey) ?? 0) + (l.amount || 0))
     }
   }
   const expenses = await Expense.find({ orgId, status: { $in: ['verified', 'logged'] } }).select('lines').lean() as any[]
@@ -206,6 +230,65 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   // They feed the identical misLine map (and the same unmapped disclosure).
   const reimbs = await ReimbursementClaim.find({ orgId, status: { $in: ['submitted', 'needs_info', 'approved', 'paid'] } }).select('lines').lean() as any[]
   for (const rc of reimbs) accrue(rc.lines)
+
+  // ── Unlogged bank spend ───────────────────────────────────────────────────────────────────────
+  // The team pays porters, couriers and small suppliers by UPI from the business account but does
+  // not always log an Expense — so the P&L understates cost by whatever they missed. The committed
+  // bank statement is the ground truth for cash that actually left, and its debit lines carry the
+  // SAME categoryKey chart as Expense lines, so the two are directly comparable.
+  //
+  // The comparison is deliberately done at CATEGORY TOTAL level, never per transaction. Per-payment
+  // matching (amount + date window) empirically pairs only ~57% of debits — the team rounds amounts,
+  // rent is paid net of TDS while logged gross, some bills are paid in cash — and every unpaired
+  // debit would then be added on top of an expense that is already in the pool. Netting totals makes
+  // that class of double-count impossible: if the logged total already covers the bank total, the
+  // adjustment is zero regardless of whether any individual rows line up.
+  //
+  //   adjustment = max(0, bankTotal − loggedTotal)   per category, per month
+  //
+  // Only categories whose misLine is set and NOT 'excluded' participate, which is precisely "this
+  // rupee would have moved the P&L". That automatically skips raw materials and packing (costed from
+  // GrainLot/MaterialBom on dispatch), wages/overtime (costed from payroll), capex, loan repayments
+  // and inter-account transfers — all of which appear as large bank debits and none of which belong
+  // in an expense pool. No separate watch-list to maintain: remap a category and this follows.
+  //
+  // Clamped at zero per category, never netted across them. A category logged ABOVE its bank total
+  // (cash payments, another account, a bill logged gross) is left alone — it is real cost with weak
+  // bank evidence, and letting it cancel a genuine shortfall elsewhere would hide the shortfall.
+  //
+  // Reimbursement lines count toward loggedTotal alongside expenses: the claim already put the cost
+  // in the pool, and its payout to the employee shows in the statement, so omitting it would add the
+  // same rupee twice.
+  const stmts = await BankStatement.find({ orgId, month, status: 'committed' })
+    .select('accountLabel lines').lean() as any[]
+  const bankByCategory = new Map<string, number>()
+  for (const st of stmts)
+    for (const l of st.lines || []) {
+      if (l.direction !== 'out' || !l.categoryKey) continue
+      const line = misLineByKey.get(l.categoryKey)
+      if (!line || line === 'excluded') continue
+      bankByCategory.set(l.categoryKey, (bankByCategory.get(l.categoryKey) ?? 0) + (l.amount || 0))
+    }
+  // The shortfall is ALWAYS computed (so the report can show what is available to pull in, and say
+  // so when no statement has been committed) but only enters expensePool once the month is opted in.
+  const unloggedApplied = await getUnloggedApplied(orgId, month)
+  const unloggedRows: UnloggedExpense[] = []
+  for (const [key, bankTotal] of bankByCategory) {
+    const loggedTotal = loggedByCategory.get(key) ?? 0
+    const adjustment = bankTotal - loggedTotal
+    if (adjustment <= 0) continue
+    const line = misLineByKey.get(key)!
+    if (unloggedApplied) expensePool.set(line, (expensePool.get(line) ?? 0) + adjustment)
+    unloggedRows.push({ categoryKey: key, categoryLabel: catLabelByKey.get(key) ?? key, misLine: line, bankTotal, loggedTotal, adjustment })
+  }
+  unloggedRows.sort((a, b) => b.adjustment - a.adjustment)
+  const unlogged: UnloggedBlock = {
+    statementsFound: stmts.length,
+    accounts: stmts.map(s => s.accountLabel),
+    applied: unloggedApplied,
+    total: unloggedRows.reduce((s, r) => s + r.adjustment, 0),
+    rows: unloggedRows,
+  }
 
   // Payroll pools by bucket.
   const labour = await labourByRole(orgId, month, now)
@@ -243,7 +326,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
 
   const wageProRata = labour.source === 'estimate' && labour.proRata.fraction < 1
     ? { day: labour.proRata.day, days: labour.proRata.days } : null
-  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source, wageProRata, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()] }
+  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source, wageProRata, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged }
 }
 
 // Combined-level % of revenue for every line + subtotal of a base (used for bps comparison).
@@ -323,5 +406,6 @@ export async function computePnlReport(orgId: string, month: string, compareMont
     ...(pb.costGapFlags.length ? { costGapFlags: pb.costGapFlags } : {}),
     ...(pb.costWarnings.length ? { costWarnings: pb.costWarnings } : {}),
     ...(pb.unmappedExpenses.length ? { unmappedExpenses: pb.unmappedExpenses } : {}),
+    unlogged: pb.unlogged,
   }
 }

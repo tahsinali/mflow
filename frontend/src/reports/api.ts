@@ -20,6 +20,18 @@ export interface CostWarning { channel: string; clientName: string; sku: string;
 // Expense/reimbursement spend that reaches no P&L line by accident (unknown category, or a category
 // whose MIS line was never chosen) — dropped from the P&L until re-tagged/mapped.
 export interface UnmappedExpense { categoryKey: string; categoryLabel: string; amount: number; count: number; reason: 'unknown_category' | 'unmapped_misline' }
+// Bank spend the team never logged as an Expense. Netted PER CATEGORY (bank total − logged total,
+// clamped at zero) against the month's committed statements, and folded into that category's MIS line
+// only once `applied` is true. `statementsFound: 0` means there is nothing to compare against yet.
+export interface UnloggedExpense {
+  categoryKey: string; categoryLabel: string; misLine: string
+  bankTotal: number; loggedTotal: number; adjustment: number
+}
+export interface UnloggedBlock {
+  statementsFound: number; accounts: string[]
+  applied: boolean
+  total: number; rows: UnloggedExpense[]
+}
 export interface PnlReport {
   month: string; compareMonth: string | null
   channels: PnlChannel[]
@@ -31,6 +43,7 @@ export interface PnlReport {
   costGapFlags?: CostGapFlag[]
   costWarnings?: CostWarning[]
   unmappedExpenses?: UnmappedExpense[]
+  unlogged: UnloggedBlock
 }
 export type PnlOverrides = Record<string, Record<string, number>>   // lineKey -> channelKey -> ₹
 
@@ -38,6 +51,9 @@ export const fetchPnl = (month: string, compare?: string | null) =>
   apiGet<PnlReport>(`/reports/pnl?month=${month}` + (compare === undefined ? '' : `&compare=${compare ?? ''}`))
 export const savePnlOverrides = (month: string, overrides: PnlOverrides) =>
   apiPut<{ ok: boolean; overrides: PnlOverrides }>('/reports/pnl/overrides', { month, overrides })
+/** Pull the month's unlogged bank spend into the MIS cost lines (or take it back out). */
+export const setPnlUnlogged = (month: string, applied: boolean) =>
+  apiPut<{ ok: boolean; applied: boolean }>('/reports/pnl/unlogged', { month, applied })
 
 // A wage row is keyed on a worker (userId), not a typed name. `inherited` means the effective rate
 // for the viewed month comes from an EARLIER month's row — editing it ALWAYS adds/corrects the row

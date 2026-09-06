@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { fetchPnl, savePnlOverrides, type PnlReport, type PnlOverrides } from './api'
+import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const lakh = (n: number) => `₹${(Math.round(Number(n) || 0) / 100000).toFixed(2)}L`
@@ -30,6 +30,7 @@ export default function ProfitLossPage() {
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [buffer, setBuffer] = useState('')
   const [scenarios, setScenarios] = useState<Scenario[]>([])
+  const [unloggedBusy, setUnloggedBusy] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -50,7 +51,22 @@ export default function ProfitLossPage() {
     setMode(m)
   }
 
+  // Pull the month's unlogged bank spend into the cost lines (or take it back out), then reload so
+  // every line, subtotal and channel column reflects it. Persisted per month — see MisOverride.
+  const toggleUnlogged = async (applied: boolean) => {
+    setUnloggedBusy(true)
+    try { await setPnlUnlogged(month, applied); await load() }
+    catch { setErr('Could not update the unlogged-expense adjustment.') }
+    finally { setUnloggedBusy(false) }
+  }
+
   // ── derived model ───────────────────────────────────────────────────────────
+  // misLine key → its display label, for the Unlogged Expenses table (the report already carries
+  // every line's label, so there is no second taxonomy to keep in sync).
+  const lineLabel = useCallback(
+    (key: string) => report?.lines.find(l => l.key === key)?.label ?? key,
+    [report],
+  )
   const channels = useMemo(() => report ? [...report.channels, ...addedChannels] : [], [report, addedChannels])
   const baseCell = useMemo(() => {
     const m: Record<string, Record<string, number>> = {}
@@ -497,6 +513,87 @@ export default function ProfitLossPage() {
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* ── Unlogged Expenses ──────────────────────────────────────────────────
+          Bank spend with no matching Expense record. Compared per CATEGORY against the month's
+          committed statement (bank total − logged total, clamped at zero), so a payment logged with a
+          rounded amount or paid net of TDS can never be counted twice. Opt-in per month: until it is
+          added, the figures above exclude it. */}
+      {report && mode === 'actuals' && (
+        <div className="mt-4 border rounded-lg p-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-semibold">Unlogged Expenses</h2>
+            <span className="text-xs text-ink-soft">
+              {report.unlogged.statementsFound > 0
+                ? `from ${report.unlogged.accounts.join(' + ')} · ${monthLabel(month)}`
+                : monthLabel(month)}
+            </span>
+          </div>
+
+          {report.unlogged.statementsFound === 0 ? (
+            <p className="text-sm text-ink-soft mt-2">
+              No bank statement has been committed for {monthLabel(month)}, so there is nothing to compare against.
+              Upload and commit it on the Bank Statements page to see what the team missed logging.
+            </p>
+          ) : report.unlogged.total === 0 ? (
+            <p className="text-sm text-good mt-2">
+              Every bank debit that would affect this P&L is already logged as an expense. Nothing to add.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-ink-soft mt-2">
+                The bank shows <b>{rupees(report.unlogged.total)}</b> of spend in {report.unlogged.rows.length} categor
+                {report.unlogged.rows.length === 1 ? 'y' : 'ies'} beyond what was logged as expenses.
+                {report.unlogged.applied
+                  ? ' It is included in the figures above, spread across channels by revenue share.'
+                  : ' It is NOT in the figures above — the P&L understates cost by this much.'}
+                {' '}Categories costed elsewhere (raw materials, packing, wages, capex, transfers) are never counted here.
+              </p>
+              <div className="overflow-x-auto mt-2">
+                <table className="min-w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-ink-faint text-[11px] uppercase tracking-wide">
+                      <th className="p-1 pr-4">Category</th>
+                      <th className="p-1 pr-4">MIS line</th>
+                      <th className="p-1 pr-4 text-right">Bank</th>
+                      <th className="p-1 pr-4 text-right">Logged</th>
+                      <th className="p-1 pr-4 text-right">Unlogged</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.unlogged.rows.map(r => (
+                      <tr key={r.categoryKey} className="border-t border-line">
+                        <td className="p-1 pr-4">{r.categoryLabel}</td>
+                        <td className="p-1 pr-4 text-ink-soft">{lineLabel(r.misLine)}</td>
+                        <td className="p-1 pr-4 text-right tabular-nums">{rupees(r.bankTotal)}</td>
+                        <td className="p-1 pr-4 text-right tabular-nums">{rupees(r.loggedTotal)}</td>
+                        <td className="p-1 pr-4 text-right tabular-nums font-semibold">{rupees(r.adjustment)}</td>
+                      </tr>
+                    ))}
+                    <tr className="border-t border-line font-semibold">
+                      <td className="p-1 pr-4" colSpan={4}>Total</td>
+                      <td className="p-1 pr-4 text-right tabular-nums">{rupees(report.unlogged.total)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-3 flex items-center gap-3">
+                <button
+                  onClick={() => toggleUnlogged(!report.unlogged.applied)}
+                  disabled={unloggedBusy}
+                  className={`px-3 py-1.5 rounded text-sm font-medium disabled:opacity-50 ${
+                    report.unlogged.applied ? 'border border-line' : 'bg-ink text-canvas'}`}
+                >
+                  {unloggedBusy ? 'Working…'
+                    : report.unlogged.applied ? 'Remove from MIS'
+                    : `Add unlogged expenses from bank statement (${rupees(report.unlogged.total)})`}
+                </button>
+                {report.unlogged.applied && <span className="text-xs text-good">Included in the figures above.</span>}
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

@@ -420,4 +420,113 @@ describe('computePnlReport', () => {
     // untagged production's raw cost still lands in the pool (allocated to G1, the only channel)
     expect(line(rep, 'raw_material').cells.G1).toBe((100 + 20) * 40)             // PRICED direct + INT pooled
   })
+
+  // ── Unlogged bank spend → MIS adjustment ───────────────────────────────────
+  // The team pays porters/couriers by UPI but doesn't always log an Expense, so the P&L understates
+  // cost. The committed statement is ground truth; the shortfall is netted PER CATEGORY (never per
+  // transaction) and folded into that category's misLine pool, but only once the month is opted in.
+  describe('unlogged bank spend', () => {
+    const CATS = [
+      { key: 'outward_logistics', label: 'Outward Logistics', costType: 'direct', misLine: 'outward_logistics', usableFor: ['expense'], active: true },
+      { key: 'electricity', label: 'Electricity', costType: 'overhead', misLine: 'electricity', usableFor: ['expense'], active: true },
+      { key: 'raw_materials', label: 'Raw Materials', costType: 'direct', misLine: 'excluded', usableFor: ['expense'], active: true },
+      { key: 'consumables', label: 'Consumables', costType: 'overhead', misLine: 'sga_others', usableFor: ['expense', 'reimbursement'], active: true },
+    ]
+    const stmt = async (month: string, lines: any[], status: 'draft' | 'committed' = 'committed') => {
+      const BankStatement = (await import('./models/BankStatement')).default
+      return BankStatement.create({ orgId, month, accountLabel: `A-${month}-${status}`, status, uploadedBy: 'u', lines })
+    }
+    const debit = (categoryKey: string | null, amount: number, day = 10) =>
+      ({ date: new Date(`2026-08-${String(day).padStart(2, '0')}`), direction: 'out', amount, categoryKey, categoryLabel: categoryKey ?? '', counterparty: 'X' })
+    const expense = async (categoryKey: string, amount: number, day = 10) => {
+      const Expense = (await import('./models/Expense')).default
+      return Expense.create({ orgId, loggedBy: 'u', createdBy: 'u', status: 'verified',
+        lines: [{ categoryKey, categoryLabel: categoryKey, amount, expenseDate: new Date(`2026-08-${String(day).padStart(2, '0')}`) }] })
+    }
+    const setCats = () => Organization.updateOne({ slug: orgId }, { $set: { 'settings.expenseCategories': CATS } })
+    const report = async (month = '2026-08') => {
+      const { computePnlReport } = await import('./services/pnl')
+      return computePnlReport(orgId, month, null, new Date('2026-09-05T00:00:00Z'))
+    }
+
+    test('no committed statement → nothing computed, and the report says so', async () => {
+      await seedTwoChannel(); await setCats()
+      await expense('outward_logistics', 500)
+      await stmt('2026-08', [debit('outward_logistics', 9000)], 'draft')   // draft is NOT ground truth
+      const rep = await report()
+      expect(rep.unlogged.statementsFound).toBe(0)
+      expect(rep.unlogged.rows).toEqual([])
+      expect(rep.unlogged.total).toBe(0)
+      expect(rep.unlogged.applied).toBe(false)
+      expect(line(rep, 'outward_logistics').combined).toBe(500)            // logged expense only
+    })
+
+    test('shortfall is computed but NOT applied until the month is opted in', async () => {
+      await seedTwoChannel(); await setCats()
+      await expense('outward_logistics', 2000)
+      await stmt('2026-08', [debit('outward_logistics', 5000), debit('outward_logistics', 3000)])
+      const off = await report()
+      expect(off.unlogged.statementsFound).toBe(1)
+      expect(off.unlogged.total).toBe(6000)                                 // 8000 bank − 2000 logged
+      expect(off.unlogged.rows[0]).toMatchObject({ categoryKey: 'outward_logistics', bankTotal: 8000, loggedTotal: 2000, adjustment: 6000, misLine: 'outward_logistics' })
+      expect(line(off, 'outward_logistics').combined).toBe(2000)            // untouched while off
+
+      const { setUnloggedApplied } = await import('./services/misOverride')
+      await setUnloggedApplied(orgId, '2026-08', true, 'u')
+      const on = await report()
+      expect(on.unlogged.applied).toBe(true)
+      expect(on.unlogged.total).toBe(6000)                                  // still disclosed
+      expect(line(on, 'outward_logistics').combined).toBe(8000)             // now folded in
+      // and back-propagated to channels by revenue share (G1 dispatches 2x G2)
+      expect(line(on, 'outward_logistics').cells.G1).toBe(Math.round(8000 * 2 / 3))
+      expect(line(on, 'outward_logistics').cells.G2).toBe(Math.round(8000 * 1 / 3))
+    })
+
+    test('clamps per category: a category logged ABOVE its bank total never nets against another', async () => {
+      await seedTwoChannel(); await setCats()
+      await expense('electricity', 9000)                                    // logged >> bank
+      await expense('outward_logistics', 1000)
+      await stmt('2026-08', [debit('electricity', 1000), debit('outward_logistics', 4000)])
+      const { setUnloggedApplied } = await import('./services/misOverride')
+      await setUnloggedApplied(orgId, '2026-08', true, 'u')
+      const rep = await report()
+      // electricity surplus (−8000) is dropped, NOT used to cancel outward's +3000 shortfall
+      expect(rep.unlogged.rows.map((r: any) => r.categoryKey)).toEqual(['outward_logistics'])
+      expect(rep.unlogged.total).toBe(3000)
+      expect(line(rep, 'outward_logistics').combined).toBe(4000)            // 1000 logged + 3000 adj
+      expect(line(rep, 'electricity').combined).toBe(9000 + 1000)           // seed's 1000 + this 9000, no adj
+    })
+
+    test("categories whose misLine is 'excluded' are ignored — raw materials are costed on dispatch", async () => {
+      await seedTwoChannel(); await setCats()
+      await stmt('2026-08', [debit('raw_materials', 500000), debit(null, 40000)])   // huge debit + untagged
+      const { setUnloggedApplied } = await import('./services/misOverride')
+      await setUnloggedApplied(orgId, '2026-08', true, 'u')
+      const rep = await report()
+      expect(rep.unlogged.rows).toEqual([])
+      expect(rep.unlogged.total).toBe(0)
+      expect(line(rep, 'raw_material').combined).toBe(Math.round(300 * 40 / 0.9))       // unchanged: yield-costed
+    })
+
+    test('reimbursement claims count as logged, so the same rupee is not added twice', async () => {
+      await seedTwoChannel(); await setCats()
+      const ReimbursementClaim = (await import('./models/ReimbursementClaim')).default
+      await ReimbursementClaim.create({ orgId, submittedBy: 'u', createdBy: 'u', status: 'approved',
+        lines: [{ categoryKey: 'consumables', categoryLabel: 'Consumables', amount: 2500, expenseDate: new Date('2026-08-10') }] })
+      await stmt('2026-08', [debit('consumables', 3000)])
+      const rep = await report()
+      expect(rep.unlogged.total).toBe(500)                                   // 3000 − 2500, not 3000
+    })
+
+    test('only the reported month is compared — an adjacent statement never leaks in', async () => {
+      await seedTwoChannel(); await setCats()
+      await stmt('2026-07', [debit('outward_logistics', 70000)])
+      await stmt('2026-08', [debit('outward_logistics', 4000)])
+      await expense('outward_logistics', 1000)
+      const rep = await report('2026-08')
+      expect(rep.unlogged.statementsFound).toBe(1)
+      expect(rep.unlogged.total).toBe(3000)
+    })
+  })
+
 })
