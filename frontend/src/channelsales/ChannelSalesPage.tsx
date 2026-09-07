@@ -127,6 +127,41 @@ function GrowthTile({ label, change, need }: {
   )
 }
 
+// Table sorting. `key` is a column id; city columns are 'city:BLR' etc. so the dynamic columns sort
+// through the same path as the fixed ones.
+type SortDir = 'asc' | 'desc'
+const sortValue = (p: ProductStat, key: string, m: Measure): number | string | null => {
+  if (key === 'product') return p.productName.toLowerCase()
+  if (key === 'value' || key === 'share') return measureValue(m, p.units, p.gmv)
+  if (key === 'wow') return p.wowPct
+  if (key === 'mom') return p.momPct
+  if (key === 'avgPrice') return p.avgPrice
+  if (key === 'perActiveDay') return p.unitsPerActiveDay
+  if (key.startsWith('city:')) return p.cities.find(c => c.city === key.slice(5))?.units ?? 0
+  return null
+}
+
+// A sortable header cell. Numeric columns open descending (the interesting end first); the product
+// name opens ascending.
+function SortHeader({ id, label, align = 'right', sort, dir, onSort }: {
+  id: string; label: string; align?: 'left' | 'right'
+  sort: string; dir: SortDir; onSort: (id: string) => void
+}) {
+  const active = sort === id
+  return (
+    <th className={`px-3 py-2 font-bold ${align === 'left' ? 'text-left px-4' : 'text-right'}`}
+        aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button type="button" onClick={() => onSort(id)}
+        className={`inline-flex items-center gap-1 uppercase tracking-wide hover:text-ink ${active ? 'text-ink' : ''} ${align === 'right' ? 'flex-row-reverse' : ''}`}>
+        <span>{label}</span>
+        {/* The caret shows only on the active column — an arrow on every header is noise, and a
+            neutral placeholder reads as "sorted" at a glance. */}
+        <span className={active ? 'opacity-100' : 'opacity-0'} aria-hidden>{dir === 'asc' ? '▲' : '▼'}</span>
+      </button>
+    </th>
+  )
+}
+
 // Crosshair tooltip for the daily chart. Shows both cities plus the day's total, so the stack is
 // readable without decoding segment heights.
 function DayTooltip({ active, payload, label, measure, cities }: any) {
@@ -160,6 +195,15 @@ export default function ChannelSalesPage() {
   const m = (measure === 'gmv' ? 'gmv' : 'units') as Measure
   const [grain, setGrain] = useStickyState('channelSales.grain', 'day')
   const g = (['day', 'week', 'month'].includes(grain) ? grain : 'day') as Grain
+  const [sort, setSort] = useStickyState('channelSales.sort', 'value')
+  const [sortDir, setSortDir] = useStickyState('channelSales.sortDir', 'desc')
+  const dir = (sortDir === 'asc' ? 'asc' : 'desc') as SortDir
+  // Clicking the active column flips direction; a new column starts at its natural end — biggest
+  // first for numbers, A→Z for the product name.
+  const onSort = (id: string) => {
+    if (id === sort) setSortDir(dir === 'asc' ? 'desc' : 'asc')
+    else { setSort(id); setSortDir(id === 'product' ? 'asc' : 'desc') }
+  }
 
   const [uploading, setUploading] = useState(false)
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null)
@@ -227,8 +271,8 @@ export default function ChannelSalesPage() {
     })
   }, [data, m, cities])
 
-  // The API ranks products by units; re-rank for whichever measure is on screen. Without this the
-  // GMV view shows GMV numbers in units order — a table that looks sorted but isn't.
+  // The API ranks products by units; the table re-ranks by whichever column is active AND by the
+  // measure on screen — otherwise the GMV view shows GMV numbers in units order.
   // Week/month bars. One series (periods carry no city split), so no legend — the title names it.
   const periodData = useMemo(() => {
     if (!data || g === 'day') return []
@@ -247,10 +291,25 @@ export default function ChannelSalesPage() {
   const monthChange = useMemo(() => (data ? latestChange(data.periods.monthly, 'month') : null), [data])
 
   const products = useMemo(() => {
-    const rows = data?.products ?? []
-    return [...rows].sort((a, b) => measureValue(m, b.units, b.gmv) - measureValue(m, a.units, a.gmv))
-  }, [data, m])
-  const maxProduct = products.length ? measureValue(m, products[0].units, products[0].gmv) : 0
+    const rows = [...(data?.products ?? [])]
+    const sign = dir === 'asc' ? 1 : -1
+    return rows.sort((a, b) => {
+      const av = sortValue(a, sort, m), bv = sortValue(b, sort, m)
+      // A null WoW/MoM means "no comparable prior period", not a value — it sinks to the bottom in
+      // BOTH directions rather than sorting as if it were zero.
+      if (av === null && bv === null) return 0
+      if (av === null) return 1
+      if (bv === null) return -1
+      if (typeof av === 'string' || typeof bv === 'string') return sign * String(av).localeCompare(String(bv))
+      return sign * (av - bv)
+    })
+  }, [data, m, sort, dir])
+
+  // Scale for the share bars: the largest value in the table, NOT the first row — the first row is
+  // only the maximum while the table happens to be sorted by that column.
+  const maxProduct = useMemo(
+    () => (data?.products ?? []).reduce((mx, p) => Math.max(mx, measureValue(m, p.units, p.gmv)), 0),
+    [data, m])
 
   const exportCsv = () => {
     if (!data) return
@@ -510,14 +569,16 @@ export default function ChannelSalesPage() {
               <table className="w-full text-sm">
                 <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
                   <tr>
-                    <th className="px-4 py-2 text-left font-bold">Product</th>
-                    <th className="px-3 py-2 text-right font-bold">{MEASURES[m]}</th>
-                    <th className="px-3 py-2 text-right font-bold">Share</th>
-                    <th className="px-3 py-2 text-right font-bold">WoW</th>
-                    <th className="px-3 py-2 text-right font-bold">MoM</th>
-                    <th className="px-3 py-2 text-right font-bold">Avg price</th>
-                    <th className="px-3 py-2 text-right font-bold">Per active day</th>
-                    {cities.map(c => <th key={c} className="px-3 py-2 text-right font-bold">{c}</th>)}
+                    <SortHeader id="product" label="Product" align="left" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="value" label={MEASURES[m]} sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="share" label="Share" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="wow" label="WoW" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="mom" label="MoM" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="avgPrice" label="Avg price" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="perActiveDay" label="Per active day" sort={sort} dir={dir} onSort={onSort} />
+                    {cities.map(c => (
+                      <SortHeader key={c} id={`city:${c}`} label={c} sort={sort} dir={dir} onSort={onSort} />
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
