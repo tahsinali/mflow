@@ -10,6 +10,24 @@ import ChannelSale from '../models/ChannelSale'
 //  2. `gmv` is the channel's RETAIL value, not our revenue. Field names say `gmv` everywhere so it
 //     can't quietly become "sales ₹" in a UI.
 
+// One calendar week or month of the window. `days` counts only the period's days that actually fall
+// INSIDE the window, and `complete` says whether the whole period does — because August starts and
+// ends mid-week and the current month is always partial, so raw totals would show a 3-day week as a
+// collapse. Growth is therefore compared on `perDay`, never on totals, whenever a period is partial.
+export interface PeriodPoint {
+  key: string            // '2026-W31' | '2026-08'
+  label: string          // '28 Jul – 3 Aug' | 'Aug 2026'
+  from: string
+  to: string
+  units: number
+  gmv: number
+  days: number
+  perDay: number         // units per day across `days`
+  complete: boolean
+  /** Change vs the immediately preceding period, on units/day. null when there is no prior period. */
+  changePct: number | null
+}
+
 export interface DayPoint {
   date: string; units: number; gmv: number
   /** Per-city split for this day, so the daily chart can stack without a second round trip. */
@@ -30,6 +48,9 @@ export interface ProductStat {
   firstSale: string
   lastSale: string
   cities: CitySplit[]
+  /** Latest-vs-previous change on units/day, per product. null when there is no comparable prior. */
+  wowPct: number | null
+  momPct: number | null
 }
 
 // A product's recent run-rate against its own earlier run-rate inside the same window. Compared on
@@ -55,11 +76,93 @@ export interface ChannelSalesAnalytics {
   cities: CitySplit[]
   products: ProductStat[]
   movers: { risers: Mover[]; fallers: Mover[]; split: { priorFrom: string; priorTo: string; recentFrom: string; recentTo: string } | null }
+  /** Week-over-week and month-over-month series for the whole channel. */
+  periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
 }
 
 const iso = (d: Date) => new Date(d).toISOString().slice(0, 10)
 const round = (n: number, p = 2) => Math.round(n * 10 ** p) / 10 ** p
 const DAY = 86400000
+
+// --- period bucketing -------------------------------------------------------------------------
+// Weeks are Monday-start. Everything is UTC because a sale day is a calendar day from the channel,
+// not an instant, and a local-timezone boundary would shuffle rows between weeks.
+const weekStart = (d: Date): Date => {
+  const x = new Date(d)
+  const dow = (x.getUTCDay() + 6) % 7            // Mon = 0
+  return new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate() - dow))
+}
+const weekEnd = (start: Date) => new Date(start.getTime() + 6 * DAY)
+const monthStart = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1))
+const monthEnd = (start: Date) => new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0))
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const dayMon = (d: Date) => `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
+
+// ISO-ish week key. Only used for identity/sorting, never parsed back.
+const weekKey = (start: Date) => {
+  const jan1 = new Date(Date.UTC(start.getUTCFullYear(), 0, 1))
+  const wk = Math.floor((start.getTime() - weekStart(jan1).getTime()) / (7 * DAY)) + 1
+  return `${start.getUTCFullYear()}-W${String(wk).padStart(2, '0')}`
+}
+
+/**
+ * Bucket rows into calendar weeks or months across [from, to].
+ *
+ * `days` is the count of the period's own days lying inside the window, so a period clipped by the
+ * window edge (August's first week starts on a Saturday; the current month is always mid-flight)
+ * reports the denominator it actually had. Growth is computed on units/day for exactly that reason —
+ * comparing a 2-day week's total against a 7-day week's total invents a 70% crash.
+ */
+export function bucketPeriods(
+  rows: SaleRowLite[], from: Date, to: Date, grain: 'week' | 'month',
+): PeriodPoint[] {
+  const startOf = grain === 'week' ? weekStart : monthStart
+  const endOf = grain === 'week' ? weekEnd : monthEnd
+
+  const agg = new Map<number, { units: number; gmv: number }>()
+  for (const r of rows) {
+    const k = startOf(new Date(r.saleDate)).getTime()
+    const a = agg.get(k) ?? { units: 0, gmv: 0 }
+    a.units += r.units; a.gmv += r.gmv
+    agg.set(k, a)
+  }
+
+  const out: PeriodPoint[] = []
+  // Walk every period the window touches, including ones with no sales — a silent week is a real
+  // zero and must appear, or the trend line closes a gap that existed.
+  for (let cur = startOf(from); cur.getTime() <= to.getTime(); cur = startOf(new Date(endOf(cur).getTime() + DAY))) {
+    const pEnd = endOf(cur)
+    const clipFrom = cur.getTime() < from.getTime() ? from : cur
+    const clipTo = pEnd.getTime() > to.getTime() ? to : pEnd
+    const days = Math.round((clipTo.getTime() - clipFrom.getTime()) / DAY) + 1
+    const a = agg.get(cur.getTime()) ?? { units: 0, gmv: 0 }
+    out.push({
+      key: grain === 'week' ? weekKey(cur) : `${cur.getUTCFullYear()}-${String(cur.getUTCMonth() + 1).padStart(2, '0')}`,
+      label: grain === 'week'
+        ? `${dayMon(clipFrom)} – ${dayMon(clipTo)}`
+        : `${MONTHS[cur.getUTCMonth()]} ${cur.getUTCFullYear()}`,
+      from: iso(clipFrom),
+      to: iso(clipTo),
+      units: a.units,
+      gmv: round(a.gmv),
+      days,
+      perDay: days ? round(a.units / days) : 0,
+      // Complete = the window covers the period end to end. A partial period is still shown; it is
+      // just never compared on totals.
+      complete: cur.getTime() >= from.getTime() && pEnd.getTime() <= to.getTime(),
+      changePct: null,
+    })
+  }
+
+  // Growth on units/day against the immediately preceding period. A prior of 0 yields null rather
+  // than infinity — "new" is not "up ∞%".
+  for (let i = 1; i < out.length; i++) {
+    const prev = out[i - 1].perDay
+    out[i].changePct = prev > 0 ? round((out[i].perDay - prev) / prev * 100, 1) : null
+  }
+  return out
+}
 
 export interface SaleRowLite {
   saleDate: Date; channelSku: string; productName: string; city: string; units: number; gmv: number
@@ -71,6 +174,7 @@ export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesA
     window: null,
     summary: { units: 0, gmv: 0, avgPrice: 0, unitsPerDay: 0, products: 0, channelSkus: 0, top5UnitsShare: 0 },
     daily: [], cities: [], products: [], movers: { risers: [], fallers: [], split: null },
+    periods: { weekly: [], monthly: [] },
   }
   if (!rows.length) return empty
 
@@ -139,6 +243,18 @@ export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesA
     a.cities.set(r.city, c)
   }
 
+  // Per-product growth. Bucketing each product separately (rather than sharing the channel buckets)
+  // keeps each product's own partial-period denominators honest.
+  const byProduct = new Map<string, SaleRowLite[]>()
+  for (const r of rows) {
+    const list = byProduct.get(r.productName)
+    if (list) list.push(r); else byProduct.set(r.productName, [r])
+  }
+  const growth = (name: string, grain: 'week' | 'month'): number | null => {
+    const pts = bucketPeriods(byProduct.get(name) ?? [], from, to, grain)
+    return pts.length >= 2 ? pts[pts.length - 1].changePct : null
+  }
+
   const products: ProductStat[] = [...prod.entries()].map(([productName, a]) => ({
     productName,
     channelSkus: [...a.skus].sort(),
@@ -152,6 +268,8 @@ export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesA
     firstSale: iso(new Date(a.first)),
     lastSale: iso(new Date(a.last)),
     cities: [...a.cities.values()].map(c => ({ ...c, gmv: round(c.gmv) })).sort((x, y) => y.units - x.units),
+    wowPct: growth(productName, 'week'),
+    momPct: growth(productName, 'month'),
   })).sort((x, y) => y.units - x.units)
 
   const top5UnitsShare = totalUnits
@@ -170,6 +288,10 @@ export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesA
     },
     daily, cities, products,
     movers: computeMovers(rows, from, to),
+    periods: {
+      weekly: bucketPeriods(rows, from, to, 'week'),
+      monthly: bucketPeriods(rows, from, to, 'month'),
+    },
   }
 }
 

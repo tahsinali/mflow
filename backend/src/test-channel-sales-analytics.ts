@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { parseChannelSalesCsv } from './services/channelSalesParse'
-import { computeChannelSalesAnalytics, type SaleRowLite } from './services/channelSalesAnalytics'
+import { computeChannelSalesAnalytics, bucketPeriods, type SaleRowLite } from './services/channelSalesAnalytics'
 
 const real = () => parseChannelSalesCsv(
   readFileSync(join(__dirname, 'test/fixtures/firstclub-mtd-full.csv'), 'utf8')).rows as SaleRowLite[]
@@ -134,5 +134,100 @@ describe('channel sales analytics', () => {
     const sharbati5 = a.products.find(p => p.productName.includes('MP Sharbati Flour (Fine texture) 5kg'))!
     expect(sharbati5.avgPrice).toBe(645)
     expect(sharbati5.units).toBe(2357)
+  })
+})
+
+
+describe('week-over-week and month-over-month', () => {
+  const d = (s: string) => new Date(`${s}T00:00:00.000Z`)
+
+  it('buckets the real August export into Monday-start weeks that reconcile to the total', () => {
+    const a = computeChannelSalesAnalytics(real())
+    const w = a.periods.weekly
+    expect(w.reduce((s, p) => s + p.units, 0)).toBe(15678)
+    // 1 Aug 2026 is a Saturday, 31 Aug a Monday — so the month touches 6 partial/whole weeks.
+    expect(w[0].from).toBe('2026-08-01')
+    expect(w[w.length - 1].to).toBe('2026-08-31')
+    expect(w[0].complete).toBe(false)              // clipped by the window start
+    expect(w[w.length - 1].complete).toBe(false)   // clipped by the window end
+    expect(w.some(p => p.complete)).toBe(true)     // the middle weeks are whole
+  })
+
+  it('does NOT invent a crash from a partial week — growth is units/day, not totals', () => {
+    // A flat 10 units/day across a window whose first "week" is only 2 days.
+    // 1 Aug 2026 is a Saturday, so week 1 = Sat+Sun only.
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 16; i++) {
+      const day = new Date(d('2026-08-01').getTime() + i * 86400000)
+      rows.push({ saleDate: day, channelSku: 'S1', productName: 'Flat', city: 'BLR', units: 10, gmv: 100 })
+    }
+    const w = bucketPeriods(rows, d('2026-08-01'), d('2026-08-16'), 'week')
+    expect(w[0].days).toBe(2)          // Sat + Sun
+    expect(w[0].units).toBe(20)
+    expect(w[1].days).toBe(7)
+    expect(w[1].units).toBe(70)
+    // Totals differ 20 vs 70 (+250%), but the RATE is identical — growth must read 0%.
+    expect(w[0].perDay).toBe(10)
+    expect(w[1].perDay).toBe(10)
+    expect(w[1].changePct).toBe(0)
+  })
+
+  it('reports a genuine week-on-week decline', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 14; i++) {
+      const day = new Date(d('2026-08-03').getTime() + i * 86400000)   // a Monday
+      rows.push({ saleDate: day, channelSku: 'S1', productName: 'P', city: 'BLR', units: i < 7 ? 100 : 40, gmv: 0 })
+    }
+    const w = bucketPeriods(rows, d('2026-08-03'), d('2026-08-16'), 'week')
+    expect(w).toHaveLength(2)
+    expect(w.every(p => p.complete)).toBe(true)
+    expect(w[1].changePct).toBe(-60)
+  })
+
+  it('shows a silent week as a real zero rather than closing the gap', () => {
+    const rows: SaleRowLite[] = [
+      { saleDate: d('2026-08-03'), channelSku: 'S1', productName: 'P', city: 'BLR', units: 70, gmv: 0 },
+      { saleDate: d('2026-08-17'), channelSku: 'S1', productName: 'P', city: 'BLR', units: 70, gmv: 0 },
+    ]
+    const w = bucketPeriods(rows, d('2026-08-03'), d('2026-08-23'), 'week')
+    expect(w).toHaveLength(3)
+    expect(w[1].units).toBe(0)
+    expect(w[1].changePct).toBe(-100)
+    expect(w[2].changePct).toBeNull()   // prior was 0 — "new", not up infinity
+  })
+
+  it('gives one month of data a single monthly bucket and no MoM figure', () => {
+    const a = computeChannelSalesAnalytics(real())
+    expect(a.periods.monthly).toHaveLength(1)
+    expect(a.periods.monthly[0]).toMatchObject({ key: '2026-08', label: 'Aug 2026', units: 15678 })
+    expect(a.periods.monthly[0].changePct).toBeNull()
+    // Every product likewise reports no MoM until a second month exists.
+    expect(a.products.every(p => p.momPct === null)).toBe(true)
+  })
+
+  it('computes MoM on units/day so a part-month never reads as a collapse', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 31; i++)   // all of August at 10/day
+      rows.push({ saleDate: new Date(d('2026-08-01').getTime() + i * 86400000), channelSku: 'S1', productName: 'P', city: 'BLR', units: 10, gmv: 0 })
+    for (let i = 0; i < 5; i++)    // only 5 days of September, same rate
+      rows.push({ saleDate: new Date(d('2026-09-01').getTime() + i * 86400000), channelSku: 'S1', productName: 'P', city: 'BLR', units: 10, gmv: 0 })
+    const m = bucketPeriods(rows, d('2026-08-01'), d('2026-09-05'), 'month')
+    expect(m).toHaveLength(2)
+    expect([m[0].units, m[1].units]).toEqual([310, 50])   // totals look like an 84% collapse
+    expect(m[1].complete).toBe(false)
+    expect(m[1].changePct).toBe(0)                        // the rate is flat, and that is the truth
+  })
+
+  it('surfaces per-product WoW once two weeks exist', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 14; i++) {
+      const day = new Date(d('2026-08-03').getTime() + i * 86400000)
+      rows.push({ saleDate: day, channelSku: 'A', productName: 'Riser', city: 'BLR', units: i < 7 ? 10 : 20, gmv: 0 })
+      rows.push({ saleDate: day, channelSku: 'B', productName: 'Faller', city: 'BLR', units: i < 7 ? 20 : 10, gmv: 0 })
+    }
+    const a = computeChannelSalesAnalytics(rows)
+    const by = Object.fromEntries(a.products.map(p => [p.productName, p]))
+    expect(by['Riser'].wowPct).toBe(100)
+    expect(by['Faller'].wowPct).toBe(-50)
   })
 })
