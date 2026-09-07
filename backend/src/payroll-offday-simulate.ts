@@ -51,7 +51,14 @@ async function main() {
       if (!isOff) { newOtMinutes += approvedOtMinutes(r); continue }
       if (l.wageType !== 'daily') continue                      // monthly books no OT
       const st = otState(r)
+      // `--assume-approved` answers the question the operator actually has once the backfill and
+      // send-back have run: what does the month become IF every proposal on the table is approved
+      // as it stands. Without it a freshly-backfilled month reads as a catastrophic loss, because
+      // every row it just created is `pending` and pending pays nothing — true, but not the number
+      // anyone is deciding on.
+      const ASSUME = process.argv.includes('--assume-approved')
       if (st === 'approved') newOtMinutes += r.otDecision?.minutes ?? 0
+      else if (ASSUME && (st === 'pending' || st === 'sent_back')) newOtMinutes += r.otMinutes ?? 0
       else if (st === 'none' && (r.workedMinutes ?? 0) > 0) newOtMinutes += r.workedMinutes   // backfill
       // pending / sent_back / rejected / no-hours contribute NOTHING until a human acts
       if (st === 'rejected') flags.push(`  ${String(r.userName).padEnd(12)} ${r.date}  OT REJECTED (${r.otMinutes} min) — under the new rule this day now pays ZERO, was a full day (₹${Math.round(dayRate)})`)

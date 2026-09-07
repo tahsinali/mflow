@@ -181,12 +181,25 @@ all for that day".
 in August, the day's OT minutes must be set to **the hours actually worked that day** — not the
 excess over a shift, and not left at whatever was decided under the old meaning. Twelve rows.
 
-### Unexplained, check before applying
+### Malikarjun +₹416 — RESOLVED, and it exposes a separate bug
 
-`Malikarjun +₹416` — the only INCREASE, on a worker with no off-day shifts at all. The simulation
-recomputes from current effective wage rows while the frozen line used whatever was in force at
-close, so this is probably an off-day or rate correction made after 2026-09-06. Confirm it is that
-and not a simulation error before trusting the other figures.
+Not a simulation error. His 240 min of overtime on **2026-08-27** (an ordinary Thursday) was
+**approved on 2026-09-07 11:09 — a day AFTER the month closed** (2026-09-06 09:16). The frozen line
+records `approvedOtMinutes: 0` / `otPay: 0`; 240 min × ₹104.17/h = ₹416.67 is real money he is owed
+and the closed payslip does not contain.
+
+**The separate bug: approving overtime after a month closes is silently inert.** `PayrollMonth`
+freezes the payslip, and nothing recomputes it — so the approver clicks approve, the day reads
+`approved` ever after, and no rupee ever reaches the worker. There is no warning anywhere in the
+flow. That is not specific to this feature and predates it, but it is now costing somebody money.
+
+Options, none of them built:
+  - block the OT decide route for a month that is closed (`409 month_closed`), forcing a reopen;
+  - warn on the OT screen that this day belongs to a closed month and will not pay unless reopened;
+  - let a close-time sweep report OT approved after the close, so it is at least visible.
+
+**Recommendation: the 409.** A decision that cannot pay should not be accepted in the first place.
+Worth a BACKLOG entry of its own — it is not part of the off-day work.
 
 ### What has to happen before August can be recomputed
 
