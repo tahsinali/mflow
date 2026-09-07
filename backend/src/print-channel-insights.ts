@@ -26,7 +26,8 @@ const CHANNEL = 'firstclub'
   console.log(`cycles        weekend ${facts.cycles.weekendIndex} / weekday ${facts.cycles.weekdayIndex} | month d1-3 ${facts.cycles.monthStart}, d8-21 ${facts.cycles.monthMid}, d22+ ${facts.cycles.monthEnd} (complete months: ${facts.cycles.completeMonths.join(', ')})`)
   console.log('categories    ' + facts.categories.map(c => `${c.category} ${c.unitsSharePct}%`).join(' | '))
   console.log('pack sizes    ' + facts.packSizes.map(p => `${p.size} ${p.unitsSharePct}%`).join(' | '))
-  console.log(`dormant       ${facts.dormantTotal} product(s); relisted ${facts.relistedTotal}`)
+  console.log(`no sale 14d   ${facts.noSaleIn14DaysTotal} product(s); relisted ${facts.relistedTotal}`)
+  console.log(`wow status    new ${facts.statusCounts.newThisWeek}, back ${facts.statusCounts.resumedThisWeek}, dormant ${facts.statusCounts.dormantThisWeek}`)
   console.log('risers        ' + facts.risers.map(r => `${r.name.slice(0, 40)} ${r.changePct}%`).join(' | '))
   console.log('fallers       ' + facts.fallers.map(r => `${r.name.slice(0, 40)} ${r.changePct}%`).join(' | '))
 

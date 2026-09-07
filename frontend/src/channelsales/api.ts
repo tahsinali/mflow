@@ -4,6 +4,8 @@ export interface DayPoint {
   date: string; units: number; gmv: number
   byCity: Record<string, { units: number; gmv: number }>
 }
+export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant'
+
 export interface PeriodPoint {
   key: string; label: string; from: string; to: string
   units: number; gmv: number
@@ -22,6 +24,8 @@ export interface ProductStat {
   avgPrice: number
   wowPct: number | null
   momPct: number | null
+  wowStatus: GrowthStatus
+  momStatus: GrowthStatus
   activeDays: number
   unitsPerActiveDay: number
   firstSale: string

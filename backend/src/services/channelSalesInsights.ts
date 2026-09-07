@@ -79,11 +79,14 @@ export interface InsightFacts {
   risersTotal: number
   fallers: { name: string; changePct: number | null; recentPerDay: number }[]
   fallersTotal: number
-  /** Sold earlier in the window but nothing in the trailing 14 days. `dormantTotal` is the FULL
-   *  count; the list is truncated. Without the total the model reports the slice length as the
-   *  total ("five products were relisted" when five is just how many I sent). */
-  dormant: { name: string; units: number; lastSale: string }[]
-  dormantTotal: number
+  /** Sold earlier in the window but nothing in the trailing 14 days. Named for its RULE, because
+   *  the table's "dormant" chip uses a different one (empty latest AND prior period) — two numbers
+   *  both called dormant that disagree is worse than either name being long.
+   *  The list is truncated; the total is the full count. */
+  noSaleIn14Days: { name: string; units: number; lastSale: string }[]
+  noSaleIn14DaysTotal: number
+  /** Counts from the table's own week-over-week status, so the note and the chips agree. */
+  statusCounts: { newThisWeek: number; resumedThisWeek: number; dormantThisWeek: number }
   relisted: { name: string; listings: number }[]
   relistedTotal: number
   cities: { city: string; units: number; unitsSharePct: number }[]
@@ -184,8 +187,13 @@ export function buildInsightFacts(a: ChannelSalesAnalytics, rows: SaleRowLite[],
     risersTotal: a.movers.risers.length,
     fallers: a.movers.fallers.slice(0, 3).map(x => ({ name: x.productName, changePct: x.changePct, recentPerDay: x.recentPerDay })),
     fallersTotal: a.movers.fallers.length,
-    dormant: dormantAll.slice(0, 5).map(p => ({ name: p.productName, units: p.units, lastSale: p.lastSale })),
-    dormantTotal: dormantAll.length,
+    noSaleIn14Days: dormantAll.slice(0, 5).map(p => ({ name: p.productName, units: p.units, lastSale: p.lastSale })),
+    noSaleIn14DaysTotal: dormantAll.length,
+    statusCounts: {
+      newThisWeek: a.products.filter(p => p.wowStatus === 'new').length,
+      resumedThisWeek: a.products.filter(p => p.wowStatus === 'resumed').length,
+      dormantThisWeek: a.products.filter(p => p.wowStatus === 'dormant').length,
+    },
     relisted: relistedAll.slice(0, 5).map(p => ({ name: p.productName, listings: p.channelSkus.length })),
     relistedTotal: relistedAll.length,
     cities: a.cities.map(c => ({
@@ -238,9 +246,12 @@ Hard rules:
   those directly. Never sum individual products' shares yourself to build a group figure.
 - EVERY field ending in SharePct names its own measure: unitsSharePct is a share of UNITS, gmvSharePct
   a share of GMV. Never describe a units share as GMV, revenue or value, or vice versa.
-- "top", "risers", "fallers", "dormant" and "relisted" are all TRUNCATED lists. Never state or imply a
-  list's length as a count ("three products have collapsed" when three is merely how many were sent).
-  Use risersTotal / fallersTotal / dormantTotal / relistedTotal for any count.
+- "top", "risers", "fallers", "noSaleIn14Days" and "relisted" are all TRUNCATED lists. Never state or
+  imply a list's length as a count ("three products have collapsed" when three is merely how many were
+  sent). Use risersTotal / fallersTotal / noSaleIn14DaysTotal / relistedTotal / statusCounts.
+- "dormant" has a precise meaning here: statusCounts.dormantThisWeek counts products with no sales in
+  the latest week OR the one before. noSaleIn14DaysTotal is a different, looser rule. Do not merge or
+  swap them, and say which one you mean.
 - Do not recommend anything you cannot support from FACTS. No filler, no restating the obvious.
 
 Write 4 to 6 bullet lines, each starting "- ", each one sentence, plainly worded, most important
@@ -261,7 +272,7 @@ export function templateInsights(f: InsightFacts): string {
   if (f.growth.wowPct !== null) out.push(`- Week on week, units per day moved ${f.growth.wowPct > 0 ? 'up' : 'down'} ${Math.abs(f.growth.wowPct)}% (${f.growth.wowLabel}).`)
   if (f.cycles.weekendIndex !== null) out.push(`- Weekends run at index ${f.cycles.weekendIndex} against an average day of 100, weekdays at ${f.cycles.weekdayIndex}.`)
   if (f.cycles.monthStart !== null && f.cycles.monthMid !== null) out.push(`- Days 1-3 of the month index ${f.cycles.monthStart} versus ${f.cycles.monthMid} for days 8-21.`)
-  if (f.dormant[0]) out.push(`- ${f.dormant.length} product(s) have not sold in the last 14 days, the largest being ${f.dormant[0].name} (last sold ${f.dormant[0].lastSale}).`)
+  if (f.noSaleIn14Days[0]) out.push(`- ${f.noSaleIn14DaysTotal} product(s) have not sold in the last 14 days, the largest being ${f.noSaleIn14Days[0].name} (last sold ${f.noSaleIn14Days[0].lastSale}).`)
   return out.join('\n')
 }
 

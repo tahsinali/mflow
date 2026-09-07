@@ -28,6 +28,8 @@ export interface PeriodPoint {
   changePct: number | null
 }
 
+export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant'
+
 export interface DayPoint {
   date: string; units: number; gmv: number
   /** Per-city split for this day, so the daily chart can stack without a second round trip. */
@@ -51,6 +53,15 @@ export interface ProductStat {
   /** Latest-vs-previous change on units/day, per product. null when there is no comparable prior. */
   wowPct: number | null
   momPct: number | null
+  /**
+   * Why a pct is null — the three cases are opposite in meaning and a bare "—" conflated them.
+   *   'change'  — a real percentage; wowPct/momPct is set
+   *   'new'     — this product's FIRST EVER sale (in this window) is in the latest period
+   *   'resumed' — sold earlier, nothing in the prior period, selling again now
+   *   'dormant' — nothing in either the latest or the prior period; it has stopped
+   */
+  wowStatus: GrowthStatus
+  momStatus: GrowthStatus
 }
 
 // A product's recent run-rate against its own earlier run-rate inside the same window. Compared on
@@ -250,12 +261,26 @@ export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesA
     const list = byProduct.get(r.productName)
     if (list) list.push(r); else byProduct.set(r.productName, [r])
   }
-  const growth = (name: string, grain: 'week' | 'month'): number | null => {
-    const pts = bucketPeriods(byProduct.get(name) ?? [], from, to, grain)
-    return pts.length >= 2 ? pts[pts.length - 1].changePct : null
+  // A null percentage has three quite different causes, and reporting all three as "—" told the
+  // reader that a brand-new launch and a product dead for three months were the same thing.
+  const growth = (name: string, grain: 'week' | 'month'): { pct: number | null; status: GrowthStatus } => {
+    const own = byProduct.get(name) ?? []
+    const pts = bucketPeriods(own, from, to, grain)
+    if (pts.length < 2) return { pct: null, status: 'dormant' }
+    const last = pts[pts.length - 1], prior = pts[pts.length - 2]
+    if (prior.units > 0) return { pct: last.changePct, status: 'change' }
+    if (last.units <= 0) return { pct: null, status: 'dormant' }
+    // Selling now with no prior period: genuinely new only if its first ever sale is inside the
+    // latest period. Otherwise it sold before, went quiet, and has come back — a different story.
+    const firstTs = Math.min(...own.map(r => new Date(r.saleDate).getTime()))
+    return { pct: null, status: firstTs >= new Date(`${last.from}T00:00:00.000Z`).getTime() ? 'new' : 'resumed' }
   }
 
-  const products: ProductStat[] = [...prod.entries()].map(([productName, a]) => ({
+  const products: ProductStat[] = [...prod.entries()].map(([productName, a]) => {
+    // Bucketing is the expensive part; do it once per grain rather than once per field.
+    const wow = growth(productName, 'week')
+    const mom = growth(productName, 'month')
+    return {
     productName,
     channelSkus: [...a.skus].sort(),
     units: a.units,
@@ -268,9 +293,12 @@ export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesA
     firstSale: iso(new Date(a.first)),
     lastSale: iso(new Date(a.last)),
     cities: [...a.cities.values()].map(c => ({ ...c, gmv: round(c.gmv) })).sort((x, y) => y.units - x.units),
-    wowPct: growth(productName, 'week'),
-    momPct: growth(productName, 'month'),
-  })).sort((x, y) => y.units - x.units)
+    wowPct: wow.pct,
+    wowStatus: wow.status,
+    momPct: mom.pct,
+    momStatus: mom.status,
+    }
+  }).sort((x, y) => y.units - x.units)
 
   const top5UnitsShare = totalUnits
     ? round(products.slice(0, 5).reduce((s, p) => s + p.units, 0) / totalUnits, 4) : 0

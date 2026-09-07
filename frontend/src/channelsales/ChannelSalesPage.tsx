@@ -10,7 +10,8 @@ import { useStickyState } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import {
   fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
-  type Analytics, type Coverage, type Insights, type PeriodPoint, type ProductStat, type SaleRow, type UploadResult,
+  type Analytics, type Coverage, type GrowthStatus, type Insights, type PeriodPoint, type ProductStat,
+  type SaleRow, type UploadResult,
 } from './api'
 
 // Sell-through reported BY a sales channel (FirstClub today), analysed on its own terms — this page
@@ -124,6 +125,43 @@ function GrowthTile({ label, change, need }: {
         {pct === null ? `needs ${need}` : <>{change!.label}{change!.partial && <span className="text-warn"> · partial</span>}</>}
       </p>
     </Card>
+  )
+}
+
+// A growth cell. A bare "—" told the reader that a brand-new launch and a product dead for months
+// were the same thing; each no-percentage case now says which it is.
+const STATUS_LABEL: Record<Exclude<GrowthStatus, 'change'>, string> = {
+  new: 'new', resumed: 'back', dormant: 'dormant',
+}
+const STATUS_TONE: Record<Exclude<GrowthStatus, 'change'>, string> = {
+  new: 'bg-accent-soft text-accent',
+  resumed: 'bg-good-soft text-good',
+  dormant: 'bg-line text-ink-faint',
+}
+const STATUS_HELP: Record<Exclude<GrowthStatus, 'change'>, string> = {
+  new: 'First sales in the latest period — no prior period to compare against',
+  resumed: 'Sold before, went quiet, selling again — the previous period was empty',
+  dormant: 'No sales in the latest period or the one before it',
+}
+function GrowthCell({ pct, status, lastSale, period }: {
+  pct: number | null; status: GrowthStatus; lastSale: string; period: string
+}) {
+  if (status === 'change' && pct !== null) {
+    return (
+      <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`}
+          title={`Latest ${period} vs the one before, on units/day`}>
+        {signed(pct)}
+      </td>
+    )
+  }
+  const k = (status === 'change' ? 'dormant' : status) as Exclude<GrowthStatus, 'change'>
+  return (
+    <td className="px-3 py-2 text-right">
+      <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${STATUS_TONE[k]}`}
+            title={`${STATUS_HELP[k]}${k === 'dormant' ? ` · last sold ${fmtDay(lastSale)}` : ''}`}>
+        {STATUS_LABEL[k]}
+      </span>
+    </td>
   )
 }
 
@@ -392,7 +430,9 @@ export default function ChannelSalesPage() {
       { header: 'GMV (channel retail)', value: r => r.gmv },
       { header: 'Avg price', value: r => r.avgPrice },
       { header: 'WoW % (units/day)', value: r => (r.wowPct ?? '') },
+      { header: 'WoW status', value: r => r.wowStatus },
       { header: 'MoM % (units/day)', value: r => (r.momPct ?? '') },
+      { header: 'MoM status', value: r => r.momStatus },
       { header: 'Units share', value: r => r.unitsShare },
       { header: 'Active days', value: r => r.activeDays },
       { header: 'Units per active day', value: r => r.unitsPerActiveDay },
@@ -690,14 +730,8 @@ export default function ChannelSalesPage() {
                             </span>
                           </div>
                         </td>
-                        <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(p.wowPct)}`}
-                            title={p.wowPct === null ? 'No comparable previous week in this window' : 'Latest week vs the one before, on units/day'}>
-                          {p.wowPct === null ? '—' : signed(p.wowPct)}
-                        </td>
-                        <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(p.momPct)}`}
-                            title={p.momPct === null ? 'No comparable previous month in this window' : 'Latest month vs the one before, on units/day'}>
-                          {p.momPct === null ? '—' : signed(p.momPct)}
-                        </td>
+                        <GrowthCell pct={p.wowPct} status={p.wowStatus} lastSale={p.lastSale} period="week" />
+                        <GrowthCell pct={p.momPct} status={p.momStatus} lastSale={p.lastSale} period="month" />
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
                           {p.unitsPerActiveDay.toFixed(1)}

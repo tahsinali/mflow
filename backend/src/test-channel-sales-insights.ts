@@ -33,7 +33,7 @@ describe('channel sales insight facts', () => {
     const f = buildInsightFacts(computeChannelSalesAnalytics(rows), rows, '')!
     expect(f.relisted.some(r => r.name.includes('Haldi') && r.listings === 2)).toBe(true)
     // Whole Wheat 1kg last sold 11 Aug, well before the 31 Aug window end.
-    expect(f.dormant.some(d => d.name.includes('Whole Wheat Atta 1kg'))).toBe(true)
+    expect(f.noSaleIn14Days.some(d => d.name.includes('Whole Wheat Atta 1kg'))).toBe(true)
   })
 
   it('sends the FULL count alongside every truncated list', () => {
@@ -42,9 +42,11 @@ describe('channel sales insight facts', () => {
     // The lists are capped at 5, so the totals are what the model must quote. Without these it
     // reported the slice length as the total ("five products were relisted").
     expect(f.relisted.length).toBeLessThanOrEqual(5)
-    expect(f.dormant.length).toBeLessThanOrEqual(5)
+    expect(f.noSaleIn14Days.length).toBeLessThanOrEqual(5)
     expect(f.relistedTotal).toBe(4)      // Haldi, Coriander, Whole Wheat, Sharbati (Fine)
-    expect(f.dormantTotal).toBeGreaterThanOrEqual(f.dormant.length)
+    expect(f.noSaleIn14DaysTotal).toBeGreaterThanOrEqual(f.noSaleIn14Days.length)
+    // The note's counts come from the same statuses the table's chips use, so the two agree.
+    expect(f.statusCounts.dormantThisWeek).toBeGreaterThan(0)
   })
 
   it('detects a weekend cycle and reports it as an index against the average day', () => {
