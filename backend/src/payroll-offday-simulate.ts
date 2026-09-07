@@ -32,22 +32,23 @@ async function main() {
   for (const l of (closed?.lines ?? [])) {
     const mine = byUser.get(l.userId) ?? []
     const od = offDays.get(l.userId)
-    const wd = workingDaysForWorker({ holidays }, MONTH, od) ?? 0
+    const observes = l.wageType !== 'daily'   // daily workers observe no holidays
+    const wd = workingDaysForWorker({ holidays }, MONTH, od, observes) ?? 0
     const dayRate = wd > 0 ? l.monthlyWage / wd : 0
     const hourRate = (l.dailyHours || 8) > 0 ? dayRate / (l.dailyHours || 8) : 0
 
-    const off = mine.filter(r => r.disposition === 'present' && isNonWorkingDay(r.date, od, holidays))
+    const off = mine.filter(r => r.disposition === 'present' && isNonWorkingDay(r.date, od, holidays, observes))
     // New earned: working-day presence only.
-    const presentOnWorking = mine.filter(r => r.disposition === 'present' && !isNonWorkingDay(r.date, od, holidays)).length
+    const presentOnWorking = mine.filter(r => r.disposition === 'present' && !isNonWorkingDay(r.date, od, holidays, observes)).length
     const payableOnWorking = mine.filter(r => r.disposition && r.disposition !== 'weekly_off'
-      && r.disposition !== 'holiday' && !isNonWorkingDay(r.date, od, holidays)).length
+      && r.disposition !== 'holiday' && !isNonWorkingDay(r.date, od, holidays, observes)).length
 
     const newEarned = l.wageType === 'daily' ? dayRate * presentOnWorking
       : (l.partialMonth ? dayRate * payableOnWorking : l.monthlyWage)
     // New OT: every approved minute, INCLUDING what the off-day backfill would add.
     let newOtMinutes = 0
     for (const r of mine) {
-      const isOff = r.disposition === 'present' && isNonWorkingDay(r.date, od, holidays)
+      const isOff = r.disposition === 'present' && isNonWorkingDay(r.date, od, holidays, observes)
       if (!isOff) { newOtMinutes += approvedOtMinutes(r); continue }
       if (l.wageType !== 'daily') continue                      // monthly books no OT
       const st = otState(r)

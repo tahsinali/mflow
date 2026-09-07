@@ -3,7 +3,11 @@ import AttendanceDay from '../models/AttendanceDay'
 import Organization from '../models/Organization'
 import { wageForWorkerMonth, type ResolvedWage } from './wages'
 import { otState, otEligible, submitOt, syncPendingOtMinutes, withdrawUnsettledOt, reopenApprovedIfReduced } from './otApproval'
-import { holidayDates, isNonWorkingDay } from './calendarDay'
+import { isNonWorkingDay } from './calendarDay'
+
+/** Empty by design — see recomputeDay: the only worker who can book an off-day shift as overtime is
+ *  a daily one, and a daily worker observes no holidays. */
+const NO_HOLIDAYS: Set<string> = new Set()
 
 // Geo-fenced attendance: the geometry, the local-time arithmetic, and the derivation of a day
 // from its raw punches. Everything here is server-side on purpose — see AttendancePunch for why
@@ -51,16 +55,6 @@ export async function attendanceSettings(orgId: string): Promise<AttendanceSetti
     ...Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined && v !== null)),
     timezone: org?.settings?.timezone || DEFAULTS.timezone,
   } as AttendanceSettings
-}
-
-/** The org's named holiday dates. A separate tiny query rather than a field on AttendanceSettings:
- *  the settings object is returned to callers that have no business carrying a holiday calendar,
- *  and only `recomputeDay` needs this. Reads through `holidayDates` (services/calendarDay.ts) so the
- *  legacy-field fallback stays in one place. */
-export async function orgHolidays(orgId: string): Promise<Set<string>> {
-  const org = await Organization.findOne({ slug: orgId })
-    .select('settings.holidayCalendar settings.holidays').lean() as any
-  return holidayDates(org?.settings)
 }
 
 // ── geometry ─────────────────────────────────────────────────────────────────
@@ -321,7 +315,13 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
   //   - `otThresholdMinutes` does NOT apply. The threshold exists so that punching out seven
   //     minutes late doesn't create an approval task; a 20-minute shift on a rest day is not a
   //     rounding error, it is a day somebody was called in for, and swallowing it forfeits real pay.
-  const offDay = isNonWorkingDay(date, wage?.weeklyOffDay, await orgHolidays(orgId))
+  //
+  // Holidays are deliberately NOT consulted. Overtime is daily-wage-only (otEligible, just above),
+  // and a DAILY worker observes no holidays — a holiday is an ordinary working day for them
+  // (Shobhit, 2026-09-07). So the only date that can turn a whole shift into overtime is their own
+  // weekly off. That also takes an Organization read off the punch hot path, which runs on every
+  // single punch event.
+  const offDay = isNonWorkingDay(date, wage?.weeklyOffDay, NO_HOLIDAYS, false)
 
   // Overtime only counts past the threshold, so punching out seven minutes late does not create
   // an approval task for two people. The baseline is the worker's own stipulated day — see

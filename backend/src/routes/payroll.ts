@@ -201,7 +201,9 @@ router.get('/me/wage', requireAuth, async (_req, res) => {
     // remaining Sunday as a working day for everyone, and counted the real off day of every
     // non-Sunday-off worker as one too. Same `isNonWorkingDay` the denominator and the payout use.
     const remainingWorkingDays = eachDate(shiftDate(today, 1), last)
-      .filter(d => !isNonWorkingDay(d, line.weeklyOffDay, cal.holidays))
+      // A daily worker observes no holidays — a holiday is a working day they are expected on, so
+      // it stays in this projection. Same rule the payout denominator uses.
+      .filter(d => !isNonWorkingDay(d, line.weeklyOffDay, cal.holidays, line.wageType !== 'daily'))
       .length
     const projectedEarned = line.partialMonth
       // Capped at the full wage: a month with more working days than the divisor must not project

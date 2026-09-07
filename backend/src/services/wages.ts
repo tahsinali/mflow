@@ -19,8 +19,12 @@ import { monthElapsed } from './misMonth'
  *  unset ⇒ 'monthly'. `'hourly'` also resolves to 'monthly' here — it stays in the User enum but
  *  no hourly path is built (design doc §3.6: "no hourly workers exist"), so it falls through to
  *  the existing monthly math rather than a third branch nothing computes. */
-export type WageType = 'daily' | 'monthly'
-const resolveWageType = (wageType?: string | null): WageType => (wageType === 'daily' ? 'daily' : 'monthly')
+// Both moved to the leaf services/calendarDay.ts so attendanceCalendar can use them without
+// importing this file (which imports attendanceCalendar — that edge is the require cycle).
+// Re-exported so every existing `import { WageType } from './wages'` keeps working unchanged.
+export type { WageType } from './calendarDay'
+export { resolveWageType } from './calendarDay'
+import { resolveWageType, type WageType } from './calendarDay'
 
 export interface ResolvedWage {
   userId: string
