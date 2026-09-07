@@ -4,6 +4,13 @@ export interface DayPoint {
   date: string; units: number; gmv: number
   byCity: Record<string, { units: number; gmv: number }>
 }
+export interface PeriodPoint {
+  key: string; label: string; from: string; to: string
+  units: number; gmv: number
+  days: number; perDay: number
+  complete: boolean
+  changePct: number | null
+}
 export interface CitySplit { city: string; units: number; gmv: number }
 export interface ProductStat {
   productName: string
@@ -13,6 +20,8 @@ export interface ProductStat {
   unitsShare: number
   gmvShare: number
   avgPrice: number
+  wowPct: number | null
+  momPct: number | null
   activeDays: number
   unitsPerActiveDay: number
   firstSale: string
@@ -40,6 +49,7 @@ export interface Analytics {
     risers: Mover[]; fallers: Mover[]
     split: { priorFrom: string; priorTo: string; recentFrom: string; recentTo: string } | null
   }
+  periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
 }
 export interface Coverage {
   from: string | null; to: string | null; days: number; cities: string[]; rows: number

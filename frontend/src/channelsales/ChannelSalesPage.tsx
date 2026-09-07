@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell, LabelList,
 } from 'recharts'
 import { Upload, TrendingUp, TrendingDown, X } from 'lucide-react'
 import Card from '../ui/Card'
@@ -10,7 +10,7 @@ import { useStickyState } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import {
   fetchAnalytics, fetchCoverage, fetchProductRows, uploadCsv,
-  type Analytics, type Coverage, type ProductStat, type SaleRow, type UploadResult,
+  type Analytics, type Coverage, type PeriodPoint, type ProductStat, type SaleRow, type UploadResult,
 } from './api'
 
 // Sell-through reported BY a sales channel (FirstClub today), analysed on its own terms — this page
@@ -29,6 +29,12 @@ const MEASURES = { units: 'Units', gmv: 'GMV' } as const
 const MEASURE_INLINE = { units: 'units', gmv: 'GMV' } as const
 type Measure = keyof typeof MEASURES
 
+// Chart grain. Day keeps the city stack; week/month aggregate into calendar periods and carry a
+// change figure. Growth is always computed on units/DAY, never on period totals — a clipped first
+// week or a mid-flight month otherwise reads as a crash that never happened.
+const GRAINS = { day: 'Day', week: 'Week', month: 'Month' } as const
+type Grain = keyof typeof GRAINS
+
 const u = (n: number) => Math.round(n).toLocaleString('en-IN')
 const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
 const money = (n: number) => (n >= 1e5 ? `₹${(n / 1e5).toFixed(1)}L` : rupees(n))
@@ -39,6 +45,33 @@ const axisRupees = (n: number) => (n === 0 ? '₹0' : n >= 1000 ? `₹${Math.rou
 const pct1 = (n: number) => `${(n * 100).toFixed(1)}%`
 const fmtDay = (s: string) => new Date(`${s}T12:00:00Z`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
 const measureValue = (m: Measure, units: number, gmv: number) => (m === 'units' ? units : gmv)
+const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(n <= -10 || n >= 10 ? 0 : 1)}%`
+const growthTone = (n: number | null) =>
+  n === null ? 'text-ink-faint' : n > 0 ? 'text-good' : n < 0 ? 'text-bad' : 'text-ink-soft'
+
+// Which period the WoW/MoM headline should speak for.
+//
+// Not simply the last one. August ends on a Monday, so its final "week" is a single day — and a
+// headline built on one day is noise dressed as a trend (it read "+9.1%" off 31 Aug alone). Nor
+// only complete periods: once September is running you do want the live month to count.
+//
+// The rule: take the most recent period covering at least HALF its span, else fall back to the most
+// recent complete one. A half-period is a thin but honest rate estimate; a one-day sliver is not.
+// The chart still draws every period, slivers included — this only governs the headline.
+const SPAN_DAYS = { week: 7, month: 30 }
+function latestChange(
+  points: PeriodPoint[], grain: 'week' | 'month',
+): { pct: number | null; label: string; partial: boolean } | null {
+  if (!points.length) return null
+  const half = SPAN_DAYS[grain] / 2
+  for (let i = points.length - 1; i >= 0; i--) {
+    if (points[i].days >= half) return { pct: points[i].changePct, label: points[i].label, partial: !points[i].complete }
+  }
+  for (let i = points.length - 1; i >= 0; i--) {
+    if (points[i].complete) return { pct: points[i].changePct, label: points[i].label, partial: false }
+  }
+  return null
+}
 const fmtMeasure = (m: Measure, v: number) => (m === 'units' ? `${u(v)} u` : rupees(v))
 
 // Product names carry a long brand prefix the channel repeats on every listing; strip it for display
@@ -51,6 +84,45 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
       <p className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">{label}</p>
       <p className="mt-1 text-2xl font-bold text-ink tabular-nums">{value}</p>
       {sub && <p className="mt-0.5 text-xs text-ink-soft">{sub}</p>}
+    </Card>
+  )
+}
+
+// Tooltip for a week/month bar. Always states the denominator: a clipped period's total is not
+// comparable to a whole one, and the per-day rate is what the change figure is actually built from.
+function PeriodTooltip({ active, payload, measure }: any) {
+  if (!active || !payload?.length) return null
+  const d = payload[0].payload
+  return (
+    <div className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs shadow-sm">
+      <p className="font-medium text-ink">{d.label}{!d.complete && <span className="text-warn"> · partial</span>}</p>
+      <p className="text-ink-soft">{fmtMeasure(measure, d.value)} over {d.days} day{d.days === 1 ? '' : 's'}</p>
+      <p className="text-ink-soft">{d.perDay.toLocaleString('en-IN')} units/day</p>
+      {d.changePct !== null && (
+        <p className={growthTone(d.changePct)}>{signed(d.changePct)} vs previous, on units/day</p>
+      )}
+    </div>
+  )
+}
+
+// A growth headline. Deliberately shows "—" plus what is missing rather than 0% when there is no
+// comparable prior period: one month of data cannot have a month-over-month figure, and printing
+// 0% there would read as "flat" instead of "unknown".
+function GrowthTile({ label, change, need }: {
+  label: string
+  change: { pct: number | null; label: string; partial: boolean } | null
+  need: string
+}) {
+  const pct = change?.pct ?? null
+  return (
+    <Card className="px-4 py-3">
+      <p className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">{label}</p>
+      <p className={`mt-1 text-2xl font-bold tabular-nums ${growthTone(pct)}`}>
+        {pct === null ? '—' : signed(pct)}
+      </p>
+      <p className="mt-0.5 text-xs text-ink-soft">
+        {pct === null ? `needs ${need}` : <>{change!.label}{change!.partial && <span className="text-warn"> · partial</span>}</>}
+      </p>
     </Card>
   )
 }
@@ -86,6 +158,8 @@ export default function ChannelSalesPage() {
   const [city, setCity] = useStickyState('channelSales.city', 'ALL')
   const [measure, setMeasure] = useStickyState('channelSales.measure', 'units')
   const m = (measure === 'gmv' ? 'gmv' : 'units') as Measure
+  const [grain, setGrain] = useStickyState('channelSales.grain', 'day')
+  const g = (['day', 'week', 'month'].includes(grain) ? grain : 'day') as Grain
 
   const [uploading, setUploading] = useState(false)
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null)
@@ -155,6 +229,23 @@ export default function ChannelSalesPage() {
 
   // The API ranks products by units; re-rank for whichever measure is on screen. Without this the
   // GMV view shows GMV numbers in units order — a table that looks sorted but isn't.
+  // Week/month bars. One series (periods carry no city split), so no legend — the title names it.
+  const periodData = useMemo(() => {
+    if (!data || g === 'day') return []
+    const pts = g === 'week' ? data.periods.weekly : data.periods.monthly
+    return pts.map(p => ({
+      label: p.label,
+      value: measureValue(m, p.units, p.gmv),
+      changePct: p.changePct,
+      complete: p.complete,
+      days: p.days,
+      perDay: p.perDay,
+    }))
+  }, [data, g, m])
+
+  const weekChange = useMemo(() => (data ? latestChange(data.periods.weekly, 'week') : null), [data])
+  const monthChange = useMemo(() => (data ? latestChange(data.periods.monthly, 'month') : null), [data])
+
   const products = useMemo(() => {
     const rows = data?.products ?? []
     return [...rows].sort((a, b) => measureValue(m, b.units, b.gmv) - measureValue(m, a.units, a.gmv))
@@ -169,6 +260,8 @@ export default function ChannelSalesPage() {
       { header: 'Units', value: r => r.units },
       { header: 'GMV (channel retail)', value: r => r.gmv },
       { header: 'Avg price', value: r => r.avgPrice },
+      { header: 'WoW % (units/day)', value: r => (r.wowPct ?? '') },
+      { header: 'MoM % (units/day)', value: r => (r.momPct ?? '') },
       { header: 'Units share', value: r => r.unitsShare },
       { header: 'Active days', value: r => r.activeDays },
       { header: 'Units per active day', value: r => r.unitsPerActiveDay },
@@ -270,6 +363,10 @@ export default function ChannelSalesPage() {
               options={(['units', 'gmv'] as Measure[]).map(k => ({ value: k, label: MEASURES[k] }))}
               value={m} onChange={v => setMeasure(v)}
             />
+            <SegmentedControl
+              options={(['day', 'week', 'month'] as Grain[]).map(k => ({ value: k, label: GRAINS[k] }))}
+              value={g} onChange={v => setGrain(v)}
+            />
             {coverage && coverage.cities.length > 1 && (
               <SegmentedControl
                 options={[{ value: 'ALL', label: 'All cities' }, ...coverage.cities.map(c => ({ value: c, label: c }))]}
@@ -294,21 +391,45 @@ export default function ChannelSalesPage() {
             </div>
           </div>
 
-          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <Tile label="Units sold" value={u(data.summary.units)} sub={`${data.summary.unitsPerDay.toFixed(0)}/day avg`} />
             <Tile label="GMV (retail)" value={money(data.summary.gmv)} sub={`${rupees(data.summary.avgPrice)} avg/unit`} />
+            <GrowthTile label="Week on week" change={weekChange} need="a second week" />
+            <GrowthTile label="Month on month" change={monthChange} need="a second month" />
             <Tile label="Products" value={String(data.summary.products)} sub={`${data.summary.channelSkus} listings`} />
             <Tile label="Top 5 share" value={pct1(data.summary.top5UnitsShare)} sub="of units" />
-            <Tile
-              label="Window"
-              value={`${data.window!.days}d`}
-              sub={`${fmtDay(data.window!.from)} – ${fmtDay(data.window!.to)}`}
-            />
           </div>
 
           <Card className="mb-4 px-4 py-4">
-            <h2 className="mb-3 text-sm font-bold text-ink">Daily {MEASURE_INLINE[m]}</h2>
+            <h2 className="mb-3 text-sm font-bold text-ink">
+              {g === 'day' ? 'Daily' : g === 'week' ? 'Weekly' : 'Monthly'} {MEASURE_INLINE[m]}
+            </h2>
             <div className="h-64 w-full">
+             {g !== 'day' ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={periodData} margin={{ top: 18, right: 8, left: 4, bottom: 4 }}>
+                  <CartesianGrid stroke={chart.grid} vertical={false} />
+                  <XAxis dataKey="label" tick={{ fill: chart.axis, fontSize: 11 }}
+                    axisLine={{ stroke: chart.grid }} tickLine={false} interval={0} />
+                  <YAxis tick={{ fill: chart.axis, fontSize: 11 }} axisLine={false} tickLine={false}
+                    tickFormatter={(v: number) => (m === 'gmv' ? axisRupees(v) : u(v))}
+                    width={m === 'gmv' ? 52 : 40} />
+                  <Tooltip cursor={{ fill: chart.grid }} content={<PeriodTooltip measure={m} />} />
+                  <Bar dataKey="value" name={GRAINS[g]} radius={[4, 4, 0, 0]} maxBarSize={64}>
+                    {/* A clipped period is drawn hollow, and its tooltip says "partial" — the total
+                        is real but not comparable to a whole period's. */}
+                    {periodData.map((d, i) => (
+                      <Cell key={i}
+                        fill={d.complete ? chart.series[0] : 'transparent'}
+                        stroke={chart.series[0]} strokeWidth={d.complete ? 0 : 2} />
+                    ))}
+                    <LabelList dataKey="changePct" position="top" fontSize={11}
+                      formatter={(v: any) => (v === null || v === undefined ? '' : signed(Number(v)))}
+                      fill={chart.ink} />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={dailyData} margin={{ top: 4, right: 8, left: 4, bottom: 4 }}>
                   <CartesianGrid stroke={chart.grid} vertical={false} />
@@ -338,9 +459,12 @@ export default function ChannelSalesPage() {
                   ))}
                 </BarChart>
               </ResponsiveContainer>
+             )}
             </div>
             <p className="mt-2 text-xs text-ink-faint">
-              Every calendar day in the window is shown, including days with no sales.
+              {g === 'day'
+                ? 'Every calendar day in the window is shown, including days with no sales.'
+                : 'Change is measured on units per day, so a part-week or part-month is not read as a fall. Hollow bars are partial periods.'}
             </p>
           </Card>
 
@@ -389,6 +513,8 @@ export default function ChannelSalesPage() {
                     <th className="px-4 py-2 text-left font-bold">Product</th>
                     <th className="px-3 py-2 text-right font-bold">{MEASURES[m]}</th>
                     <th className="px-3 py-2 text-right font-bold">Share</th>
+                    <th className="px-3 py-2 text-right font-bold">WoW</th>
+                    <th className="px-3 py-2 text-right font-bold">MoM</th>
                     <th className="px-3 py-2 text-right font-bold">Avg price</th>
                     <th className="px-3 py-2 text-right font-bold">Per active day</th>
                     {cities.map(c => <th key={c} className="px-3 py-2 text-right font-bold">{c}</th>)}
@@ -428,6 +554,14 @@ export default function ChannelSalesPage() {
                               />
                             </span>
                           </div>
+                        </td>
+                        <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(p.wowPct)}`}
+                            title={p.wowPct === null ? 'No comparable previous week in this window' : 'Latest week vs the one before, on units/day'}>
+                          {p.wowPct === null ? '—' : signed(p.wowPct)}
+                        </td>
+                        <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(p.momPct)}`}
+                            title={p.momPct === null ? 'No comparable previous month in this window' : 'Latest month vs the one before, on units/day'}>
+                          {p.momPct === null ? '—' : signed(p.momPct)}
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
