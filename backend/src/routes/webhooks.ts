@@ -2,6 +2,7 @@ import { Router, raw } from 'express'
 import { verifyResendSignature } from '../services/resendInbound'
 import { processInboundGrn } from '../services/inboundGrn'
 import { processInboundPo } from '../services/inboundPo'
+import { processInboundSales } from '../services/inboundSales'
 
 // Unauthenticated ingress for provider webhooks — there is NO Firebase token here, so trust is
 // established by the provider's signature instead. This router is mounted BEFORE the global
@@ -29,10 +30,18 @@ router.post('/resend-inbound', raw({ type: '*/*', limit: '2mb' }), async (req, r
   const to = Array.isArray(d.to) ? d.to : [d.to].filter(Boolean)
   const evtIn = { emailId: String(d.email_id ?? ''), from: String(d.from ?? ''), to, subject: d.subject }
   try {
-    // One receiving domain, one webhook — the recipient address decides the pipeline. Try inbound PO
-    // first; it returns `ignored` (no side effects) when no org claims the address as a PO mailbox, in
-    // which case we fall through to the GRN pipeline. A PO address that matched but was rejected/handled
-    // does NOT fall through (only a genuine no-match `ignored` does).
+    // One receiving domain, one webhook — the recipient address decides the pipeline, and each stage
+    // returns `ignored` (no side effects) when no org claims the address, falling through to the next.
+    // A stage that MATCHED but rejected/handled the mail does NOT fall through; only a genuine
+    // no-match does. Order is sales → PO → GRN; GRN is last because it is the catch-all.
+
+    // Channel sell-through exports (fixed-schema CSV, no model, safe to re-forward).
+    const salesOutcome = await processInboundSales(evtIn)
+    if (salesOutcome.status !== 'ignored') {
+      console.log(`[webhook inbound-sales] ${salesOutcome.status} (${salesOutcome.reason}) channel=${salesOutcome.channel ?? '—'} +${salesOutcome.inserted ?? 0}/=${salesOutcome.unchanged ?? 0} from=${evtIn.from}`)
+      return res.json({ ok: true, pipeline: 'sales', ...salesOutcome })
+    }
+
     const poOutcome = await processInboundPo(evtIn)
     if (poOutcome.status !== 'ignored') {
       // Log every terminal outcome so an inbound PO's fate is always traceable in Cloud Run logs

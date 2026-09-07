@@ -1,0 +1,500 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
+} from 'recharts'
+import { Upload, TrendingUp, TrendingDown, X } from 'lucide-react'
+import Card from '../ui/Card'
+import SegmentedControl from '../ui/SegmentedControl'
+import { useChartTheme } from '../ui/chartTheme'
+import { useStickyState } from '../hooks/useStickyState'
+import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
+import {
+  fetchAnalytics, fetchCoverage, fetchProductRows, uploadCsv,
+  type Analytics, type Coverage, type ProductStat, type SaleRow, type UploadResult,
+} from './api'
+
+// Sell-through reported BY a sales channel (FirstClub today), analysed on its own terms — this page
+// deliberately joins nothing from our POs, jobs or dispatch.
+//
+// Two things it must keep saying honestly:
+//  1. GMV is the CHANNEL'S RETAIL value (what the shopper paid), NOT our revenue. Every ₹ on this
+//     page is labelled "GMV" and the header says so once, plainly.
+//  2. Rows are grouped by product NAME, not by the channel's listing id, because the channel re-lists
+//     one product under a fresh id over time. A product showing >1 listing id gets a "relisted" chip
+//     so the grouping is visible rather than magic.
+
+const MEASURES = { units: 'Units', gmv: 'GMV' } as const
+// Lower-cased forms for running text. 'GMV' is an acronym and stays upper-case — MEASURES[m]
+// .toLowerCase() would render "Daily gmv".
+const MEASURE_INLINE = { units: 'units', gmv: 'GMV' } as const
+type Measure = keyof typeof MEASURES
+
+const u = (n: number) => Math.round(n).toLocaleString('en-IN')
+const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
+const money = (n: number) => (n >= 1e5 ? `₹${(n / 1e5).toFixed(1)}L` : rupees(n))
+// Axis ticks must all wear the SAME unit — money()'s ₹1L switch is right for a single tile but on an
+// axis it prints "₹90,000" directly under "₹1.4L", which reads as two different scales. Thousands
+// carry the whole realistic range here without ever changing unit mid-axis.
+const axisRupees = (n: number) => (n === 0 ? '₹0' : n >= 1000 ? `₹${Math.round(n / 1000)}k` : `₹${Math.round(n)}`)
+const pct1 = (n: number) => `${(n * 100).toFixed(1)}%`
+const fmtDay = (s: string) => new Date(`${s}T12:00:00Z`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+const measureValue = (m: Measure, units: number, gmv: number) => (m === 'units' ? units : gmv)
+const fmtMeasure = (m: Measure, v: number) => (m === 'units' ? `${u(v)} u` : rupees(v))
+
+// Product names carry a long brand prefix the channel repeats on every listing; strip it for display
+// so the table reads as products rather than as 32 rows starting with the same three words.
+const shortName = (s: string) => s.replace(/^Mill Story\s+(Mill Story\s+)?/i, '').trim() || s
+
+function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <Card className="px-4 py-3">
+      <p className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">{label}</p>
+      <p className="mt-1 text-2xl font-bold text-ink tabular-nums">{value}</p>
+      {sub && <p className="mt-0.5 text-xs text-ink-soft">{sub}</p>}
+    </Card>
+  )
+}
+
+// Crosshair tooltip for the daily chart. Shows both cities plus the day's total, so the stack is
+// readable without decoding segment heights.
+function DayTooltip({ active, payload, label, measure, cities }: any) {
+  if (!active || !payload?.length) return null
+  const total = cities.reduce((s: number, c: string) => s + (payload.find((p: any) => p.dataKey === c)?.value ?? 0), 0)
+  return (
+    <div className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs shadow-sm">
+      <p className="font-medium text-ink">{fmtDay(label)}</p>
+      {payload.map((p: any) => (
+        <p key={p.dataKey} className="text-ink-soft">
+          <span className="mr-1 inline-block h-2 w-2 rounded-sm align-middle" style={{ background: p.color }} />
+          {p.dataKey}: {fmtMeasure(measure, p.value)}
+        </p>
+      ))}
+      {cities.length > 1 && <p className="mt-0.5 border-t border-line pt-0.5 font-medium text-ink">Total {fmtMeasure(measure, total)}</p>}
+    </div>
+  )
+}
+
+export default function ChannelSalesPage() {
+  const chart = useChartTheme()
+  const [coverage, setCoverage] = useState<Coverage | null>(null)
+  const [data, setData] = useState<Analytics | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+
+  const [from, setFrom] = useStickyState('channelSales.from', '')
+  const [to, setTo] = useStickyState('channelSales.to', '')
+  const [city, setCity] = useStickyState('channelSales.city', 'ALL')
+  const [measure, setMeasure] = useStickyState('channelSales.measure', 'units')
+  const m = (measure === 'gmv' ? 'gmv' : 'units') as Measure
+
+  const [uploading, setUploading] = useState(false)
+  const [uploadResult, setUploadResult] = useState<UploadResult | null>(null)
+  const [uploadErr, setUploadErr] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const [openProduct, setOpenProduct] = useState<string | null>(null)
+  const [productRows, setProductRows] = useState<SaleRow[] | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setErr(null)
+    try {
+      const [cov, a] = await Promise.all([
+        fetchCoverage(),
+        fetchAnalytics({ from: from || undefined, to: to || undefined, city: city === 'ALL' ? undefined : city }),
+      ])
+      setCoverage(cov)
+      setData(a)
+    } catch {
+      setErr('Could not load channel sales.')
+    } finally {
+      setLoading(false)
+    }
+  }, [from, to, city])
+
+  useEffect(() => { void load() }, [load])
+
+  const onFile = async (file: File) => {
+    setUploading(true); setUploadErr(null); setUploadResult(null)
+    try {
+      const text = await file.text()
+      setUploadResult(await uploadCsv(text, file.name))
+      await load()
+    } catch (e: any) {
+      // The API names a bad header explicitly (wrong file / changed export); anything else is opaque.
+      const msg = String(e?.message ?? '')
+      setUploadErr(msg.includes('missing_columns')
+        ? 'That file does not have the expected columns — is it the MTD report?'
+        : 'Upload failed.')
+    } finally {
+      setUploading(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  const openRows = async (productName: string) => {
+    setOpenProduct(productName); setProductRows(null)
+    try {
+      const r = await fetchProductRows(productName, { from: from || undefined, to: to || undefined })
+      setProductRows(r.rows)
+    } catch { setProductRows([]) }
+  }
+
+  const cities = useMemo(() => data?.cities.map(c => c.city) ?? [], [data])
+
+  // One bar per calendar day, segmented by city. No dual axis — the Units/GMV toggle switches the
+  // single scale rather than stacking two of them on one plot.
+  const dailyData = useMemo(() => {
+    if (!data) return []
+    return data.daily.map(d => {
+      const row: Record<string, any> = { date: d.date }
+      for (const c of cities) row[c] = measureValue(m, d.byCity[c]?.units ?? 0, d.byCity[c]?.gmv ?? 0)
+      return row
+    })
+  }, [data, m, cities])
+
+  // The API ranks products by units; re-rank for whichever measure is on screen. Without this the
+  // GMV view shows GMV numbers in units order — a table that looks sorted but isn't.
+  const products = useMemo(() => {
+    const rows = data?.products ?? []
+    return [...rows].sort((a, b) => measureValue(m, b.units, b.gmv) - measureValue(m, a.units, a.gmv))
+  }, [data, m])
+  const maxProduct = products.length ? measureValue(m, products[0].units, products[0].gmv) : 0
+
+  const exportCsv = () => {
+    if (!data) return
+    downloadCsv(`channel-sales-${csvStamp()}.csv`, toCsv(data.products, [
+      { header: 'Product', value: r => r.productName },
+      { header: 'Listing IDs', value: r => r.channelSkus.join(' | ') },
+      { header: 'Units', value: r => r.units },
+      { header: 'GMV (channel retail)', value: r => r.gmv },
+      { header: 'Avg price', value: r => r.avgPrice },
+      { header: 'Units share', value: r => r.unitsShare },
+      { header: 'Active days', value: r => r.activeDays },
+      { header: 'Units per active day', value: r => r.unitsPerActiveDay },
+      { header: 'First sale', value: r => r.firstSale },
+      { header: 'Last sale', value: r => r.lastSale },
+      ...(cities.map(c => ({ header: `${c} units`, value: (r: ProductStat) => r.cities.find(x => x.city === c)?.units ?? 0 }))),
+    ]))
+  }
+
+  const hasData = !!data?.window
+
+  return (
+    <div className="mx-auto max-w-6xl p-4 pb-24">
+      <header className="mb-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-ink">Channel Sales</h1>
+            <p className="mt-0.5 text-sm text-ink-soft">
+              What FirstClub actually sold, from their own MTD report.{' '}
+              <span className="text-ink-faint">GMV is their retail value to the shopper — not our revenue.</span>
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
+              onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f) }}
+            />
+            <button
+              type="button" onClick={() => fileRef.current?.click()} disabled={uploading}
+              className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3.5 py-2 text-xs font-bold text-canvas disabled:opacity-60"
+            >
+              <Upload size={14} />{uploading ? 'Reading…' : 'Upload report'}
+            </button>
+            {hasData && <CsvButton onClick={exportCsv} />}
+          </div>
+        </div>
+
+        {coverage?.from && (
+          <p className="mt-2 text-xs text-ink-faint">
+            Holding {u(coverage.rows)} rows over {coverage.days} day{coverage.days === 1 ? '' : 's'},{' '}
+            {fmtDay(coverage.from)} – {fmtDay(coverage.to!)} · {coverage.cities.join(', ')}
+          </p>
+        )}
+      </header>
+
+      {uploadResult && (
+        <Card className="mb-4 border-good/40 px-4 py-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="text-sm text-ink">
+              <p className="font-medium">
+                Added {u(uploadResult.inserted)} new row{uploadResult.inserted === 1 ? '' : 's'}
+                {uploadResult.unchanged > 0 && <> · {u(uploadResult.unchanged)} already had</>}
+                {uploadResult.updated > 0 && <> · {u(uploadResult.updated)} restated</>}
+              </p>
+              {uploadResult.unchanged > 0 && uploadResult.inserted === 0 && (
+                <p className="mt-0.5 text-xs text-ink-soft">
+                  Every row was already recorded — re-sending a report is safe and changes nothing.
+                </p>
+              )}
+              {uploadResult.rejectedCount > 0 && (
+                <p className="mt-0.5 text-xs text-warn">
+                  {uploadResult.rejectedCount} line{uploadResult.rejectedCount === 1 ? '' : 's'} skipped
+                  {' '}(e.g. line {uploadResult.rejected[0]?.line}: {uploadResult.rejected[0]?.reason})
+                </p>
+              )}
+              {uploadResult.restatements.length > 0 && (
+                <p className="mt-0.5 text-xs text-warn">
+                  FirstClub changed numbers it had already reported — the newest file wins.
+                </p>
+              )}
+            </div>
+            <button type="button" onClick={() => setUploadResult(null)} className="text-ink-faint hover:text-ink">
+              <X size={16} />
+            </button>
+          </div>
+        </Card>
+      )}
+      {uploadErr && <Card className="mb-4 border-bad/40 px-4 py-3 text-sm text-bad">{uploadErr}</Card>}
+
+      {loading && <p className="text-sm text-ink-soft">Loading…</p>}
+      {err && <Card className="px-4 py-3 text-sm text-bad">{err}</Card>}
+
+      {!loading && !err && !hasData && (
+        <Card className="px-5 py-8 text-center">
+          <p className="text-sm font-medium text-ink">No channel sales yet</p>
+          <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
+            Upload a FirstClub MTD report with the button above, or forward the emails to{' '}
+            <code className="rounded bg-surface-alt px-1.5 py-0.5 text-xs text-ink">sales-millstory@nexaawiot.resend.app</code>{' '}
+            once inbound sales is switched on. Reports overlap by design — forwarding the same month
+            twice will not double-count anything.
+          </p>
+        </Card>
+      )}
+
+      {!loading && !err && hasData && data && (
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              options={(['units', 'gmv'] as Measure[]).map(k => ({ value: k, label: MEASURES[k] }))}
+              value={m} onChange={v => setMeasure(v)}
+            />
+            {coverage && coverage.cities.length > 1 && (
+              <SegmentedControl
+                options={[{ value: 'ALL', label: 'All cities' }, ...coverage.cities.map(c => ({ value: c, label: c }))]}
+                value={city} onChange={setCity}
+              />
+            )}
+            <div className="flex items-center gap-1.5 text-xs text-ink-soft">
+              <input
+                type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)}
+                className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
+              />
+              <span>→</span>
+              <input
+                type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)}
+                className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
+              />
+              {(from || to) && (
+                <button type="button" onClick={() => { setFrom(''); setTo('') }} className="text-ink-faint underline hover:text-ink">
+                  clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <Tile label="Units sold" value={u(data.summary.units)} sub={`${data.summary.unitsPerDay.toFixed(0)}/day avg`} />
+            <Tile label="GMV (retail)" value={money(data.summary.gmv)} sub={`${rupees(data.summary.avgPrice)} avg/unit`} />
+            <Tile label="Products" value={String(data.summary.products)} sub={`${data.summary.channelSkus} listings`} />
+            <Tile label="Top 5 share" value={pct1(data.summary.top5UnitsShare)} sub="of units" />
+            <Tile
+              label="Window"
+              value={`${data.window!.days}d`}
+              sub={`${fmtDay(data.window!.from)} – ${fmtDay(data.window!.to)}`}
+            />
+          </div>
+
+          <Card className="mb-4 px-4 py-4">
+            <h2 className="mb-3 text-sm font-bold text-ink">Daily {MEASURE_INLINE[m]}</h2>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={dailyData} margin={{ top: 4, right: 8, left: 4, bottom: 4 }}>
+                  <CartesianGrid stroke={chart.grid} vertical={false} />
+                  <XAxis
+                    dataKey="date" tickFormatter={fmtDay} tick={{ fill: chart.axis, fontSize: 11 }}
+                    axisLine={{ stroke: chart.grid }} tickLine={false} minTickGap={16}
+                  />
+                  <YAxis
+                    tick={{ fill: chart.axis, fontSize: 11 }} axisLine={false} tickLine={false}
+                    tickFormatter={(v: number) => (m === 'gmv' ? axisRupees(v) : u(v))} width={m === 'gmv' ? 52 : 40}
+                  />
+                  <Tooltip cursor={{ fill: chart.grid }} content={<DayTooltip measure={m} cities={cities} />} />
+                  {cities.length > 1 && (
+                    <Legend verticalAlign="top" align="right" height={24} iconType="square"
+                      wrapperStyle={{ fontSize: 11, color: chart.ink }} />
+                  )}
+                  {cities.map((c, i) => (
+                    <Bar
+                      key={c} dataKey={c} name={c} stackId="city"
+                      fill={chart.series[i % chart.series.length]}
+                      // 2px surface gap between stacked segments; only the top segment gets the
+                      // rounded data-end, so the stack reads as one bar rather than stacked pills.
+                      stroke={chart.surface} strokeWidth={2}
+                      radius={i === cities.length - 1 ? [4, 4, 0, 0] : undefined}
+                      maxBarSize={26}
+                    />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            <p className="mt-2 text-xs text-ink-faint">
+              Every calendar day in the window is shown, including days with no sales.
+            </p>
+          </Card>
+
+          {data.movers.split && (data.movers.risers.length > 0 || data.movers.fallers.length > 0) && (
+            <div className="mb-4 grid gap-3 md:grid-cols-2">
+              {([
+                ['Gaining', data.movers.risers, TrendingUp, 'text-good'],
+                ['Slowing', data.movers.fallers, TrendingDown, 'text-bad'],
+              ] as const).map(([title, list, Icon, tone]) => (
+                <Card key={title} className="px-4 py-4">
+                  <h2 className={`mb-1 flex items-center gap-1.5 text-sm font-bold ${tone}`}>
+                    <Icon size={15} />{title}
+                  </h2>
+                  <p className="mb-3 text-[11px] text-ink-faint">
+                    {fmtDay(data.movers.split!.recentFrom)}–{fmtDay(data.movers.split!.recentTo)} vs{' '}
+                    {fmtDay(data.movers.split!.priorFrom)}–{fmtDay(data.movers.split!.priorTo)}, units per day
+                  </p>
+                  {list.length === 0 && <p className="text-xs text-ink-soft">Nothing moved materially.</p>}
+                  <ul className="space-y-1.5">
+                    {list.map(mv => (
+                      <li key={mv.productName} className="flex items-baseline justify-between gap-2 text-xs">
+                        <span className="truncate text-ink">{shortName(mv.productName)}</span>
+                        <span className="shrink-0 tabular-nums text-ink-soft">
+                          {mv.priorPerDay.toFixed(1)} → {mv.recentPerDay.toFixed(1)}
+                          <span className={`ml-1.5 font-bold ${tone}`}>
+                            {mv.changePct! > 0 ? '+' : ''}{mv.changePct!.toFixed(0)}%
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              ))}
+            </div>
+          )}
+
+          <Card className="overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3">
+              <h2 className="text-sm font-bold text-ink">Products</h2>
+              <p className="text-xs text-ink-faint">{products.length} grouped by name</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
+                  <tr>
+                    <th className="px-4 py-2 text-left font-bold">Product</th>
+                    <th className="px-3 py-2 text-right font-bold">{MEASURES[m]}</th>
+                    <th className="px-3 py-2 text-right font-bold">Share</th>
+                    <th className="px-3 py-2 text-right font-bold">Avg price</th>
+                    <th className="px-3 py-2 text-right font-bold">Per active day</th>
+                    {cities.map(c => <th key={c} className="px-3 py-2 text-right font-bold">{c}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {products.map(p => {
+                    const v = measureValue(m, p.units, p.gmv)
+                    const share = m === 'units' ? p.unitsShare : p.gmvShare
+                    return (
+                      <tr
+                        key={p.productName}
+                        onClick={() => void openRows(p.productName)}
+                        className="cursor-pointer border-b border-line-soft last:border-0 hover:bg-surface-alt"
+                      >
+                        <td className="px-4 py-2">
+                          <span className="text-ink">{shortName(p.productName)}</span>
+                          {p.channelSkus.length > 1 && (
+                            <span
+                              className="ml-1.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent"
+                              title={`FirstClub listed this product under ${p.channelSkus.length} IDs: ${p.channelSkus.join(', ')}`}
+                            >
+                              relisted ×{p.channelSkus.length}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums text-ink">
+                          {m === 'units' ? u(v) : rupees(v)}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <span className="tabular-nums text-ink-soft">{pct1(share)}</span>
+                            <span className="h-1.5 w-12 overflow-hidden rounded-full bg-line">
+                              <span
+                                className="block h-full rounded-full"
+                                style={{ width: `${maxProduct ? (v / maxProduct) * 100 : 0}%`, background: chart.series[0] }}
+                              />
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                          {p.unitsPerActiveDay.toFixed(1)}
+                          <span className="ml-1 text-ink-faint">({p.activeDays}d)</span>
+                        </td>
+                        {cities.map(c => (
+                          <td key={c} className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                            {u(p.cities.find(x => x.city === c)?.units ?? 0)}
+                          </td>
+                        ))}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          {openProduct && (
+            <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-4" onClick={() => setOpenProduct(null)}>
+              <Card
+                className="max-h-[80vh] w-full max-w-2xl overflow-hidden rounded-b-none sm:rounded-2xl"
+                onClick={e => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-ink">{shortName(openProduct)}</h3>
+                    <p className="text-xs text-ink-faint">Every reported row behind this product</p>
+                  </div>
+                  <button type="button" onClick={() => setOpenProduct(null)} className="text-ink-faint hover:text-ink">
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className="max-h-[60vh] overflow-y-auto">
+                  {productRows === null && <p className="px-4 py-6 text-sm text-ink-soft">Loading…</p>}
+                  {productRows?.length === 0 && <p className="px-4 py-6 text-sm text-ink-soft">No rows.</p>}
+                  {!!productRows?.length && (
+                    <table className="w-full text-sm">
+                      <thead className="sticky top-0 bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
+                        <tr>
+                          <th className="px-4 py-2 text-left font-bold">Day</th>
+                          <th className="px-3 py-2 text-left font-bold">City</th>
+                          <th className="px-3 py-2 text-left font-bold">Listing</th>
+                          <th className="px-3 py-2 text-right font-bold">Units</th>
+                          <th className="px-3 py-2 text-right font-bold">GMV</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {productRows.map((r, i) => (
+                          <tr key={i} className="border-b border-line-soft last:border-0">
+                            <td className="px-4 py-1.5 text-ink">{fmtDay(r.saleDate.slice(0, 10))}</td>
+                            <td className="px-3 py-1.5 text-ink-soft">{r.city}</td>
+                            <td className="px-3 py-1.5 font-mono text-[11px] text-ink-faint">{r.channelSku}</td>
+                            <td className="px-3 py-1.5 text-right tabular-nums text-ink">{u(r.units)}</td>
+                            <td className="px-3 py-1.5 text-right tabular-nums text-ink-soft">{rupees(r.gmv)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </Card>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

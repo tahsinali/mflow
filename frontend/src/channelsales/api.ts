@@ -1,0 +1,75 @@
+import { apiGet, apiPost } from '../api/client'
+
+export interface DayPoint {
+  date: string; units: number; gmv: number
+  byCity: Record<string, { units: number; gmv: number }>
+}
+export interface CitySplit { city: string; units: number; gmv: number }
+export interface ProductStat {
+  productName: string
+  channelSkus: string[]
+  units: number
+  gmv: number
+  unitsShare: number
+  gmvShare: number
+  avgPrice: number
+  activeDays: number
+  unitsPerActiveDay: number
+  firstSale: string
+  lastSale: string
+  cities: CitySplit[]
+}
+export interface Mover {
+  productName: string
+  recentPerDay: number
+  priorPerDay: number
+  changePct: number | null
+  recentUnits: number
+  priorUnits: number
+}
+export interface Analytics {
+  window: { from: string; to: string; days: number } | null
+  summary: {
+    units: number; gmv: number; avgPrice: number
+    unitsPerDay: number; products: number; channelSkus: number; top5UnitsShare: number
+  }
+  daily: DayPoint[]
+  cities: CitySplit[]
+  products: ProductStat[]
+  movers: {
+    risers: Mover[]; fallers: Mover[]
+    split: { priorFrom: string; priorTo: string; recentFrom: string; recentTo: string } | null
+  }
+}
+export interface Coverage {
+  from: string | null; to: string | null; days: number; cities: string[]; rows: number
+}
+export interface UploadResult {
+  ok: true
+  inserted: number; updated: number; unchanged: number
+  rejected: { line: number; reason: string }[]
+  rejectedCount: number
+  restatements: { saleDate: string; channelSku: string; city: string; from: [number, number]; to: [number, number] }[]
+  window: { from: string; to: string } | null
+}
+export interface SaleRow {
+  saleDate: string; channelSku: string; city: string; units: number; gmv: number; sourceLabel: string
+}
+
+const qs = (o: Record<string, string | undefined>) => {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(o)) if (v) p.set(k, v)
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
+
+export const fetchCoverage = () => apiGet<Coverage>('/channel-sales/coverage')
+
+export const fetchAnalytics = (o: { from?: string; to?: string; city?: string }) =>
+  apiGet<Analytics>(`/channel-sales/analytics${qs(o)}`)
+
+export const fetchProductRows = (productName: string, o: { from?: string; to?: string }) =>
+  apiGet<{ rows: SaleRow[] }>(`/channel-sales/rows${qs({ productName, ...o })}`)
+
+export const uploadCsv = (csv: string, filename: string) =>
+  apiPost<UploadResult>('/channel-sales/upload', { csv, filename })

@@ -47,6 +47,7 @@ import incidentsRouter from './routes/incidents'
 import notificationsRouter from './routes/notifications'
 import remindersRouter from './routes/reminders'
 import bankStatementsRouter from './routes/bank-statements'
+import channelSalesRouter from './routes/channelSales'
 import todosRouter from './routes/todos'
 import webhooksRouter from './routes/webhooks'
 import workerWagesRouter from './routes/workerWages'
@@ -133,6 +134,7 @@ export function createApp() {
   app.use('/api/notifications', notificationsRouter)
   app.use('/api/reminders', remindersRouter)
   app.use('/api/bank-statements', bankStatementsRouter)
+  app.use('/api/channel-sales', channelSalesRouter)
   app.use('/api/todos', todosRouter)
   app.use('/api/attendance', attendanceRouter)
   app.use('/api/payroll', payrollRouter)
