@@ -69,10 +69,22 @@ export interface PayrollLine {
   monthlyWage: number
   dailyRate?: number
   dailyHours: number
+  /** This worker's own weekly off day (0=Sun), and the working days the month held for them —
+   *  the month minus that day minus holidays. `workingDays` is the DENOMINATOR of the payout grid's
+   *  `worked / possible` Days column and of `dailyRate`. Optional: a closed month frozen before
+   *  2026-09 has neither, and a worker with no off day set has no working-day count at all. */
+  weeklyOffDay?: number
+  workingDays?: number
+  /** Days credited, counted over that worker's WORKING days only — a day they turned up on their
+   *  own weekly off is never in here (see offDayWorkedDays). */
   payableDays: number
   // Only meaningful when wageType === 'daily' — the present-day count that produced `earned`
-  // (earned = dailyRate × presentDays). Unset for a monthly line.
+  // (earned = dailyRate × presentDays). Unset for a monthly line. Working days only.
   presentDays?: number
+  /** Days worked on a non-working day — their weekly off, or a holiday. Never counted as a day and
+   *  never priced as one: the hours are overtime, already inside approvedOtMinutes/otPay. */
+  offDayWorkedDays?: number
+  offDayOtMinutes?: number
   unauthorisedDays: number
   approvedOtMinutes: number
   earned: number
@@ -211,6 +223,13 @@ export interface MyWageCurrent {
   pendingOtMinutes: number
   pendingOtPay: number
   advanceOutstanding: number
+  /** The month's working days for this worker and what one of them is worth — the SAME numbers the
+   *  payout grid prices them on (`dailyRate = monthlyWage / workingDays`). Optional so a frontend
+   *  deployed ahead of the backend degrades to the bare day count instead of rendering "/ undefined". */
+  workingDays?: number
+  dailyRate?: number
+  /** Days worked on a week-off or holiday — paid as overtime, not counted in payableDays. */
+  offDayWorkedDays?: number
   projectedEarned: number
   projectedTakeHome: number
   payableDays: number
