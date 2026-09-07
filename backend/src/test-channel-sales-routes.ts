@@ -76,10 +76,14 @@ describe('channel sales routes', () => {
     expect(bad.status).toBe(400)
   })
 
-  it('ops_manager may view; a packer may not view or upload', async () => {
+  it('is plant_manager only — ops_manager and a packer are both refused', async () => {
     const org = await makeOrg()
     await as(mgr(org)).post('/api/channel-sales/upload').send({ csv: fixture(PARTIAL), filename: 'p.csv' })
-    expect((await as(ops(org)).get('/api/channel-sales/analytics')).status).toBe(200)
+    // ops_manager sees the Demand dashboard but NOT channel sell-through (deliberate, 2026-09-07).
+    expect((await as(ops(org)).get('/api/channel-sales/analytics')).status).toBe(403)
+    expect((await as(ops(org)).get('/api/channel-sales/coverage')).status).toBe(403)
+    expect((await as(ops(org)).post('/api/channel-sales/upload').send({ csv: fixture(PARTIAL) })).status).toBe(403)
+    expect((await as(ops(org)).get('/api/channel-sales/rows?productName=x')).status).toBe(403)
     expect((await as(packer(org)).get('/api/channel-sales/analytics')).status).toBe(403)
     expect((await as(packer(org)).get('/api/channel-sales/coverage')).status).toBe(403)
     expect((await as(packer(org)).post('/api/channel-sales/upload').send({ csv: fixture(PARTIAL) })).status).toBe(403)

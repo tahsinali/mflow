@@ -5,9 +5,10 @@ import { ChannelSalesParseError } from '../services/channelSalesParse'
 import { ingestChannelSalesCsv } from '../services/channelSalesIngest'
 import { getChannelSalesAnalytics, getChannelSalesCoverage } from '../services/channelSalesAnalytics'
 
-// Sell-through reported BY a sales channel (FirstClub's MTD export today). Commercial performance
-// data, so the same manager gate the Demand dashboard uses.
-const VIEW_ROLES = ['plant_manager', 'ops_manager']
+// Sell-through reported BY a sales channel (FirstClub's MTD export today). Channel-level commercial
+// performance — narrower than the Demand dashboard's manager gate on Tahsin's explicit call
+// (2026-09-07): plant_manager ONLY, not ops_manager.
+const VIEW_ROLES = ['plant_manager']
 const router = Router()
 
 const channelOf = (v: unknown) => {

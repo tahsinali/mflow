@@ -1,5 +1,5 @@
 import Organization from '../models/Organization'
-import { fetchInboundCsvText, senderAllowed, extractEmail } from './resendInbound'
+import { fetchInboundCsvText, fetchInboundEmailText, senderAllowed, extractEmail } from './resendInbound'
 import { ChannelSalesParseError } from './channelSalesParse'
 import { ingestChannelSalesCsv } from './channelSalesIngest'
 import type { InboundEmailEvent } from './inboundGrn'
@@ -12,6 +12,12 @@ import type { InboundEmailEvent } from './inboundGrn'
 // number. It also needs no duplicate detection: the ingest layer's unique key makes re-forwarding
 // the same (or an overlapping) report a no-op, which is the whole point, since every export restates
 // the month to date.
+
+// Gmail sends its forwarding-confirmation (the one carrying the code that ACTIVATES an auto-forward)
+// from this fixed address — never the human who configured the forward. Without a carve-out the
+// confirmation is rejected as an unknown sender and the forward can never be verified, which is
+// exactly what happened on 2026-09-07. It is not a data path: we only surface the code, never ingest.
+const FORWARDING_CONFIRMATION_SENDER = 'forwarding-noreply@google.com'
 
 export type InboundSalesStatus = 'committed' | 'skipped' | 'rejected' | 'ignored' | 'error'
 export interface InboundSalesOutcome {
@@ -55,12 +61,24 @@ export async function processInboundSales(evt: InboundEmailEvent): Promise<Inbou
   const org = await resolveInboundSalesOrg(evt.to ?? [])
   if (!org) return { status: 'ignored', reason: 'no_org_for_address' }
 
-  if (!senderAllowed(evt.from, org.allowedSenders)) {
-    return { status: 'rejected', reason: 'sender_not_allowed', channel: org.channel }
-  }
-
   const apiKey = process.env.RESEND_API_KEY
   if (!apiKey) return { status: 'error', reason: 'no_api_key', channel: org.channel }
+
+  // Setting up an auto-forward is a legitimate step that arrives from Google, not from a person on
+  // the allowlist. Log the body so the operator can read the code out of the service log instead of
+  // hunting for a mail that was silently dropped. Never ingested — always terminal.
+  if (extractEmail(evt.from).toLowerCase() === FORWARDING_CONFIRMATION_SENDER) {
+    const body = await fetchInboundEmailText(evt.emailId, apiKey).catch(() => '')
+    console.log(`[inbound-sales] Gmail forwarding confirmation for ${org.orgId} — subject: ${evt.subject ?? '—'}\n${body.slice(0, 2000)}`)
+    return { status: 'skipped', reason: 'forwarding_confirmation', channel: org.channel }
+  }
+
+  if (!senderAllowed(evt.from, org.allowedSenders)) {
+    // Name the subject too: a rejection is otherwise invisible, and the sender alone rarely says
+    // WHICH mail was turned away.
+    console.warn(`[inbound-sales] rejected ${evt.from} for ${org.orgId} — subject: ${evt.subject ?? '—'}`)
+    return { status: 'rejected', reason: 'sender_not_allowed', channel: org.channel }
+  }
 
   const file = await fetchInboundCsvText(evt.emailId, apiKey)
   // A forwarded thread with no CSV (a "did you get this?" reply) is a normal, non-error outcome.
