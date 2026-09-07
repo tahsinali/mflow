@@ -157,6 +157,37 @@ it just does not describe August, because August's off-days mostly have no shift
 **not** backfill August. Those 37 rows would generate no off-day `otMinutes` at all, and with the
 approval gate on, nothing pays even where hours exist. A backfill is required, not optional.
 
+### The bigger problem: an off-day OT figure CHANGED MEANING
+
+Simulated read-only against prod (`backend/src/payroll-offday-simulate.ts`). **August's net goes
+₹5,61,795 → ₹5,47,627, a cut of ₹14,168 across 12 daily workers.** Every single one loses.
+
+The no-hours rows are only half of it. Under the OLD rule an off-day OT figure meant *"extra hours
+on top of a day that was already paid in full"*. Under the new rule it becomes *"the whole day's
+pay"*. So every historical off-day OT decision in August now means something its approver never
+intended:
+
+    Gopi      08-15  approved 184 min → was full day ₹833 + 3h OT.  Now: 3h, total.
+    Navratan  08-02  approved 360 min → was full day + 6h OT.       Now: 6h, total.
+    Rajkumar  08-02  approved 300 min → was full day + 5h OT.       Now: 5h, total.
+    MITHUN    08-23  approved  35 min → was full day + 35min.       Now: 35 min, total.
+    Laxmi     08-30  approved  40 min → was full day + 40min.       Now: 40 min, total.
+    Navratan  08-16  REJECTED 717 min → was full day, no OT.        Now: ZERO for a day worked.
+
+A rejection is the sharpest case: it used to mean "no overtime premium", and now means "no pay at
+all for that day".
+
+**This collapses to ONE instruction, which also covers the no-hours rows:** for every off-day shift
+in August, the day's OT minutes must be set to **the hours actually worked that day** — not the
+excess over a shift, and not left at whatever was decided under the old meaning. Twelve rows.
+
+### Unexplained, check before applying
+
+`Malikarjun +₹416` — the only INCREASE, on a worker with no off-day shifts at all. The simulation
+recomputes from current effective wage rows while the frozen line used whatever was in force at
+close, so this is probably an off-day or rate correction made after 2026-09-06. Confirm it is that
+and not a simulation error before trusting the other figures.
+
 ### What has to happen before August can be recomputed
 
 1. **Decide what an off-day with no recorded hours is worth.** The options, none of them free:
