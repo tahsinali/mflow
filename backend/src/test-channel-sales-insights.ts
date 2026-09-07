@@ -99,7 +99,7 @@ describe('channel sales insight facts', () => {
     const f = buildInsightFacts(a, rows, '')!
     // Every unit is accounted for exactly once across categories.
     expect(f.categories.reduce((s, c) => s + c.units, 0)).toBe(a.summary.units)
-    expect(Math.round(f.categories.reduce((s, c) => s + c.sharePct, 0))).toBe(100)
+    expect(Math.round(f.categories.reduce((s, c) => s + c.unitsSharePct, 0))).toBe(100)
     const spice = f.categories.find(c => c.category === 'Spices & powders')!
     expect(spice.units).toBeGreaterThan(0)
     // Pack sizes only cover the labels that carry one, so they need NOT total 100%.

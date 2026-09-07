@@ -43,15 +43,18 @@ export const categoryOf = (productName: string): string => {
   return CATEGORY_RULES.find(r => r.test(n))?.name ?? 'Other'
 }
 
+// Field names carry their MEASURE. An earlier `sharePct` was a unit share, and the model reported it
+// as "% of GMV" — on the one distinction this page exists to keep straight. Name it or lose it.
 export interface CategoryFact {
   category: string
   products: number
   units: number
-  sharePct: number
+  unitsSharePct: number
   gmv: number
+  gmvSharePct: number
 }
 
-export interface PackSizeFact { size: string; units: number; sharePct: number }
+export interface PackSizeFact { size: string; units: number; unitsSharePct: number }
 
 // Pack size straight off the label ("… 5kg", "100 g"). Unparseable names are simply left out rather
 // than guessed at — a wrong pack size would misgroup the biggest seller.
@@ -69,11 +72,13 @@ export interface InsightFacts {
   city: string
   totals: { units: number; gmv: number; unitsPerDay: number; avgPrice: number }
   products: number
-  top: { name: string; units: number; sharePct: number; wowPct: number | null; momPct: number | null }[]
-  concentrationTop5Pct: number
+  top: { name: string; units: number; unitsSharePct: number; wowPct: number | null; momPct: number | null }[]
+  top5UnitsSharePct: number
   growth: { wowPct: number | null; wowLabel: string | null; momPct: number | null; momLabel: string | null }
   risers: { name: string; changePct: number | null; recentPerDay: number }[]
+  risersTotal: number
   fallers: { name: string; changePct: number | null; recentPerDay: number }[]
+  fallersTotal: number
   /** Sold earlier in the window but nothing in the trailing 14 days. `dormantTotal` is the FULL
    *  count; the list is truncated. Without the total the model reports the slice length as the
    *  total ("five products were relisted" when five is just how many I sent). */
@@ -81,7 +86,7 @@ export interface InsightFacts {
   dormantTotal: number
   relisted: { name: string; listings: number }[]
   relistedTotal: number
-  cities: { city: string; units: number; sharePct: number }[]
+  cities: { city: string; units: number; unitsSharePct: number }[]
   /** Computed group totals, so a category share is never something the model had to add up. */
   categories: CategoryFact[]
   packSizes: PackSizeFact[]
@@ -168,27 +173,33 @@ export function buildInsightFacts(a: ChannelSalesAnalytics, rows: SaleRowLite[],
     products: a.summary.products,
     top: a.products.slice(0, 6).map(p => ({
       name: p.productName, units: p.units,
-      sharePct: round(p.unitsShare * 100), wowPct: p.wowPct, momPct: p.momPct,
+      unitsSharePct: round(p.unitsShare * 100), wowPct: p.wowPct, momPct: p.momPct,
     })),
-    concentrationTop5Pct: round(a.summary.top5UnitsShare * 100),
+    top5UnitsSharePct: round(a.summary.top5UnitsShare * 100),
     growth: {
       wowPct: w?.changePct ?? null, wowLabel: w?.label ?? null,
       momPct: mo?.changePct ?? null, momLabel: mo?.label ?? null,
     },
     risers: a.movers.risers.slice(0, 3).map(x => ({ name: x.productName, changePct: x.changePct, recentPerDay: x.recentPerDay })),
+    risersTotal: a.movers.risers.length,
     fallers: a.movers.fallers.slice(0, 3).map(x => ({ name: x.productName, changePct: x.changePct, recentPerDay: x.recentPerDay })),
+    fallersTotal: a.movers.fallers.length,
     dormant: dormantAll.slice(0, 5).map(p => ({ name: p.productName, units: p.units, lastSale: p.lastSale })),
     dormantTotal: dormantAll.length,
     relisted: relistedAll.slice(0, 5).map(p => ({ name: p.productName, listings: p.channelSkus.length })),
     relistedTotal: relistedAll.length,
     cities: a.cities.map(c => ({
       city: c.city, units: c.units,
-      sharePct: a.summary.units ? round(c.units / a.summary.units * 100) : 0,
+      unitsSharePct: a.summary.units ? round(c.units / a.summary.units * 100) : 0,
     })),
     categories: rollup(a, p => categoryOf(p.productName))
-      .map(([category, v]) => ({ category, products: v.n, units: v.units, gmv: round(v.gmv, 0), sharePct: round(v.units / (a.summary.units || 1) * 100) })),
+      .map(([category, v]) => ({
+        category, products: v.n, units: v.units, gmv: round(v.gmv, 0),
+        unitsSharePct: round(v.units / (a.summary.units || 1) * 100),
+        gmvSharePct: round(v.gmv / (a.summary.gmv || 1) * 100),
+      })),
     packSizes: rollup(a, p => packSizeOf(p.productName))
-      .map(([size, v]) => ({ size, units: v.units, sharePct: round(v.units / (a.summary.units || 1) * 100) })),
+      .map(([size, v]) => ({ size, units: v.units, unitsSharePct: round(v.units / (a.summary.units || 1) * 100) })),
     cycles: computeCycles(rows),
   }
 }
@@ -225,8 +236,11 @@ Hard rules:
 - Do NOT add, subtract, average or otherwise combine numbers to produce a figure that is not already
   in FACTS. Category and pack-size totals are ALREADY COMPUTED in "categories" and "packSizes" — quote
   those directly. Never sum individual products' shares yourself to build a group figure.
-- Lists like "top", "risers", "fallers", "dormant" and "relisted" are TRUNCATED. Never state or imply
-  their length as a count. Use dormantTotal / relistedTotal when you need how many there are.
+- EVERY field ending in SharePct names its own measure: unitsSharePct is a share of UNITS, gmvSharePct
+  a share of GMV. Never describe a units share as GMV, revenue or value, or vice versa.
+- "top", "risers", "fallers", "dormant" and "relisted" are all TRUNCATED lists. Never state or imply a
+  list's length as a count ("three products have collapsed" when three is merely how many were sent).
+  Use risersTotal / fallersTotal / dormantTotal / relistedTotal for any count.
 - Do not recommend anything you cannot support from FACTS. No filler, no restating the obvious.
 
 Write 4 to 6 bullet lines, each starting "- ", each one sentence, plainly worded, most important
@@ -243,7 +257,7 @@ FACTS:
 export function templateInsights(f: InsightFacts): string {
   const out: string[] = []
   out.push(`- ${f.totals.units.toLocaleString('en-IN')} units sold over ${f.window.days} days (${f.totals.unitsPerDay.toFixed(0)}/day), ₹${Math.round(f.totals.gmv).toLocaleString('en-IN')} GMV at retail.`)
-  if (f.top[0]) out.push(`- ${f.top[0].name} leads with ${f.top[0].units.toLocaleString('en-IN')} units (${f.top[0].sharePct}% of all units); the top 5 are ${f.concentrationTop5Pct}%.`)
+  if (f.top[0]) out.push(`- ${f.top[0].name} leads with ${f.top[0].units.toLocaleString('en-IN')} units (${f.top[0].unitsSharePct}% of all units); the top 5 are ${f.top5UnitsSharePct}%.`)
   if (f.growth.wowPct !== null) out.push(`- Week on week, units per day moved ${f.growth.wowPct > 0 ? 'up' : 'down'} ${Math.abs(f.growth.wowPct)}% (${f.growth.wowLabel}).`)
   if (f.cycles.weekendIndex !== null) out.push(`- Weekends run at index ${f.cycles.weekendIndex} against an average day of 100, weekdays at ${f.cycles.weekdayIndex}.`)
   if (f.cycles.monthStart !== null && f.cycles.monthMid !== null) out.push(`- Days 1-3 of the month index ${f.cycles.monthStart} versus ${f.cycles.monthMid} for days 8-21.`)
