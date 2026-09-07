@@ -3,7 +3,7 @@ import Organization from '../models/Organization'
 import User from '../models/User'
 import WorkerWage from '../models/WorkerWage'
 import { attendanceSettings, localDateKey } from './attendance'
-import { weekdayOf, holidayDates, isNonWorkingDay } from './calendarDay'
+import { weekdayOf, holidayDates, isNonWorkingDay, resolveWageType } from './calendarDay'
 
 // `weekdayOf` and `holidayDates` moved to the leaf module services/calendarDay.ts so that
 // services/attendance.ts can use them without importing this file (which imports attendance —
@@ -113,11 +113,16 @@ export function workingDaysForWorker(
   cal: Pick<CalendarSettings, 'holidays'>,
   month: string,
   weeklyOffDay: number | undefined,
+  // Daily workers do not observe holidays — see isNonWorkingDay. A daily worker's month therefore
+  // holds MORE working days than a monthly colleague's with the same off day, and their day rate is
+  // correspondingly lower: the monthly figure is spread across every day the mill expects them, and
+  // a full month worked pays exactly that figure rather than a premium on top of it.
+  observesHolidays = true,
 ): number | null {
   if (weeklyOffDay == null) return null
   const { first, last } = monthBounds(month)
   return eachDate(first, last)
-    .filter(date => !isNonWorkingDay(date, weeklyOffDay, cal.holidays)).length
+    .filter(date => !isNonWorkingDay(date, weeklyOffDay, cal.holidays, observesHolidays)).length
 }
 
 /** Latest WorkerWage doc per worker in force for `month` — the "latest row at or before M"
@@ -227,11 +232,16 @@ function autoDisposition(
   date: string,
   existing: { firstInAt?: Date; workedMinutes?: number } | undefined,
   weeklyOffDay: number | undefined,
+  observesHolidays: boolean,
 ): string | null {
   // Punches beat the calendar. A worker who came in on a Sunday was present, and auto-marking that
   // day 'weekly_off' would erase real attendance.
   if (existing?.firstInAt || (existing?.workedMinutes ?? 0) > 0) return 'present'
-  if (cal.holidays.has(date)) return 'holiday'
+  // A DAILY worker has no holidays (see calendarDay.ts isNonWorkingDay). Stamping 'holiday' on
+  // their day would make it a free day off — exactly the concept that does not exist for them — so
+  // the date falls through and is treated as any other working day: nothing auto-marks it, it lands
+  // in the confirm queue, and a human records whether it was worked, paid leave or unpaid leave.
+  if (observesHolidays && cal.holidays.has(date)) return 'holiday'
   // The worker's OWN off day, never the org's (see workingDaysForWorker). A worker with none set
   // auto-marks nothing, so their off days land in the confirm queue and a human decides — a visible
   // gap rather than a wrong day silently stamped on someone's attendance.
@@ -277,6 +287,17 @@ export async function materializeRange(
   const offDayByMonth = new Map<string, Map<string, number>>(
     await Promise.all(months.map(async m => [m, await offDaysForMonth(orgId, m)] as const)),
   )
+  // Whether each worker observes the holiday calendar at all — monthly does, daily does not. Read
+  // off User.wageType (the same switch otEligible uses), NOT off the wage row: somebody can be
+  // typed daily before anyone has entered their rate, and "no rate yet" must not read as monthly
+  // and hand them holidays they are not entitled to.
+  // Read straight off `User` here rather than through services/wages.ts `wageTypesForWorkers`:
+  // wages.ts imports THIS file, so importing it back would close a require cycle. `resolveWageType`
+  // is the shared primitive (services/calendarDay.ts), so "unset means monthly" is not duplicated.
+  const typeRows = await User.find({ orgId, firebaseUid: { $in: workers.map(w => w.userId) } })
+    .select('firebaseUid wageType').lean() as any[]
+  const wageTypes = new Map(typeRows.map(u => [String(u.firebaseUid), resolveWageType(u.wageType)]))
+  const observesHolidays = (uid: string) => wageTypes.get(uid) !== 'daily'
 
   const existing = await AttendanceDay.find({
     orgId, userId: { $in: workers.map(w => w.userId) }, date: { $gte: effectiveFrom, $lte: to },
@@ -295,7 +316,8 @@ export async function materializeRange(
       if (!employedOn(w, date)) continue
 
       const row = byKey.get(`${w.userId}|${date}`)
-      const auto = autoDisposition(cal, date, row, offDayByMonth.get(date.slice(0, 7))?.get(w.userId))
+      const auto = autoDisposition(
+        cal, date, row, offDayByMonth.get(date.slice(0, 7))?.get(w.userId), observesHolidays(w.userId))
 
       if (!row) {
         created++

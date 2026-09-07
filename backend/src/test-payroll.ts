@@ -216,9 +216,13 @@ test('a daily worker earns salary ÷ working days × present days only — unaut
   const line = await lineFor(daily.firebaseUid)
   expect(line.wageType).toBe('daily')
   expect(line.dailyRate).toBe(500)
-  expect(line.earned).toBe(500 * presentDays)
+  // The approved-leave day on 06-04 EARNS A DAY as of 2026-09-07 — for a daily worker there are only
+  // paid leave and unpaid leave, and `approved_leave` is the paid one. Before that it paid exactly
+  // as much as absconding did, which made "approved" a cosmetic decision for them.
+  expect(line.paidLeaveDays).toBe(1)
+  expect(line.earned).toBe(500 * (presentDays + 1))
   expect(line.deduction).toBe(0)                          // no absence math for a daily worker
-  expect(line.netPayable).toBe(500 * presentDays)
+  expect(line.netPayable).toBe(500 * (presentDays + 1))
   // A daily worker now carries a real monthlyWage — it is the basis their day rate is derived from
   // (500 × 26 working days), not a field that stays 0 for their model.
   expect(line.monthlyWage).toBe(500 * DIVISOR)

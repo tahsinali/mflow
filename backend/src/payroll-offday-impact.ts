@@ -32,7 +32,7 @@ async function main() {
   for (const l of (closed?.lines ?? [])) {
     const mine = byUser.get(l.userId) ?? []
     const od = offDays.get(l.userId)
-    const wd = workingDaysForWorker({ holidays }, MONTH, od)
+    const wd = workingDaysForWorker({ holidays }, MONTH, od, l.wageType !== 'daily')
     const offPresent = mine.filter(r => r.disposition === 'present' && isOff(l.userId, r.date))
     const withHours = offPresent.filter(r => (r.workedMinutes ?? 0) > 0)
     const mins = withHours.reduce((s, r) => s + (r.workedMinutes ?? 0), 0)

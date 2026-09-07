@@ -39,6 +39,10 @@ const LineSchema = new mongoose.Schema({
   // Days worked on a NON-working day (their weekly off, or a holiday). Not in payableDays or
   // presentDays and never priced as a day — the minutes are inside approvedOtMinutes/otPay. Kept so
   // a payslip can explain where the overtime came from.
+  // Working days approved as PAID leave. A daily worker earns a full day for these exactly as for a
+  // worked day (Shobhit, 2026-09-07: "for a daily wage worker there are only 2 concepts — paid
+  // leave and unpaid leave"), so a payslip that omitted them could not explain its own `earned`.
+  paidLeaveDays: { type: Number, default: 0 },
   offDayWorkedDays: { type: Number, default: 0 },
   offDayOtMinutes: { type: Number, default: 0 },
   unauthorisedDays: { type: Number, default: 0 },
