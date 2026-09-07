@@ -104,19 +104,20 @@ export async function listInboundAttachments(emailId: string, apiKey: string): P
 // "grn"; fall back to the first type match when none does. Returns null when nothing matches. Pure
 // (no I/O) so the selection rule is unit-testable.
 export function pickGrnAttachment(
-  atts: InboundAttachment[], match: (a: InboundAttachment) => boolean,
+  atts: InboundAttachment[], match: (a: InboundAttachment) => boolean, prefer = 'grn',
 ): InboundAttachment | null {
   const candidates = atts.filter(a => a.downloadUrl && match(a))
-  return candidates.find(a => a.filename.toLowerCase().includes('grn')) ?? candidates[0] ?? null
+  return candidates.find(a => a.filename.toLowerCase().includes(prefer)) ?? candidates[0] ?? null
 }
 
 // Download the attachment matching `match` as base64. Returns null when none matches (nothing to
 // auto-file). Shared by the PDF and xlsx selectors so both use identical list/download plumbing.
 async function fetchInboundAttachmentBase64(
   emailId: string, apiKey: string, match: (a: InboundAttachment) => boolean, fallbackName: string,
+  prefer = 'grn',
 ): Promise<{ filename: string; base64: string } | null> {
   const atts = await listInboundAttachments(emailId, apiKey)
-  const hit = pickGrnAttachment(atts, match)
+  const hit = pickGrnAttachment(atts, match, prefer)
   if (!hit) return null
   const resp = await fetch(hit.downloadUrl)
   if (!resp.ok) throw new Error(`resend attachment download ${resp.status}`)
@@ -145,4 +146,18 @@ export function fetchInboundXlsxBase64(
     const ct = a.contentType.toLowerCase(), fn = a.filename.toLowerCase()
     return ct.includes('spreadsheetml') || ct.includes('ms-excel') || fn.endsWith('.xlsx') || fn.endsWith('.xls')
   }, 'grn.xlsx')
+}
+
+// Fetch a channel sell-through CSV attachment as UTF-8 text. Prefers a "report"-named file (the
+// channel's export is "MILL STORY_MTD_Report.csv"), else the first CSV. Text rather than base64
+// because the parser downstream is plain string code — no model, no binary decode.
+export async function fetchInboundCsvText(
+  emailId: string, apiKey: string,
+): Promise<{ filename: string; text: string } | null> {
+  const hit = await fetchInboundAttachmentBase64(emailId, apiKey, a => {
+    const ct = a.contentType.toLowerCase(), fn = a.filename.toLowerCase()
+    return ct.includes('csv') || fn.endsWith('.csv')
+  }, 'sales.csv', 'report')
+  if (!hit) return null
+  return { filename: hit.filename, text: Buffer.from(hit.base64, 'base64').toString('utf8') }
 }

@@ -184,6 +184,22 @@ const OrgSchema = new mongoose.Schema({
     // email or a whole @domain). Because a human forwards the PO, the allowlist is the FORWARDING
     // mailbox — the client's own identity is read from the parsed PDF (GSTIN/name), which is what
     // grouping keys on. Empty/disabled ⇒ inbound PO is off and the webhook falls through to GRN.
+    // Inbound-email channel SALES automation: forward a channel's periodic sell-through export
+    // (FirstClub's "MTD Report" CSV) to a dedicated address and MFlow parses and files it. Mirrors
+    // inboundGrn/inboundPo: `address` maps mail → THIS org, `allowedSenders` is the trust allowlist
+    // (full email or @domain) — and because a human usually forwards these, the allowlist is the
+    // FORWARDING mailbox. No LLM is involved: the export is a fixed-schema CSV.
+    //
+    // Re-forwarding is SAFE BY DESIGN. Rows are keyed (saleDate, channelSku, city), so overlapping
+    // reports — the normal case, since each export restates the month so far — upsert onto the same
+    // documents. Forward the whole backlog in any order; totals converge.
+    inboundSales: {
+      enabled: { type: Boolean, default: false },
+      address: { type: String, default: '' },
+      allowedSenders: { type: [String], default: [] },
+      // Which channel's data arrives at this address (matches ChannelSale.channel).
+      channel: { type: String, default: 'firstclub' },
+    },
     inboundPo: {
       enabled: { type: Boolean, default: false },
       address: { type: String, default: '' },
