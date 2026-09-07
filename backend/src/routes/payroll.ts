@@ -5,6 +5,7 @@ import WorkerAdvance from '../models/WorkerAdvance'
 import User from '../models/User'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { materializeMonth, enrolledWorkers, employedInRange, eachDate, orgToday, calendarSettings, weekdayOf, shiftDate } from '../services/attendanceCalendar'
+import { isNonWorkingDay } from '../services/calendarDay'
 import { monthBounds, openItems, hasBlockers, computeMonth, outstandingByWorker, applyRecoveries, reverseRecoveries } from '../services/payroll'
 import { otState, approvedOtMinutes, OT_UNSETTLED_OR } from '../services/otApproval'
 import { wageTypesForWorkers } from '../services/wages'
@@ -180,15 +181,27 @@ router.get('/me/wage', requireAuth, async (_req, res) => {
     if (!line) { res.json({ month, status: 'open', history, current: null }); return }
 
     const policy = computation.policy
-    const dailyRate = policy.absenceDivisor > 0 ? line.monthlyWage / policy.absenceDivisor : 0
+    // THE day rate — read off the computed line, never recomputed here (Shobhit, 2026-09-07:
+    // "it's inconsistent to show different information on different pages").
+    //
+    // This used to be `monthlyWage / policy.absenceDivisor`, the retired flat 26, while the payout
+    // grid priced the same worker at `monthlyWage / workingDaysForWorker`. In a 27-working-day
+    // month that is a ~4% disagreement between what a worker is told a day is worth and what they
+    // are actually paid for one. `absenceDivisor` has priced nothing since the 2026-08-20 wage
+    // model; this was its last remaining reader.
+    const dailyRate = line.dailyRate ?? 0
 
     // "Assume the remaining days are worked." For a full-month worker computeMonth already says
     // exactly that — `earned` is the whole monthly wage and only RECORDED absences deduct — so
     // there is nothing to extend. A partial month is the real case: `earned` there is
     // dailyRate × payable-days-SO-FAR, which under-projects a mid-month joiner badly.
     const { last } = monthBounds(month)
+    // THIS worker's own off day, not the org-wide list. `settings.weeklyOffDays` is `[]` in prod and
+    // `calendarSettings` reads it as `?? [0]` — which does not fire on `[]` — so this counted every
+    // remaining Sunday as a working day for everyone, and counted the real off day of every
+    // non-Sunday-off worker as one too. Same `isNonWorkingDay` the denominator and the payout use.
     const remainingWorkingDays = eachDate(shiftDate(today, 1), last)
-      .filter(d => !cal.holidays.has(d) && !cal.weeklyOffDays.includes(weekdayOf(d)))
+      .filter(d => !isNonWorkingDay(d, line.weeklyOffDay, cal.holidays))
       .length
     const projectedEarned = line.partialMonth
       // Capped at the full wage: a month with more working days than the divisor must not project
@@ -229,6 +242,11 @@ router.get('/me/wage', requireAuth, async (_req, res) => {
         projectedEarned,
         projectedTakeHome: Math.round(projectedEarned - line.deduction + line.otPay - advanceOutstanding),
         payableDays: line.payableDays,
+        // The same denominator and the same day rate the payout grid prices this worker on — sent
+        // so the worker's page can show `worked / possible` and cannot drift from what HR sees.
+        workingDays: line.workingDays,
+        dailyRate: line.dailyRate,
+        offDayWorkedDays: line.offDayWorkedDays,
         unauthorisedDays: line.unauthorisedDays,
         remainingWorkingDays,
         partialMonth: line.partialMonth,

@@ -7,6 +7,7 @@ import {
   enrolledWorkers, employedInRange, employedOn, EnrolledWorker, monthBounds,
   calendarSettings, workingDaysForWorker,
 } from './attendanceCalendar'
+import { isNonWorkingDay } from './calendarDay'
 import { OT_UNSETTLED_OR, approvedOtMinutes } from './otApproval'
 import { wageForMonth, employmentBoundedWagePool, WageType } from './wages'
 import { leavePolicy, negativeBalances } from './leave'
@@ -60,11 +61,22 @@ export interface PayrollLine {
   absenceGraceDays: number
   /** Unauthorised days actually charged: `max(0, unauthorisedDays − absenceGraceDays)`. */
   chargeableAbsenceDays: number
+  /** Days CREDITED this month, counted only over the worker's own working days. A date that is
+   *  their weekly off or a holiday is never in here even when they turned up and it was
+   *  dispositioned `present` — that day is not a working day, and it pays as overtime instead
+   *  (see offDayWorkedDays). The numerator of the payout grid's `worked / workingDays`. */
   payableDays: number
   // Only meaningful for a daily worker: the count of `present` days that actually produced `earned`
   // (earned = dailyRate × presentDays). Unset for a monthly worker — `payableDays` is what explains
   // their `earned` there, and presentDays has no distinct meaning for that model.
+  // Working days ONLY, on the same rule as payableDays above.
   presentDays?: number
+  /** Days they were present on a NON-working day — their weekly off, or a holiday. Never counted in
+   *  payableDays/presentDays and never priced as a day; the minutes are overtime and are already
+   *  inside `approvedOtMinutes`/`otPay`. Carried so the payslip can say WHY the overtime exists. */
+  offDayWorkedDays: number
+  /** The approved slice of `approvedOtMinutes` that came from those non-working days. */
+  offDayOtMinutes: number
   unauthorisedDays: number
   approvedOtMinutes: number
   earned: number
@@ -248,9 +260,29 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     // employed. openItems applies the same filter, so pay and blockers agree.
     const rows = (byUser.get(w.userId) ?? []).filter((r: any) => employedOn(w, r.date))
 
-    // A day off is not a payable day — the divisor already assumes a month of ~26 working days.
+    // Is this DATE one of the worker's working days? Asked of the calendar, never of the
+    // disposition — and that distinction is the whole bug HR reported in August 2026.
+    //
+    // A punch beats the calendar during materialization (attendanceCalendar.ts autoDisposition), so
+    // a worker who turns up on their weekly off has that day dispositioned `present`, not
+    // `weekly_off`. Counting dispositions therefore counted it as an ordinary working day: a worker
+    // showed 27 days in a 26-working-day August, which read as a broken day count and was in fact a
+    // day being counted in the wrong bucket. The date is what decides, and the same
+    // `isNonWorkingDay` that `workingDaysForWorker` filters the denominator with decides it, so the
+    // numerator and denominator of `payableDays / workingDays` can never disagree.
+    const offDayRow = (r: any) => isNonWorkingDay(r.date, weeklyOffDay, cal.holidays)
+
+    // A day off is not a payable day — the denominator already excludes it (workingDaysForWorker).
     // (Monthly-only concept: a daily worker's `earned` is driven by `presentDays` below instead.)
-    const payableDays = rows.filter(r => r.disposition && r.disposition !== 'weekly_off' && r.disposition !== 'holiday').length
+    const payableDays = rows.filter(r =>
+      r.disposition && r.disposition !== 'weekly_off' && r.disposition !== 'holiday' && !offDayRow(r)).length
+
+    // Turning up on a rest day. Not a payable DAY at any point — it pays entirely as overtime, at
+    // 1× pro-rated by hours worked (Shobhit, 2026-09-07), which services/attendance.ts books by
+    // submitting the whole shift as OT minutes.
+    const offDayRows = rows.filter(r => r.disposition === 'present' && offDayRow(r))
+    const offDayWorkedDays = offDayRows.length
+    const offDayOtMinutes = offDayRows.reduce((sum: number, r: any) => sum + approvedOtMinutes(r), 0)
 
     // Whole days only — there is no half-day disposition (see AttendanceDay). Part of a day off is
     // recorded as approved leave, which costs nothing, or as a full unauthorised absence.
@@ -280,12 +312,18 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
       // (a daily worker's `AttendanceDay` rows only exist inside [joinedOn, leftOn] to begin with,
       // so a mid-month join/leave falls out for free).
       //
-      // `presentDays` counts EVERY day they were present, including an off day or holiday they
-      // turned up for, while `workingDays` excludes those — so a daily worker who covers their own
-      // off day earns MORE than `monthlyWage` over the month. That is intended (Shobhit,
-      // 2026-08-20): for a daily worker the monthly figure is a rate basis, not a ceiling. A total
-      // above the stated salary here is correct and must not be "fixed".
-      presentDays = rows.filter(r => r.disposition === 'present').length
+      // WORKING days only. A day they were present on their own weekly off or on a holiday is not
+      // a day's wage — it is overtime, priced by hours (see offDayWorkedDays above and otPay
+      // below). This SUPERSEDES the 2026-08-20 rule that such a day was paid as a plain extra day
+      // at 1× the day rate.
+      //
+      // A daily worker who covers their own off day STILL earns more than `monthlyWage` over the
+      // month — the monthly figure remains a rate basis, not a ceiling, and a total above the
+      // stated salary is still correct and must not be "fixed". Only the pricing basis changed:
+      // an off day is now paid pro-rata for the hours actually worked instead of as a whole day
+      // regardless of them. For a FULL off-day shift the two are arithmetically identical, so this
+      // moves no money in the common case; a short shift pays less and a long one more.
+      presentDays = rows.filter(r => r.disposition === 'present' && !offDayRow(r)).length
       earned = paise(dayRate * presentDays)
       deduction = 0
       partialMonth = false
@@ -325,7 +363,8 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
       monthlyWage, dailyRate: missingOffDay ? undefined : paise(dayRate), dailyHours,
       weeklyOffDay, workingDays: workingDays ?? undefined,
       absenceGraceDays, chargeableAbsenceDays,
-      payableDays, presentDays, unauthorisedDays, approvedOtMinutes: otApproved,
+      payableDays, presentDays, offDayWorkedDays, offDayOtMinutes,
+      unauthorisedDays, approvedOtMinutes: otApproved,
       earned, deduction, otPay,
       netPayable: rupee(earned - deduction + otPay),
       partialMonth,

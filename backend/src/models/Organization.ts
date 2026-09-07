@@ -225,7 +225,7 @@ const OrgSchema = new mongoose.Schema({
       requireLocation: { type: Boolean, default: true },
       // Phase 2 payout inputs, configurable so the pay rules never need a deploy to tune.
       absenceDivisor: { type: Number, default: 26 },
-      otMultiplier: { type: Number, default: 1.5 },
+      otMultiplier: { type: Number, default: 1 },
       // The first date payroll accounts for. Days before this are NEVER materialized, so the
       // supervisor's queue only ever contains days the feature was actually live for.
       //

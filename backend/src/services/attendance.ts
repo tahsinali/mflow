@@ -3,6 +3,7 @@ import AttendanceDay from '../models/AttendanceDay'
 import Organization from '../models/Organization'
 import { wageForWorkerMonth, type ResolvedWage } from './wages'
 import { otState, otEligible, submitOt, syncPendingOtMinutes, withdrawUnsettledOt, reopenApprovedIfReduced } from './otApproval'
+import { holidayDates, isNonWorkingDay } from './calendarDay'
 
 // Geo-fenced attendance: the geometry, the local-time arithmetic, and the derivation of a day
 // from its raw punches. Everything here is server-side on purpose — see AttendancePunch for why
@@ -38,7 +39,7 @@ const DEFAULTS: AttendanceSettings = {
   enforceRadius: true,    // refuse confirmed-outside punches
   requireLocation: true,  // and refuse punches with no usable fix — see punchDecision
   absenceDivisor: 26,
-  otMultiplier: 1.5,
+  otMultiplier: 1,
   timezone: 'Asia/Kolkata',
 }
 
@@ -50,6 +51,16 @@ export async function attendanceSettings(orgId: string): Promise<AttendanceSetti
     ...Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined && v !== null)),
     timezone: org?.settings?.timezone || DEFAULTS.timezone,
   } as AttendanceSettings
+}
+
+/** The org's named holiday dates. A separate tiny query rather than a field on AttendanceSettings:
+ *  the settings object is returned to callers that have no business carrying a holiday calendar,
+ *  and only `recomputeDay` needs this. Reads through `holidayDates` (services/calendarDay.ts) so the
+ *  legacy-field fallback stays in one place. */
+export async function orgHolidays(orgId: string): Promise<Set<string>> {
+  const org = await Organization.findOne({ slug: orgId })
+    .select('settings.holidayCalendar settings.holidays').lean() as any
+  return holidayDates(org?.settings)
 }
 
 // ── geometry ─────────────────────────────────────────────────────────────────
@@ -301,11 +312,24 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
   // entered their rate, and "no rate row yet" must not read as "monthly".
   const eligibleForOt = await otEligible(orgId, userId)
 
+  // A shift worked on a NON-WORKING day — the worker's own weekly off, or a named holiday — is
+  // overtime in its ENTIRETY (Shobhit, 2026-09-07). The day is not in their working-day
+  // denominator, so none of it is already covered by the monthly wage; every minute of it is extra.
+  //
+  // Two things are deliberately different from the ordinary weekday rule below:
+  //   - the baseline is ZERO, not `dailyHours` — an 8-hour Sunday is 8 hours of overtime, not 0;
+  //   - `otThresholdMinutes` does NOT apply. The threshold exists so that punching out seven
+  //     minutes late doesn't create an approval task; a 20-minute shift on a rest day is not a
+  //     rounding error, it is a day somebody was called in for, and swallowing it forfeits real pay.
+  const offDay = isNonWorkingDay(date, wage?.weeklyOffDay, await orgHolidays(orgId))
+
   // Overtime only counts past the threshold, so punching out seven minutes late does not create
   // an approval task for two people. The baseline is the worker's own stipulated day — see
   // otBaselineMinutes.
   const overBy = workedMinutes - otBaselineMinutes(wage, s)
-  const derivedOtMinutes = eligibleForOt && overBy > s.otThresholdMinutes ? overBy : 0
+  const derivedOtMinutes = !eligibleForOt ? 0
+    : offDay ? workedMinutes
+    : (overBy > s.otThresholdMinutes ? overBy : 0)
 
   const existing = await AttendanceDay.findOne({ orgId, userId, date }).lean() as any
 
