@@ -17,6 +17,8 @@ export interface ParsedSaleRow {
 
 export interface ParsedSales {
   rows: ParsedSaleRow[]
+  /** True when the file had no City column at all and every row was attributed to `defaultCity`. */
+  cityAssumed: boolean
   /** Inclusive coverage window actually present in the file, or null when it has no usable rows. */
   window: { from: Date; to: Date } | null
   /** Rows dropped, with the 1-based file line and why. Surfaced to the operator — never swallowed. */
@@ -69,7 +71,14 @@ const HEADER_MAP: Record<string, keyof ParsedSaleRow> = {
 
 export class ChannelSalesParseError extends Error {}
 
-export function parseChannelSalesCsv(text: string): ParsedSales {
+// FirstClub's earliest reports predate Hyderabad opening, so they carry no City column at all.
+// Those files are still perfectly good data — they are simply single-market — so rather than
+// rejecting them we attribute the rows to the only market that existed then. This is a real
+// assumption about the world, so it is a named option with a default, not a silent fallback, and the
+// result says `cityAssumed` so a caller can surface it.
+export const DEFAULT_CITY = 'BLR'
+
+export function parseChannelSalesCsv(text: string, opts: { defaultCity?: string } = {}): ParsedSales {
   // Tolerate a UTF-8 BOM (Excel adds one) and either line ending.
   const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim() !== '')
   if (!lines.length) throw new ChannelSalesParseError('empty_file')
@@ -78,11 +87,15 @@ export function parseChannelSalesCsv(text: string): ParsedSales {
   const col: Partial<Record<keyof ParsedSaleRow, number>> = {}
   header.forEach((h, i) => { const f = HEADER_MAP[h]; if (f && col[f] === undefined) col[f] = i })
 
-  // Brand is optional; everything else identifies or measures the row and cannot be inferred.
-  const required: (keyof ParsedSaleRow)[] = ['saleDate', 'channelSku', 'productName', 'city', 'units', 'gmv']
+  // Brand is optional. City is optional TOO, but only in the whole-column sense: a file from before
+  // the second market opened has no City column, and every row belongs to the one market that
+  // existed. Everything else identifies or measures the row and cannot be inferred.
+  const required: (keyof ParsedSaleRow)[] = ['saleDate', 'channelSku', 'productName', 'units', 'gmv']
   const missing = required.filter(f => col[f] === undefined)
   if (missing.length) throw new ChannelSalesParseError(`missing_columns:${missing.join(',')}`)
 
+  const defaultCity = (opts.defaultCity || DEFAULT_CITY).toUpperCase()
+  const cityAssumed = col.city === undefined
   const rows: ParsedSaleRow[] = []
   const rejected: { line: number; reason: string }[] = []
 
@@ -106,8 +119,9 @@ export function parseChannelSalesCsv(text: string): ParsedSales {
     rows.push({
       saleDate, channelSku, productName,
       brand: get('brand'),
-      // City is the channel's market code; upper-case so 'blr' and 'BLR' never split a group.
-      city: get('city').toUpperCase(),
+      // City is the channel's market code; upper-case so 'blr' and 'BLR' never split a group. A file
+      // with no City column (or a blank cell in one) falls back to the single-market default.
+      city: (cityAssumed ? '' : get('city')).toUpperCase() || defaultCity,
       units, gmv,
     })
   }
@@ -117,5 +131,5 @@ export function parseChannelSalesCsv(text: string): ParsedSales {
     const ts = rows.map(r => r.saleDate.getTime())
     window = { from: new Date(Math.min(...ts)), to: new Date(Math.max(...ts)) }
   }
-  return { rows, window, rejected }
+  return { rows, window, rejected, cityAssumed }
 }
