@@ -82,8 +82,9 @@ export async function ingestChannelSalesRows(
 
 // Convenience: parse + commit one CSV payload.
 export async function ingestChannelSalesCsv(
-  orgId: string, channel: string, csv: string, sourceLabel: string,
-): Promise<IngestResult> {
-  const parsed = parseChannelSalesCsv(csv)
-  return ingestChannelSalesRows(orgId, channel, parsed.rows, sourceLabel, parsed.rejected, parsed.window)
+  orgId: string, channel: string, csv: string, sourceLabel: string, defaultCity?: string,
+): Promise<IngestResult & { cityAssumed: boolean }> {
+  const parsed = parseChannelSalesCsv(csv, { defaultCity })
+  const r = await ingestChannelSalesRows(orgId, channel, parsed.rows, sourceLabel, parsed.rejected, parsed.window)
+  return { ...r, cityAssumed: parsed.cityAssumed }
 }
