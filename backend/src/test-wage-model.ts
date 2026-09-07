@@ -208,7 +208,12 @@ describe('daily workers', () => {
     expect(line.netPayable).toBe(WAGE)
   })
 
-  test('working their own off day pays MORE than the salary — the salary is a basis, not a ceiling', async () => {
+  // REWRITTEN 2026-09-07. The salary is still a basis and not a ceiling — but an off day worked is
+  // no longer a payable DAY. It is overtime, priced by the hours actually worked (see
+  // test-offday-ot.ts). `earned` therefore stops at the month's working days, and the extra shows
+  // up in `otPay` once approved. HR reported the old behaviour as a bug: it made a worker read
+  // "27 days" in a 26-working-day month.
+  test('working their own off day is NOT a payable day — it books as overtime instead', async () => {
     const dave = await mkWorker('Daily Dave', { daily: true })
     await enrol(dave, WAGE, SUN)
     await cleanMonth()
@@ -216,9 +221,12 @@ describe('daily workers', () => {
     await AttendanceDay.updateMany({ orgId, userId: dave.firebaseUid }, { $set: { disposition: 'present' } })
 
     const line = await lineFor(dave.firebaseUid)
-    expect(line.presentDays).toBe(30)
-    expect(line.earned).toBe((WAGE / WD_SUN) * 30)
-    expect(line.netPayable).toBeGreaterThan(WAGE)
+    expect(line.presentDays).toBe(WD_SUN)          // 26, not 30
+    expect(line.offDayWorkedDays).toBe(30 - WD_SUN)
+    expect(line.earned).toBe(WAGE)
+    // Nothing was approved, so nothing is paid for those Sundays yet — the approval gate is the
+    // whole point, and an unapproved off day must not quietly pay.
+    expect(line.otPay).toBe(0)
   })
 
   test('grace is ignored for a daily worker — it would mean paying for a day not worked', async () => {

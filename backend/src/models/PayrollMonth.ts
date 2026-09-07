@@ -24,20 +24,41 @@ const LineSchema = new mongoose.Schema({
   dailyRate: { type: Number },
   dailyHours: { type: Number, default: 8 },
 
+  // This worker's weekly off day and the working-day count it produced for this month. FROZEN
+  // because `dailyRate` above is `monthlyWage / workingDays` and a payslip that records the rate
+  // but not its denominator cannot be re-derived or audited — and, more immediately, the payout
+  // grid renders a closed month straight from these lines, so without `workingDays` a closed
+  // month's `worked / possible` column has no denominator to show.
+  weeklyOffDay: { type: Number },
+  workingDays: { type: Number },
+
   payableDays: { type: Number, default: 0 },
   // Only set for a wageType==='daily' line — the present-day count that actually produced `earned`
   // (earned = dailyRate × presentDays). Unset for a monthly line; `payableDays` explains that one.
   presentDays: { type: Number },
+  // Days worked on a NON-working day (their weekly off, or a holiday). Not in payableDays or
+  // presentDays and never priced as a day — the minutes are inside approvedOtMinutes/otPay. Kept so
+  // a payslip can explain where the overtime came from.
+  offDayWorkedDays: { type: Number, default: 0 },
+  offDayOtMinutes: { type: Number, default: 0 },
   unauthorisedDays: { type: Number, default: 0 },
+  // The grace allowance in force, and the days actually charged after it. Without both, a payslip
+  // showing 3 unauthorised days and a 1-day deduction looks like an arithmetic error.
+  absenceGraceDays: { type: Number, default: 0 },
+  chargeableAbsenceDays: { type: Number, default: 0 },
   approvedOtMinutes: { type: Number, default: 0 },
 
   earned: { type: Number, default: 0 },        // full wage, or pro-rated for a partial month
-  deduction: { type: Number, default: 0 },     // unauthorisedDays × monthlyWage / absenceDivisor
+  deduction: { type: Number, default: 0 },     // chargeableAbsenceDays × dailyRate
   otPay: { type: Number, default: 0 },
   advanceRecovered: { type: Number, default: 0 },
   netPayable: { type: Number, default: 0 },    // earned − deduction + otPay − advanceRecovered
 
   partialMonth: { type: Boolean, default: false },
+  // Why a line reads zero. Without these a worker who could not be priced freezes as a confident
+  // ₹0 payslip, indistinguishable from one who genuinely earned nothing.
+  missingWage: { type: Boolean, default: false },
+  missingOffDay: { type: Boolean, default: false },
 }, { _id: false })
 
 const HistorySchema = new mongoose.Schema({
@@ -58,7 +79,7 @@ const PayrollMonthSchema = new mongoose.Schema({
   // The rules this month was computed under. Reading a payslip without these is guesswork.
   policySnapshot: {
     absenceDivisor: { type: Number, default: 26 },
-    otMultiplier: { type: Number, default: 1.5 },
+    otMultiplier: { type: Number, default: 1 },
     otThresholdMinutes: { type: Number, default: 30 },
   },
 

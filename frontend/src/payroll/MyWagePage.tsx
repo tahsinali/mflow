@@ -88,7 +88,21 @@ export default function MyWagePage() {
             )}
 
             <div className="mt-3 divide-y border-t pt-2">
-              <Row label={`Wage for ${c.payableDays} day${c.payableDays === 1 ? '' : 's'} worked`} value={rupees(c.projectedEarned)} />
+              {/* `X of Y days` — the same worked/possible the payout grid shows, off the same
+                  numbers, so the worker's page and HR's page can never state different things
+                  (Shobhit, 2026-09-07). Falls back to the bare count if the backend predates it. */}
+              <Row
+                label={c.workingDays != null
+                  ? `Wage for ${c.payableDays} of ${c.workingDays} working days`
+                  : `Wage for ${c.payableDays} day${c.payableDays === 1 ? '' : 's'} worked`}
+                value={rupees(c.projectedEarned)}
+              />
+              {(c.offDayWorkedDays ?? 0) > 0 && (
+                <p className="py-1.5 text-xs text-ink-faint">
+                  Not counted above: {c.offDayWorkedDays} day{c.offDayWorkedDays === 1 ? '' : 's'} you
+                  worked on a week-off or holiday. Those hours are paid as overtime instead.
+                </p>
+              )}
               {c.deduction > 0 && (
                 <Row
                   label={`Less ${c.unauthorisedDays} unpaid day${c.unauthorisedDays === 1 ? '' : 's'}`}

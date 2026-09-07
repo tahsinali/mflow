@@ -3,6 +3,13 @@ import Organization from '../models/Organization'
 import User from '../models/User'
 import WorkerWage from '../models/WorkerWage'
 import { attendanceSettings, localDateKey } from './attendance'
+import { weekdayOf, holidayDates, isNonWorkingDay } from './calendarDay'
+
+// `weekdayOf` and `holidayDates` moved to the leaf module services/calendarDay.ts so that
+// services/attendance.ts can use them without importing this file (which imports attendance —
+// that edge would be the require cycle). Re-exported here so every existing importer of them keeps
+// working unchanged, exactly as `monthBounds` is re-exported from services/payroll.ts.
+export { weekdayOf, holidayDates, isNonWorkingDay }
 
 // Day MATERIALIZATION — the piece Phase 1 could not provide.
 //
@@ -35,9 +42,6 @@ export function eachDate(from: string, to: string): string[] {
   return out
 }
 
-/** JS getDay() (0=Sun) for a local date key, without constructing a local-timezone Date. */
-export const weekdayOf = (date: string): number => new Date(`${date}T00:00:00Z`).getUTCDay()
-
 export const shiftDate = (date: string, days: number): string =>
   new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10)
 
@@ -47,21 +51,6 @@ export interface CalendarSettings {
   holidays: Set<string>
   /** No day before this date is ever materialized. See Organization.settings.attendance. */
   dispositionsFrom?: string
-}
-
-/** The org's holiday DATES, from the named calendar, falling back to the legacy bare-date list.
- *
- *  THE single reader of both fields — every other caller goes through calendarSettings or this. The
- *  fallback is transitional and load-bearing while it lasts: an org whose settings have not been
- *  through migrate-holiday-calendar.ts yet still has its holidays in `settings.holidays`, and
- *  reading only `holidayCalendar` there would return an empty set. That is not a cosmetic failure —
- *  every holiday would silently become a working day, inflating each worker's working-day
- *  denominator and cutting their day rate, absence deduction and overtime rate with nothing on
- *  screen to indicate it. Delete the fallback (and the legacy field) once every org is migrated. */
-export function holidayDates(settings: any): Set<string> {
-  const named = settings?.holidayCalendar as { date?: string }[] | undefined
-  if (named?.length) return new Set(named.map(h => String(h?.date ?? '')).filter(Boolean))
-  return new Set<string>(settings?.holidays ?? [])
 }
 
 export async function calendarSettings(orgId: string): Promise<CalendarSettings> {
@@ -128,7 +117,7 @@ export function workingDaysForWorker(
   if (weeklyOffDay == null) return null
   const { first, last } = monthBounds(month)
   return eachDate(first, last)
-    .filter(date => weekdayOf(date) !== weeklyOffDay && !cal.holidays.has(date)).length
+    .filter(date => !isNonWorkingDay(date, weeklyOffDay, cal.holidays)).length
 }
 
 /** Latest WorkerWage doc per worker in force for `month` — the "latest row at or before M"

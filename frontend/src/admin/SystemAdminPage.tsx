@@ -34,7 +34,7 @@ const ATT_DEFAULTS: Attendance = {
   enabled: false, lat: null, lng: null, radiusM: 200, minAccuracyM: 500,
   shiftStartMinutes: 540, shiftEndMinutes: 1080, arrivalGraceMinutes: 15,
   otThresholdMinutes: 30, enforceRadius: true, requireLocation: true,
-  absenceDivisor: 26, otMultiplier: 1.5,
+  absenceDivisor: 26, otMultiplier: 1,
 }
 const minToHHMM = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 const hhmmToMin = (s: string) => {
@@ -868,13 +868,12 @@ export default function SystemAdminPage() {
           </label>
         </div>
 
+        {/* "Absence divisor" was removed here on 2026-09-07: it has priced nothing since the
+            2026-08-20 wage model, which divides by each worker's OWN working days for the month
+            (calendar − their weekly off − holidays). Leaving an editable box that silently changed
+            nothing was worse than having no box. The stored field is deliberately kept — `att` still
+            round-trips it — so closed months' policy snapshots stay readable. */}
         <div className="grid grid-cols-2 gap-2 mb-1">
-          <div>
-            <label className="block text-xs text-ink-soft mb-1">Absence divisor (days/month)</label>
-            <input type="number" value={att.absenceDivisor}
-              onChange={e => setAtt({ ...att, absenceDivisor: Number(e.target.value) })}
-              className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
-          </div>
           <div>
             <label className="block text-xs text-ink-soft mb-1">Overtime rate multiplier</label>
             <input type="number" step="0.1" value={att.otMultiplier}
@@ -882,7 +881,11 @@ export default function SystemAdminPage() {
               className="w-full border border-line rounded-lg px-3 py-1.5 text-sm" />
           </div>
         </div>
-        <p className="text-xs text-ink-soft mb-3">These last two are the pay rules. Nothing uses them yet — payouts arrive in the next phase.</p>
+        <p className="text-xs text-ink-soft mb-3">
+          Overtime is paid at this multiple of the worker's hourly rate — 1 means the plain rate, with no premium.
+          A day's wage is each worker's monthly salary divided by <em>their own</em> working days that
+          month (the calendar, less their weekly off day and any holidays), so it is not set here.
+        </p>
 
         <div className="flex items-center gap-3">
           <button onClick={saveAttendance} disabled={savingAtt}

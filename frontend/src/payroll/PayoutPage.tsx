@@ -89,7 +89,7 @@ export default function PayoutPage() {
           <span>
             Closed{payout.closedByName && <> by {payout.closedByName}</>}
             {payout.closedAt && <> on {new Date(payout.closedAt).toLocaleDateString('en-IN')}</>}
-            {' '}· computed at divisor {payout.policy.absenceDivisor}, OT ×{payout.policy.otMultiplier}.
+            {' '}· each worker priced on their own working days for the month.
             These numbers are frozen and no longer track changes to wages or settings.
           </span>
           <button onClick={doReopen} disabled={busy}
@@ -131,7 +131,7 @@ export default function PayoutPage() {
             <tr>
               <th className="px-3 py-2 text-left font-medium">Worker</th>
               <th className="px-3 py-2 text-right font-medium">Wage</th>
-              <th className="px-3 py-2 text-right font-medium">Days</th>
+              <th className="px-3 py-2 text-right font-medium" title="Days credited, out of the working days this month held for that worker (the month minus their own weekly off day minus holidays). A day worked on their week-off or a holiday is NOT counted here — it is paid as overtime instead, pro-rated by the hours worked.">Days</th>
               <th className="px-3 py-2 text-right font-medium" title="Days recorded as unpaid leave. For a monthly employee these deduct past their grace allowance; a daily wager is simply not paid for a day they were not present.">Unpaid</th>
               <th className="px-3 py-2 text-right font-medium">Earned</th>
               <th className="px-3 py-2 text-right font-medium">Deduction</th>
@@ -155,7 +155,18 @@ export default function PayoutPage() {
                     {l.wageType === 'daily' ? `${rupees(l.dailyRate ?? 0)}/day` : rupees(l.monthlyWage)}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                    {/* worked / possible. The denominator is what makes the numerator readable: a
+                        bare "26" tells nobody whether the month held 26 working days or 27. A closed
+                        month frozen before 2026-09 has no `workingDays`, so it degrades to the bare
+                        count rather than inventing a denominator. */}
                     {l.wageType === 'daily' ? (l.presentDays ?? 0) : l.payableDays}
+                    {l.workingDays != null && <span className="text-ink-faint"> / {l.workingDays}</span>}
+                    {(l.offDayWorkedDays ?? 0) > 0 && (
+                      <span className="ml-1 text-[10px] text-ink-faint"
+                        title={`Plus ${l.offDayWorkedDays} day(s) worked on a week-off or holiday, paid as overtime rather than counted here.`}>
+                        +{l.offDayWorkedDays} off
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{l.unauthorisedDays || '—'}</td>
                   <td className="px-3 py-2 text-right tabular-nums text-ink">{rupees(l.earned)}</td>
