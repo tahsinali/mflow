@@ -83,3 +83,17 @@ export const fetchProductRows = (productName: string, o: { from?: string; to?: s
 
 export const uploadCsv = (csv: string, filename: string) =>
   apiPost<UploadResult>('/channel-sales/upload', { csv, filename })
+
+export interface Insights {
+  text: string
+  generatedAt: string | null
+  fromModel?: boolean
+  stale: boolean
+  empty: boolean
+}
+
+export const fetchInsights = (o: { from?: string; to?: string; city?: string }) =>
+  apiGet<Insights>(`/channel-sales/insights${qs(o)}`)
+
+export const makeInsights = (o: { from?: string; to?: string; city?: string }) =>
+  apiPost<Insights>('/channel-sales/insights', o)

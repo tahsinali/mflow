@@ -4,6 +4,8 @@ import ChannelSale from '../models/ChannelSale'
 import { ChannelSalesParseError } from '../services/channelSalesParse'
 import { ingestChannelSalesCsv } from '../services/channelSalesIngest'
 import { getChannelSalesAnalytics, getChannelSalesCoverage } from '../services/channelSalesAnalytics'
+import ChannelSalesInsight from '../models/ChannelSalesInsight'
+import { buildInsightFacts, factSignature, generateInsights } from '../services/channelSalesInsights'
 
 // Sell-through reported BY a sales channel (FirstClub's MTD export today). Channel-level commercial
 // performance — narrower than the Demand dashboard's manager gate on Tahsin's explicit call
@@ -73,6 +75,66 @@ router.post('/upload', requireAuth, async (req, res) => {
     if (err instanceof ChannelSalesParseError) return res.status(400).json({ error: 'parse_failed', reason: err.message })
     console.error('[channel-sales upload]', err)
     res.status(500).json({ error: 'upload_failed' })
+  }
+})
+
+// The AI insight for the current filters. Two endpoints on purpose, mirroring the Demand dashboard:
+// GET never calls the model (so the page paints instantly and a reload costs nothing), and reports
+// whether the cached text still describes the current numbers. POST is the explicit generate.
+const scopeKeyOf = (from: string, to: string, city: string) => `${from || '*'}|${to || '*'}|${city || 'ALL'}`
+
+async function factsFor(orgId: string, req: any) {
+  const city = String(req.query.city ?? req.body?.city ?? '').trim().toUpperCase()
+  const from = dayParam(req.query.from ?? req.body?.from)
+  const to = dayParam(req.query.to ?? req.body?.to)
+  const channel = channelOf(req.query.channel ?? req.body?.channel)
+  const analytics = await getChannelSalesAnalytics(orgId, channel, {
+    from: from ?? undefined, to: to ?? undefined,
+    city: city && city !== 'ALL' ? city : undefined,
+  })
+  const q: any = { orgId, channel }
+  if (from || to) { q.saleDate = {}; if (from) q.saleDate.$gte = from; if (to) q.saleDate.$lte = to }
+  if (city && city !== 'ALL') q.city = city
+  const rows = await ChannelSale.find(q).select('saleDate channelSku productName city units gmv').lean() as any[]
+  return {
+    channel,
+    scopeKey: scopeKeyOf(from ? String(req.query.from ?? req.body?.from) : '', to ? String(req.query.to ?? req.body?.to) : '', city),
+    facts: buildInsightFacts(analytics, rows, city && city !== 'ALL' ? city : ''),
+  }
+}
+
+router.get('/insights', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const { channel, scopeKey, facts } = await factsFor(res.locals.orgId, req)
+    if (!facts) return res.json({ text: '', generatedAt: null, stale: false, empty: true })
+    const doc = await ChannelSalesInsight.findOne({ orgId: res.locals.orgId, channel, scopeKey }).lean() as any
+    if (!doc) return res.json({ text: '', generatedAt: null, stale: true, empty: false })
+    res.json({
+      text: doc.text,
+      generatedAt: doc.generatedAt,
+      fromModel: !!doc.fromModel,
+      // Stale = the numbers moved since this was written. The page says so rather than presenting
+      // prose about older data as current.
+      stale: doc.factSignature !== factSignature(facts),
+      empty: false,
+    })
+  } catch (err) {
+    console.error('[channel-sales insights get]', err)
+    res.status(500).json({ error: 'insights_failed' })
+  }
+})
+
+router.post('/insights', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const { channel, scopeKey, facts } = await factsFor(res.locals.orgId, req)
+    if (!facts) return res.status(400).json({ error: 'no_data' })
+    const r = await generateInsights(res.locals.orgId, channel, scopeKey, facts)
+    res.json({ ...r, stale: false, empty: false })
+  } catch (err) {
+    console.error('[channel-sales insights post]', err)
+    res.status(500).json({ error: 'insights_failed' })
   }
 })
 

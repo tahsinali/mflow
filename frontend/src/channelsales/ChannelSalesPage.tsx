@@ -2,15 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell, LabelList,
 } from 'recharts'
-import { Upload, TrendingUp, TrendingDown, X } from 'lucide-react'
+import { Upload, TrendingUp, TrendingDown, X, Sparkles, RefreshCw } from 'lucide-react'
 import Card from '../ui/Card'
 import SegmentedControl from '../ui/SegmentedControl'
 import { useChartTheme } from '../ui/chartTheme'
 import { useStickyState } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import {
-  fetchAnalytics, fetchCoverage, fetchProductRows, uploadCsv,
-  type Analytics, type Coverage, type PeriodPoint, type ProductStat, type SaleRow, type UploadResult,
+  fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
+  type Analytics, type Coverage, type Insights, type PeriodPoint, type ProductStat, type SaleRow, type UploadResult,
 } from './api'
 
 // Sell-through reported BY a sales channel (FirstClub today), analysed on its own terms — this page
@@ -162,6 +162,46 @@ function SortHeader({ id, label, align = 'right', sort, dir, onSort }: {
   )
 }
 
+// The AI note. Bullets come back as "- " lines; render them as a real list.
+function InsightCard({ data, busy, onRun }: { data: Insights | null; busy: boolean; onRun: () => void }) {
+  if (data?.empty) return null
+  const bullets = (data?.text ?? '').split('\n').map(l => l.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean)
+  return (
+    <Card className="mb-4 px-4 py-4">
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <h2 className="flex items-center gap-1.5 text-sm font-bold text-ink">
+          <Sparkles size={15} className="text-accent" />What this says
+        </h2>
+        <button type="button" onClick={onRun} disabled={busy}
+          className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11px] font-bold text-ink-soft hover:text-ink disabled:opacity-50">
+          <RefreshCw size={12} className={busy ? 'animate-spin' : ''} />
+          {busy ? 'Thinking…' : data?.text ? 'Refresh' : 'Generate'}
+        </button>
+      </div>
+
+      {busy && !bullets.length && <p className="text-sm text-ink-soft">Reading the numbers…</p>}
+      {!busy && !bullets.length && <p className="text-sm text-ink-soft">No note yet for this view.</p>}
+      {!!bullets.length && (
+        <ul className="list-disc space-y-1 pl-4 text-sm leading-snug text-ink">
+          {bullets.map((b, i) => <li key={i}>{b}</li>)}
+        </ul>
+      )}
+
+      {data?.stale && !!bullets.length && !busy && (
+        // Say it rather than silently refreshing: the reader should know the prose describes
+        // numbers that have since moved.
+        <p className="mt-2 text-xs text-warn">Written before the latest data landed — refresh to bring it up to date.</p>
+      )}
+      {data?.generatedAt && !busy && (
+        <p className="mt-2 text-[11px] text-ink-faint">
+          {data.fromModel === false && 'Plain summary (AI unavailable) · '}
+          Written from the figures on this page — every number here is computed, not estimated.
+        </p>
+      )}
+    </Card>
+  )
+}
+
 // Crosshair tooltip for the daily chart. Shows both cities plus the day's total, so the stack is
 // readable without decoding segment heights.
 function DayTooltip({ active, payload, label, measure, cities }: any) {
@@ -210,6 +250,10 @@ export default function ChannelSalesPage() {
   const [uploadErr, setUploadErr] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
+  const [insights, setInsights] = useState<Insights | null>(null)
+  const [insightBusy, setInsightBusy] = useState(false)
+  const autoGen = useRef(false)
+
   const [openProduct, setOpenProduct] = useState<string | null>(null)
   const [productRows, setProductRows] = useState<SaleRow[] | null>(null)
 
@@ -231,6 +275,34 @@ export default function ChannelSalesPage() {
   }, [from, to, city])
 
   useEffect(() => { void load() }, [load])
+
+  const scope = useMemo(
+    () => ({ from: from || undefined, to: to || undefined, city: city === 'ALL' ? undefined : city }),
+    [from, to, city])
+
+  // Read the cached note whenever the filters change. This never calls the model, so switching
+  // filters is free; generation is a separate, explicit step.
+  useEffect(() => {
+    let cancelled = false
+    setInsights(null)
+    fetchInsights(scope).then(r => { if (!cancelled) setInsights(r) }).catch(() => {})
+    return () => { cancelled = true }
+  }, [scope])
+
+  const runInsights = useCallback(async () => {
+    setInsightBusy(true)
+    try { setInsights(await makeInsights(scope)) } catch { /* leave the previous note in place */ }
+    finally { setInsightBusy(false) }
+  }, [scope])
+
+  // Generate once, unprompted, on the first visit that has data but no note — so the section is
+  // useful on arrival instead of showing an empty box with a button. Only once per page load, and
+  // never for a filter change (that would fire a model call per click).
+  useEffect(() => {
+    if (autoGen.current || !insights || insights.empty || insights.text || insightBusy) return
+    autoGen.current = true
+    void runInsights()
+  }, [insights, insightBusy, runInsights])
 
   const onFile = async (file: File) => {
     setUploading(true); setUploadErr(null); setUploadResult(null)
@@ -458,6 +530,8 @@ export default function ChannelSalesPage() {
             <Tile label="Products" value={String(data.summary.products)} sub={`${data.summary.channelSkus} listings`} />
             <Tile label="Top 5 share" value={pct1(data.summary.top5UnitsShare)} sub="of units" />
           </div>
+
+          <InsightCard data={insights} busy={insightBusy} onRun={() => void runInsights()} />
 
           <Card className="mb-4 px-4 py-4">
             <h2 className="mb-3 text-sm font-bold text-ink">
