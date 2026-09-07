@@ -62,7 +62,9 @@ async function main() {
     if (APPLY) {
       await AttendanceDay.updateOne({ _id: r._id, otSource: { $ne: 'human' } },
         { $set: { otMinutes: minutes, otSource: 'auto' } })
-      await submitOt(ORG, r.userId, r.date, minutes, ACTOR, 'auto')
+      // notify=false: this submits a whole month at once, and one approver email per row is a
+      // storm. The count is printed below — tell the approvers once.
+      await submitOt(ORG, r.userId, r.date, minutes, ACTOR, 'auto', false)
     }
     submitted.push(`${who}  ${(minutes / 60).toFixed(2)}h → ${minutes} min submitted for approval`)
   }

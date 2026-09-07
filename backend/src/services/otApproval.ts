@@ -106,6 +106,14 @@ export interface Actor { uid: string; name: string }
  */
 export async function submitOt(
   orgId: string, userId: string, date: string, minutes: number, actor: Actor, source: 'auto' | 'human',
+  // Fire the approver notification. Defaults TRUE so every existing caller is unchanged.
+  //
+  // A BULK BACKFILL is the one case where per-row notification is wrong: re-deriving a whole month
+  // of off-day overtime submits dozens of days in one pass, and one email per day is a storm that
+  // trains approvers to ignore the queue — the same failure `syncPendingOtMinutes` already avoids
+  // for punch-driven updates. The backfill tells the operator how many it submitted; telling the
+  // approvers is then one message, not thirty.
+  notify = true,
 ) {
   if (!(minutes > 0)) return null
   const at = new Date()
@@ -136,7 +144,7 @@ export async function submitOt(
     { new: true },
   ).lean() as any
   if (!day) return null
-  void notifyOtEvent(orgId, day, 'submitted')
+  if (notify) void notifyOtEvent(orgId, day, 'submitted')
   return day
 }
 
