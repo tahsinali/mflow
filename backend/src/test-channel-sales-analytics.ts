@@ -231,3 +231,65 @@ describe('week-over-week and month-over-month', () => {
     expect(by['Faller'].wowPct).toBe(-50)
   })
 })
+
+
+describe('growth status — new vs resumed vs dormant', () => {
+  const d = (s: string) => new Date(`${s}T00:00:00.000Z`)
+  const r = (day: string, name: string, units: number): SaleRowLite =>
+    ({ saleDate: d(day), channelSku: name, productName: name, city: 'BLR', units, gmv: 0 })
+
+  // Window 3 Aug (Mon) - 16 Aug: exactly two whole weeks, so "latest" = 10-16 Aug.
+  const base = (extra: SaleRowLite[]) => computeChannelSalesAnalytics([
+    // An anchor product selling every day, so the window is always the same two weeks.
+    ...Array.from({ length: 14 }, (_, i) =>
+      r(`2026-08-${String(3 + i).padStart(2, '0')}`, 'Anchor', 5)),
+    ...extra,
+  ])
+  const statusOf = (a: any, name: string) => {
+    const p = a.products.find((x: any) => x.productName === name)
+    return { wowPct: p.wowPct, wowStatus: p.wowStatus }
+  }
+
+  it('a real change still reports a percentage', () => {
+    const a = base([r('2026-08-04', 'P', 10), r('2026-08-11', 'P', 20)])
+    expect(statusOf(a, 'P')).toEqual({ wowPct: 100, wowStatus: 'change' })
+  })
+
+  it('first-ever sale in the latest period is NEW, not a missing number', () => {
+    const a = base([r('2026-08-12', 'P', 30)])
+    expect(statusOf(a, 'P')).toEqual({ wowPct: null, wowStatus: 'new' })
+  })
+
+  it('sold earlier, silent, now selling again is RESUMED — not new', () => {
+    // Sold in week 1, nothing in the prior week... here prior IS week 1, so use a 3-week window.
+    const rows = [
+      ...Array.from({ length: 21 }, (_, i) =>
+        r(`2026-08-${String(3 + i).padStart(2, '0')}`, 'Anchor', 5)),
+      r('2026-08-04', 'P', 10),   // week 1
+      r('2026-08-18', 'P', 10),   // week 3 — week 2 (the prior period) is empty
+    ]
+    const a = computeChannelSalesAnalytics(rows)
+    expect(statusOf(a, 'P')).toEqual({ wowPct: null, wowStatus: 'resumed' })
+  })
+
+  it('nothing in either period is DORMANT', () => {
+    const a = base([r('2026-08-04', 'P', 10)])   // sold only in week 1
+    // Week 1 -> week 2 is a real -100%; the DORMANT case needs both periods empty.
+    expect(statusOf(a, 'P')).toEqual({ wowPct: -100, wowStatus: 'change' })
+
+    const rows = [
+      ...Array.from({ length: 21 }, (_, i) =>
+        r(`2026-08-${String(3 + i).padStart(2, '0')}`, 'Anchor', 5)),
+      r('2026-08-04', 'P', 10),   // week 1 only; weeks 2 and 3 both empty
+    ]
+    expect(statusOf(computeChannelSalesAnalytics(rows), 'P')).toEqual({ wowPct: null, wowStatus: 'dormant' })
+  })
+
+  it('the real August export marks long-dead products dormant, not blank', () => {
+    const a = computeChannelSalesAnalytics(real())
+    const ww = a.products.find(p => p.productName.includes('Whole Wheat Atta 1kg'))!
+    // Last sold 11 Aug; the final weeks of August are empty.
+    expect(ww.wowPct).toBeNull()
+    expect(ww.wowStatus).toBe('dormant')
+  })
+})
