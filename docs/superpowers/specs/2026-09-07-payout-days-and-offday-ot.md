@@ -128,6 +128,50 @@ Open question: with the multiplier fixed at 1 by policy, is `otMultiplier` still
 a tunable setting at all — or does it follow `absenceDivisor` into retirement? Leave it for now;
 unlike `absenceDivisor` it is still a live computational input.
 
+## STOP — recalculating August as designed CUTS PAY. Read this first.
+
+Measured against prod on 2026-09-07 (`backend/src/payroll-offday-impact.ts`). August 2026 is closed
+(2026-09-06, by Devi): 24 lines, `earned` ₹5,70,436, `otPay` ₹7,107, net ₹5,61,795.
+
+**37 present-days across 19 of the 24 workers fall on a non-working date** — so HR's "27 days in a
+26-day month" is not one worker's oddity, it is nearly the whole roster. That part the fix handles.
+
+**The problem is hours. Only 24 of those 37 rows have `workedMinutes > 0`; 13 have none at all**,
+and several of the remaining 24 carry a few minutes rather than a shift. Attendance is largely
+hand-marked here — only 199 of August's 584 `present` days have any worked time recorded.
+
+Off-day pay is `dailyRate × workedMinutes / (dailyHours × 60)`. With no minutes recorded that is
+**₹0**. So on a naive recompute a daily worker loses the whole day: it leaves `presentDays` (−1 day
+of `earned`) and nothing comes back as overtime.
+
+    Rajkumar    3 off-days, ALL 3 with no hours   → −₹4,250
+    Ambika      2 off-days, both with no hours    → −₹1,167
+    Navratan    5 off-days, 1 with no hours       → −₹1,083 of ₹5,417 reclassified
+    Imran       1 off-day, minutes only, not hours→ −₹864 → ≈₹36
+
+Roughly **₹22,770 of daily-worker `earned` reclassifies**, and the share not backed by recorded
+hours simply vanishes. The "a full off-day shift is revenue-neutral" result above is still correct —
+it just does not describe August, because August's off-days mostly have no shift recorded.
+
+**Second blocker:** `recomputeDay` only runs on punch events, so deploying the new derivation does
+**not** backfill August. Those 37 rows would generate no off-day `otMinutes` at all, and with the
+approval gate on, nothing pays even where hours exist. A backfill is required, not optional.
+
+### What has to happen before August can be recomputed
+
+1. **Decide what an off-day with no recorded hours is worth.** The options, none of them free:
+   - treat a no-hours off-day `present` as a FULL day (`dailyHours`) — restores the old money
+     exactly, but pays 8 hours for a day nobody logged;
+   - have HR enter the real hours for those 13 rows — correct, and the only version that is
+     actually true, but it is manual work against a month already paid;
+   - pay ₹0 — defensible only if those days genuinely were not worked, which nobody has checked.
+
+   **Recommendation: HR enters hours for the 13, and anything still blank is treated as a full day**
+   so that nobody is silently docked for the app's own missing punch data.
+2. **Write the backfill** — re-derive `otMinutes` for August's off-day rows and submit them for
+   approval, since `recomputeDay` will not.
+3. Only then run the sequence below.
+
 ## Recalculating August 2026
 
 August is closed and frozen (`PayrollMonth`). It must be **reopened and re-closed** to pick up all
