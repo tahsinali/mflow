@@ -1,6 +1,6 @@
 import { describe, it, test, expect, beforeEach } from 'vitest'
 import { connectDB } from './db'
-import { makeOrg, makeUser } from './test/http'
+import { as, makeOrg, makeUser } from './test/http'
 import AttendanceDay from './models/AttendanceDay'
 import AttendancePunch from './models/AttendancePunch'
 import WorkerWage from './models/WorkerWage'
@@ -40,6 +40,7 @@ const A_HOLIDAY = '2026-06-10'  // a Wednesday, named as a holiday below
 
 let orgId: string
 let ravi: any
+const pm = () => as({ roles: ['plant_manager'], orgId })
 
 beforeEach(async () => {
   await connectDB()
@@ -415,5 +416,47 @@ describe('a daily worker observes no holidays', () => {
     expect(line.workingDays).toBe(WD_MONTHLY)
     expect(line.earned).toBe(WAGE)
     expect(line.paidLeaveDays).toBe(0)
+  })
+})
+
+// ── 'holiday' is not a state a daily worker can be put in ────────────────────
+
+describe('holiday is refused for a daily worker', () => {
+  it('earns them NOTHING if it somehow gets recorded — which is why it is refused', async () => {
+    await cleanMonth()
+    await AttendanceDay.updateOne({ orgId, userId: ravi.firebaseUid, date: A_HOLIDAY },
+      { $set: { disposition: 'holiday', dispositionSource: 'human' } })
+
+    const line = await lineFor(ravi.firebaseUid)
+    // The worst of both: not present, not paid leave — so it earns nothing — while the date still
+    // counts in their denominator. A full day's wage silently gone.
+    expect(line.presentDays).toBe(WD - 1)
+    expect(line.paidLeaveDays).toBe(0)
+    expect(line.workingDays).toBe(WD)
+  })
+
+  it('the bulk-disposition route rejects it, naming who it would have hit', async () => {
+    await cleanMonth()
+    // The route only ever touches UNDECIDED days, so the day has to be undecided for the guard to
+    // have anything to refuse — which is also the real case: HR clearing the confirm queue.
+    await AttendanceDay.updateOne({ orgId, userId: ravi.firebaseUid, date: A_HOLIDAY },
+      { $set: { disposition: null } })
+    const res = await pm().post(`/api/payroll/${MONTH}/bulk-disposition`)
+      .send({ disposition: 'holiday', dates: [A_HOLIDAY], userIds: [ravi.firebaseUid] })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('holiday_not_applicable_to_daily')
+    expect(res.body.workers).toContain('Ravi')
+  })
+
+  it('still allows it for a MONTHLY worker on the same date', async () => {
+    const meena = await mkWorker('Meena')
+    await enrol(meena, SUN)
+    await cleanMonth()
+    await AttendanceDay.updateOne({ orgId, userId: meena.firebaseUid, date: A_HOLIDAY },
+      { $set: { disposition: null } })
+
+    const res = await pm().post(`/api/payroll/${MONTH}/bulk-disposition`)
+      .send({ disposition: 'holiday', dates: [A_HOLIDAY], userIds: [meena.firebaseUid] })
+    expect(res.status).toBe(200)
   })
 })

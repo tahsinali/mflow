@@ -4,7 +4,7 @@ import { Grid3x3 } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
 import { useAuth, type Role } from '../auth/AuthContext'
 import {
-  setDisposition, markOvertime, dispositionLabel, dispositionAbbr, DISPOSITION_KEYS,
+  setDisposition, markOvertime, dispositionLabel, dispositionAbbr, dispositionAllowed, DISPOSITION_KEYS,
   WAGE_DEPENDENT_KEYS, REASON_LABELS, LEAVE_TYPE_LABELS, OT_STATUS_LABELS, fmtDuration,
   type Disposition, type UnauthorisedReason, type AttendanceDay, type LabelWageType, type LeaveType,
 } from '../attendance/api'
@@ -93,7 +93,9 @@ export default function MonthGridPage() {
   // quietly mislabelling the other group. With a single-wage-type roster nothing is duplicated.
   const wageTypesOnScreen = [...new Set((grid?.rows ?? []).map(r => r.wageType))].sort()
   const legendTypes: LabelWageType[] = wageTypesOnScreen.length ? wageTypesOnScreen : ['monthly']
-  const legend = DISPOSITION_KEYS.flatMap(k => {
+  // Holiday is dropped from the legend when NOBODY on screen observes holidays — an all-daily
+  // roster. On a mixed roster it stays, because the monthly half still has them.
+  const legend = DISPOSITION_KEYS.filter(k => legendTypes.some(w => dispositionAllowed(k, w))).flatMap(k => {
     const split = WAGE_DEPENDENT_KEYS.includes(k) && legendTypes.length > 1
     return (split ? legendTypes : [legendTypes[0]]).map(w => ({
       key: `${k}:${w}`,
@@ -323,7 +325,7 @@ function Picker({ title, subtitle, wageType = 'monthly', leaveTracking = false, 
           </div>
         ) : (
           <div className="mt-3 flex flex-wrap gap-2">
-            {CHOICES.map(d => (
+            {CHOICES.filter(d => dispositionAllowed(d, wageType)).map(d => (
               <button key={d}
                 onClick={() => (
                   d === 'unauthorised_leave' || (d === 'approved_leave' && needsLeaveType)
