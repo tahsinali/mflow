@@ -67,6 +67,36 @@ describe('channel sales CSV parser', () => {
     expect(() => parseChannelSalesCsv('')).toThrow(/empty_file/)
   })
 
+  it('accepts a file with NO City column and attributes it to the single market', () => {
+    // FirstClub's earliest reports predate Hyderabad opening and carry no City column at all.
+    const p = parseChannelSalesCsv([
+      'sale_date,FCN,product_name,Brand,Sum of units_sold,Sum of gmv',
+      '01-06-2026,"FC1","Ragi 1kg","MS","10","1000"',
+      '02-06-2026,"FC1","Ragi 1kg","MS","4","400"',
+    ].join('\n'))
+    expect(p.rejected).toEqual([])
+    expect(p.rows).toHaveLength(2)
+    expect(p.rows.every(r => r.city === 'BLR')).toBe(true)
+    expect(p.cityAssumed).toBe(true)
+  })
+
+  it('honours an explicit default city, and does not claim the assumption when City is present', () => {
+    const noCity = parseChannelSalesCsv(
+      'sale_date,FCN,product_name,Sum of units_sold,Sum of gmv\n01-06-2026,"FC1","P","10","100"',
+      { defaultCity: 'hyd' })
+    expect(noCity.rows[0].city).toBe('HYD')
+
+    const withCity = parseChannelSalesCsv(`${HEADER}\n01-08-2026,"FC1","P","MS","HYD","5","100"`)
+    expect(withCity.cityAssumed).toBe(false)
+    expect(withCity.rows[0].city).toBe('HYD')
+  })
+
+  it('fills a BLANK city cell in a file that does have the column', () => {
+    const p = parseChannelSalesCsv(`${HEADER}\n01-08-2026,"FC1","P","MS","","5","100"`)
+    expect(p.rows[0].city).toBe('BLR')
+    expect(p.cityAssumed).toBe(false)   // the column existed; only the cell was empty
+  })
+
   it('skips unusable rows individually and reports each with its line number', () => {
     const p = parseChannelSalesCsv([
       HEADER,

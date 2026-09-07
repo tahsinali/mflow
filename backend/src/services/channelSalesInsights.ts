@@ -1,0 +1,307 @@
+import crypto from 'crypto'
+import Anthropic from '@anthropic-ai/sdk'
+import ChannelSalesInsight from '../models/ChannelSalesInsight'
+import type { ChannelSalesAnalytics, SaleRowLite } from './channelSalesAnalytics'
+
+// The AI narrative for the Channel Sales page.
+//
+// The division of labour is the same one the Demand dashboard uses, and it is the important part:
+// EVERY NUMBER IS COMPUTED HERE, deterministically, from the rows. The model is given those facts and
+// asked only to phrase them. It never sees raw data it could total up wrong, and the prompt forbids
+// arithmetic. A model that quietly miscounts units would be worse than no summary at all, because it
+// would look exactly as confident as a correct one.
+
+const DAY = 86400000
+const iso = (d: Date) => new Date(d).toISOString().slice(0, 10)
+const round = (n: number, p = 1) => Math.round(n * 10 ** p) / 10 ** p
+const mean = (a: number[]) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0)
+
+export interface CycleFacts {
+  /** Sat/Sun mean units/day as an index where the all-day mean = 100. null when < 14 days of data. */
+  weekendIndex: number | null
+  weekdayIndex: number | null
+  /** Day-of-month blocks, indexed to each COMPLETE month's own average (100). null when < 1 month. */
+  monthStart: number | null      // days 1-3
+  monthMid: number | null        // days 8-21
+  monthEnd: number | null        // days 22+
+  completeMonths: string[]
+}
+
+// Category rollups, computed here so the model can talk about groups WITHOUT doing arithmetic.
+// The rules are ordered and keyword-based, deliberately visible rather than clever: order matters
+// ("Chilla Mix" must not fall into chilli), and a rule you can read is a rule you can correct.
+// Anything unmatched lands in 'Other' rather than being forced into a bucket.
+const CATEGORY_RULES: { name: string; test: (n: string) => boolean }[] = [
+  { name: 'Pancake & batter mixes', test: n => /pancake|chilla|thalipeeth/.test(n) },
+  { name: 'Spices & powders', test: n => /haldi|turmeric|chili|chilli|coriander|dhaniya|cumin|jeera|garam masala/.test(n) },
+  { name: 'Wheat flour', test: n => /sharbati|whole wheat|mp wheat|khapli|emmer/.test(n) },
+  { name: 'Millet & other flour', test: n => /ragi|jowar|sorghum|bajra|multigrain|maize|makki|rajgira|amaranth|kuttu|singadha|buckwheat|besan|sattu|protein flour/.test(n) },
+  { name: 'Snacks & staples', test: n => /makhana|sabudana/.test(n) },
+]
+export const categoryOf = (productName: string): string => {
+  const n = productName.toLowerCase()
+  return CATEGORY_RULES.find(r => r.test(n))?.name ?? 'Other'
+}
+
+// Field names carry their MEASURE. An earlier `sharePct` was a unit share, and the model reported it
+// as "% of GMV" — on the one distinction this page exists to keep straight. Name it or lose it.
+export interface CategoryFact {
+  category: string
+  products: number
+  units: number
+  unitsSharePct: number
+  gmv: number
+  gmvSharePct: number
+}
+
+export interface PackSizeFact { size: string; units: number; unitsSharePct: number }
+
+// Pack size straight off the label ("… 5kg", "100 g"). Unparseable names are simply left out rather
+// than guessed at — a wrong pack size would misgroup the biggest seller.
+export function packSizeOf(productName: string): string | null {
+  const m = /(\d+(?:\.\d+)?)\s*(kg|g)\b/i.exec(productName)
+  if (!m) return null
+  const n = Number(m[1])
+  const grams = m[2].toLowerCase() === 'kg' ? n * 1000 : n
+  if (!Number.isFinite(grams) || grams <= 0) return null
+  return grams >= 1000 ? `${grams / 1000}kg` : `${grams}g`
+}
+
+export interface InsightFacts {
+  window: { from: string; to: string; days: number }
+  city: string
+  totals: { units: number; gmv: number; unitsPerDay: number; avgPrice: number }
+  products: number
+  top: { name: string; units: number; unitsSharePct: number; wowPct: number | null; momPct: number | null }[]
+  top5UnitsSharePct: number
+  growth: { wowPct: number | null; wowLabel: string | null; momPct: number | null; momLabel: string | null }
+  risers: { name: string; changePct: number | null; recentPerDay: number }[]
+  risersTotal: number
+  fallers: { name: string; changePct: number | null; recentPerDay: number }[]
+  fallersTotal: number
+  /** Sold earlier in the window but nothing in the trailing 14 days. Named for its RULE, because
+   *  the table's "dormant" chip uses a different one (empty latest AND prior period) — two numbers
+   *  both called dormant that disagree is worse than either name being long.
+   *  The list is truncated; the total is the full count. */
+  noSaleIn14Days: { name: string; units: number; lastSale: string }[]
+  noSaleIn14DaysTotal: number
+  /** Counts from the table's own week-over-week status, so the note and the chips agree. */
+  statusCounts: { newThisWeek: number; resumedThisWeek: number; dormantThisWeek: number }
+  relisted: { name: string; listings: number }[]
+  relistedTotal: number
+  cities: { city: string; units: number; unitsSharePct: number }[]
+  /** Computed group totals, so a category share is never something the model had to add up. */
+  categories: CategoryFact[]
+  packSizes: PackSizeFact[]
+  cycles: CycleFacts
+}
+
+// Weekend/weekday and day-of-month indices. Both are computed against a like-for-like base:
+// day-of-week over the whole window (each weekday recurs equally), day-of-month only over COMPLETE
+// calendar months (a part-month would bias whichever block it covers).
+export function computeCycles(rows: SaleRowLite[]): CycleFacts {
+  const perDay = new Map<string, number>()
+  for (const r of rows) {
+    const k = iso(r.saleDate)
+    perDay.set(k, (perDay.get(k) ?? 0) + r.units)
+  }
+  const days = [...perDay.entries()].sort()
+  const out: CycleFacts = { weekendIndex: null, weekdayIndex: null, monthStart: null, monthMid: null, monthEnd: null, completeMonths: [] }
+  if (days.length < 14) return out
+
+  const all = mean(days.map(([, u]) => u))
+  const isWeekend = (d: string) => [0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay())
+  const wk = days.filter(([d]) => isWeekend(d)).map(([, u]) => u)
+  const wd = days.filter(([d]) => !isWeekend(d)).map(([, u]) => u)
+  if (wk.length && wd.length && all > 0) {
+    out.weekendIndex = Math.round(mean(wk) / all * 100)
+    out.weekdayIndex = Math.round(mean(wd) / all * 100)
+  }
+
+  // Day-of-month, complete months only.
+  const byMonth = new Map<string, [string, number][]>()
+  for (const [d, u] of days) {
+    const m = d.slice(0, 7)
+    if (!byMonth.has(m)) byMonth.set(m, [])
+    byMonth.get(m)!.push([d, u])
+  }
+  const blocks: Record<'s' | 'm' | 'e', number[]> = { s: [], m: [], e: [] }
+  for (const [mth, ds] of [...byMonth.entries()].sort()) {
+    const lastDay = new Date(Date.UTC(Number(mth.slice(0, 4)), Number(mth.slice(5, 7)), 0)).getUTCDate()
+    // Allow one missing day — a channel occasionally omits a zero-sales date.
+    if (ds.length < lastDay - 1) continue
+    out.completeMonths.push(mth)
+    const avg = mean(ds.map(([, u]) => u))
+    if (avg <= 0) continue
+    for (const [d, u] of ds) {
+      const dom = Number(d.slice(8, 10))
+      const idx = u / avg * 100
+      if (dom <= 3) blocks.s.push(idx)
+      else if (dom >= 8 && dom <= 21) blocks.m.push(idx)
+      else if (dom >= 22) blocks.e.push(idx)
+    }
+  }
+  if (out.completeMonths.length) {
+    out.monthStart = blocks.s.length ? Math.round(mean(blocks.s)) : null
+    out.monthMid = blocks.m.length ? Math.round(mean(blocks.m)) : null
+    out.monthEnd = blocks.e.length ? Math.round(mean(blocks.e)) : null
+  }
+  return out
+}
+
+export function buildInsightFacts(a: ChannelSalesAnalytics, rows: SaleRowLite[], city: string): InsightFacts | null {
+  if (!a.window) return null
+  const lastDay = new Date(`${a.window.to}T00:00:00.000Z`).getTime()
+  const dormantCutoff = lastDay - 14 * DAY
+
+  const pick = (pts: typeof a.periods.weekly, span: number) => {
+    for (let i = pts.length - 1; i >= 0; i--) if (pts[i].days >= span / 2) return pts[i]
+    for (let i = pts.length - 1; i >= 0; i--) if (pts[i].complete) return pts[i]
+    return null
+  }
+  const w = pick(a.periods.weekly, 7)
+  const mo = pick(a.periods.monthly, 30)
+  const dormantAll = a.products
+    .filter(p => new Date(`${p.lastSale}T00:00:00.000Z`).getTime() < dormantCutoff)
+    .sort((x, y) => y.units - x.units)
+  const relistedAll = a.products.filter(p => p.channelSkus.length > 1)
+
+  return {
+    window: a.window,
+    city: city || 'all cities',
+    totals: {
+      units: a.summary.units, gmv: a.summary.gmv,
+      unitsPerDay: a.summary.unitsPerDay, avgPrice: a.summary.avgPrice,
+    },
+    products: a.summary.products,
+    top: a.products.slice(0, 6).map(p => ({
+      name: p.productName, units: p.units,
+      unitsSharePct: round(p.unitsShare * 100), wowPct: p.wowPct, momPct: p.momPct,
+    })),
+    top5UnitsSharePct: round(a.summary.top5UnitsShare * 100),
+    growth: {
+      wowPct: w?.changePct ?? null, wowLabel: w?.label ?? null,
+      momPct: mo?.changePct ?? null, momLabel: mo?.label ?? null,
+    },
+    risers: a.movers.risers.slice(0, 3).map(x => ({ name: x.productName, changePct: x.changePct, recentPerDay: x.recentPerDay })),
+    risersTotal: a.movers.risers.length,
+    fallers: a.movers.fallers.slice(0, 3).map(x => ({ name: x.productName, changePct: x.changePct, recentPerDay: x.recentPerDay })),
+    fallersTotal: a.movers.fallers.length,
+    noSaleIn14Days: dormantAll.slice(0, 5).map(p => ({ name: p.productName, units: p.units, lastSale: p.lastSale })),
+    noSaleIn14DaysTotal: dormantAll.length,
+    statusCounts: {
+      newThisWeek: a.products.filter(p => p.wowStatus === 'new').length,
+      resumedThisWeek: a.products.filter(p => p.wowStatus === 'resumed').length,
+      dormantThisWeek: a.products.filter(p => p.wowStatus === 'dormant').length,
+    },
+    relisted: relistedAll.slice(0, 5).map(p => ({ name: p.productName, listings: p.channelSkus.length })),
+    relistedTotal: relistedAll.length,
+    cities: a.cities.map(c => ({
+      city: c.city, units: c.units,
+      unitsSharePct: a.summary.units ? round(c.units / a.summary.units * 100) : 0,
+    })),
+    categories: rollup(a, p => categoryOf(p.productName))
+      .map(([category, v]) => ({
+        category, products: v.n, units: v.units, gmv: round(v.gmv, 0),
+        unitsSharePct: round(v.units / (a.summary.units || 1) * 100),
+        gmvSharePct: round(v.gmv / (a.summary.gmv || 1) * 100),
+      })),
+    packSizes: rollup(a, p => packSizeOf(p.productName))
+      .map(([size, v]) => ({ size, units: v.units, unitsSharePct: round(v.units / (a.summary.units || 1) * 100) })),
+    cycles: computeCycles(rows),
+  }
+}
+
+// Group the already-computed per-product totals by some key. Products whose key is null are skipped.
+function rollup(a: ChannelSalesAnalytics, key: (p: ChannelSalesAnalytics['products'][number]) => string | null) {
+  const m = new Map<string, { n: number; units: number; gmv: number }>()
+  for (const p of a.products) {
+    const k = key(p)
+    if (!k) continue
+    const v = m.get(k) ?? { n: 0, units: 0, gmv: 0 }
+    v.n++; v.units += p.units; v.gmv += p.gmv
+    m.set(k, v)
+  }
+  return [...m.entries()].sort((x, y) => y[1].units - x[1].units)
+}
+
+export const factSignature = (f: InsightFacts) =>
+  crypto.createHash('sha256').update(JSON.stringify(f)).digest('hex').slice(0, 32)
+
+const PROMPT = `You are writing a short analyst note for a flour mill's operations lead about how their
+products are selling THROUGH a retail channel (FirstClub). You are given PRECOMPUTED FACTS as JSON.
+
+Hard rules:
+- Use ONLY the numbers in FACTS. Never compute, estimate, extrapolate or invent a number.
+- If a value is null, that means "not computable from the data available" — say so plainly or omit it.
+  Never describe a null as zero or flat.
+- gmv is the CHANNEL'S RETAIL value to the shopper, NOT the mill's revenue. Never call it revenue,
+  income, earnings or turnover. Call it GMV or retail value.
+- Growth figures are already computed on units per DAY, so part-weeks and part-months are already
+  handled. Do not caveat them as partial-period artefacts.
+- "cycles" indices are relative to 100 = that period's own average. weekendIndex 128 means weekends
+  run 28% above the average day.
+- Do NOT add, subtract, average or otherwise combine numbers to produce a figure that is not already
+  in FACTS. Category and pack-size totals are ALREADY COMPUTED in "categories" and "packSizes" — quote
+  those directly. Never sum individual products' shares yourself to build a group figure.
+- EVERY field ending in SharePct names its own measure: unitsSharePct is a share of UNITS, gmvSharePct
+  a share of GMV. Never describe a units share as GMV, revenue or value, or vice versa.
+- "top", "risers", "fallers", "noSaleIn14Days" and "relisted" are all TRUNCATED lists. Never state or
+  imply a list's length as a count ("three products have collapsed" when three is merely how many were
+  sent). Use risersTotal / fallersTotal / noSaleIn14DaysTotal / relistedTotal / statusCounts.
+- "dormant" has a precise meaning here: statusCounts.dormantThisWeek counts products with no sales in
+  the latest week OR the one before. noSaleIn14DaysTotal is a different, looser rule. Do not merge or
+  swap them, and say which one you mean.
+- Do not recommend anything you cannot support from FACTS. No filler, no restating the obvious.
+
+Write 4 to 6 bullet lines, each starting "- ", each one sentence, plainly worded, most important
+first. Prefer a specific insight (a product, a cycle, a concentration risk) over a generic summary.
+If the data shows a genuine operational implication (e.g. demand concentrated in a few days of the
+month), say it in one clause.
+
+Return ONLY the bullet lines.
+FACTS:
+`
+
+// Deterministic fallback so the section always says something true, even with no API key or a failed
+// call. Kept deliberately plain — it should read as a summary, not as a failed AI attempt.
+export function templateInsights(f: InsightFacts): string {
+  const out: string[] = []
+  out.push(`- ${f.totals.units.toLocaleString('en-IN')} units sold over ${f.window.days} days (${f.totals.unitsPerDay.toFixed(0)}/day), ₹${Math.round(f.totals.gmv).toLocaleString('en-IN')} GMV at retail.`)
+  if (f.top[0]) out.push(`- ${f.top[0].name} leads with ${f.top[0].units.toLocaleString('en-IN')} units (${f.top[0].unitsSharePct}% of all units); the top 5 are ${f.top5UnitsSharePct}%.`)
+  if (f.growth.wowPct !== null) out.push(`- Week on week, units per day moved ${f.growth.wowPct > 0 ? 'up' : 'down'} ${Math.abs(f.growth.wowPct)}% (${f.growth.wowLabel}).`)
+  if (f.cycles.weekendIndex !== null) out.push(`- Weekends run at index ${f.cycles.weekendIndex} against an average day of 100, weekdays at ${f.cycles.weekdayIndex}.`)
+  if (f.cycles.monthStart !== null && f.cycles.monthMid !== null) out.push(`- Days 1-3 of the month index ${f.cycles.monthStart} versus ${f.cycles.monthMid} for days 8-21.`)
+  if (f.noSaleIn14Days[0]) out.push(`- ${f.noSaleIn14DaysTotal} product(s) have not sold in the last 14 days, the largest being ${f.noSaleIn14Days[0].name} (last sold ${f.noSaleIn14Days[0].lastSale}).`)
+  return out.join('\n')
+}
+
+export async function generateInsights(
+  orgId: string, channel: string, scopeKey: string, facts: InsightFacts,
+): Promise<{ text: string; fromModel: boolean; generatedAt: Date }> {
+  let text = templateInsights(facts)
+  let fromModel = false
+  const apiKey = process.env.ANTHROPIC_API_KEY
+  if (apiKey) {
+    try {
+      const client = new Anthropic({ apiKey })
+      const resp = await client.messages.create({
+        model: 'claude-haiku-4-5', max_tokens: 600,
+        messages: [{ role: 'user', content: PROMPT + JSON.stringify(facts) }],
+      })
+      const out = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('').trim()
+      if (out) { text = out.slice(0, 1400); fromModel = true }
+    } catch (e) {
+      // Degrade to the template rather than failing the request — a page section that sometimes
+      // 500s is worse than one that is occasionally plainer.
+      console.error('[channel-sales insights] LLM failed, using template', e)
+    }
+  }
+  const generatedAt = new Date()
+  await ChannelSalesInsight.findOneAndUpdate(
+    { orgId, channel, scopeKey },
+    { $set: { factSignature: factSignature(facts), text, generatedAt, fromModel } },
+    { upsert: true },
+  )
+  return { text, fromModel, generatedAt }
+}

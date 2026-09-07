@@ -4,6 +4,8 @@ export interface DayPoint {
   date: string; units: number; gmv: number
   byCity: Record<string, { units: number; gmv: number }>
 }
+export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant'
+
 export interface PeriodPoint {
   key: string; label: string; from: string; to: string
   units: number; gmv: number
@@ -22,6 +24,8 @@ export interface ProductStat {
   avgPrice: number
   wowPct: number | null
   momPct: number | null
+  wowStatus: GrowthStatus
+  momStatus: GrowthStatus
   activeDays: number
   unitsPerActiveDay: number
   firstSale: string
@@ -83,3 +87,17 @@ export const fetchProductRows = (productName: string, o: { from?: string; to?: s
 
 export const uploadCsv = (csv: string, filename: string) =>
   apiPost<UploadResult>('/channel-sales/upload', { csv, filename })
+
+export interface Insights {
+  text: string
+  generatedAt: string | null
+  fromModel?: boolean
+  stale: boolean
+  empty: boolean
+}
+
+export const fetchInsights = (o: { from?: string; to?: string; city?: string }) =>
+  apiGet<Insights>(`/channel-sales/insights${qs(o)}`)
+
+export const makeInsights = (o: { from?: string; to?: string; city?: string }) =>
+  apiPost<Insights>('/channel-sales/insights', o)
