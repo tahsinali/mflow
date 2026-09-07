@@ -151,7 +151,8 @@ export const NAV: NavSectionDef[] = [
       // What the sales channel actually SOLD, from its own periodic export (FirstClub's MTD report).
       // Channel-side sell-through only — it joins nothing from our POs/jobs, so it answers "what is
       // moving out there", not "what did we ship".
-      { label: 'Channel Sales', path: '/channel-sales', icon: ShoppingCart, roles: MGRS },
+      // plant_manager ONLY (not MGRS) — channel commercial performance, gated server-side too.
+      { label: 'Channel Sales', path: '/channel-sales', icon: ShoppingCart, roles: ['plant_manager'] },
       // Per-worker output vs their own normal. Oversight sees the whole team (decliners first) and can
       // drill into anyone; a floor worker sees only their own trend (self-view via /me).
       { label: 'Worker Trends', path: '/productivity-trend', icon: TrendingUp, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager', 'miller', 'siever', 'packer'] },
