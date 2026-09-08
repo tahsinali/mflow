@@ -542,6 +542,13 @@ export default function ChannelSalesPage() {
 
   // Scale for the share bars: the largest value in the table, NOT the first row — the first row is
   // only the maximum while the table happens to be sorted by that column.
+  // The API ranks categories by units. The table has no sort headers, so in the GMV view that left
+  // the biggest number in the middle of the list — re-rank on whichever measure is showing.
+  const categories = useMemo(
+    () => [...(data?.categories ?? [])]
+      .sort((a, b) => measureValue(m, b.units, b.gmv) - measureValue(m, a.units, a.gmv)),
+    [data, m])
+
   const maxProduct = useMemo(
     () => (data?.products ?? []).reduce((mx, p) => Math.max(mx, measureValue(m, p.units, p.gmv)), 0),
     [data, m])
@@ -812,11 +819,15 @@ export default function ChannelSalesPage() {
 
           {data.movers.split && (data.movers.risers.length > 0 || data.movers.fallers.length > 0) && (
             <div className="mb-4 grid gap-3 md:grid-cols-2">
+              {/* min-w-0 twice below — on the grid item (the Card) and on the truncating span. A
+                  grid item's and a flex item's default min-width is their content, so `truncate`
+                  alone never shrinks: the long product names pushed these cards past the viewport
+                  and the whole PAGE scrolled sideways on a phone. */}
               {([
                 ['Gaining', data.movers.risers, TrendingUp, 'text-good'],
                 ['Slowing', data.movers.fallers, TrendingDown, 'text-bad'],
               ] as const).map(([title, list, Icon, tone]) => (
-                <Card key={title} className="px-4 py-4">
+                <Card key={title} className="min-w-0 px-4 py-4">
                   <h2 className={`mb-1 flex items-center gap-1.5 text-sm font-bold ${tone}`}>
                     <Icon size={15} />{title}
                   </h2>
@@ -828,7 +839,7 @@ export default function ChannelSalesPage() {
                   <ul className="space-y-1.5">
                     {list.map(mv => (
                       <li key={mv.productName} className="flex items-baseline justify-between gap-2 text-xs">
-                        <span className="truncate text-ink">{shortName(mv.productName)}</span>
+                        <span className="min-w-0 truncate text-ink">{shortName(mv.productName)}</span>
                         <span className="shrink-0 tabular-nums text-ink-soft">
                           {mv.priorPerDay.toFixed(1)} → {mv.recentPerDay.toFixed(1)}
                           <span className={`ml-1.5 font-bold ${tone}`}>
@@ -963,7 +974,7 @@ export default function ChannelSalesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.categories.map(c => (
+                  {categories.map(c => (
                     <tr key={c.category} className="border-b border-line-soft last:border-0">
                       <td className="px-4 py-2">
                         <span className="text-ink">{c.category}</span>
