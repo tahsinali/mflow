@@ -9,9 +9,9 @@ export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant' | 'no_prior'
 export interface PeriodPoint {
   key: string; label: string; from: string; to: string
   units: number; gmv: number
-  days: number; perDay: number
+  days: number; perDay: number; gmvPerDay: number
   complete: boolean
-  changePct: number | null
+  changePct: number | null; gmvChangePct: number | null
 }
 export interface CitySplit { city: string; units: number; gmv: number }
 export interface ProductStat {
@@ -30,6 +30,12 @@ export interface ProductStat {
   rangeFitStart: number
   rangeFitEnd: number
   weeklyPerDay: number[]
+  // GMV/day twins of the four growth figures, for the page's GMV view. No gmv*Status — status is
+  // about whether anything sold, which the units one already answers.
+  gmvWowPct: number | null
+  gmvMomPct: number | null
+  gmvRangeTrendPct: number | null
+  weeklyGmvPerDay: number[]
   activeDays: number
   unitsPerActiveDay: number
   firstSale: string
@@ -51,6 +57,11 @@ export interface CategoryStat {
   momStatus: GrowthStatus
   rangeTrendPct: number | null
   weeklyPerDay: number[]
+  gmvPerDay: number
+  gmvWowPct: number | null
+  gmvMomPct: number | null
+  gmvRangeTrendPct: number | null
+  weeklyGmvPerDay: number[]
 }
 export interface Mover {
   productName: string
