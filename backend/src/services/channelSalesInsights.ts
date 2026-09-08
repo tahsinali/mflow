@@ -72,7 +72,13 @@ export interface InsightFacts {
   city: string
   totals: { units: number; gmv: number; unitsPerDay: number; avgPrice: number }
   products: number
-  top: { name: string; units: number; unitsSharePct: number; wowPct: number | null; momPct: number | null }[]
+  /** wow/mom are ALL-TIME (latest week/month vs the one before, whatever the filter);
+   *  trendPctInRange is this window's own second half vs its first, on units/day. Two different
+   *  questions, so both are named for what they measure. */
+  top: {
+    name: string; units: number; unitsSharePct: number
+    wowPctAllTime: number | null; momPctAllTime: number | null; trendPctInRange: number | null
+  }[]
   top5UnitsSharePct: number
   growth: { wowPct: number | null; wowLabel: string | null; momPct: number | null; momLabel: string | null }
   risers: { name: string; changePct: number | null; recentPerDay: number }[]
@@ -176,7 +182,8 @@ export function buildInsightFacts(a: ChannelSalesAnalytics, rows: SaleRowLite[],
     products: a.summary.products,
     top: a.products.slice(0, 6).map(p => ({
       name: p.productName, units: p.units,
-      unitsSharePct: round(p.unitsShare * 100), wowPct: p.wowPct, momPct: p.momPct,
+      unitsSharePct: round(p.unitsShare * 100),
+      wowPctAllTime: p.wowPct, momPctAllTime: p.momPct, trendPctInRange: p.rangeTrendPct,
     })),
     top5UnitsSharePct: round(a.summary.top5UnitsShare * 100),
     growth: {
@@ -252,6 +259,10 @@ Hard rules:
 - "dormant" has a precise meaning here: statusCounts.dormantThisWeek counts products with no sales in
   the latest week OR the one before. noSaleIn14DaysTotal is a different, looser rule. Do not merge or
   swap them, and say which one you mean.
+- A product's wowPctAllTime / momPctAllTime compare the LATEST week/month against the one before,
+  across all history — they are NOT about the window in "window". trendPctInRange is the only
+  per-product growth figure that describes the selected window (its second half vs its first).
+  Never describe one as the other.
 - Do not recommend anything you cannot support from FACTS. No filler, no restating the obvious.
 
 Write 4 to 6 bullet lines, each starting "- ", each one sentence, plainly worded, most important

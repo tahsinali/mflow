@@ -149,7 +149,7 @@ function GrowthCell({ pct, status, lastSale, period }: {
   if (status === 'change' && pct !== null) {
     return (
       <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`}
-          title={`Latest ${period} vs the one before, on units/day`}>
+          title={`Latest ${period} vs the one before, on units/day — across all data, not the selected range`}>
         {signed(pct)}
       </td>
     )
@@ -165,6 +165,29 @@ function GrowthCell({ pct, status, lastSale, period }: {
   )
 }
 
+// The in-range trend: second half of the selected range vs the first, on units/day. It is the one
+// column that is SUPPOSED to move when you change the date filter — WoW/MoM deliberately do not.
+function TrendCell({ p, split }: { p: ProductStat; split: Analytics['movers']['split'] }) {
+  if (p.rangeTrendPct === null) {
+    return (
+      <td className="px-3 py-2 text-right text-ink-faint"
+          title={split
+            ? 'No sales in the first half of this range — nothing to grow from'
+            : 'The selected range is too short to split in two (needs 4 days)'}>
+        —
+      </td>
+    )
+  }
+  return (
+    <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(p.rangeTrendPct)}`}
+        title={split
+          ? `${p.rangePriorPerDay} → ${p.rangeRecentPerDay} units/day · ${fmtDay(split.priorFrom)}–${fmtDay(split.priorTo)} vs ${fmtDay(split.recentFrom)}–${fmtDay(split.recentTo)}`
+          : undefined}>
+      {signed(p.rangeTrendPct)}
+    </td>
+  )
+}
+
 // Table sorting. `key` is a column id; city columns are 'city:BLR' etc. so the dynamic columns sort
 // through the same path as the fixed ones.
 type SortDir = 'asc' | 'desc'
@@ -173,6 +196,7 @@ const sortValue = (p: ProductStat, key: string, m: Measure): number | string | n
   if (key === 'value' || key === 'share') return measureValue(m, p.units, p.gmv)
   if (key === 'wow') return p.wowPct
   if (key === 'mom') return p.momPct
+  if (key === 'trend') return p.rangeTrendPct
   if (key === 'avgPrice') return p.avgPrice
   if (key === 'perActiveDay') return p.unitsPerActiveDay
   if (key.startsWith('city:')) return p.cities.find(c => c.city === key.slice(5))?.units ?? 0
@@ -259,6 +283,31 @@ function DayTooltip({ active, payload, label, measure, cities }: any) {
   )
 }
 
+// Date-range presets. The window is anchored on the last day we actually hold data for, not on
+// today — FirstClub's report arrives in batches, so anchoring on today would silently shrink
+// "last 7 days" to whatever slice of it has landed.
+const RANGE_PRESETS = [
+  { value: 'all', label: 'All time', days: 0 },
+  { value: '7', label: 'Last 7 days', days: 7 },
+  { value: '15', label: 'Last 15 days', days: 15 },
+  { value: '30', label: 'Last 30 days', days: 30 },
+  { value: '60', label: 'Last 60 days', days: 60 },
+  { value: '90', label: 'Last 90 days', days: 90 },
+  { value: 'custom', label: 'Custom range', days: 0 },
+] as const
+
+const iso = (d: Date) => d.toISOString().slice(0, 10)
+
+// `days` inclusive of the anchor day, clamped to the data we hold on the near end.
+function presetRange(days: number, coverage: Coverage | null): { from: string; to: string } | null {
+  const anchor = coverage?.to || iso(new Date())
+  const end = new Date(`${anchor}T12:00:00Z`)
+  const start = new Date(end.getTime() - (days - 1) * 86400000)
+  const startIso = iso(start)
+  const covFrom = coverage?.from
+  return { from: covFrom && covFrom > startIso ? covFrom : startIso, to: anchor }
+}
+
 export default function ChannelSalesPage() {
   const chart = useChartTheme()
   const [coverage, setCoverage] = useState<Coverage | null>(null)
@@ -268,6 +317,7 @@ export default function ChannelSalesPage() {
 
   const [from, setFrom] = useStickyState('channelSales.from', '')
   const [to, setTo] = useStickyState('channelSales.to', '')
+  const [rangePreset, setRangePreset] = useStickyState('channelSales.rangePreset', 'all')
   const [city, setCity] = useStickyState('channelSales.city', 'ALL')
   const [measure, setMeasure] = useStickyState('channelSales.measure', 'units')
   const m = (measure === 'gmv' ? 'gmv' : 'units') as Measure
@@ -313,6 +363,18 @@ export default function ChannelSalesPage() {
   }, [from, to, city])
 
   useEffect(() => { void load() }, [load])
+
+  // The preset owns from/to while it's active: re-derive on pick, and again when fresh data moves
+  // the coverage anchor, so a saved "Last 30 days" keeps meaning the last 30 days.
+  useEffect(() => {
+    if (rangePreset === 'custom') return
+    if (rangePreset === 'all') { setFrom(''); setTo(''); return }
+    const days = Number(rangePreset)
+    if (!days) return
+    const r = presetRange(days, coverage)
+    if (!r) return
+    setFrom(r.from); setTo(r.to)
+  }, [rangePreset, coverage?.from, coverage?.to])
 
   const scope = useMemo(
     () => ({ from: from || undefined, to: to || undefined, city: city === 'ALL' ? undefined : city }),
@@ -363,7 +425,7 @@ export default function ChannelSalesPage() {
   const openRows = async (productName: string) => {
     setOpenProduct(productName); setProductRows(null)
     try {
-      const r = await fetchProductRows(productName, { from: from || undefined, to: to || undefined })
+      const r = await fetchProductRows(productName, scope)
       setProductRows(r.rows)
     } catch { setProductRows([]) }
   }
@@ -397,8 +459,10 @@ export default function ChannelSalesPage() {
     }))
   }, [data, g, m])
 
-  const weekChange = useMemo(() => (data ? latestChange(data.periods.weekly, 'week') : null), [data])
-  const monthChange = useMemo(() => (data ? latestChange(data.periods.monthly, 'month') : null), [data])
+  // Headline growth reads the ALL-TIME series, matching the WoW/MoM columns: "the last week vs the
+  // one before" is a fact about the channel, not about whichever range happens to be filtered.
+  const weekChange = useMemo(() => (data ? latestChange(data.periodsAllTime.weekly, 'week') : null), [data])
+  const monthChange = useMemo(() => (data ? latestChange(data.periodsAllTime.monthly, 'month') : null), [data])
 
   const products = useMemo(() => {
     const rows = [...(data?.products ?? [])]
@@ -433,6 +497,7 @@ export default function ChannelSalesPage() {
       { header: 'WoW status', value: r => r.wowStatus },
       { header: 'MoM % (units/day)', value: r => (r.momPct ?? '') },
       { header: 'MoM status', value: r => r.momStatus },
+      { header: 'Trend % in range (units/day)', value: r => (r.rangeTrendPct ?? '') },
       { header: 'Units share', value: r => r.unitsShare },
       { header: 'Active days', value: r => r.activeDays },
       { header: 'Units per active day', value: r => r.unitsPerActiveDay },
@@ -515,7 +580,26 @@ export default function ChannelSalesPage() {
       {loading && <p className="text-sm text-ink-soft">Loading…</p>}
       {err && <Card className="px-4 py-3 text-sm text-bad">{err}</Card>}
 
-      {!loading && !err && !hasData && (
+      {/* An empty page has two quite different causes, and saying "no channel sales yet" when the
+          filters simply excluded everything sent the reader off to re-upload data we already hold. */}
+      {!loading && !err && !hasData && !!coverage?.rows && (
+        <Card className="px-5 py-8 text-center">
+          <p className="text-sm font-medium text-ink">No sales in this range</p>
+          <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
+            We hold {u(coverage.rows)} rows from {fmtDay(coverage.from!)} to {fmtDay(coverage.to!)}
+            {city !== 'ALL' && <> for {city}</>} — the current filters just don't cover any of them.
+          </p>
+          <button
+            type="button"
+            onClick={() => { setRangePreset('all'); setCity('ALL') }}
+            className="mt-3 rounded-full bg-ink px-3.5 py-2 text-xs font-bold text-canvas"
+          >
+            Show all time
+          </button>
+        </Card>
+      )}
+
+      {!loading && !err && !hasData && !coverage?.rows && (
         <Card className="px-5 py-8 text-center">
           <p className="text-sm font-medium text-ink">No channel sales yet</p>
           <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
@@ -545,21 +629,36 @@ export default function ChannelSalesPage() {
               />
             )}
             <div className="flex items-center gap-1.5 text-xs text-ink-soft">
-              <input
-                type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)}
+              <select
+                value={rangePreset} onChange={e => setRangePreset(e.target.value)}
                 className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
-              />
-              <span>→</span>
-              <input
-                type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)}
-                className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
-              />
-              {(from || to) && (
-                <button type="button" onClick={() => { setFrom(''); setTo('') }} className="text-ink-faint underline hover:text-ink">
-                  clear
-                </button>
+              >
+                {RANGE_PRESETS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+              </select>
+              {rangePreset === 'custom' && (
+                <>
+                  <input
+                    type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)}
+                    className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
+                  />
+                  <span>→</span>
+                  <input
+                    type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)}
+                    className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
+                  />
+                  {(from || to) && (
+                    <button type="button" onClick={() => { setFrom(''); setTo('') }} className="text-ink-faint underline hover:text-ink">
+                      clear
+                    </button>
+                  )}
+                </>
               )}
             </div>
+            {data.window && (
+              <span className="text-xs text-ink-faint">
+                Showing {fmtDay(data.window.from)} – {fmtDay(data.window.to)} · {data.window.days} days
+              </span>
+            )}
           </div>
 
           <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -677,7 +776,9 @@ export default function ChannelSalesPage() {
           <Card className="overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3">
               <h2 className="text-sm font-bold text-ink">Products</h2>
-              <p className="text-xs text-ink-faint">{products.length} grouped by name</p>
+              <p className="text-xs text-ink-faint">
+                {products.length} grouped by name · WoW/MoM are all-time, Trend is within the range
+              </p>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -688,6 +789,7 @@ export default function ChannelSalesPage() {
                     <SortHeader id="share" label="Share" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="wow" label="WoW" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="mom" label="MoM" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="trend" label="Trend" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="avgPrice" label="Avg price" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="perActiveDay" label="Per active day" sort={sort} dir={dir} onSort={onSort} />
                     {cities.map(c => (
@@ -732,6 +834,7 @@ export default function ChannelSalesPage() {
                         </td>
                         <GrowthCell pct={p.wowPct} status={p.wowStatus} lastSale={p.lastSale} period="week" />
                         <GrowthCell pct={p.momPct} status={p.momStatus} lastSale={p.lastSale} period="month" />
+                        <TrendCell p={p} split={data.movers.split} />
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
                           {p.unitsPerActiveDay.toFixed(1)}
@@ -759,7 +862,11 @@ export default function ChannelSalesPage() {
                 <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
                   <div>
                     <h3 className="text-sm font-bold text-ink">{shortName(openProduct)}</h3>
-                    <p className="text-xs text-ink-faint">Every reported row behind this product</p>
+                    <p className="text-xs text-ink-faint">
+                      Every reported row behind this product
+                      {data?.window && <> · {fmtDay(data.window.from)} – {fmtDay(data.window.to)}</>}
+                      {city !== 'ALL' && <> · {city}</>}
+                    </p>
                   </div>
                   <button type="button" onClick={() => setOpenProduct(null)} className="text-ink-faint hover:text-ink">
                     <X size={18} />

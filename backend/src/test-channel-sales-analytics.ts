@@ -293,3 +293,48 @@ describe('growth status — new vs resumed vs dormant', () => {
     expect(ww.wowStatus).toBe('dormant')
   })
 })
+
+// WoW/MoM answer "the latest week/month vs the one before" — a fact about the channel. They used to
+// be bucketed inside the date filter, so the SAME product reported a different MoM for every range
+// the reader picked. The in-range trend is the column that is allowed to move with the filter.
+describe('growth is anchored on all history, trend on the window', () => {
+  const r = (day: string, name: string, units: number): SaleRowLite =>
+    row(day, `sku-${name}`, name, 'BLR', units, units * 100)
+
+  // 8 aligned weeks: Mon 6 Jul – Sun 30 Aug. P runs at 10/day and doubles for the final week, so
+  // the latest week is exactly +100% on the one before, whatever window the reader picks.
+  const allRows: SaleRowLite[] = []
+  for (let i = 0; i < 56; i++) {
+    const d = new Date(Date.UTC(2026, 6, 6) + i * 86400000).toISOString().slice(0, 10)
+    allRows.push(r(d, 'Anchor', 10))
+    allRows.push(r(d, 'P', i >= 49 ? 20 : 10))
+  }
+  const wowOf = (a: ReturnType<typeof computeChannelSalesAnalytics>) =>
+    a.products.find(p => p.productName === 'P')!.wowPct
+
+  it('reports the same WoW whether the window is all history or a slice of it', () => {
+    const full = computeChannelSalesAnalytics(allRows, allRows)
+    // A narrow window that does not even contain the latest week.
+    const early = allRows.filter(x => x.saleDate <= new Date('2026-07-26T00:00:00.000Z'))
+    const sliced = computeChannelSalesAnalytics(early, allRows)
+    expect(wowOf(full)).toBe(100)
+    expect(wowOf(sliced)).toBe(100)
+  })
+
+  it('the in-range trend describes the window, not all history', () => {
+    // Second half of this window runs at double the first half.
+    const win = allRows.filter(x =>
+      x.productName === 'P' && x.saleDate >= new Date('2026-08-17T00:00:00.000Z'))
+    const a = computeChannelSalesAnalytics(win, allRows)
+    const p = a.products.find(x => x.productName === 'P')!
+    expect(p.wowPct).toBe(100)              // unchanged by the filter
+    expect(p.rangeTrendPct).toBeGreaterThan(0)
+    expect(p.rangeRecentPerDay).toBeGreaterThan(p.rangePriorPerDay)
+  })
+
+  it('a window under 4 days cannot be halved, so the trend is null not zero', () => {
+    const win = allRows.filter(x => x.saleDate >= new Date('2026-08-28T00:00:00.000Z'))
+    const a = computeChannelSalesAnalytics(win, allRows)
+    expect(a.products.every(p => p.rangeTrendPct === null)).toBe(true)
+  })
+})

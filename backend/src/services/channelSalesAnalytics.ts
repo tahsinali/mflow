@@ -62,6 +62,16 @@ export interface ProductStat {
    */
   wowStatus: GrowthStatus
   momStatus: GrowthStatus
+  /**
+   * Trend WITHIN the selected range: second half vs first half, on units/day. Unlike wow/mom this
+   * is deliberately window-dependent — it answers "which way did this product move over the period
+   * I am looking at", which is a different question from "how did last week compare to the one
+   * before". null when the range is too short to halve honestly (< 4 days) or there were no prior
+   * sales to grow from.
+   */
+  rangeTrendPct: number | null
+  rangePriorPerDay: number
+  rangeRecentPerDay: number
 }
 
 // A product's recent run-rate against its own earlier run-rate inside the same window. Compared on
@@ -87,8 +97,15 @@ export interface ChannelSalesAnalytics {
   cities: CitySplit[]
   products: ProductStat[]
   movers: { risers: Mover[]; fallers: Mover[]; split: { priorFrom: string; priorTo: string; recentFrom: string; recentTo: string } | null }
-  /** Week-over-week and month-over-month series for the whole channel. */
+  /** Week-over-week and month-over-month series for the whole channel, inside the window. */
   periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
+  /**
+   * The same series over ALL history (city filter still applies, date range does not). WoW/MoM are
+   * absolute facts about the channel — "the last week vs the week before" — so they must not move
+   * when the reader changes the date filter. That was the old behaviour and it made MoM read as a
+   * different number for every range.
+   */
+  periodsAllTime: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
 }
 
 const iso = (d: Date) => new Date(d).toISOString().slice(0, 10)
@@ -180,12 +197,15 @@ export interface SaleRowLite {
 }
 
 // PURE — unit-tested directly, no DB.
-export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesAnalytics {
+export function computeChannelSalesAnalytics(
+  rows: SaleRowLite[], allRows: SaleRowLite[] = rows,
+): ChannelSalesAnalytics {
   const empty: ChannelSalesAnalytics = {
     window: null,
     summary: { units: 0, gmv: 0, avgPrice: 0, unitsPerDay: 0, products: 0, channelSkus: 0, top5UnitsShare: 0 },
     daily: [], cities: [], products: [], movers: { risers: [], fallers: [], split: null },
     periods: { weekly: [], monthly: [] },
+    periodsAllTime: { weekly: [], monthly: [] },
   }
   if (!rows.length) return empty
 
@@ -256,16 +276,23 @@ export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesA
 
   // Per-product growth. Bucketing each product separately (rather than sharing the channel buckets)
   // keeps each product's own partial-period denominators honest.
+  //
+  // Built from ALL history, not the windowed rows: "month on month" means the latest month against
+  // the one before it, full stop. Bucketing inside the filter made the same product report a
+  // different MoM for every range the reader picked, which is not what the column claims to say.
   const byProduct = new Map<string, SaleRowLite[]>()
-  for (const r of rows) {
+  for (const r of allRows) {
     const list = byProduct.get(r.productName)
     if (list) list.push(r); else byProduct.set(r.productName, [r])
   }
+  const allTs = allRows.map(r => new Date(r.saleDate).getTime())
+  const allFrom = new Date(Math.min(...allTs))
+  const allTo = new Date(Math.max(...allTs))
   // A null percentage has three quite different causes, and reporting all three as "—" told the
   // reader that a brand-new launch and a product dead for three months were the same thing.
   const growth = (name: string, grain: 'week' | 'month'): { pct: number | null; status: GrowthStatus } => {
     const own = byProduct.get(name) ?? []
-    const pts = bucketPeriods(own, from, to, grain)
+    const pts = bucketPeriods(own, allFrom, allTo, grain)
     if (pts.length < 2) return { pct: null, status: 'dormant' }
     const last = pts[pts.length - 1], prior = pts[pts.length - 2]
     if (prior.units > 0) return { pct: last.changePct, status: 'change' }
@@ -275,6 +302,10 @@ export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesA
     const firstTs = Math.min(...own.map(r => new Date(r.saleDate).getTime()))
     return { pct: null, status: firstTs >= new Date(`${last.from}T00:00:00.000Z`).getTime() ? 'new' : 'resumed' }
   }
+
+  // In-range trend, on the same halves the Gaining/Slowing cards use — one split, one story.
+  const halves = new Map<string, Mover>(
+    splitHalves(rows, from, to).movers.map(mv => [mv.productName, mv]))
 
   const products: ProductStat[] = [...prod.entries()].map(([productName, a]) => {
     // Bucketing is the expensive part; do it once per grain rather than once per field.
@@ -297,6 +328,9 @@ export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesA
     wowStatus: wow.status,
     momPct: mom.pct,
     momStatus: mom.status,
+    rangeTrendPct: halves.get(productName)?.changePct ?? null,
+    rangePriorPerDay: halves.get(productName)?.priorPerDay ?? 0,
+    rangeRecentPerDay: halves.get(productName)?.recentPerDay ?? 0,
     }
   }).sort((x, y) => y.units - x.units)
 
@@ -320,14 +354,21 @@ export function computeChannelSalesAnalytics(rows: SaleRowLite[]): ChannelSalesA
       weekly: bucketPeriods(rows, from, to, 'week'),
       monthly: bucketPeriods(rows, from, to, 'month'),
     },
+    periodsAllTime: {
+      weekly: bucketPeriods(allRows, allFrom, allTo, 'week'),
+      monthly: bucketPeriods(allRows, allFrom, allTo, 'month'),
+    },
   }
 }
 
 // Split the window into two equal halves and compare each product's units/day across them. Needs at
 // least 4 days to say anything honest; below that a "trend" is noise.
-export function computeMovers(rows: SaleRowLite[], from: Date, to: Date): ChannelSalesAnalytics['movers'] {
+export function splitHalves(rows: SaleRowLite[], from: Date, to: Date): {
+  movers: Mover[]
+  split: ChannelSalesAnalytics['movers']['split']
+} {
   const days = Math.round((to.getTime() - from.getTime()) / DAY) + 1
-  if (days < 4) return { risers: [], fallers: [], split: null }
+  if (days < 4) return { movers: [], split: null }
 
   const priorDays = Math.floor(days / 2)
   const cut = from.getTime() + priorDays * DAY   // first instant of the recent half
@@ -352,13 +393,8 @@ export function computeMovers(rows: SaleRowLite[], from: Date, to: Date): Channe
       recentUnits: a.recent, priorUnits: a.prior,
     }
   })
-
-  // Rank by absolute units/day moved, so a 300% jump on 1 unit/day never outranks a real decline.
-  const ranked = movers.filter(m => m.changePct !== null)
-  const byDelta = (m: Mover) => m.recentPerDay - m.priorPerDay
   return {
-    risers: [...ranked].filter(m => byDelta(m) > 0).sort((a, b) => byDelta(b) - byDelta(a)).slice(0, 8),
-    fallers: [...ranked].filter(m => byDelta(m) < 0).sort((a, b) => byDelta(a) - byDelta(b)).slice(0, 8),
+    movers,
     split: {
       priorFrom: iso(from), priorTo: iso(new Date(cut - DAY)),
       recentFrom: iso(new Date(cut)), recentTo: iso(to),
@@ -366,18 +402,38 @@ export function computeMovers(rows: SaleRowLite[], from: Date, to: Date): Channe
   }
 }
 
+export function computeMovers(rows: SaleRowLite[], from: Date, to: Date): ChannelSalesAnalytics['movers'] {
+  const { movers, split } = splitHalves(rows, from, to)
+  if (!split) return { risers: [], fallers: [], split: null }
+
+  // Rank by absolute units/day moved, so a 300% jump on 1 unit/day never outranks a real decline.
+  const ranked = movers.filter(m => m.changePct !== null)
+  const byDelta = (m: Mover) => m.recentPerDay - m.priorPerDay
+  return {
+    risers: [...ranked].filter(m => byDelta(m) > 0).sort((a, b) => byDelta(b) - byDelta(a)).slice(0, 8),
+    fallers: [...ranked].filter(m => byDelta(m) < 0).sort((a, b) => byDelta(a) - byDelta(b)).slice(0, 8),
+    split,
+  }
+}
+
 export async function getChannelSalesAnalytics(
   orgId: string, channel: string, opts: { from?: Date; to?: Date; city?: string } = {},
 ): Promise<ChannelSalesAnalytics> {
+  // One query for all history (city-scoped), then the window is a filter in memory. WoW/MoM are
+  // computed against the whole history, so a second round trip would buy nothing — this channel is
+  // a few thousand rows, and coverage already reads them all.
   const q: any = { orgId, channel }
-  if (opts.from || opts.to) {
-    q.saleDate = {}
-    if (opts.from) q.saleDate.$gte = opts.from
-    if (opts.to) q.saleDate.$lte = opts.to
-  }
   if (opts.city) q.city = opts.city
-  const rows = await ChannelSale.find(q).select('saleDate channelSku productName city units gmv').lean() as any[]
-  return computeChannelSalesAnalytics(rows)
+  const allRows = await ChannelSale.find(q).select('saleDate channelSku productName city units gmv').lean() as any[]
+  const fromTs = opts.from?.getTime() ?? -Infinity
+  const toTs = opts.to?.getTime() ?? Infinity
+  const rows = (opts.from || opts.to)
+    ? allRows.filter(r => {
+      const t = new Date(r.saleDate).getTime()
+      return t >= fromTs && t <= toTs
+    })
+    : allRows
+  return computeChannelSalesAnalytics(rows, allRows)
 }
 
 // What windows exist at all — drives the page's date/city pickers without a full fetch.

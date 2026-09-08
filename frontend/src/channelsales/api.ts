@@ -26,6 +26,9 @@ export interface ProductStat {
   momPct: number | null
   wowStatus: GrowthStatus
   momStatus: GrowthStatus
+  rangeTrendPct: number | null
+  rangePriorPerDay: number
+  rangeRecentPerDay: number
   activeDays: number
   unitsPerActiveDay: number
   firstSale: string
@@ -54,6 +57,7 @@ export interface Analytics {
     split: { priorFrom: string; priorTo: string; recentFrom: string; recentTo: string } | null
   }
   periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
+  periodsAllTime: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
 }
 export interface Coverage {
   from: string | null; to: string | null; days: number; cities: string[]; rows: number
@@ -82,7 +86,7 @@ export const fetchCoverage = () => apiGet<Coverage>('/channel-sales/coverage')
 export const fetchAnalytics = (o: { from?: string; to?: string; city?: string }) =>
   apiGet<Analytics>(`/channel-sales/analytics${qs(o)}`)
 
-export const fetchProductRows = (productName: string, o: { from?: string; to?: string }) =>
+export const fetchProductRows = (productName: string, o: { from?: string; to?: string; city?: string }) =>
   apiGet<{ rows: SaleRow[] }>(`/channel-sales/rows${qs({ productName, ...o })}`)
 
 export const uploadCsv = (csv: string, filename: string) =>

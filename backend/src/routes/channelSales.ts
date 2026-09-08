@@ -147,6 +147,10 @@ router.get('/rows', requireAuth, async (req, res) => {
     const q: any = { orgId: res.locals.orgId, channel: channelOf(req.query.channel), productName }
     const from = dayParam(req.query.from), to = dayParam(req.query.to)
     if (from || to) { q.saleDate = {}; if (from) q.saleDate.$gte = from; if (to) q.saleDate.$lte = to }
+    // Same scope as the table the row was clicked from — an audit trail that quietly widened to
+    // every city would not add up to the number on screen.
+    const city = String(req.query.city ?? '').trim().toUpperCase()
+    if (city && city !== 'ALL') q.city = city
     const rows = await ChannelSale.find(q)
       .select('saleDate channelSku city units gmv sourceLabel')
       .sort({ saleDate: 1, city: 1 }).limit(2000).lean()
