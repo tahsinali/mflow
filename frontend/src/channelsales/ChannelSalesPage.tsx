@@ -61,15 +61,16 @@ const growthTone = (n: number | null) =>
 // The chart still draws every period, slivers included — this only governs the headline.
 const SPAN_DAYS = { week: 7, month: 30 }
 function latestChange(
-  points: PeriodPoint[], grain: 'week' | 'month',
+  points: PeriodPoint[], grain: 'week' | 'month', measure: Measure,
 ): { pct: number | null; label: string; partial: boolean } | null {
   if (!points.length) return null
+  const pctOf = (p: PeriodPoint) => (measure === 'gmv' ? p.gmvChangePct : p.changePct)
   const half = SPAN_DAYS[grain] / 2
   for (let i = points.length - 1; i >= 0; i--) {
-    if (points[i].days >= half) return { pct: points[i].changePct, label: points[i].label, partial: !points[i].complete }
+    if (points[i].days >= half) return { pct: pctOf(points[i]), label: points[i].label, partial: !points[i].complete }
   }
   for (let i = points.length - 1; i >= 0; i--) {
-    if (points[i].complete) return { pct: points[i].changePct, label: points[i].label, partial: false }
+    if (points[i].complete) return { pct: pctOf(points[i]), label: points[i].label, partial: false }
   }
   return null
 }
@@ -91,16 +92,21 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
 
 // Tooltip for a week/month bar. Always states the denominator: a clipped period's total is not
 // comparable to a whole one, and the per-day rate is what the change figure is actually built from.
-function PeriodTooltip({ active, payload, measure }: any) {
+// recharts injects active/payload untyped; `measure` is ours and stays typed.
+function PeriodTooltip({ active, payload, measure }: {
+  active?: boolean; payload?: any[]; measure: Measure
+}) {
   if (!active || !payload?.length) return null
   const d = payload[0].payload
   return (
     <div className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs shadow-sm">
       <p className="font-medium text-ink">{d.label}{!d.complete && <span className="text-warn"> · partial</span>}</p>
       <p className="text-ink-soft">{fmtMeasure(measure, d.value)} over {d.days} day{d.days === 1 ? '' : 's'}</p>
-      <p className="text-ink-soft">{d.perDay.toLocaleString('en-IN')} units/day</p>
+      <p className="text-ink-soft">{fmtMeasure(measure, d.perDay)}/day</p>
       {d.changePct !== null && (
-        <p className={growthTone(d.changePct)}>{signed(d.changePct)} vs previous, on units/day</p>
+        <p className={growthTone(d.changePct)}>
+          {signed(d.changePct)} vs previous, on {MEASURE_INLINE[measure]}/day
+        </p>
       )}
     </div>
   )
@@ -147,13 +153,13 @@ const STATUS_HELP: Record<Exclude<GrowthStatus, 'change'>, string> = {
   dormant: 'No sales in the latest period or the one before it',
   no_prior: 'We hold less than two of these periods for the channel — there is no earlier one to compare against',
 }
-function GrowthCell({ pct, status, lastSale, period }: {
-  pct: number | null; status: GrowthStatus; lastSale: string; period: string
+function GrowthCell({ pct, status, lastSale, period, measure }: {
+  pct: number | null; status: GrowthStatus; lastSale: string; period: string; measure: Measure
 }) {
   if (status === 'change' && pct !== null) {
     return (
       <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`}
-          title={`Latest ${period} vs the one before, on units/day — across all data, not the selected range`}>
+          title={`Latest ${period} vs the one before, on ${MEASURE_INLINE[measure]}/day — across all data, not the selected range`}>
         {signed(pct)}
       </td>
     )
@@ -173,9 +179,10 @@ function GrowthCell({ pct, status, lastSale, period }: {
 // the one column that is SUPPOSED to move when you change the date filter — WoW/MoM deliberately do
 // not. Weekly points, because this channel runs ~40% above average at weekends and a daily fit would
 // read that swing as direction.
-function TrendCell({ p }: { p: ProductStat }) {
+function TrendCell({ p, measure }: { p: ProductStat; measure: Measure }) {
   const weeks = p.weeklyPerDay.length
-  if (p.rangeTrendPct === null) {
+  const pct = measure === 'gmv' ? p.gmvRangeTrendPct : p.rangeTrendPct
+  if (pct === null) {
     return (
       <td className="px-3 py-2 text-right text-ink-faint"
           title={weeks < 2
@@ -186,21 +193,24 @@ function TrendCell({ p }: { p: ProductStat }) {
     )
   }
   return (
-    <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(p.rangeTrendPct)}`}
-        title={`Line fitted through ${weeks} weekly points: ${p.rangeFitStart} → ${p.rangeFitEnd} units/day`}>
-      {signed(p.rangeTrendPct)}
+    <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`}
+        title={measure === 'gmv'
+          ? `Line fitted through ${weeks} weekly points of this product's GMV/day`
+          : `Line fitted through ${weeks} weekly points: ${p.rangeFitStart} → ${p.rangeFitEnd} units/day`}>
+      {signed(pct)}
     </td>
   )
 }
 
-function CategoryTrendCell({ c }: { c: CategoryStat }) {
-  if (c.rangeTrendPct === null) {
+function CategoryTrendCell({ c, measure }: { c: CategoryStat; measure: Measure }) {
+  const pct = measure === 'gmv' ? c.gmvRangeTrendPct : c.rangeTrendPct
+  if (pct === null) {
     return <td className="px-3 py-2 text-right text-ink-faint" title="The range covers less than two weeks">—</td>
   }
   return (
-    <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(c.rangeTrendPct)}`}
-        title={`Line fitted through ${c.weeklyPerDay.length} weekly points of this category's units/day`}>
-      {signed(c.rangeTrendPct)}
+    <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`}
+        title={`Line fitted through ${c.weeklyPerDay.length} weekly points of this category's ${MEASURE_INLINE[measure]}/day`}>
+      {signed(pct)}
     </td>
   )
 }
@@ -238,9 +248,9 @@ const sortValue = (p: ProductStat, key: string, m: Measure): number | string | n
   const own = measureValue(m, p.units, p.gmv)
   if (key === 'product') return p.productName.toLowerCase()
   if (key === 'value' || key === 'share') return own
-  if (key === 'wow') return p.wowPct
-  if (key === 'mom') return p.momPct
-  if (key === 'trend') return p.rangeTrendPct
+  if (key === 'wow') return m === 'gmv' ? p.gmvWowPct : p.wowPct
+  if (key === 'mom') return m === 'gmv' ? p.gmvMomPct : p.momPct
+  if (key === 'trend') return m === 'gmv' ? p.gmvRangeTrendPct : p.rangeTrendPct
   if (key === 'avgPrice') return p.avgPrice
   if (key === 'perActiveDay') return p.activeDays ? own / p.activeDays : 0
   if (key.startsWith('city:')) {
@@ -513,17 +523,17 @@ export default function ChannelSalesPage() {
     return pts.map(p => ({
       label: p.label,
       value: measureValue(m, p.units, p.gmv),
-      changePct: p.changePct,
+      changePct: m === 'gmv' ? p.gmvChangePct : p.changePct,
       complete: p.complete,
       days: p.days,
-      perDay: p.perDay,
+      perDay: measureValue(m, p.perDay, p.gmvPerDay),
     }))
   }, [data, g, m])
 
   // Headline growth reads the ALL-TIME series, matching the WoW/MoM columns: "the last week vs the
   // one before" is a fact about the channel, not about whichever range happens to be filtered.
-  const weekChange = useMemo(() => (data ? latestChange(data.periodsAllTime.weekly, 'week') : null), [data])
-  const monthChange = useMemo(() => (data ? latestChange(data.periodsAllTime.monthly, 'month') : null), [data])
+  const weekChange = useMemo(() => (data ? latestChange(data.periodsAllTime.weekly, 'week', m) : null), [data, m])
+  const monthChange = useMemo(() => (data ? latestChange(data.periodsAllTime.monthly, 'month', m) : null), [data, m])
 
   const products = useMemo(() => {
     const rows = [...(data?.products ?? [])]
@@ -562,10 +572,13 @@ export default function ChannelSalesPage() {
       { header: 'GMV (channel retail)', value: r => r.gmv },
       { header: 'Avg price', value: r => r.avgPrice },
       { header: 'WoW % (units/day)', value: r => (r.wowPct ?? '') },
+      { header: 'WoW % (GMV/day)', value: r => (r.gmvWowPct ?? '') },
       { header: 'WoW status', value: r => r.wowStatus },
       { header: 'MoM % (units/day)', value: r => (r.momPct ?? '') },
+      { header: 'MoM % (GMV/day)', value: r => (r.gmvMomPct ?? '') },
       { header: 'MoM status', value: r => r.momStatus },
       { header: 'Trend % in range (units/day)', value: r => (r.rangeTrendPct ?? '') },
+      { header: 'Trend % in range (GMV/day)', value: r => (r.gmvRangeTrendPct ?? '') },
       { header: 'Units share', value: r => r.unitsShare },
       { header: 'GMV share', value: r => r.gmvShare },
       { header: 'Active days', value: r => r.activeDays },
@@ -813,7 +826,7 @@ export default function ChannelSalesPage() {
             <p className="mt-2 text-xs text-ink-faint">
               {g === 'day'
                 ? 'Every calendar day in the window is shown, including days with no sales.'
-                : 'Change is measured on units per day, so a part-week or part-month is not read as a fall. Hollow bars are partial periods.'}
+                : `Change is measured on ${MEASURE_INLINE[m]} per day, so a part-week or part-month is not read as a fall. Hollow bars are partial periods.`}
             </p>
           </Card>
 
@@ -858,8 +871,8 @@ export default function ChannelSalesPage() {
             <div className="flex items-center justify-between px-4 py-3">
               <h2 className="text-sm font-bold text-ink">Products</h2>
               <p className="text-xs text-ink-faint">
-                {products.length} grouped by name · showing {MEASURE_INLINE[m]} · WoW/MoM are
-                all-time, Trend and Weekly cover the range — all four on units/day
+                {products.length} grouped by name · everything on {MEASURE_INLINE[m]} · WoW/MoM are
+                all-time, Trend and Weekly cover the selected range
               </p>
             </div>
             <div className="overflow-x-auto">
@@ -923,10 +936,12 @@ export default function ChannelSalesPage() {
                             </span>
                           </div>
                         </td>
-                        <GrowthCell pct={p.wowPct} status={p.wowStatus} lastSale={p.lastSale} period="week" />
-                        <GrowthCell pct={p.momPct} status={p.momStatus} lastSale={p.lastSale} period="month" />
-                        <TrendCell p={p} />
-                        <Sparkline values={p.weeklyPerDay} labels={data.weekLabels} />
+                        <GrowthCell pct={m === 'gmv' ? p.gmvWowPct : p.wowPct} status={p.wowStatus}
+                          lastSale={p.lastSale} period="week" measure={m} />
+                        <GrowthCell pct={m === 'gmv' ? p.gmvMomPct : p.momPct} status={p.momStatus}
+                          lastSale={p.lastSale} period="month" measure={m} />
+                        <TrendCell p={p} measure={m} />
+                        <Sparkline values={m === 'gmv' ? p.weeklyGmvPerDay : p.weeklyPerDay} labels={data.weekLabels} />
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
                           {/* Divided by the product's OWN active days, not the window's — a product
@@ -988,16 +1003,14 @@ export default function ChannelSalesPage() {
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(c.avgPrice)}</td>
                       <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                        {/* GMV/day divides by the same window length the units rate uses, rather
-                            than multiplying two already-rounded numbers. */}
-                        {m === 'gmv'
-                          ? rupees(data.window ? c.gmv / data.window.days : 0)
-                          : c.unitsPerDay.toFixed(1)}
+                        {m === 'gmv' ? rupees(c.gmvPerDay) : c.unitsPerDay.toFixed(1)}
                       </td>
-                      <GrowthCell pct={c.wowPct} status={c.wowStatus} lastSale="" period="week" />
-                      <GrowthCell pct={c.momPct} status={c.momStatus} lastSale="" period="month" />
-                      <CategoryTrendCell c={c} />
-                      <Sparkline values={c.weeklyPerDay} labels={data.weekLabels} />
+                      <GrowthCell pct={m === 'gmv' ? c.gmvWowPct : c.wowPct} status={c.wowStatus}
+                        lastSale="" period="week" measure={m} />
+                      <GrowthCell pct={m === 'gmv' ? c.gmvMomPct : c.momPct} status={c.momStatus}
+                        lastSale="" period="month" measure={m} />
+                      <CategoryTrendCell c={c} measure={m} />
+                      <Sparkline values={m === 'gmv' ? c.weeklyGmvPerDay : c.weeklyPerDay} labels={data.weekLabels} />
                     </tr>
                   ))}
                 </tbody>

@@ -24,9 +24,17 @@ export interface PeriodPoint {
   gmv: number
   days: number
   perDay: number         // units per day across `days`
+  /** GMV per day across `days` — the same rate, measured in money instead of packs. */
+  gmvPerDay: number
   complete: boolean
   /** Change vs the immediately preceding period, on units/day. null when there is no prior period. */
   changePct: number | null
+  /**
+   * The same change on GMV/day. Deliberately a SEPARATE number, not a substitute: GMV growth folds
+   * the shelf price into the rate, so a price rise on flat volume reads as growth here and as zero
+   * in `changePct`. The page shows whichever one its Units/GMV toggle is on.
+   */
+  gmvChangePct: number | null
 }
 
 export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant' | 'no_prior'
@@ -91,6 +99,16 @@ export interface ProductStat {
    * instead of dipping. Aligned to `weekLabels` — the same buckets for every product.
    */
   weeklyPerDay: number[]
+  /**
+   * The same four growth figures computed on GMV/DAY, for the page's GMV view. Kept alongside the
+   * units ones rather than replacing them because they answer different questions: GMV growth
+   * includes the shelf price, so a price rise on flat volume shows up here and not in `wowPct`.
+   * There is no gmv*Status — status is about whether anything sold, which units already answer.
+   */
+  gmvWowPct: number | null
+  gmvMomPct: number | null
+  gmvRangeTrendPct: number | null
+  weeklyGmvPerDay: number[]
 }
 
 // A product's recent run-rate against its own earlier run-rate inside the same window. Compared on
@@ -124,6 +142,12 @@ export interface CategoryStat {
   momStatus: GrowthStatus
   rangeTrendPct: number | null
   weeklyPerDay: number[]
+  /** The GMV twins of unitsPerDay and the three growth figures — see ProductStat.gmvWowPct. */
+  gmvPerDay: number
+  gmvWowPct: number | null
+  gmvMomPct: number | null
+  gmvRangeTrendPct: number | null
+  weeklyGmvPerDay: number[]
 }
 
 export interface ChannelSalesAnalytics {
@@ -220,18 +244,22 @@ export function bucketPeriods(
       gmv: round(a.gmv),
       days,
       perDay: days ? round(a.units / days) : 0,
+      gmvPerDay: days ? round(a.gmv / days) : 0,
       // Complete = the window covers the period end to end. A partial period is still shown; it is
       // just never compared on totals.
       complete: cur.getTime() >= from.getTime() && pEnd.getTime() <= to.getTime(),
       changePct: null,
+      gmvChangePct: null,
     })
   }
 
-  // Growth on units/day against the immediately preceding period. A prior of 0 yields null rather
-  // than infinity — "new" is not "up ∞%".
+  // Growth per DAY against the immediately preceding period — never on totals, or a clipped edge
+  // period reads as a crash. A prior of 0 yields null rather than infinity: "new" is not "up ∞%".
   for (let i = 1; i < out.length; i++) {
     const prev = out[i - 1].perDay
     out[i].changePct = prev > 0 ? round((out[i].perDay - prev) / prev * 100, 1) : null
+    const prevGmv = out[i - 1].gmvPerDay
+    out[i].gmvChangePct = prevGmv > 0 ? round((out[i].gmvPerDay - prevGmv) / prevGmv * 100, 1) : null
   }
   return out
 }
@@ -357,15 +385,18 @@ export function computeChannelSalesAnalytics(
   const allTo = new Date(Math.max(...allTs))
   // A null percentage has three quite different causes, and reporting all three as "—" told the
   // reader that a brand-new launch and a product dead for three months were the same thing.
+  // `measure` picks which rate the percentage is computed on. The STATUS (new/back/dormant) is a
+  // fact about whether anything sold at all, so it reads units either way — a product with sales
+  // and no recorded value is still trading, not dormant.
   const growthOf = (
-    own: SaleRowLite[], grain: 'week' | 'month',
+    own: SaleRowLite[], grain: 'week' | 'month', measure: 'units' | 'gmv' = 'units',
   ): { pct: number | null; status: GrowthStatus } => {
     const pts = bucketPeriods(own, allFrom, allTo, grain)
     // Buckets span ALL history regardless of this product's rows, so fewer than two means the
     // channel itself has not been recorded for two periods — not that this product went quiet.
     if (pts.length < 2) return { pct: null, status: 'no_prior' }
     const last = pts[pts.length - 1], prior = pts[pts.length - 2]
-    if (prior.units > 0) return { pct: last.changePct, status: 'change' }
+    if (prior.units > 0) return { pct: measure === 'gmv' ? last.gmvChangePct : last.changePct, status: 'change' }
     if (last.units <= 0) return { pct: null, status: 'dormant' }
     // Selling now with no prior period: genuinely new only if its first ever sale is inside the
     // latest period. Otherwise it sold before, went quiet, and has come back — a different story.
@@ -391,11 +422,18 @@ export function computeChannelSalesAnalytics(
   // the drawn line, so the number and the shape are always the same points.
   const keptWeeks = windowWeeks.map((w, i) => (w.days >= 4 ? i : -1)).filter(i => i >= 0)
   const weekLabels = keptWeeks.map(i => windowWeeks[i].label)
-  const seriesOf = (own: SaleRowLite[]): number[] => {
+  const seriesOf = (own: SaleRowLite[], measure: 'units' | 'gmv' = 'units'): number[] => {
     const pts = bucketPeriods(own, from, to, 'week')
-    return keptWeeks.map(i => pts[i].perDay)
+    return keptWeeks.map(i => (measure === 'gmv' ? pts[i].gmvPerDay : pts[i].perDay))
   }
-  const seriesFor = (name: string): number[] => seriesOf(byWindowProduct.get(name) ?? [])
+  const seriesFor = (name: string, measure: 'units' | 'gmv' = 'units'): number[] =>
+    seriesOf(byWindowProduct.get(name) ?? [], measure)
+  // A fitted line's growth, as a percentage of where the line starts. Shared by both measures and
+  // both tables so "Trend" always means the same computation.
+  const trendPct = (series: number[]): number | null => {
+    const fit = linearFitEnds(series)
+    return fit && fit.start > 0 ? round((Math.max(0, fit.end) - fit.start) / fit.start * 100, 1) : null
+  }
 
   const products: ProductStat[] = [...prod.entries()].map(([productName, a]) => {
     // Bucketing is the expensive part; do it once per grain rather than once per field.
@@ -404,6 +442,9 @@ export function computeChannelSalesAnalytics(
     const mom = growthOf(own, 'month')
     const series = seriesFor(productName)
     const fit = linearFitEnds(series)
+    const gmvWow = growthOf(own, 'week', 'gmv')
+    const gmvMom = growthOf(own, 'month', 'gmv')
+    const gmvSeries = seriesFor(productName, 'gmv')
     return {
     productName,
     channelSkus: [...a.skus].sort(),
@@ -428,6 +469,12 @@ export function computeChannelSalesAnalytics(
     rangeFitStart: round(Math.max(0, fit?.start ?? 0)),
     rangeFitEnd: round(Math.max(0, fit?.end ?? 0)),
     weeklyPerDay: series,
+    // The same four figures on GMV/day, so the page's Units/GMV toggle can switch the whole row.
+    // Status stays shared (it is about selling at all, not about how much).
+    gmvWowPct: gmvWow.pct,
+    gmvMomPct: gmvMom.pct,
+    gmvRangeTrendPct: trendPct(gmvSeries),
+    weeklyGmvPerDay: gmvSeries,
     }
   }).sort((x, y) => y.units - x.units)
 
@@ -454,6 +501,9 @@ export function computeChannelSalesAnalytics(
     const own = catRows.get(category) ?? []
     const wow = growthOf(own, 'week')
     const mom = growthOf(own, 'month')
+    const gmvSeries = seriesOf(a.rows, 'gmv')
+    const gmvWow = growthOf(own, 'week', 'gmv')
+    const gmvMom = growthOf(own, 'month', 'gmv')
     return {
       category,
       products: a.products.size,
@@ -468,6 +518,11 @@ export function computeChannelSalesAnalytics(
       rangeTrendPct: fit && fit.start > 0
         ? round((Math.max(0, fit.end) - fit.start) / fit.start * 100, 1) : null,
       weeklyPerDay: series,
+      gmvPerDay: round(a.gmv / days, 1),
+      gmvWowPct: gmvWow.pct,
+      gmvMomPct: gmvMom.pct,
+      gmvRangeTrendPct: trendPct(gmvSeries),
+      weeklyGmvPerDay: gmvSeries,
     }
   }).sort((x, y) => {
     const ix = CATEGORY_ORDER.indexOf(x.category), iy = CATEGORY_ORDER.indexOf(y.category)

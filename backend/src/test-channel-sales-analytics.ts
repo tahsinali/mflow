@@ -502,3 +502,53 @@ describe('not enough history is NOT dormancy', () => {
     expect(p.momPct).toBe(-100)
   })
 })
+
+// The page's Units/GMV toggle switches WoW/MoM/Trend and the sparkline too, so the analytics has to
+// carry BOTH rates. The point of keeping them separate is that they genuinely disagree: a price
+// change moves GMV without moving a single pack.
+describe('growth on GMV/day, alongside growth on units/day', () => {
+  const d = (s: string) => new Date(`${s}T00:00:00.000Z`)
+
+  it('reads a pure price rise as GMV growth and as ZERO units growth', () => {
+    // Two whole weeks, 10 packs/day throughout. Week 1 at ₹100, week 2 at ₹120.
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 14; i++) {
+      const day = new Date(d('2026-08-03').getTime() + i * 86400000)   // a Monday
+      rows.push({
+        saleDate: day, channelSku: 'S1', productName: 'Priced', city: 'BLR',
+        units: 10, gmv: 10 * (i < 7 ? 100 : 120),
+      })
+    }
+    const w = bucketPeriods(rows, d('2026-08-03'), d('2026-08-16'), 'week')
+    expect(w[1].changePct).toBe(0)          // volume never moved
+    expect(w[1].gmvChangePct).toBe(20)      // the shelf price did
+
+    const a = computeChannelSalesAnalytics(rows)
+    const p = a.products[0]
+    expect(p.wowPct).toBe(0)
+    expect(p.gmvWowPct).toBe(20)
+    // Status is a fact about selling at all, so it is shared, not duplicated per measure.
+    expect(p.wowStatus).toBe('change')
+  })
+
+  it('gives the sparkline and the category rollup the same GMV twins', () => {
+    // Week 1: 10/day at ₹100. Week 2: 20/day at ₹100 — both measures should double.
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 14; i++) {
+      const day = new Date(d('2026-08-03').getTime() + i * 86400000)
+      const units = i < 7 ? 10 : 20
+      rows.push({ saleDate: day, channelSku: 'S1', productName: 'Ragi Flour 1kg', city: 'BLR', units, gmv: units * 100 })
+    }
+    const a = computeChannelSalesAnalytics(rows)
+    const p = a.products[0]
+    expect(p.weeklyPerDay).toEqual([10, 20])
+    expect(p.weeklyGmvPerDay).toEqual([1000, 2000])
+    expect(p.gmvWowPct).toBe(100)
+    expect(p.gmvRangeTrendPct).toBe(p.rangeTrendPct)   // same shape, different unit
+
+    const c = a.categories[0]
+    expect(c.weeklyGmvPerDay).toEqual([1000, 2000])
+    expect(c.gmvWowPct).toBe(100)
+    expect(c.gmvPerDay).toBe(c.unitsPerDay * 100)
+  })
+})
