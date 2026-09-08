@@ -264,6 +264,10 @@ Hard rules:
   across all history — they are NOT about the window in "window". trendPctInRange is the only
   per-product growth figure that describes the selected window (its second half vs its first).
   Never describe one as the other.
+- NEVER assert a superlative — "the lowest price point", "the biggest category", "the fastest
+  growing" — unless FACTS states that rank outright. Ranking a handful of numbers by eye is where
+  this goes wrong: a note once called a Rs 144 category the lowest price point while a Rs 98 one sat
+  in the same list. Describe a value, do not crown it.
 - Do not recommend anything you cannot support from FACTS. No filler, no restating the obvious.
 
 Structure, in this order:
@@ -314,11 +318,15 @@ export async function generateInsights(
     try {
       const client = new Anthropic({ apiKey })
       const resp = await client.messages.create({
-        model: 'claude-haiku-4-5', max_tokens: 600,
+        // Room for the channel bullets PLUS one per category. At 600 a ten-bullet note came back
+        // at 595 output tokens — one category away from being cut off mid-sentence.
+        model: 'claude-haiku-4-5', max_tokens: 1200,
         messages: [{ role: 'user', content: PROMPT + JSON.stringify(facts) }],
       })
       const out = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('').trim()
-      if (out) { text = out.slice(0, 1400); fromModel = true }
+      // The stored cap is a sanity bound on a runaway response, not a length target: a note with a
+      // bullet per category runs ~1,900 characters, and 1,400 silently ate the last two.
+      if (out) { text = out.slice(0, 4000); fromModel = true }
     } catch (e) {
       // Degrade to the template rather than failing the request — a page section that sometimes
       // 500s is worse than one that is occasionally plainer.
