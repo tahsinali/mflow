@@ -67,7 +67,31 @@ function clip(doc: PDFKit.PDFDocument, text: string, width: number): string {
   return `${t}…`
 }
 
-interface Col { label: string; width: number; align?: 'left' | 'right'; color?: (r: any) => string }
+interface Col {
+  label: string
+  width: number
+  align?: 'left' | 'right'
+  color?: (r: any) => string
+  /** Draw the cell yourself (a sparkline) instead of printing the string. */
+  draw?: (doc: PDFKit.PDFDocument, row: any, x: number, y: number) => void
+  /** Left padding, to keep a left-aligned column clear of the right-aligned one before it. */
+  indent?: number
+}
+
+// The same shape the screen draws: weekly units/day, scaled to the product's own maximum so the line
+// shows direction rather than size. Under two points there is no line to draw.
+function sparkline(doc: PDFKit.PDFDocument, values: number[], x: number, y: number, w: number): void {
+  if (!values || values.length < 2) return
+  const h = 9
+  const max = Math.max(...values)
+  const px = (i: number) => x + (i * w) / (values.length - 1)
+  const py = (v: number) => y + h - (max > 0 ? (v / max) * h : 0)
+  doc.save().strokeColor(MUTED).lineWidth(0.7).lineJoin('round')
+  values.forEach((v, i) => (i ? doc.lineTo(px(i), py(v)) : doc.moveTo(px(i), py(v))))
+  doc.stroke()
+  doc.circle(px(values.length - 1), py(values[values.length - 1]), 1.1).fillColor(INK).fill()
+  doc.restore().fillColor(INK)
+}
 /** A plain zebra-free table with a ruled header. Repeats its header on every page it spills onto —
  *  a column of bare numbers on page 2 with no headings is unreadable. */
 function table<T>(
@@ -78,7 +102,9 @@ function table<T>(
     doc.fontSize(7.5).font('Helvetica-Bold').fillColor(MUTED)
     let x = L
     cols.forEach(c => {
-      doc.text(c.label.toUpperCase(), x, y, { width: c.width, align: c.align ?? 'right' })
+      const pad = c.indent ?? 0
+      // Never wrap a heading: a second line lands on top of the first data row.
+      doc.text(c.label.toUpperCase(), x + pad, y, { width: c.width - pad, align: c.align ?? 'right', lineBreak: false })
       x += c.width
     })
     doc.y = y + 11
@@ -94,6 +120,7 @@ function table<T>(
     doc.fontSize(8).font('Helvetica')
     let x = L
     cols.forEach((c, ci) => {
+      if (c.draw) { c.draw(doc, r, x, y); x += c.width; return }
       doc.fillColor(c.color ? c.color(r) : INK)
       // Clip to the column ourselves. pdfkit's own ellipsis still wrapped long product names onto a
       // second line, which then overprinted the row below — every row must be exactly one line.
@@ -190,26 +217,30 @@ export function streamChannelSalesPdf(
   // ── Products ──
   const cityCols = a.cities.slice(0, 3).map(c => c.city)
   header(doc, `Products (${a.products.length})`, L, W)
-  note(doc, 'WoW and MoM compare the latest week/month against the one before, across ALL history — they do not move with the date range above. Trend is this range’s own second half against its first, on units per day.', L, W)
+  note(doc, 'WoW and MoM compare the latest week/month against the one before, across ALL history — they do not move with the date range above. Trend is the growth implied by a line fitted through this range’s WEEKLY units/day points, and Weekly draws those points.', L, W)
   doc.moveDown(0.2)
 
   // The numeric columns have fixed widths; the product name absorbs whatever is left, so adding a
   // third city narrows the names instead of pushing a column off the page.
-  const CITY_W = 52
+  const CITY_W = 46
+  const SPARK_COL = 74
   const numeric: Col[] = [
-    { label: 'Units', width: 55 },
-    { label: 'GMV', width: 78 },
-    { label: 'Share', width: 45 },
-    { label: 'WoW', width: 52, color: (p: any) => p.wowStatus === 'change' ? toneOf(p.wowPct) : MUTED },
-    { label: 'MoM', width: 52, color: (p: any) => p.momStatus === 'change' ? toneOf(p.momPct) : MUTED },
-    { label: 'Trend', width: 52, color: (p: any) => toneOf(p.rangeTrendPct) },
-    { label: 'Avg price', width: 58 },
-    { label: 'Per active day', width: 68 },
+    { label: 'Units', width: 50 },
+    { label: 'GMV', width: 76 },
+    { label: 'Share', width: 40 },
+    { label: 'WoW', width: 46, color: (p: any) => p.wowStatus === 'change' ? toneOf(p.wowPct) : MUTED },
+    { label: 'MoM', width: 46, color: (p: any) => p.momStatus === 'change' ? toneOf(p.momPct) : MUTED },
+    { label: 'Trend', width: 50, color: (p: any) => toneOf(p.rangeTrendPct) },
+    { label: 'Avg price', width: 52 },
+    { label: 'Active/day', width: 58 },
   ]
-  const nameW = W - numeric.reduce((t, c) => t + c.width, 0) - cityCols.length * CITY_W
+  const nameW = W - numeric.reduce((t, c) => t + c.width, 0) - cityCols.length * CITY_W - SPARK_COL
   const cols: Col[] = [
     { label: 'Product', width: nameW, align: 'left' },
     ...numeric,
+    // Indented by 10 so neither the line nor its header runs into the right-aligned column before it.
+    { label: 'Weekly', width: SPARK_COL, align: 'left', indent: 10,
+      draw: (doc2, p: any, x, y) => sparkline(doc2, p.weeklyPerDay, x + 10, y, SPARK_COL - 16) },
     ...cityCols.map(c => ({ label: c, width: CITY_W } as Col)),
   ]
   table(doc, cols, a.products, p => [
@@ -218,6 +249,7 @@ export function streamChannelSalesPdf(
     growthText(p.wowPct, p.wowStatus), growthText(p.momPct, p.momStatus),
     p.rangeTrendPct === null ? PH : signed(p.rangeTrendPct),
     inr(p.avgPrice), `${p.unitsPerActiveDay.toFixed(1)} (${p.activeDays}d)`,
+    '',   // the sparkline column draws itself
     ...cityCols.map(c => n0(p.cities.find(x => x.city === c)?.units ?? 0)),
   ], L)
 

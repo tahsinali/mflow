@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { parseChannelSalesCsv } from './services/channelSalesParse'
-import { computeChannelSalesAnalytics, bucketPeriods, type SaleRowLite } from './services/channelSalesAnalytics'
+import {
+  computeChannelSalesAnalytics, bucketPeriods, linearFitEnds, type SaleRowLite,
+} from './services/channelSalesAnalytics'
 
 const real = () => parseChannelSalesCsv(
   readFileSync(join(__dirname, 'test/fixtures/firstclub-mtd-full.csv'), 'utf8')).rows as SaleRowLite[]
@@ -322,19 +324,88 @@ describe('growth is anchored on all history, trend on the window', () => {
   })
 
   it('the in-range trend describes the window, not all history', () => {
-    // Second half of this window runs at double the first half.
+    // Two weeks at 10/day then one at 20/day: the fitted line rises across the window.
     const win = allRows.filter(x =>
-      x.productName === 'P' && x.saleDate >= new Date('2026-08-17T00:00:00.000Z'))
+      x.productName === 'P' && x.saleDate >= new Date('2026-08-10T00:00:00.000Z'))
     const a = computeChannelSalesAnalytics(win, allRows)
     const p = a.products.find(x => x.productName === 'P')!
     expect(p.wowPct).toBe(100)              // unchanged by the filter
     expect(p.rangeTrendPct).toBeGreaterThan(0)
-    expect(p.rangeRecentPerDay).toBeGreaterThan(p.rangePriorPerDay)
+    expect(p.rangeFitEnd).toBeGreaterThan(p.rangeFitStart)
+    expect(p.weeklyPerDay).toEqual([10, 10, 20])
   })
 
-  it('a window under 4 days cannot be halved, so the trend is null not zero', () => {
-    const win = allRows.filter(x => x.saleDate >= new Date('2026-08-28T00:00:00.000Z'))
+  it('the trend is a FIT, not the first point against the last', () => {
+    // A flat run with one freak week in the middle. First-vs-last would read 0%; the fit reads the
+    // level shift the middle week creates, and neither endpoint alone can set the figure.
+    const r2 = (day: string, units: number) => r(day, 'Q', units)
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 28; i++) {
+      const d = new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(r2(d, i >= 7 && i < 14 ? 40 : 10))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const p = a.products.find(x => x.productName === 'Q')!
+    expect(p.weeklyPerDay).toEqual([10, 40, 10, 10])
+    expect(p.rangeTrendPct).toBeLessThan(0)   // the spike sits early, so the fitted line falls
+  })
+
+  it('a range with one weekly point cannot be fitted, so the trend is null not zero', () => {
+    const win = allRows.filter(x => x.saleDate >= new Date('2026-08-24T00:00:00.000Z'))
     const a = computeChannelSalesAnalytics(win, allRows)
+    expect(a.weekLabels).toHaveLength(1)
     expect(a.products.every(p => p.rangeTrendPct === null)).toBe(true)
+  })
+})
+
+describe('linearFitEnds', () => {
+  it('returns the fitted line’s own endpoints, not the data’s', () => {
+    // Rising 0,10,20,30: the fit is the data.
+    expect(linearFitEnds([0, 10, 20, 30])).toEqual({ start: 0, end: 30 })
+    // A single outlier does not become an endpoint: the line through 10,10,10,50 starts BELOW 10.
+    const f = linearFitEnds([10, 10, 10, 50])!
+    expect(f.start).toBeLessThan(10)
+    expect(f.end).toBeGreaterThan(10)
+  })
+
+  it('needs two points, and a flat series has no direction', () => {
+    expect(linearFitEnds([])).toBeNull()
+    expect(linearFitEnds([5])).toBeNull()
+    expect(linearFitEnds([7, 7, 7])).toEqual({ start: 7, end: 7 })
+  })
+})
+
+describe('weekly series behind the sparkline', () => {
+  const r = (day: string, name: string, units: number): SaleRowLite =>
+    row(day, `sku-${name}`, name, 'BLR', units, units * 100)
+
+  it('every product is bucketed across the SAME weeks as the window', () => {
+    // A sells all four weeks, B only in the first. B must still have four points, ending at zero —
+    // a shorter line would draw "stopped selling" as "no data".
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 28; i++) {
+      const d = new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(r(d, 'A', 10))
+      if (i < 7) rows.push(r(d, 'B', 5))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    expect(a.weekLabels).toHaveLength(4)
+    const A = a.products.find(p => p.productName === 'A')!
+    const B = a.products.find(p => p.productName === 'B')!
+    expect(A.weeklyPerDay).toEqual([10, 10, 10, 10])
+    expect(B.weeklyPerDay).toEqual([5, 0, 0, 0])
+    expect(B.weeklyPerDay).toHaveLength(a.weekLabels.length)
+  })
+
+  it('a fit that would end below zero is floored at -100%, not printed as -140%', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 28; i++) {
+      const d = new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(r(d, 'C', i < 7 ? 40 : i < 14 ? 20 : 0))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const c = a.products.find(p => p.productName === 'C')!
+    expect(c.rangeTrendPct).toBe(-100)
+    expect(c.rangeFitEnd).toBe(0)
   })
 })

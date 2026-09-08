@@ -63,15 +63,29 @@ export interface ProductStat {
   wowStatus: GrowthStatus
   momStatus: GrowthStatus
   /**
-   * Trend WITHIN the selected range: second half vs first half, on units/day. Unlike wow/mom this
-   * is deliberately window-dependent — it answers "which way did this product move over the period
-   * I am looking at", which is a different question from "how did last week compare to the one
-   * before". null when the range is too short to halve honestly (< 4 days) or there were no prior
-   * sales to grow from.
+   * Trend WITHIN the selected range: the growth implied by a least-squares line fitted through the
+   * WEEKLY units/day points, from where that line starts to where it ends. Weekly rather than daily
+   * so intra-week swing (this channel runs ~40% above average at weekends) cannot masquerade as a
+   * trend, and a fitted line rather than first-point-vs-last so one freak week at either edge does
+   * not set the whole figure.
+   *
+   * Unlike wow/mom this is deliberately window-dependent — "which way did this move over the period
+   * I am looking at" is a different question from "how did last week compare to the one before".
+   * null when the range holds fewer than 2 weekly points, or the fitted line starts at or below
+   * zero (nothing to grow from).
    */
   rangeTrendPct: number | null
-  rangePriorPerDay: number
-  rangeRecentPerDay: number
+  /** The fitted line's endpoints, in units/day — what the percentage is the change between. */
+  rangeFitStart: number
+  rangeFitEnd: number
+  /**
+   * Units/DAY for each calendar week of the selected window, oldest first — the shape behind the
+   * numbers, for a sparkline. Weekly rather than daily because a daily line for a product selling
+   * 3/day is mostly weekday noise; a week is the smallest bucket where the shape means something.
+   * Per day, not totals, so the clipped weeks at either edge of the window sit at their true height
+   * instead of dipping. Aligned to `weekLabels` — the same buckets for every product.
+   */
+  weeklyPerDay: number[]
 }
 
 // A product's recent run-rate against its own earlier run-rate inside the same window. Compared on
@@ -99,6 +113,8 @@ export interface ChannelSalesAnalytics {
   movers: { risers: Mover[]; fallers: Mover[]; split: { priorFrom: string; priorTo: string; recentFrom: string; recentTo: string } | null }
   /** Week-over-week and month-over-month series for the whole channel, inside the window. */
   periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
+  /** Labels for the weekly buckets every product's `weeklyPerDay` is aligned to, oldest first. */
+  weekLabels: string[]
   /**
    * The same series over ALL history (city filter still applies, date range does not). WoW/MoM are
    * absolute facts about the channel — "the last week vs the week before" — so they must not move
@@ -192,6 +208,27 @@ export function bucketPeriods(
   return out
 }
 
+/**
+ * Least-squares fit through evenly spaced points, returned as the line's own endpoints. Evenly
+ * spaced is the right model here because the points are calendar weeks — every gap is one week,
+ * including the ones where a product sold nothing.
+ */
+export function linearFitEnds(ys: number[]): { start: number; end: number } | null {
+  const n = ys.length
+  if (n < 2) return null
+  const meanX = (n - 1) / 2
+  const meanY = ys.reduce((s, y) => s + y, 0) / n
+  let num = 0, den = 0
+  for (let i = 0; i < n; i++) {
+    num += (i - meanX) * (ys[i] - meanY)
+    den += (i - meanX) ** 2
+  }
+  if (den === 0) return null
+  const slope = num / den
+  const intercept = meanY - slope * meanX
+  return { start: intercept, end: intercept + slope * (n - 1) }
+}
+
 export interface SaleRowLite {
   saleDate: Date; channelSku: string; productName: string; city: string; units: number; gmv: number
 }
@@ -206,6 +243,7 @@ export function computeChannelSalesAnalytics(
     daily: [], cities: [], products: [], movers: { risers: [], fallers: [], split: null },
     periods: { weekly: [], monthly: [] },
     periodsAllTime: { weekly: [], monthly: [] },
+    weekLabels: [],
   }
   if (!rows.length) return empty
 
@@ -303,14 +341,26 @@ export function computeChannelSalesAnalytics(
     return { pct: null, status: firstTs >= new Date(`${last.from}T00:00:00.000Z`).getTime() ? 'new' : 'resumed' }
   }
 
-  // In-range trend, on the same halves the Gaining/Slowing cards use — one split, one story.
-  const halves = new Map<string, Mover>(
-    splitHalves(rows, from, to).movers.map(mv => [mv.productName, mv]))
+  const byWindowProduct = new Map<string, SaleRowLite[]>()
+  for (const r of rows) {
+    const list = byWindowProduct.get(r.productName)
+    if (list) list.push(r); else byWindowProduct.set(r.productName, [r])
+  }
+
+  // The window's own weekly buckets, computed once. Every product is bucketed across the SAME weeks
+  // (via `from`/`to`, not its own first and last sale), so the sparklines are comparable and a
+  // product that stopped selling shows the drop to zero rather than a shorter line.
+  const windowWeeks = bucketPeriods(rows, from, to, 'week')
+  const weekLabels = windowWeeks.map(w => w.label)
+  const seriesFor = (name: string): number[] =>
+    bucketPeriods(byWindowProduct.get(name) ?? [], from, to, 'week').map(w => w.perDay)
 
   const products: ProductStat[] = [...prod.entries()].map(([productName, a]) => {
     // Bucketing is the expensive part; do it once per grain rather than once per field.
     const wow = growth(productName, 'week')
     const mom = growth(productName, 'month')
+    const series = seriesFor(productName)
+    const fit = linearFitEnds(series)
     return {
     productName,
     channelSkus: [...a.skus].sort(),
@@ -328,9 +378,13 @@ export function computeChannelSalesAnalytics(
     wowStatus: wow.status,
     momPct: mom.pct,
     momStatus: mom.status,
-    rangeTrendPct: halves.get(productName)?.changePct ?? null,
-    rangePriorPerDay: halves.get(productName)?.priorPerDay ?? 0,
-    rangeRecentPerDay: halves.get(productName)?.recentPerDay ?? 0,
+    // A fitted line can run below zero at its end; units/day cannot. Clamping there floors the
+    // figure at -100% ("fitted to nothing") instead of printing a -114% that has no meaning.
+    rangeTrendPct: fit && fit.start > 0
+      ? round((Math.max(0, fit.end) - fit.start) / fit.start * 100, 1) : null,
+    rangeFitStart: round(Math.max(0, fit?.start ?? 0)),
+    rangeFitEnd: round(Math.max(0, fit?.end ?? 0)),
+    weeklyPerDay: series,
     }
   }).sort((x, y) => y.units - x.units)
 
@@ -351,13 +405,14 @@ export function computeChannelSalesAnalytics(
     daily, cities, products,
     movers: computeMovers(rows, from, to),
     periods: {
-      weekly: bucketPeriods(rows, from, to, 'week'),
+      weekly: windowWeeks,
       monthly: bucketPeriods(rows, from, to, 'month'),
     },
     periodsAllTime: {
       weekly: bucketPeriods(allRows, allFrom, allTo, 'week'),
       monthly: bucketPeriods(allRows, allFrom, allTo, 'month'),
     },
+    weekLabels,
   }
 }
 

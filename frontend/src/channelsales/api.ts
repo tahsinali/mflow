@@ -27,8 +27,9 @@ export interface ProductStat {
   wowStatus: GrowthStatus
   momStatus: GrowthStatus
   rangeTrendPct: number | null
-  rangePriorPerDay: number
-  rangeRecentPerDay: number
+  rangeFitStart: number
+  rangeFitEnd: number
+  weeklyPerDay: number[]
   activeDays: number
   unitsPerActiveDay: number
   firstSale: string
@@ -58,6 +59,7 @@ export interface Analytics {
   }
   periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
   periodsAllTime: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
+  weekLabels: string[]
 }
 export interface Coverage {
   from: string | null; to: string | null; days: number; cities: string[]; rows: number

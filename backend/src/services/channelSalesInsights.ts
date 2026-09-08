@@ -73,7 +73,8 @@ export interface InsightFacts {
   totals: { units: number; gmv: number; unitsPerDay: number; avgPrice: number }
   products: number
   /** wow/mom are ALL-TIME (latest week/month vs the one before, whatever the filter);
-   *  trendPctInRange is this window's own second half vs its first, on units/day. Two different
+   *  trendPctInRange is the growth implied by a line fitted through this window's weekly units/day
+   *  points. Two different
    *  questions, so both are named for what they measure. */
   top: {
     name: string; units: number; unitsSharePct: number

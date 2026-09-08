@@ -165,25 +165,50 @@ function GrowthCell({ pct, status, lastSale, period }: {
   )
 }
 
-// The in-range trend: second half of the selected range vs the first, on units/day. It is the one
-// column that is SUPPOSED to move when you change the date filter — WoW/MoM deliberately do not.
-function TrendCell({ p, split }: { p: ProductStat; split: Analytics['movers']['split'] }) {
+// The in-range trend: the growth implied by a line fitted through the WEEKLY units/day points. It is
+// the one column that is SUPPOSED to move when you change the date filter — WoW/MoM deliberately do
+// not. Weekly points, because this channel runs ~40% above average at weekends and a daily fit would
+// read that swing as direction.
+function TrendCell({ p }: { p: ProductStat }) {
+  const weeks = p.weeklyPerDay.length
   if (p.rangeTrendPct === null) {
     return (
       <td className="px-3 py-2 text-right text-ink-faint"
-          title={split
-            ? 'No sales in the first half of this range — nothing to grow from'
-            : 'The selected range is too short to split in two (needs 4 days)'}>
+          title={weeks < 2
+            ? 'The range covers less than two weeks — nothing to fit a line through'
+            : 'The fitted line starts at zero — nothing to grow from'}>
         —
       </td>
     )
   }
   return (
     <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(p.rangeTrendPct)}`}
-        title={split
-          ? `${p.rangePriorPerDay} → ${p.rangeRecentPerDay} units/day · ${fmtDay(split.priorFrom)}–${fmtDay(split.priorTo)} vs ${fmtDay(split.recentFrom)}–${fmtDay(split.recentTo)}`
-          : undefined}>
+        title={`Line fitted through ${weeks} weekly points: ${p.rangeFitStart} → ${p.rangeFitEnd} units/day`}>
       {signed(p.rangeTrendPct)}
+    </td>
+  )
+}
+
+// The shape behind that number. Scaled to the product's OWN maximum, so the line shows direction
+// rather than size — a product selling 3/day and one selling 300/day are both legible. Zero weeks
+// are drawn on the floor, not skipped, so a gap in selling reads as a gap.
+function Sparkline({ values, labels }: { values: number[]; labels: string[] }) {
+  const W = 62, H = 18, PAD = 1.5
+  if (values.length < 2) return <td className="px-3 py-2 text-right text-ink-faint">—</td>
+  const max = Math.max(...values)
+  const x = (i: number) => PAD + (i * (W - 2 * PAD)) / (values.length - 1)
+  const y = (v: number) => H - PAD - (max > 0 ? (v / max) * (H - 2 * PAD) : 0)
+  const d = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')
+  const last = values.length - 1
+  const title = values.map((v, i) => `${labels[i] ?? `wk ${i + 1}`}: ${v.toFixed(1)}/day`).join('\n')
+  return (
+    <td className="px-3 py-2">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block" aria-hidden>
+        <title>{title}</title>
+        <path d={d} fill="none" stroke="currentColor" strokeWidth={1.25}
+          strokeLinejoin="round" strokeLinecap="round" className="text-ink-soft" />
+        <circle cx={x(last)} cy={y(values[last])} r={1.8} className="fill-ink" />
+      </svg>
     </td>
   )
 }
@@ -794,7 +819,7 @@ export default function ChannelSalesPage() {
             <div className="flex items-center justify-between px-4 py-3">
               <h2 className="text-sm font-bold text-ink">Products</h2>
               <p className="text-xs text-ink-faint">
-                {products.length} grouped by name · WoW/MoM are all-time, Trend is within the range
+                {products.length} grouped by name · WoW/MoM are all-time; Trend and Weekly cover the range
               </p>
             </div>
             <div className="overflow-x-auto">
@@ -807,6 +832,9 @@ export default function ChannelSalesPage() {
                     <SortHeader id="wow" label="WoW" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="mom" label="MoM" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="trend" label="Trend" sort={sort} dir={dir} onSort={onSort} />
+                    {/* Not sortable: a sparkline has no single value to sort by — the Trend column
+                        beside it is that value. */}
+                    <th className="px-3 py-2 text-left font-bold">Weekly</th>
                     <SortHeader id="avgPrice" label="Avg price" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="perActiveDay" label="Per active day" sort={sort} dir={dir} onSort={onSort} />
                     {cities.map(c => (
@@ -851,7 +879,8 @@ export default function ChannelSalesPage() {
                         </td>
                         <GrowthCell pct={p.wowPct} status={p.wowStatus} lastSale={p.lastSale} period="week" />
                         <GrowthCell pct={p.momPct} status={p.momStatus} lastSale={p.lastSale} period="month" />
-                        <TrendCell p={p} split={data.movers.split} />
+                        <TrendCell p={p} />
+                        <Sparkline values={p.weeklyPerDay} labels={data.weekLabels} />
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
                           {p.unitsPerActiveDay.toFixed(1)}
