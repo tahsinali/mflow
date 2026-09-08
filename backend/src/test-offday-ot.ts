@@ -1,6 +1,6 @@
 import { describe, it, test, expect, beforeEach } from 'vitest'
 import { connectDB } from './db'
-import { makeOrg, makeUser } from './test/http'
+import { as, makeOrg, makeUser } from './test/http'
 import AttendanceDay from './models/AttendanceDay'
 import AttendancePunch from './models/AttendancePunch'
 import WorkerWage from './models/WorkerWage'
@@ -21,14 +21,17 @@ import { isNonWorkingDay } from './services/calendarDay'
 //      real pay, not a rounding error.
 //   4. Everything divides by the worker's OWN working days — no page may use a different figure.
 //
-// June 2026 throughout: 30 days starting on a Monday. With one named holiday (a Wednesday), a
-// Sunday-off worker has 30 − 4 Sundays − 1 holiday = 25 working days, so WAGE 25000 makes a day
-// worth exactly 1000 and an hour exactly 125.
+// June 2026 throughout: 30 days starting on a Monday, 4 Sundays, and one named holiday (a
+// Wednesday). The two pay models see different months, which is the point:
+//   DAILY   → 30 − 4 Sundays              = 26 working days   (holidays are ordinary working days)
+//   MONTHLY → 30 − 4 Sundays − 1 holiday  = 25 working days
+// WAGE 26000 makes a DAILY day worth exactly 1000 and an hour exactly 125.
 
 const MONTH = '2026-06'
-const WAGE = 25000
-const WD = 25                 // working days for a Sunday-off worker in this month
-const DAY_RATE = 1000         // 25000 / 25 working days
+const WAGE = 26000
+const WD = 26                 // working days for a Sunday-off DAILY worker in this month
+const WD_MONTHLY = 25         // ... and for a monthly one, who does observe the holiday
+const DAY_RATE = 1000         // 26000 / 26 working days
 const HOUR_RATE = 125         // 1000 / 8 stipulated hours
 const SUN = 0
 const A_SUNDAY = '2026-06-07'   // their weekly off
@@ -37,6 +40,7 @@ const A_HOLIDAY = '2026-06-10'  // a Wednesday, named as a holiday below
 
 let orgId: string
 let ravi: any
+const pm = () => as({ roles: ['plant_manager'], orgId })
 
 beforeEach(async () => {
   await connectDB()
@@ -96,6 +100,9 @@ const approveOt = (user: any, date: string, minutes: number) =>
     { orgId, userId: user.firebaseUid, date },
     { $set: { otMinutes: minutes, otSource: 'human', otDecision: { state: 'approved', minutes } } },
   )
+
+/** A daily worker's full month: every working day at their day rate, rounded as payroll rounds. */
+const paise26 = (dailyRate: number) => Math.round(dailyRate * WD * 100) / 100
 
 const lineFor = async (userId: string) =>
   (await computeMonth(orgId, MONTH)).lines.find(l => l.userId === userId)!
@@ -157,22 +164,15 @@ describe('the Days count stops over-counting', () => {
     await markWorked(meena, A_SUNDAY, 8 * 60)
 
     const line = await lineFor(meena.firebaseUid)
-    expect(line.payableDays).toBe(WD)
+    expect(line.payableDays).toBe(WD_MONTHLY)   // monthly: the holiday is out of their month
     expect(line.offDayWorkedDays).toBe(1)
     // Salary is paid for the month regardless, so the money is untouched — display only.
     expect(line.earned).toBe(WAGE)
   })
 
-  it('a holiday worked is treated exactly like a week-off day', async () => {
-    await cleanMonth()
-    await markWorked(ravi, A_HOLIDAY, 8 * 60)
-
-    const line = await lineFor(ravi.firebaseUid)
-    // The holiday is already out of the denominator; working it does not put it back in.
-    expect(line.workingDays).toBe(WD)
-    expect(line.presentDays).toBe(WD)
-    expect(line.offDayWorkedDays).toBe(1)
-  })
+  // ('a holiday worked is treated exactly like a week-off day' was REMOVED 2026-09-07: it is no
+  //  longer true for a daily worker, who observes no holidays. The monthly case and the daily case
+  //  are both covered in 'a daily worker observes no holidays' at the end of this file.)
 
   it('a part-month monthly joiner stops being over-paid for their off day', async () => {
     const late = await mkWorker('Late', { joinedOn: '2026-06-15' })
@@ -304,13 +304,8 @@ describe('an off-day shift books its WHOLE length as overtime', () => {
     expect((await dayOn(ravi, A_SUNDAY)).otMinutes).toBe(20)
   })
 
-  it('a holiday shift books the same way a week-off shift does', async () => {
-    await cleanMonth()
-    await punchShift(ravi, 8, A_HOLIDAY)
-    await recomputeDay(orgId, ravi.firebaseUid, A_HOLIDAY, 'u')
-
-    expect((await dayOn(ravi, A_HOLIDAY)).otMinutes).toBe(480)
-  })
+  // ('a holiday shift books the same way a week-off shift does' was REMOVED 2026-09-07 — a daily
+  //  worker's holiday derives no overtime at all now. See the holiday describe below.)
 
   it('a MONTHLY worker books no off-day overtime — a salary covers the month', async () => {
     const meena = await mkWorker('Meena')
@@ -330,5 +325,138 @@ describe('an off-day shift books its WHOLE length as overtime', () => {
     await recomputeDay(orgId, nobody.firebaseUid, A_SUNDAY, 'u')
 
     expect((await dayOn(nobody, A_SUNDAY)).otMinutes).toBe(0)
+  })
+})
+
+// ── holidays do not exist for a daily worker (Shobhit, 2026-09-07) ───────────
+//
+// "Holidays are not a concept for [daily wage employees]. It's a working day, unless approved as a
+// paid leave for them." And: "for a daily wage worker there are only 2 concepts — paid leave and
+// unpaid leave."
+//
+// A monthly worker still observes the calendar. June 2026 for a Sunday-off worker:
+//   monthly → 25 working days (30 − 4 Sundays − 1 holiday)
+//   daily   → 26 working days (30 − 4 Sundays), the holiday among them
+
+describe('a daily worker observes no holidays', () => {
+  const holidays = new Set([A_HOLIDAY])
+
+  test('the classifier keeps a holiday as a working day for daily, not for monthly', () => {
+    expect(isNonWorkingDay(A_HOLIDAY, SUN, holidays, true)).toBe(true)    // monthly
+    expect(isNonWorkingDay(A_HOLIDAY, SUN, holidays, false)).toBe(false)  // daily
+    // Their own weekly off is unaffected either way — that is not a holiday concept.
+    expect(isNonWorkingDay(A_SUNDAY, SUN, holidays, false)).toBe(true)
+  })
+
+  it('gives a daily worker MORE working days than a monthly colleague with the same off day', async () => {
+    const meena = await mkWorker('Meena')            // monthly
+    await enrol(meena, SUN)
+    await cleanMonth()
+
+    expect((await lineFor(ravi.firebaseUid)).workingDays).toBe(WD)            // daily: holiday counts
+    expect((await lineFor(meena.firebaseUid)).workingDays).toBe(WD_MONTHLY)   // monthly: excluded
+  })
+
+  it('pays a daily worker a NORMAL DAY for working a holiday, not overtime', async () => {
+    await cleanMonth()
+    await markWorked(ravi, A_HOLIDAY, 8 * 60)
+
+    const line = await lineFor(ravi.firebaseUid)
+    expect(line.offDayWorkedDays).toBe(0)      // not an off day at all any more
+    expect(line.presentDays).toBe(WD)          // counted as an ordinary working day
+    expect(line.otPay).toBe(0)
+    expect(line.earned).toBe(paise26(line.dailyRate!))
+  })
+
+  it('derives NO overtime from a holiday shift for a daily worker', async () => {
+    await cleanMonth()
+    await punchShift(ravi, 8, A_HOLIDAY)
+    await recomputeDay(orgId, ravi.firebaseUid, A_HOLIDAY, 'u')
+
+    // Their weekly off still books the whole shift; a holiday is just a working day.
+    expect((await dayOn(ravi, A_HOLIDAY)).otMinutes).toBe(0)
+  })
+
+  it('a daily worker who does NOT work the holiday simply loses the day', async () => {
+    await cleanMonth()
+    await AttendanceDay.updateOne({ orgId, userId: ravi.firebaseUid, date: A_HOLIDAY },
+      { $set: { disposition: 'unauthorised_leave', dispositionSource: 'human' } })
+
+    const line = await lineFor(ravi.firebaseUid)
+    expect(line.presentDays).toBe(WD - 1)
+    expect(line.paidLeaveDays).toBe(0)
+  })
+
+  it('APPROVED LEAVE makes them whole — it earns a full day', async () => {
+    await cleanMonth()
+    await AttendanceDay.updateOne({ orgId, userId: ravi.firebaseUid, date: A_HOLIDAY },
+      { $set: { disposition: 'approved_leave', dispositionSource: 'human' } })
+
+    const line = await lineFor(ravi.firebaseUid)
+    expect(line.presentDays).toBe(WD - 1)
+    expect(line.paidLeaveDays).toBe(1)
+    // 25 worked + 1 paid leave = a full month's 26 working days.
+    expect(line.earned).toBe(paise26(line.dailyRate!))
+  })
+
+  it('paid leave on their WEEKLY OFF earns nothing — that day was never owed', async () => {
+    await cleanMonth()
+    await AttendanceDay.updateOne({ orgId, userId: ravi.firebaseUid, date: A_SUNDAY },
+      { $set: { disposition: 'approved_leave', dispositionSource: 'human' } })
+
+    expect((await lineFor(ravi.firebaseUid)).paidLeaveDays).toBe(0)
+  })
+
+  it('a MONTHLY worker is untouched: the holiday stays a holiday and costs nothing', async () => {
+    const meena = await mkWorker('Meena')
+    await enrol(meena, SUN)
+    await cleanMonth()
+
+    const line = await lineFor(meena.firebaseUid)
+    expect(line.workingDays).toBe(WD_MONTHLY)
+    expect(line.earned).toBe(WAGE)
+    expect(line.paidLeaveDays).toBe(0)
+  })
+})
+
+// ── 'holiday' is not a state a daily worker can be put in ────────────────────
+
+describe('holiday is refused for a daily worker', () => {
+  it('earns them NOTHING if it somehow gets recorded — which is why it is refused', async () => {
+    await cleanMonth()
+    await AttendanceDay.updateOne({ orgId, userId: ravi.firebaseUid, date: A_HOLIDAY },
+      { $set: { disposition: 'holiday', dispositionSource: 'human' } })
+
+    const line = await lineFor(ravi.firebaseUid)
+    // The worst of both: not present, not paid leave — so it earns nothing — while the date still
+    // counts in their denominator. A full day's wage silently gone.
+    expect(line.presentDays).toBe(WD - 1)
+    expect(line.paidLeaveDays).toBe(0)
+    expect(line.workingDays).toBe(WD)
+  })
+
+  it('the bulk-disposition route rejects it, naming who it would have hit', async () => {
+    await cleanMonth()
+    // The route only ever touches UNDECIDED days, so the day has to be undecided for the guard to
+    // have anything to refuse — which is also the real case: HR clearing the confirm queue.
+    await AttendanceDay.updateOne({ orgId, userId: ravi.firebaseUid, date: A_HOLIDAY },
+      { $set: { disposition: null } })
+    const res = await pm().post(`/api/payroll/${MONTH}/bulk-disposition`)
+      .send({ disposition: 'holiday', dates: [A_HOLIDAY], userIds: [ravi.firebaseUid] })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('holiday_not_applicable_to_daily')
+    expect(res.body.workers).toContain('Ravi')
+  })
+
+  it('still allows it for a MONTHLY worker on the same date', async () => {
+    const meena = await mkWorker('Meena')
+    await enrol(meena, SUN)
+    await cleanMonth()
+    await AttendanceDay.updateOne({ orgId, userId: meena.firebaseUid, date: A_HOLIDAY },
+      { $set: { disposition: null } })
+
+    const res = await pm().post(`/api/payroll/${MONTH}/bulk-disposition`)
+      .send({ disposition: 'holiday', dates: [A_HOLIDAY], userIds: [meena.firebaseUid] })
+    expect(res.status).toBe(200)
   })
 })

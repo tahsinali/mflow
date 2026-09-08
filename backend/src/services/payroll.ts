@@ -71,9 +71,15 @@ export interface PayrollLine {
   // their `earned` there, and presentDays has no distinct meaning for that model.
   // Working days ONLY, on the same rule as payableDays above.
   presentDays?: number
-  /** Days they were present on a NON-working day — their weekly off, or a holiday. Never counted in
-   *  payableDays/presentDays and never priced as a day; the minutes are overtime and are already
-   *  inside `approvedOtMinutes`/`otPay`. Carried so the payslip can say WHY the overtime exists. */
+  /** Working days approved as PAID leave. Only meaningful for a daily worker, where such a day
+   *  earns a full day's wage exactly as a worked day does — a monthly salary already covers it, so
+   *  this stays 0 there. Reported apart from `presentDays` so a payslip can say why somebody was
+   *  paid for a day they were not at the mill. */
+  paidLeaveDays: number
+  /** Days they were present on a NON-working day — their weekly off, or (monthly only) a holiday.
+   *  Never counted in payableDays/presentDays and never priced as a day; the minutes are overtime
+   *  and are already inside `approvedOtMinutes`/`otPay`. Carried so the payslip can say WHY the
+   *  overtime exists. */
   offDayWorkedDays: number
   /** The approved slice of `approvedOtMinutes` that came from those non-working days. */
   offDayOtMinutes: number
@@ -253,7 +259,11 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     // THE denominator. Null when this worker has no off day set, and it is never substituted for —
     // see attendanceCalendar.ts workingDaysForWorker. A worker with no off day is not priced at 0,
     // they are priced at "unknown" and flagged; openItems blocks the close until it is filled in.
-    const workingDays = workingDaysForWorker(cal, month, weeklyOffDay)
+    // Daily workers do not observe holidays (Shobhit, 2026-09-07): a holiday is an ordinary working
+    // day for them, so it stays IN the denominator, and both this and `offDayRow` below must agree
+    // about that or the numerator and denominator of the Days column drift apart.
+    const observesHolidays = type !== 'daily'
+    const workingDays = workingDaysForWorker(cal, month, weeklyOffDay, observesHolidays)
     // Re-filtered by the employment window PER DATE, not just per month. Materialization respects
     // the window, but a row outlives it: set someone's `leftOn` mid-month and their already-created
     // post-departure days would still count as payable (or as absences) for a stretch they were not
@@ -270,7 +280,7 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     // day being counted in the wrong bucket. The date is what decides, and the same
     // `isNonWorkingDay` that `workingDaysForWorker` filters the denominator with decides it, so the
     // numerator and denominator of `payableDays / workingDays` can never disagree.
-    const offDayRow = (r: any) => isNonWorkingDay(r.date, weeklyOffDay, cal.holidays)
+    const offDayRow = (r: any) => isNonWorkingDay(r.date, weeklyOffDay, cal.holidays, observesHolidays)
 
     // A day off is not a payable day — the denominator already excludes it (workingDaysForWorker).
     // (Monthly-only concept: a daily worker's `earned` is driven by `presentDays` below instead.)
@@ -304,13 +314,25 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
 
     let earned: number, deduction: number, partialMonth: boolean, missingWage: boolean
     let presentDays: number | undefined
+    let paidLeaveDays = 0
     let chargeableAbsenceDays = 0
 
     if (type === 'daily') {
-      // Daily: you earn for days you actually worked. weekly_off / holiday / approved_leave /
-      // unauthorised_leave / unmarked absence are all simply unpaid — no absence math, no proration
-      // (a daily worker's `AttendanceDay` rows only exist inside [joinedOn, leftOn] to begin with,
-      // so a mid-month join/leave falls out for free).
+      // Daily: you earn for days you actually worked, PLUS days approved as paid leave.
+      //
+      // "For a daily wage worker there are only 2 concepts — paid leave and unpaid leave."
+      // (Shobhit, 2026-09-07.) `approved_leave` IS paid leave and now earns a day; only
+      // `unauthorised_leave`, an unmarked absence and their weekly off pay nothing. Before this,
+      // approved leave paid a daily worker exactly as much as absconding did, which made "approved"
+      // a purely cosmetic decision for them.
+      //
+      // This matters most now that holidays are working days for daily workers: somebody who was
+      // never asked to come in on a public holiday would otherwise simply lose the day. Marking it
+      // approved leave is what makes them whole, which is precisely the escape hatch the rule was
+      // stated with.
+      //
+      // Still no absence math and no proration (a daily worker's `AttendanceDay` rows only exist
+      // inside [joinedOn, leftOn], so a mid-month join/leave falls out for free).
       //
       // WORKING days only. A day they were present on their own weekly off or on a holiday is not
       // a day's wage — it is overtime, priced by hours (see offDayWorkedDays above and otPay
@@ -324,7 +346,10 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
       // regardless of them. For a FULL off-day shift the two are arithmetically identical, so this
       // moves no money in the common case; a short shift pays less and a long one more.
       presentDays = rows.filter(r => r.disposition === 'present' && !offDayRow(r)).length
-      earned = paise(dayRate * presentDays)
+      // Paid leave on a WORKING day. On their weekly off it would be meaningless — that day is not
+      // in the denominator and was never owed — so the same `offDayRow` filter applies.
+      paidLeaveDays = rows.filter(r => r.disposition === 'approved_leave' && !offDayRow(r)).length
+      earned = paise(dayRate * (presentDays + paidLeaveDays))
       deduction = 0
       partialMonth = false
     } else {
@@ -363,7 +388,7 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
       monthlyWage, dailyRate: missingOffDay ? undefined : paise(dayRate), dailyHours,
       weeklyOffDay, workingDays: workingDays ?? undefined,
       absenceGraceDays, chargeableAbsenceDays,
-      payableDays, presentDays, offDayWorkedDays, offDayOtMinutes,
+      payableDays, presentDays, paidLeaveDays, offDayWorkedDays, offDayOtMinutes,
       unauthorisedDays, approvedOtMinutes: otApproved,
       earned, deduction, otPay,
       netPayable: rupee(earned - deduction + otPay),

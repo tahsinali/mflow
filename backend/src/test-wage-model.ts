@@ -188,9 +188,12 @@ describe('daily workers', () => {
     const line = await lineFor(dave.firebaseUid)
     expect(line.wageType).toBe('daily')
     expect(line.dailyRate).toBe(WAGE / WD_SUN)
-    expect(line.earned).toBe((WAGE / WD_SUN) * present)
-    expect(line.deduction).toBe(0)             // absence is simply unpaid; no absence math
+    // UNAUTHORISED leave (06-02) is unpaid; APPROVED leave (06-04) is paid leave and earns a full
+    // day as of 2026-09-07 — the only two concepts a daily worker has.
     expect(line.presentDays).toBe(present)
+    expect(line.paidLeaveDays).toBe(1)
+    expect(line.earned).toBe((WAGE / WD_SUN) * (present + 1))
+    expect(line.deduction).toBe(0)             // absence is simply unpaid; no absence math
   })
 
   test('a clean month of exactly their working days pays exactly the salary', async () => {

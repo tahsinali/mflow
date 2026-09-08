@@ -27,22 +27,6 @@ export interface CycleFacts {
   completeMonths: string[]
 }
 
-// Category rollups, computed here so the model can talk about groups WITHOUT doing arithmetic.
-// The rules are ordered and keyword-based, deliberately visible rather than clever: order matters
-// ("Chilla Mix" must not fall into chilli), and a rule you can read is a rule you can correct.
-// Anything unmatched lands in 'Other' rather than being forced into a bucket.
-const CATEGORY_RULES: { name: string; test: (n: string) => boolean }[] = [
-  { name: 'Pancake & batter mixes', test: n => /pancake|chilla|thalipeeth/.test(n) },
-  { name: 'Spices & powders', test: n => /haldi|turmeric|chili|chilli|coriander|dhaniya|cumin|jeera|garam masala/.test(n) },
-  { name: 'Wheat flour', test: n => /sharbati|whole wheat|mp wheat|khapli|emmer/.test(n) },
-  { name: 'Millet & other flour', test: n => /ragi|jowar|sorghum|bajra|multigrain|maize|makki|rajgira|amaranth|kuttu|singadha|buckwheat|besan|sattu|protein flour/.test(n) },
-  { name: 'Snacks & staples', test: n => /makhana|sabudana/.test(n) },
-]
-export const categoryOf = (productName: string): string => {
-  const n = productName.toLowerCase()
-  return CATEGORY_RULES.find(r => r.test(n))?.name ?? 'Other'
-}
-
 // Field names carry their MEASURE. An earlier `sharePct` was a unit share, and the model reported it
 // as "% of GMV" — on the one distinction this page exists to keep straight. Name it or lose it.
 export interface CategoryFact {
@@ -52,6 +36,13 @@ export interface CategoryFact {
   unitsSharePct: number
   gmv: number
   gmvSharePct: number
+  avgPriceRs: number
+  unitsPerDay: number
+  /** Latest week/month against the one before, across ALL history — like the product columns. */
+  wowPctAllTime: number | null
+  momPctAllTime: number | null
+  /** Growth implied by a line fitted through this window's weekly units/day points. */
+  trendPctInRange: number | null
 }
 
 export interface PackSizeFact { size: string; units: number; unitsSharePct: number }
@@ -72,7 +63,14 @@ export interface InsightFacts {
   city: string
   totals: { units: number; gmv: number; unitsPerDay: number; avgPrice: number }
   products: number
-  top: { name: string; units: number; unitsSharePct: number; wowPct: number | null; momPct: number | null }[]
+  /** wow/mom are ALL-TIME (latest week/month vs the one before, whatever the filter);
+   *  trendPctInRange is the growth implied by a line fitted through this window's weekly units/day
+   *  points. Two different
+   *  questions, so both are named for what they measure. */
+  top: {
+    name: string; units: number; unitsSharePct: number
+    wowPctAllTime: number | null; momPctAllTime: number | null; trendPctInRange: number | null
+  }[]
   top5UnitsSharePct: number
   growth: { wowPct: number | null; wowLabel: string | null; momPct: number | null; momLabel: string | null }
   risers: { name: string; changePct: number | null; recentPerDay: number }[]
@@ -176,7 +174,8 @@ export function buildInsightFacts(a: ChannelSalesAnalytics, rows: SaleRowLite[],
     products: a.summary.products,
     top: a.products.slice(0, 6).map(p => ({
       name: p.productName, units: p.units,
-      unitsSharePct: round(p.unitsShare * 100), wowPct: p.wowPct, momPct: p.momPct,
+      unitsSharePct: round(p.unitsShare * 100),
+      wowPctAllTime: p.wowPct, momPctAllTime: p.momPct, trendPctInRange: p.rangeTrendPct,
     })),
     top5UnitsSharePct: round(a.summary.top5UnitsShare * 100),
     growth: {
@@ -200,12 +199,18 @@ export function buildInsightFacts(a: ChannelSalesAnalytics, rows: SaleRowLite[],
       city: c.city, units: c.units,
       unitsSharePct: a.summary.units ? round(c.units / a.summary.units * 100) : 0,
     })),
-    categories: rollup(a, p => categoryOf(p.productName))
-      .map(([category, v]) => ({
-        category, products: v.n, units: v.units, gmv: round(v.gmv, 0),
-        unitsSharePct: round(v.units / (a.summary.units || 1) * 100),
-        gmvSharePct: round(v.gmv / (a.summary.gmv || 1) * 100),
-      })),
+    // Straight from the analytics rollup, so the note and the on-screen category table are the same
+    // numbers rather than two implementations that agree until one is edited.
+    categories: a.categories.map(c => ({
+      category: c.category, products: c.products, units: c.units, gmv: round(c.gmv, 0),
+      unitsSharePct: round(c.unitsShare * 100),
+      gmvSharePct: round(c.gmvShare * 100),
+      avgPriceRs: c.avgPrice,
+      unitsPerDay: c.unitsPerDay,
+      wowPctAllTime: c.wowPct,
+      momPctAllTime: c.momPct,
+      trendPctInRange: c.rangeTrendPct,
+    })),
     packSizes: rollup(a, p => packSizeOf(p.productName))
       .map(([size, v]) => ({ size, units: v.units, unitsSharePct: round(v.units / (a.summary.units || 1) * 100) })),
     cycles: computeCycles(rows),
@@ -252,12 +257,33 @@ Hard rules:
 - "dormant" has a precise meaning here: statusCounts.dormantThisWeek counts products with no sales in
   the latest week OR the one before. noSaleIn14DaysTotal is a different, looser rule. Do not merge or
   swap them, and say which one you mean.
+- A category's unitsSharePct is its share of UNITS and gmvSharePct its share of GMV; those two
+  differing is normal and is driven by avgPriceRs, not by performance. A cheap 100g line MUST hold a
+  larger share of units than of value — do not call that a problem in itself.
+- A product's wowPctAllTime / momPctAllTime compare the LATEST week/month against the one before,
+  across all history — they are NOT about the window in "window". trendPctInRange is the only
+  per-product growth figure that describes the selected window (its second half vs its first).
+  Never describe one as the other.
+- NEVER assert a superlative — "the lowest price point", "the biggest category", "the fastest
+  growing" — unless FACTS states that rank outright. Ranking a handful of numbers by eye is where
+  this goes wrong: a note once called a Rs 144 category the lowest price point while a Rs 98 one sat
+  in the same list. Describe a value, do not crown it.
 - Do not recommend anything you cannot support from FACTS. No filler, no restating the obvious.
 
-Write 4 to 6 bullet lines, each starting "- ", each one sentence, plainly worded, most important
-first. Prefer a specific insight (a product, a cycle, a concentration risk) over a generic summary.
-If the data shows a genuine operational implication (e.g. demand concentrated in a few days of the
-month), say it in one clause.
+Structure, in this order:
+
+1. Two to four CHANNEL bullets: the things that matter most across the whole channel — a cycle, a
+   concentration risk, a product that moved, a product that stopped. Most important first.
+2. Then ONE bullet PER CATEGORY in "categories", in the order they are given, each starting with the
+   category name and a colon — e.g. "- Wheat flour: ...". Write a bullet for every category present,
+   even a small one; if a category is small say so rather than skipping it. In each, say where the
+   category stands (units, its share, its price point) AND which way it is moving, using that
+   category's own trendPctInRange or wowPctAllTime rather than the channel's.
+
+Every bullet starts "- " and is one sentence, plainly worded. Prefer a specific insight over a
+generic summary. Where the data shows a genuine operational implication — demand concentrated in a
+few days of the month, a category carrying a third of the units at a fraction of the value — say it
+in one clause.
 
 Return ONLY the bullet lines.
 FACTS:
@@ -273,6 +299,12 @@ export function templateInsights(f: InsightFacts): string {
   if (f.cycles.weekendIndex !== null) out.push(`- Weekends run at index ${f.cycles.weekendIndex} against an average day of 100, weekdays at ${f.cycles.weekdayIndex}.`)
   if (f.cycles.monthStart !== null && f.cycles.monthMid !== null) out.push(`- Days 1-3 of the month index ${f.cycles.monthStart} versus ${f.cycles.monthMid} for days 8-21.`)
   if (f.noSaleIn14Days[0]) out.push(`- ${f.noSaleIn14DaysTotal} product(s) have not sold in the last 14 days, the largest being ${f.noSaleIn14Days[0].name} (last sold ${f.noSaleIn14Days[0].lastSale}).`)
+  for (const c of f.categories) {
+    const move = c.trendPctInRange !== null
+      ? `trending ${c.trendPctInRange > 0 ? 'up' : 'down'} ${Math.abs(c.trendPctInRange)}% across the range`
+      : 'with too short a range to show a trend'
+    out.push(`- ${c.category}: ${c.units.toLocaleString('en-IN')} units (${c.unitsSharePct}% of units, ${c.gmvSharePct}% of GMV) at Rs ${c.avgPriceRs} a unit, ${move}.`)
+  }
   return out.join('\n')
 }
 
@@ -286,11 +318,15 @@ export async function generateInsights(
     try {
       const client = new Anthropic({ apiKey })
       const resp = await client.messages.create({
-        model: 'claude-haiku-4-5', max_tokens: 600,
+        // Room for the channel bullets PLUS one per category. At 600 a ten-bullet note came back
+        // at 595 output tokens — one category away from being cut off mid-sentence.
+        model: 'claude-haiku-4-5', max_tokens: 1200,
         messages: [{ role: 'user', content: PROMPT + JSON.stringify(facts) }],
       })
       const out = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('').trim()
-      if (out) { text = out.slice(0, 1400); fromModel = true }
+      // The stored cap is a sanity bound on a runaway response, not a length target: a note with a
+      // bullet per category runs ~1,900 characters, and 1,400 silently ate the last two.
+      if (out) { text = out.slice(0, 4000); fromModel = true }
     } catch (e) {
       // Degrade to the template rather than failing the request — a page section that sometimes
       // 500s is worse than one that is occasionally plainer.

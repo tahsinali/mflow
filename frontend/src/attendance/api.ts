@@ -60,10 +60,15 @@ export type UnauthorisedReason = 'unwell' | 'family_emergency' | 'personal_leave
 // change words on a screen. So the rename lives here, at the render boundary, and nowhere else.
 //
 // The label depends on WAGE TYPE, because the same stored day is worth different things to
-// different people. A daily wager earns `dailyRate × days PRESENT` (backend services/payroll.ts),
-// so leave of either kind pays them nothing — labelling their approved leave "Paid leave" would
-// state the opposite of what their own payslip does. Their pair stays distinguishable (HR can still
-// see which absences were intimated) while neither label promises money.
+// different people.
+//
+// UPDATED 2026-09-08. `approved_leave` now EARNS a daily worker a full day (Shobhit, 2026-09-07:
+// "for a daily wage worker there are only 2 concepts — paid leave and unpaid leave"), so both models
+// call it "Paid leave" and the split is no longer wage-dependent for that key. It briefly was not:
+// this map still read "Leave — unpaid" the morning after the pay rule shipped, which is precisely
+// the failure the paragraph below was written to prevent — the screen stating the opposite of what
+// the payslip does. `unauthorised_leave` stays wage-dependent: for a monthly employee it is docked
+// past their grace allowance, for a daily one the day is simply not earned.
 export type LabelWageType = 'daily' | 'monthly'
 
 const MONTHLY_LABELS: Record<Disposition, string> = {
@@ -79,7 +84,6 @@ const MONTHLY_LABELS: Record<Disposition, string> = {
 
 const DAILY_LABELS: Record<Disposition, string> = {
   ...MONTHLY_LABELS,
-  approved_leave: 'Leave — unpaid',
   unauthorised_leave: 'Absent — unpaid',
 }
 
@@ -94,7 +98,6 @@ const MONTHLY_ABBR: Record<Disposition, string> = {
 
 const DAILY_ABBR: Record<Disposition, string> = {
   ...MONTHLY_ABBR,
-  approved_leave: 'L',
   unauthorised_leave: 'A',
 }
 
@@ -119,7 +122,17 @@ export const DISPOSITION_KEYS: Disposition[] =
 /** The dispositions whose LABEL differs between the two wage types — so a screen showing a mixed
  *  roster knows exactly which legend entries it has to render twice, instead of duplicating the
  *  whole legend. */
-export const WAGE_DEPENDENT_KEYS: Disposition[] = ['approved_leave', 'unauthorised_leave']
+export const WAGE_DEPENDENT_KEYS: Disposition[] = ['unauthorised_leave']
+
+/** Dispositions a given wage type can actually be given.
+ *
+ *  A DAILY worker has no holidays — a holiday is an ordinary working day for them (Shobhit,
+ *  2026-09-07). Offering `holiday` on their picker offers a silent ZERO-PAY day: it is neither
+ *  `present` nor `approved_leave`, so it earns nothing, while the date still counts in their
+ *  working-day denominator. Their real choices are Present, Paid leave, Unpaid leave, Weekly off,
+ *  and the optional note carries anything else worth recording (e.g. that the mill was shut). */
+export const dispositionAllowed = (d: Disposition, wageType: LabelWageType): boolean =>
+  !(wageType === 'daily' && d === 'holiday')
 
 // Recorded for pattern-spotting only. Every reason deducts identically — "unauthorised" means the
 // absence wasn't cleared in advance, not that there was no good cause.

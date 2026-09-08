@@ -33,13 +33,15 @@ async function main() {
   }).lean() as any[]
 
   for (const r of rows) {
-    if (!isNonWorkingDay(r.date, offDays.get(r.userId), holidays)) continue
+    if (!isNonWorkingDay(r.date, offDays.get(r.userId), holidays, byUid.get(r.userId)?.wageType !== 'daily')) continue
     const st = otState(r)
-    if (st !== 'approved' && st !== 'rejected') continue          // only the settled ones
+    // Default: only the SETTLED ones — those are what the rule change stranded. `--all` shows every
+    // off-day row whatever state it is in, which is how a send-back is verified afterwards.
+    if (!process.argv.includes('--all') && st !== 'approved' && st !== 'rejected') continue
     const l = byUid.get(r.userId)
     if (!l || l.wageType !== 'daily') continue
 
-    const wd = workingDaysForWorker({ holidays }, MONTH, offDays.get(r.userId)) ?? 0
+    const wd = workingDaysForWorker({ holidays }, MONTH, offDays.get(r.userId), l.wageType !== 'daily') ?? 0
     const dayRate = wd > 0 ? l.monthlyWage / wd : 0
     const dh = l.dailyHours || 8
     const hourRate = dayRate / dh

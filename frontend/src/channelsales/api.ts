@@ -1,10 +1,10 @@
-import { apiGet, apiPost } from '../api/client'
+import { apiDownloadFile, apiGet, apiPost } from '../api/client'
 
 export interface DayPoint {
   date: string; units: number; gmv: number
   byCity: Record<string, { units: number; gmv: number }>
 }
-export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant'
+export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant' | 'no_prior'
 
 export interface PeriodPoint {
   key: string; label: string; from: string; to: string
@@ -26,11 +26,31 @@ export interface ProductStat {
   momPct: number | null
   wowStatus: GrowthStatus
   momStatus: GrowthStatus
+  rangeTrendPct: number | null
+  rangeFitStart: number
+  rangeFitEnd: number
+  weeklyPerDay: number[]
   activeDays: number
   unitsPerActiveDay: number
   firstSale: string
   lastSale: string
   cities: CitySplit[]
+}
+export interface CategoryStat {
+  category: string
+  products: number
+  units: number
+  gmv: number
+  unitsShare: number
+  gmvShare: number
+  avgPrice: number
+  unitsPerDay: number
+  wowPct: number | null
+  wowStatus: GrowthStatus
+  momPct: number | null
+  momStatus: GrowthStatus
+  rangeTrendPct: number | null
+  weeklyPerDay: number[]
 }
 export interface Mover {
   productName: string
@@ -49,11 +69,14 @@ export interface Analytics {
   daily: DayPoint[]
   cities: CitySplit[]
   products: ProductStat[]
+  categories: CategoryStat[]
   movers: {
     risers: Mover[]; fallers: Mover[]
     split: { priorFrom: string; priorTo: string; recentFrom: string; recentTo: string } | null
   }
   periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
+  periodsAllTime: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
+  weekLabels: string[]
 }
 export interface Coverage {
   from: string | null; to: string | null; days: number; cities: string[]; rows: number
@@ -82,8 +105,11 @@ export const fetchCoverage = () => apiGet<Coverage>('/channel-sales/coverage')
 export const fetchAnalytics = (o: { from?: string; to?: string; city?: string }) =>
   apiGet<Analytics>(`/channel-sales/analytics${qs(o)}`)
 
-export const fetchProductRows = (productName: string, o: { from?: string; to?: string }) =>
+export const fetchProductRows = (productName: string, o: { from?: string; to?: string; city?: string }) =>
   apiGet<{ rows: SaleRow[] }>(`/channel-sales/rows${qs({ productName, ...o })}`)
+
+export const downloadPdf = (o: { from?: string; to?: string; city?: string }) =>
+  apiDownloadFile(`/channel-sales/pdf${qs(o)}`, 'channel-sales.pdf')
 
 export const uploadCsv = (csv: string, filename: string) =>
   apiPost<UploadResult>('/channel-sales/upload', { csv, filename })

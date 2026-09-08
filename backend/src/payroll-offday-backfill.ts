@@ -47,11 +47,14 @@ async function main() {
   const submitted: string[] = [], needsHours: string[] = [], skipped: string[] = []
 
   for (const r of rows) {
-    if (!isNonWorkingDay(r.date, offDays.get(r.userId), holidays)) continue
+    // Overtime is a daily-wage entitlement only — a salaried month covers itself. Resolved BEFORE
+    // the calendar question, because the answer depends on it: a DAILY worker observes no holidays
+    // (Shobhit, 2026-09-07), so a holiday is an ordinary working day for them and can never be an
+    // off-day shift. Only their own weekly off can.
+    const daily = await otEligible(ORG, r.userId)
+    if (!isNonWorkingDay(r.date, offDays.get(r.userId), holidays, !daily)) continue
     const who = `${String(r.userName).padEnd(12)} ${r.date}`
-
-    // Overtime is a daily-wage entitlement only — a salaried month covers itself.
-    if (!(await otEligible(ORG, r.userId))) { skipped.push(`${who}  monthly — no OT by design`); continue }
+    if (!daily) { skipped.push(`${who}  monthly — no OT by design`); continue }
     if (r.otSource === 'human') { skipped.push(`${who}  human-marked (${r.otMinutes} min) — left alone`); continue }
     const st = otState(r)
     if (st !== 'none') { skipped.push(`${who}  already ${st} (${r.otMinutes} min) — left alone`); continue }

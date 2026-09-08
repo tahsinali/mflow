@@ -31,10 +31,10 @@ async function main() {
 
   const out: any[] = []
   for (const r of rows) {
-    if (!isNonWorkingDay(r.date, offDays.get(r.userId), holidays)) continue
+    if (!isNonWorkingDay(r.date, offDays.get(r.userId), holidays, byUid.get(r.userId)?.wageType !== 'daily')) continue
     const line = byUid.get(r.userId)
     if (!line) continue
-    const wd = workingDaysForWorker({ holidays }, MONTH, offDays.get(r.userId))
+    const wd = workingDaysForWorker({ holidays }, MONTH, offDays.get(r.userId), line.wageType !== 'daily')
     const dayRate = wd ? line.monthlyWage / wd : 0
     const hours = (r.workedMinutes ?? 0) / 60
     const wouldPay = line.wageType === 'daily'

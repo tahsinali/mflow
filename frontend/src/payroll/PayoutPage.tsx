@@ -161,6 +161,12 @@ export default function PayoutPage() {
                         count rather than inventing a denominator. */}
                     {l.wageType === 'daily' ? (l.presentDays ?? 0) : l.payableDays}
                     {l.workingDays != null && <span className="text-ink-faint"> / {l.workingDays}</span>}
+                    {(l.paidLeaveDays ?? 0) > 0 && (
+                      <span className="ml-1 text-[10px] text-ink-faint"
+                        title={`Includes ${l.paidLeaveDays} day(s) of approved PAID leave, which earn a full day's wage.`}>
+                        incl {l.paidLeaveDays} pd lv
+                      </span>
+                    )}
                     {(l.offDayWorkedDays ?? 0) > 0 && (
                       <span className="ml-1 text-[10px] text-ink-faint"
                         title={`Plus ${l.offDayWorkedDays} day(s) worked on a week-off or holiday, paid as overtime rather than counted here.`}>

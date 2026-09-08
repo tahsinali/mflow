@@ -2,16 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell, LabelList,
 } from 'recharts'
-import { Upload, TrendingUp, TrendingDown, X, Sparkles, RefreshCw } from 'lucide-react'
+import { Upload, TrendingUp, TrendingDown, X, Sparkles, RefreshCw, FileText } from 'lucide-react'
 import Card from '../ui/Card'
 import SegmentedControl from '../ui/SegmentedControl'
 import { useChartTheme } from '../ui/chartTheme'
 import { useStickyState } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import {
-  fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
+  downloadPdf, fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
   type Analytics, type Coverage, type GrowthStatus, type Insights, type PeriodPoint, type ProductStat,
-  type SaleRow, type UploadResult,
+  type CategoryStat, type SaleRow, type UploadResult,
 } from './api'
 
 // Sell-through reported BY a sales channel (FirstClub today), analysed on its own terms — this page
@@ -131,17 +131,21 @@ function GrowthTile({ label, change, need }: {
 // A growth cell. A bare "—" told the reader that a brand-new launch and a product dead for months
 // were the same thing; each no-percentage case now says which it is.
 const STATUS_LABEL: Record<Exclude<GrowthStatus, 'change'>, string> = {
-  new: 'new', resumed: 'back', dormant: 'dormant',
+  new: 'new', resumed: 'back', dormant: 'dormant', no_prior: 'no prior',
 }
 const STATUS_TONE: Record<Exclude<GrowthStatus, 'change'>, string> = {
   new: 'bg-accent-soft text-accent',
   resumed: 'bg-good-soft text-good',
   dormant: 'bg-line text-ink-faint',
+  // Deliberately the flattest of the four: it is a statement about our own record, not about the
+  // product, and it should not read as a verdict on anything.
+  no_prior: 'bg-surface-alt text-ink-faint',
 }
 const STATUS_HELP: Record<Exclude<GrowthStatus, 'change'>, string> = {
   new: 'First sales in the latest period — no prior period to compare against',
   resumed: 'Sold before, went quiet, selling again — the previous period was empty',
   dormant: 'No sales in the latest period or the one before it',
+  no_prior: 'We hold less than two of these periods for the channel — there is no earlier one to compare against',
 }
 function GrowthCell({ pct, status, lastSale, period }: {
   pct: number | null; status: GrowthStatus; lastSale: string; period: string
@@ -149,7 +153,7 @@ function GrowthCell({ pct, status, lastSale, period }: {
   if (status === 'change' && pct !== null) {
     return (
       <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`}
-          title={`Latest ${period} vs the one before, on units/day`}>
+          title={`Latest ${period} vs the one before, on units/day — across all data, not the selected range`}>
         {signed(pct)}
       </td>
     )
@@ -158,9 +162,69 @@ function GrowthCell({ pct, status, lastSale, period }: {
   return (
     <td className="px-3 py-2 text-right">
       <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${STATUS_TONE[k]}`}
-            title={`${STATUS_HELP[k]}${k === 'dormant' ? ` · last sold ${fmtDay(lastSale)}` : ''}`}>
+            title={`${STATUS_HELP[k]}${k === 'dormant' && lastSale ? ` · last sold ${fmtDay(lastSale)}` : ''}`}>
         {STATUS_LABEL[k]}
       </span>
+    </td>
+  )
+}
+
+// The in-range trend: the growth implied by a line fitted through the WEEKLY units/day points. It is
+// the one column that is SUPPOSED to move when you change the date filter — WoW/MoM deliberately do
+// not. Weekly points, because this channel runs ~40% above average at weekends and a daily fit would
+// read that swing as direction.
+function TrendCell({ p }: { p: ProductStat }) {
+  const weeks = p.weeklyPerDay.length
+  if (p.rangeTrendPct === null) {
+    return (
+      <td className="px-3 py-2 text-right text-ink-faint"
+          title={weeks < 2
+            ? 'The range covers less than two weeks — nothing to fit a line through'
+            : 'The fitted line starts at zero — nothing to grow from'}>
+        —
+      </td>
+    )
+  }
+  return (
+    <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(p.rangeTrendPct)}`}
+        title={`Line fitted through ${weeks} weekly points: ${p.rangeFitStart} → ${p.rangeFitEnd} units/day`}>
+      {signed(p.rangeTrendPct)}
+    </td>
+  )
+}
+
+function CategoryTrendCell({ c }: { c: CategoryStat }) {
+  if (c.rangeTrendPct === null) {
+    return <td className="px-3 py-2 text-right text-ink-faint" title="The range covers less than two weeks">—</td>
+  }
+  return (
+    <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(c.rangeTrendPct)}`}
+        title={`Line fitted through ${c.weeklyPerDay.length} weekly points of this category's units/day`}>
+      {signed(c.rangeTrendPct)}
+    </td>
+  )
+}
+
+// The shape behind that number. Scaled to the product's OWN maximum, so the line shows direction
+// rather than size — a product selling 3/day and one selling 300/day are both legible. Zero weeks
+// are drawn on the floor, not skipped, so a gap in selling reads as a gap.
+function Sparkline({ values, labels }: { values: number[]; labels: string[] }) {
+  const W = 62, H = 18, PAD = 1.5
+  if (values.length < 2) return <td className="px-3 py-2 text-right text-ink-faint">—</td>
+  const max = Math.max(...values)
+  const x = (i: number) => PAD + (i * (W - 2 * PAD)) / (values.length - 1)
+  const y = (v: number) => H - PAD - (max > 0 ? (v / max) * (H - 2 * PAD) : 0)
+  const d = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')
+  const last = values.length - 1
+  const title = values.map((v, i) => `${labels[i] ?? `wk ${i + 1}`}: ${v.toFixed(1)}/day`).join('\n')
+  return (
+    <td className="px-3 py-2">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block" aria-hidden>
+        <title>{title}</title>
+        <path d={d} fill="none" stroke="currentColor" strokeWidth={1.25}
+          strokeLinejoin="round" strokeLinecap="round" className="text-ink-soft" />
+        <circle cx={x(last)} cy={y(values[last])} r={1.8} className="fill-ink" />
+      </svg>
     </td>
   )
 }
@@ -168,14 +232,21 @@ function GrowthCell({ pct, status, lastSale, period }: {
 // Table sorting. `key` is a column id; city columns are 'city:BLR' etc. so the dynamic columns sort
 // through the same path as the fixed ones.
 type SortDir = 'asc' | 'desc'
+// The value/share/per-day/city columns hold whichever measure is on screen, so they sort by it too —
+// otherwise the GMV view would list GMV numbers in units order.
 const sortValue = (p: ProductStat, key: string, m: Measure): number | string | null => {
+  const own = measureValue(m, p.units, p.gmv)
   if (key === 'product') return p.productName.toLowerCase()
-  if (key === 'value' || key === 'share') return measureValue(m, p.units, p.gmv)
+  if (key === 'value' || key === 'share') return own
   if (key === 'wow') return p.wowPct
   if (key === 'mom') return p.momPct
+  if (key === 'trend') return p.rangeTrendPct
   if (key === 'avgPrice') return p.avgPrice
-  if (key === 'perActiveDay') return p.unitsPerActiveDay
-  if (key.startsWith('city:')) return p.cities.find(c => c.city === key.slice(5))?.units ?? 0
+  if (key === 'perActiveDay') return p.activeDays ? own / p.activeDays : 0
+  if (key.startsWith('city:')) {
+    const c = p.cities.find(x => x.city === key.slice(5))
+    return c ? measureValue(m, c.units, c.gmv) : 0
+  }
   return null
 }
 
@@ -259,6 +330,31 @@ function DayTooltip({ active, payload, label, measure, cities }: any) {
   )
 }
 
+// Date-range presets. The window is anchored on the last day we actually hold data for, not on
+// today — FirstClub's report arrives in batches, so anchoring on today would silently shrink
+// "last 7 days" to whatever slice of it has landed.
+const RANGE_PRESETS = [
+  { value: 'all', label: 'All time', days: 0 },
+  { value: '7', label: 'Last 7 days', days: 7 },
+  { value: '15', label: 'Last 15 days', days: 15 },
+  { value: '30', label: 'Last 30 days', days: 30 },
+  { value: '60', label: 'Last 60 days', days: 60 },
+  { value: '90', label: 'Last 90 days', days: 90 },
+  { value: 'custom', label: 'Custom range', days: 0 },
+] as const
+
+const iso = (d: Date) => d.toISOString().slice(0, 10)
+
+// `days` inclusive of the anchor day, clamped to the data we hold on the near end.
+function presetRange(days: number, coverage: Coverage | null): { from: string; to: string } | null {
+  const anchor = coverage?.to || iso(new Date())
+  const end = new Date(`${anchor}T12:00:00Z`)
+  const start = new Date(end.getTime() - (days - 1) * 86400000)
+  const startIso = iso(start)
+  const covFrom = coverage?.from
+  return { from: covFrom && covFrom > startIso ? covFrom : startIso, to: anchor }
+}
+
 export default function ChannelSalesPage() {
   const chart = useChartTheme()
   const [coverage, setCoverage] = useState<Coverage | null>(null)
@@ -268,12 +364,18 @@ export default function ChannelSalesPage() {
 
   const [from, setFrom] = useStickyState('channelSales.from', '')
   const [to, setTo] = useStickyState('channelSales.to', '')
+  const [rangePreset, setRangePreset] = useStickyState('channelSales.rangePreset', 'all')
   const [city, setCity] = useStickyState('channelSales.city', 'ALL')
   const [measure, setMeasure] = useStickyState('channelSales.measure', 'units')
   const m = (measure === 'gmv' ? 'gmv' : 'units') as Measure
   const [grain, setGrain] = useStickyState('channelSales.grain', 'day')
   const g = (['day', 'week', 'month'].includes(grain) ? grain : 'day') as Grain
-  const [sort, setSort] = useStickyState('channelSales.sort', 'value')
+  // 'units'/'gmv'/'unitsShare'/'gmvShare' were the four fixed columns; a browser that saved one of
+  // them still has it in local storage, and it now matches no column — fold it onto its successor.
+  const [sortRaw, setSort] = useStickyState('channelSales.sort', 'value')
+  const sort = sortRaw === 'units' || sortRaw === 'gmv' ? 'value'
+    : sortRaw === 'unitsShare' || sortRaw === 'gmvShare' ? 'share'
+    : sortRaw
   const [sortDir, setSortDir] = useStickyState('channelSales.sortDir', 'desc')
   const dir = (sortDir === 'asc' ? 'asc' : 'desc') as SortDir
   // Clicking the active column flips direction; a new column starts at its natural end — biggest
@@ -292,6 +394,7 @@ export default function ChannelSalesPage() {
   const [insightBusy, setInsightBusy] = useState(false)
   const autoGen = useRef(false)
 
+  const [pdfBusy, setPdfBusy] = useState(false)
   const [openProduct, setOpenProduct] = useState<string | null>(null)
   const [productRows, setProductRows] = useState<SaleRow[] | null>(null)
 
@@ -313,6 +416,18 @@ export default function ChannelSalesPage() {
   }, [from, to, city])
 
   useEffect(() => { void load() }, [load])
+
+  // The preset owns from/to while it's active: re-derive on pick, and again when fresh data moves
+  // the coverage anchor, so a saved "Last 30 days" keeps meaning the last 30 days.
+  useEffect(() => {
+    if (rangePreset === 'custom') return
+    if (rangePreset === 'all') { setFrom(''); setTo(''); return }
+    const days = Number(rangePreset)
+    if (!days) return
+    const r = presetRange(days, coverage)
+    if (!r) return
+    setFrom(r.from); setTo(r.to)
+  }, [rangePreset, coverage?.from, coverage?.to])
 
   const scope = useMemo(
     () => ({ from: from || undefined, to: to || undefined, city: city === 'ALL' ? undefined : city }),
@@ -360,10 +475,18 @@ export default function ChannelSalesPage() {
     }
   }
 
+  // The PDF is rendered server-side from the same analytics call the page made, so the print and the
+  // screen cannot disagree. It carries whatever AI note is already cached for this scope — generating
+  // one here would hang a download click on an LLM call.
+  const onPdf = async () => {
+    setPdfBusy(true)
+    try { await downloadPdf(scope) } catch { setErr('Could not build the PDF.') } finally { setPdfBusy(false) }
+  }
+
   const openRows = async (productName: string) => {
     setOpenProduct(productName); setProductRows(null)
     try {
-      const r = await fetchProductRows(productName, { from: from || undefined, to: to || undefined })
+      const r = await fetchProductRows(productName, scope)
       setProductRows(r.rows)
     } catch { setProductRows([]) }
   }
@@ -397,8 +520,10 @@ export default function ChannelSalesPage() {
     }))
   }, [data, g, m])
 
-  const weekChange = useMemo(() => (data ? latestChange(data.periods.weekly, 'week') : null), [data])
-  const monthChange = useMemo(() => (data ? latestChange(data.periods.monthly, 'month') : null), [data])
+  // Headline growth reads the ALL-TIME series, matching the WoW/MoM columns: "the last week vs the
+  // one before" is a fact about the channel, not about whichever range happens to be filtered.
+  const weekChange = useMemo(() => (data ? latestChange(data.periodsAllTime.weekly, 'week') : null), [data])
+  const monthChange = useMemo(() => (data ? latestChange(data.periodsAllTime.monthly, 'month') : null), [data])
 
   const products = useMemo(() => {
     const rows = [...(data?.products ?? [])]
@@ -413,10 +538,17 @@ export default function ChannelSalesPage() {
       if (typeof av === 'string' || typeof bv === 'string') return sign * String(av).localeCompare(String(bv))
       return sign * (av - bv)
     })
-  }, [data, m, sort, dir])
+  }, [data, sort, dir, m])
 
   // Scale for the share bars: the largest value in the table, NOT the first row — the first row is
   // only the maximum while the table happens to be sorted by that column.
+  // The API ranks categories by units. The table has no sort headers, so in the GMV view that left
+  // the biggest number in the middle of the list — re-rank on whichever measure is showing.
+  const categories = useMemo(
+    () => [...(data?.categories ?? [])]
+      .sort((a, b) => measureValue(m, b.units, b.gmv) - measureValue(m, a.units, a.gmv)),
+    [data, m])
+
   const maxProduct = useMemo(
     () => (data?.products ?? []).reduce((mx, p) => Math.max(mx, measureValue(m, p.units, p.gmv)), 0),
     [data, m])
@@ -433,7 +565,9 @@ export default function ChannelSalesPage() {
       { header: 'WoW status', value: r => r.wowStatus },
       { header: 'MoM % (units/day)', value: r => (r.momPct ?? '') },
       { header: 'MoM status', value: r => r.momStatus },
+      { header: 'Trend % in range (units/day)', value: r => (r.rangeTrendPct ?? '') },
       { header: 'Units share', value: r => r.unitsShare },
+      { header: 'GMV share', value: r => r.gmvShare },
       { header: 'Active days', value: r => r.activeDays },
       { header: 'Units per active day', value: r => r.unitsPerActiveDay },
       { header: 'First sale', value: r => r.firstSale },
@@ -467,6 +601,14 @@ export default function ChannelSalesPage() {
               <Upload size={14} />{uploading ? 'Reading…' : 'Upload report'}
             </button>
             {hasData && <CsvButton onClick={exportCsv} />}
+            {hasData && (
+              <button
+                type="button" onClick={() => void onPdf()} disabled={pdfBusy}
+                className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-ink-soft hover:bg-surface-alt disabled:opacity-40"
+              >
+                <FileText size={13} /> {pdfBusy ? 'Building…' : 'Download PDF'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -515,7 +657,26 @@ export default function ChannelSalesPage() {
       {loading && <p className="text-sm text-ink-soft">Loading…</p>}
       {err && <Card className="px-4 py-3 text-sm text-bad">{err}</Card>}
 
-      {!loading && !err && !hasData && (
+      {/* An empty page has two quite different causes, and saying "no channel sales yet" when the
+          filters simply excluded everything sent the reader off to re-upload data we already hold. */}
+      {!loading && !err && !hasData && !!coverage?.rows && (
+        <Card className="px-5 py-8 text-center">
+          <p className="text-sm font-medium text-ink">No sales in this range</p>
+          <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
+            We hold {u(coverage.rows)} rows from {fmtDay(coverage.from!)} to {fmtDay(coverage.to!)}
+            {city !== 'ALL' && <> for {city}</>} — the current filters just don't cover any of them.
+          </p>
+          <button
+            type="button"
+            onClick={() => { setRangePreset('all'); setCity('ALL') }}
+            className="mt-3 rounded-full bg-ink px-3.5 py-2 text-xs font-bold text-canvas"
+          >
+            Show all time
+          </button>
+        </Card>
+      )}
+
+      {!loading && !err && !hasData && !coverage?.rows && (
         <Card className="px-5 py-8 text-center">
           <p className="text-sm font-medium text-ink">No channel sales yet</p>
           <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
@@ -545,21 +706,36 @@ export default function ChannelSalesPage() {
               />
             )}
             <div className="flex items-center gap-1.5 text-xs text-ink-soft">
-              <input
-                type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)}
+              <select
+                value={rangePreset} onChange={e => setRangePreset(e.target.value)}
                 className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
-              />
-              <span>→</span>
-              <input
-                type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)}
-                className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
-              />
-              {(from || to) && (
-                <button type="button" onClick={() => { setFrom(''); setTo('') }} className="text-ink-faint underline hover:text-ink">
-                  clear
-                </button>
+              >
+                {RANGE_PRESETS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+              </select>
+              {rangePreset === 'custom' && (
+                <>
+                  <input
+                    type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)}
+                    className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
+                  />
+                  <span>→</span>
+                  <input
+                    type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)}
+                    className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
+                  />
+                  {(from || to) && (
+                    <button type="button" onClick={() => { setFrom(''); setTo('') }} className="text-ink-faint underline hover:text-ink">
+                      clear
+                    </button>
+                  )}
+                </>
               )}
             </div>
+            {data.window && (
+              <span className="text-xs text-ink-faint">
+                Showing {fmtDay(data.window.from)} – {fmtDay(data.window.to)} · {data.window.days} days
+              </span>
+            )}
           </div>
 
           <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -643,11 +819,15 @@ export default function ChannelSalesPage() {
 
           {data.movers.split && (data.movers.risers.length > 0 || data.movers.fallers.length > 0) && (
             <div className="mb-4 grid gap-3 md:grid-cols-2">
+              {/* min-w-0 twice below — on the grid item (the Card) and on the truncating span. A
+                  grid item's and a flex item's default min-width is their content, so `truncate`
+                  alone never shrinks: the long product names pushed these cards past the viewport
+                  and the whole PAGE scrolled sideways on a phone. */}
               {([
                 ['Gaining', data.movers.risers, TrendingUp, 'text-good'],
                 ['Slowing', data.movers.fallers, TrendingDown, 'text-bad'],
               ] as const).map(([title, list, Icon, tone]) => (
-                <Card key={title} className="px-4 py-4">
+                <Card key={title} className="min-w-0 px-4 py-4">
                   <h2 className={`mb-1 flex items-center gap-1.5 text-sm font-bold ${tone}`}>
                     <Icon size={15} />{title}
                   </h2>
@@ -659,7 +839,7 @@ export default function ChannelSalesPage() {
                   <ul className="space-y-1.5">
                     {list.map(mv => (
                       <li key={mv.productName} className="flex items-baseline justify-between gap-2 text-xs">
-                        <span className="truncate text-ink">{shortName(mv.productName)}</span>
+                        <span className="min-w-0 truncate text-ink">{shortName(mv.productName)}</span>
                         <span className="shrink-0 tabular-nums text-ink-soft">
                           {mv.priorPerDay.toFixed(1)} → {mv.recentPerDay.toFixed(1)}
                           <span className={`ml-1.5 font-bold ${tone}`}>
@@ -677,17 +857,28 @@ export default function ChannelSalesPage() {
           <Card className="overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3">
               <h2 className="text-sm font-bold text-ink">Products</h2>
-              <p className="text-xs text-ink-faint">{products.length} grouped by name</p>
+              <p className="text-xs text-ink-faint">
+                {products.length} grouped by name · showing {MEASURE_INLINE[m]} · WoW/MoM are
+                all-time, Trend and Weekly cover the range — all four on units/day
+              </p>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
                   <tr>
                     <SortHeader id="product" label="Product" align="left" sort={sort} dir={dir} onSort={onSort} />
+                    {/* One measure at a time — the Units/GMV toggle at the top of the page switches
+                        the whole table, so the value, the share, the per-day rate and every city
+                        column all read in the same unit. Avg price stays: it is the bridge between
+                        the two views, and it explains any gap between a product's two shares. */}
                     <SortHeader id="value" label={MEASURES[m]} sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="share" label="Share" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="share" label={`${MEASURES[m]} share`} sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="wow" label="WoW" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="mom" label="MoM" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="trend" label="Trend" sort={sort} dir={dir} onSort={onSort} />
+                    {/* Not sortable: a sparkline has no single value to sort by — the Trend column
+                        beside it is that value. */}
+                    <th className="px-3 py-2 text-left font-bold">Weekly</th>
                     <SortHeader id="avgPrice" label="Avg price" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="perActiveDay" label="Per active day" sort={sort} dir={dir} onSort={onSort} />
                     {cities.map(c => (
@@ -697,8 +888,6 @@ export default function ChannelSalesPage() {
                 </thead>
                 <tbody>
                   {products.map(p => {
-                    const v = measureValue(m, p.units, p.gmv)
-                    const share = m === 'units' ? p.unitsShare : p.gmvShare
                     return (
                       <tr
                         key={p.productName}
@@ -717,37 +906,107 @@ export default function ChannelSalesPage() {
                           )}
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink">
-                          {m === 'units' ? u(v) : rupees(v)}
+                          {m === 'gmv' ? rupees(p.gmv) : u(p.units)}
                         </td>
                         <td className="px-3 py-2 text-right">
                           <div className="flex items-center justify-end gap-1.5">
-                            <span className="tabular-nums text-ink-soft">{pct1(share)}</span>
+                            <span className="tabular-nums text-ink-soft">
+                              {pct1(m === 'gmv' ? p.gmvShare : p.unitsShare)}
+                            </span>
+                            {/* The bar scales on the measure on screen, so it always agrees with the
+                                percentage beside it. */}
                             <span className="h-1.5 w-12 overflow-hidden rounded-full bg-line">
                               <span
                                 className="block h-full rounded-full"
-                                style={{ width: `${maxProduct ? (v / maxProduct) * 100 : 0}%`, background: chart.series[0] }}
+                                style={{ width: `${maxProduct ? (measureValue(m, p.units, p.gmv) / maxProduct) * 100 : 0}%`, background: chart.series[0] }}
                               />
                             </span>
                           </div>
                         </td>
                         <GrowthCell pct={p.wowPct} status={p.wowStatus} lastSale={p.lastSale} period="week" />
                         <GrowthCell pct={p.momPct} status={p.momStatus} lastSale={p.lastSale} period="month" />
+                        <TrendCell p={p} />
+                        <Sparkline values={p.weeklyPerDay} labels={data.weekLabels} />
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                          {p.unitsPerActiveDay.toFixed(1)}
+                          {/* Divided by the product's OWN active days, not the window's — a product
+                              listed for five of thirty days is not selling at a sixth of the rate. */}
+                          {m === 'gmv'
+                            ? rupees(p.activeDays ? p.gmv / p.activeDays : 0)
+                            : p.unitsPerActiveDay.toFixed(1)}
                           <span className="ml-1 text-ink-faint">({p.activeDays}d)</span>
                         </td>
-                        {cities.map(c => (
-                          <td key={c} className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                            {u(p.cities.find(x => x.city === c)?.units ?? 0)}
-                          </td>
-                        ))}
+                        {cities.map(c => {
+                          const cs = p.cities.find(x => x.city === c)
+                          return (
+                            <td key={c} className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                              {m === 'gmv' ? rupees(cs?.gmv ?? 0) : u(cs?.units ?? 0)}
+                            </td>
+                          )
+                        })}
                       </tr>
                     )
                   })}
                 </tbody>
               </table>
             </div>
+          </Card>
+
+          <Card className="mb-4 overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3">
+              <h2 className="text-sm font-bold text-ink">Categories</h2>
+              <p className="text-xs text-ink-faint">{data.categories.length} groups, by listing name · showing {MEASURE_INLINE[m]}</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
+                  <tr>
+                    <th className="px-4 py-2 text-left font-bold">Category</th>
+                    {/* Follows the same page-level Units/GMV toggle as the products table. */}
+                    <th className="px-3 py-2 text-right font-bold">{MEASURES[m]}</th>
+                    <th className="px-3 py-2 text-right font-bold">{MEASURES[m]} share</th>
+                    <th className="px-3 py-2 text-right font-bold">Avg price</th>
+                    <th className="px-3 py-2 text-right font-bold">Per day</th>
+                    <th className="px-3 py-2 text-right font-bold">WoW</th>
+                    <th className="px-3 py-2 text-right font-bold">MoM</th>
+                    <th className="px-3 py-2 text-right font-bold">Trend</th>
+                    <th className="px-3 py-2 text-left font-bold">Weekly</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {categories.map(c => (
+                    <tr key={c.category} className="border-b border-line-soft last:border-0">
+                      <td className="px-4 py-2">
+                        <span className="text-ink">{c.category}</span>
+                        <span className="ml-1.5 text-xs text-ink-faint">{c.products}</span>
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink">
+                        {m === 'gmv' ? rupees(c.gmv) : u(c.units)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                        {pct1(m === 'gmv' ? c.gmvShare : c.unitsShare)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(c.avgPrice)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                        {/* GMV/day divides by the same window length the units rate uses, rather
+                            than multiplying two already-rounded numbers. */}
+                        {m === 'gmv'
+                          ? rupees(data.window ? c.gmv / data.window.days : 0)
+                          : c.unitsPerDay.toFixed(1)}
+                      </td>
+                      <GrowthCell pct={c.wowPct} status={c.wowStatus} lastSale="" period="week" />
+                      <GrowthCell pct={c.momPct} status={c.momStatus} lastSale="" period="month" />
+                      <CategoryTrendCell c={c} />
+                      <Sparkline values={c.weeklyPerDay} labels={data.weekLabels} />
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="px-4 py-2 text-[11px] text-ink-faint">
+              Categories are keyword rules on the channel's listing name — FirstClub sends no product
+              master. An unmatched listing reports as "Other" rather than being forced into a group.
+            </p>
           </Card>
 
           {openProduct && (
@@ -759,7 +1018,11 @@ export default function ChannelSalesPage() {
                 <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
                   <div>
                     <h3 className="text-sm font-bold text-ink">{shortName(openProduct)}</h3>
-                    <p className="text-xs text-ink-faint">Every reported row behind this product</p>
+                    <p className="text-xs text-ink-faint">
+                      Every reported row behind this product
+                      {data?.window && <> · {fmtDay(data.window.from)} – {fmtDay(data.window.to)}</>}
+                      {city !== 'ALL' && <> · {city}</>}
+                    </p>
                   </div>
                   <button type="button" onClick={() => setOpenProduct(null)} className="text-ink-faint hover:text-ink">
                     <X size={18} />

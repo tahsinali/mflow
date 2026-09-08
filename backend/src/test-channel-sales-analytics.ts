@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { parseChannelSalesCsv } from './services/channelSalesParse'
-import { computeChannelSalesAnalytics, bucketPeriods, type SaleRowLite } from './services/channelSalesAnalytics'
+import {
+  computeChannelSalesAnalytics, bucketPeriods, linearFitEnds, type SaleRowLite,
+} from './services/channelSalesAnalytics'
 
 const real = () => parseChannelSalesCsv(
   readFileSync(join(__dirname, 'test/fixtures/firstclub-mtd-full.csv'), 'utf8')).rows as SaleRowLite[]
@@ -291,5 +293,212 @@ describe('growth status — new vs resumed vs dormant', () => {
     // Last sold 11 Aug; the final weeks of August are empty.
     expect(ww.wowPct).toBeNull()
     expect(ww.wowStatus).toBe('dormant')
+  })
+})
+
+// WoW/MoM answer "the latest week/month vs the one before" — a fact about the channel. They used to
+// be bucketed inside the date filter, so the SAME product reported a different MoM for every range
+// the reader picked. The in-range trend is the column that is allowed to move with the filter.
+describe('growth is anchored on all history, trend on the window', () => {
+  const r = (day: string, name: string, units: number): SaleRowLite =>
+    row(day, `sku-${name}`, name, 'BLR', units, units * 100)
+
+  // 8 aligned weeks: Mon 6 Jul – Sun 30 Aug. P runs at 10/day and doubles for the final week, so
+  // the latest week is exactly +100% on the one before, whatever window the reader picks.
+  const allRows: SaleRowLite[] = []
+  for (let i = 0; i < 56; i++) {
+    const d = new Date(Date.UTC(2026, 6, 6) + i * 86400000).toISOString().slice(0, 10)
+    allRows.push(r(d, 'Anchor', 10))
+    allRows.push(r(d, 'P', i >= 49 ? 20 : 10))
+  }
+  const wowOf = (a: ReturnType<typeof computeChannelSalesAnalytics>) =>
+    a.products.find(p => p.productName === 'P')!.wowPct
+
+  it('reports the same WoW whether the window is all history or a slice of it', () => {
+    const full = computeChannelSalesAnalytics(allRows, allRows)
+    // A narrow window that does not even contain the latest week.
+    const early = allRows.filter(x => x.saleDate <= new Date('2026-07-26T00:00:00.000Z'))
+    const sliced = computeChannelSalesAnalytics(early, allRows)
+    expect(wowOf(full)).toBe(100)
+    expect(wowOf(sliced)).toBe(100)
+  })
+
+  it('the in-range trend describes the window, not all history', () => {
+    // Two weeks at 10/day then one at 20/day: the fitted line rises across the window.
+    const win = allRows.filter(x =>
+      x.productName === 'P' && x.saleDate >= new Date('2026-08-10T00:00:00.000Z'))
+    const a = computeChannelSalesAnalytics(win, allRows)
+    const p = a.products.find(x => x.productName === 'P')!
+    expect(p.wowPct).toBe(100)              // unchanged by the filter
+    expect(p.rangeTrendPct).toBeGreaterThan(0)
+    expect(p.rangeFitEnd).toBeGreaterThan(p.rangeFitStart)
+    expect(p.weeklyPerDay).toEqual([10, 10, 20])
+  })
+
+  it('the trend is a FIT, not the first point against the last', () => {
+    // A flat run with one freak week in the middle. First-vs-last would read 0%; the fit reads the
+    // level shift the middle week creates, and neither endpoint alone can set the figure.
+    const r2 = (day: string, units: number) => r(day, 'Q', units)
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 28; i++) {
+      const d = new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(r2(d, i >= 7 && i < 14 ? 40 : 10))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const p = a.products.find(x => x.productName === 'Q')!
+    expect(p.weeklyPerDay).toEqual([10, 40, 10, 10])
+    expect(p.rangeTrendPct).toBeLessThan(0)   // the spike sits early, so the fitted line falls
+  })
+
+  it('a range with one weekly point cannot be fitted, so the trend is null not zero', () => {
+    const win = allRows.filter(x => x.saleDate >= new Date('2026-08-24T00:00:00.000Z'))
+    const a = computeChannelSalesAnalytics(win, allRows)
+    expect(a.weekLabels).toHaveLength(1)
+    expect(a.products.every(p => p.rangeTrendPct === null)).toBe(true)
+  })
+})
+
+describe('linearFitEnds', () => {
+  it('returns the fitted line’s own endpoints, not the data’s', () => {
+    // Rising 0,10,20,30: the fit is the data.
+    expect(linearFitEnds([0, 10, 20, 30])).toEqual({ start: 0, end: 30 })
+    // A single outlier does not become an endpoint: the line through 10,10,10,50 starts BELOW 10.
+    const f = linearFitEnds([10, 10, 10, 50])!
+    expect(f.start).toBeLessThan(10)
+    expect(f.end).toBeGreaterThan(10)
+  })
+
+  it('needs two points, and a flat series has no direction', () => {
+    expect(linearFitEnds([])).toBeNull()
+    expect(linearFitEnds([5])).toBeNull()
+    expect(linearFitEnds([7, 7, 7])).toEqual({ start: 7, end: 7 })
+  })
+})
+
+describe('weekly series behind the sparkline', () => {
+  const r = (day: string, name: string, units: number): SaleRowLite =>
+    row(day, `sku-${name}`, name, 'BLR', units, units * 100)
+
+  it('every product is bucketed across the SAME weeks as the window', () => {
+    // A sells all four weeks, B only in the first. B must still have four points, ending at zero —
+    // a shorter line would draw "stopped selling" as "no data".
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 28; i++) {
+      const d = new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(r(d, 'A', 10))
+      if (i < 7) rows.push(r(d, 'B', 5))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    expect(a.weekLabels).toHaveLength(4)
+    const A = a.products.find(p => p.productName === 'A')!
+    const B = a.products.find(p => p.productName === 'B')!
+    expect(A.weeklyPerDay).toEqual([10, 10, 10, 10])
+    expect(B.weeklyPerDay).toEqual([5, 0, 0, 0])
+    expect(B.weeklyPerDay).toHaveLength(a.weekLabels.length)
+  })
+
+  it('a fit that would end below zero is floored at -100%, not printed as -140%', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 28; i++) {
+      const d = new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(r(d, 'C', i < 7 ? 40 : i < 14 ? 20 : 0))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const c = a.products.find(p => p.productName === 'C')!
+    expect(c.rangeTrendPct).toBe(-100)
+    expect(c.rangeFitEnd).toBe(0)
+  })
+})
+
+describe('category rollups', () => {
+  const r = (day: string, name: string, units: number, gmv: number): SaleRowLite =>
+    row(day, `sku-${name}`, name, 'BLR', units, gmv)
+
+  const rows: SaleRowLite[] = []
+  for (let i = 0; i < 28; i++) {
+    const d = new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10)
+    rows.push(r(d, 'Mill Story Premium Sharbati Freshly Milled Flour 1 kg', 10, 1290))
+    rows.push(r(d, 'Mill Story Stone Grounded Haldi 100g', 20, 1380))
+  }
+  const a = computeChannelSalesAnalytics(rows, rows)
+
+  it('rolls products up by category, with both shares', () => {
+    expect(a.categories.map(c => c.category)).toEqual(['Wheat flour', 'Spices & powders'])
+    const [wheat, spice] = a.categories
+    // Two thirds of the UNITS are spice; less than a third of the VALUE. That gap is the whole
+    // reason both shares are reported, so pin it.
+    expect(spice.unitsShare).toBeCloseTo(2 / 3, 3)
+    expect(spice.gmvShare).toBeCloseTo(1380 / (1290 + 1380), 3)
+    expect(spice.avgPrice).toBe(69)
+    expect(wheat.avgPrice).toBe(129)
+    expect(a.categories.reduce((s, c) => s + c.units, 0)).toBe(a.summary.units)
+    expect(Math.round(a.categories.reduce((s, c) => s + c.gmv, 0))).toBe(Math.round(a.summary.gmv))
+  })
+
+  it('reports in a fixed order, not by size, so the table does not reshuffle', () => {
+    // Spice outsells wheat on units here, yet wheat still leads — CATEGORY_ORDER decides.
+    expect(a.categories[0].category).toBe('Wheat flour')
+    expect(a.categories[0].units).toBeLessThan(a.categories[1].units)
+  })
+
+  it('carries the same growth measures as a product row', () => {
+    for (const c of a.categories) {
+      expect(c.weeklyPerDay).toHaveLength(a.weekLabels.length)
+      expect(c.unitsPerDay).toBeGreaterThan(0)
+      expect(['change', 'new', 'resumed', 'dormant']).toContain(c.wowStatus)
+    }
+  })
+})
+
+describe('weeks clipped by the window edge', () => {
+  const r = (day: string, units: number): SaleRowLite =>
+    row(day, 'sku-P', 'P', 'BLR', units, units * 100)
+
+  it('are excluded from the series, so a 2-day sliver cannot set the trend', () => {
+    // Sat 1 Aug – Sun 2 Aug is a 2-day week running at 4x rate (the month-start spike), then four
+    // full weeks at a flat 10/day. Included, the fit reads a collapse that never happened.
+    const rows: SaleRowLite[] = [r('2026-08-01', 40), r('2026-08-02', 40)]
+    for (let i = 0; i < 28; i++) {
+      rows.push(r(new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10), 10))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const p = a.products[0]
+    expect(a.weekLabels).toHaveLength(4)          // the 2-day bucket is dropped
+    expect(p.weeklyPerDay).toEqual([10, 10, 10, 10])
+    expect(p.rangeTrendPct).toBe(0)               // flat, as it actually was
+  })
+})
+
+// One month of data used to make every product report "dormant" month-on-month, which reads as "it
+// stopped selling" when it means "we have not been here two months". That is a fact about our
+// record, not about the product, and it now has its own state.
+describe('not enough history is NOT dormancy', () => {
+  const r = (day: string, units: number): SaleRowLite =>
+    row(day, 'sku-P', 'P', 'BLR', units, units * 100)
+
+  it('a single calendar month reports no_prior for MoM, but still a real WoW', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 28; i++) {
+      rows.push(r(new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10), 10))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const p = a.products[0]
+    expect(p.momStatus).toBe('no_prior')
+    expect(p.momPct).toBeNull()
+    expect(p.wowStatus).toBe('change')      // four weeks IS enough for week-on-week
+    expect(a.categories.every(c => c.momStatus === 'no_prior')).toBe(true)
+  })
+
+  it('two months apart still reports dormancy where a product really stopped', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 60; i++) {
+      const d = new Date(Date.UTC(2026, 6, 1) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(row(d, 'sku-A', 'Anchor', 'BLR', 10, 1000))
+      if (i < 20) rows.push(r(d, 10))       // P sells in July only
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const p = a.products.find(x => x.productName === 'P')!
+    expect(p.momStatus).toBe('change')      // July -> August is a real -100%
+    expect(p.momPct).toBe(-100)
   })
 })

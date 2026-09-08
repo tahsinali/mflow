@@ -201,7 +201,9 @@ router.get('/me/wage', requireAuth, async (_req, res) => {
     // remaining Sunday as a working day for everyone, and counted the real off day of every
     // non-Sunday-off worker as one too. Same `isNonWorkingDay` the denominator and the payout use.
     const remainingWorkingDays = eachDate(shiftDate(today, 1), last)
-      .filter(d => !isNonWorkingDay(d, line.weeklyOffDay, cal.holidays))
+      // A daily worker observes no holidays — a holiday is a working day they are expected on, so
+      // it stays in this projection. Same rule the payout denominator uses.
+      .filter(d => !isNonWorkingDay(d, line.weeklyOffDay, cal.holidays, line.wageType !== 'daily'))
       .length
     const projectedEarned = line.partialMonth
       // Capped at the full wage: a month with more working days than the divisor must not project
@@ -368,11 +370,28 @@ router.post('/:month/bulk-disposition', requireAuth, async (req, res) => {
     const targets = await AttendanceDay.find(filter)
       .select('userId userName date').lean() as any[]
 
-    // Monthly employees only — a daily wager's leave already pays nothing and draws on nothing.
     const [wageTypes, tracking] = await Promise.all([
       wageTypesForWorkers(orgId, targets.map(d => d.userId)),
       leaveTrackingEnabled(orgId),
     ])
+
+    // A DAILY worker has no holidays — a holiday is an ordinary working day for them (Shobhit,
+    // 2026-09-07). Recording one would be a silent ZERO-PAY day: `holiday` is neither `present` nor
+    // `approved_leave`, so it earns nothing, while the date still counts in their working-day
+    // denominator. The picker no longer offers it, but a stale tab or a direct call still can, and
+    // a state the pay model cannot express must not be reachable through the API either.
+    if (disposition === 'holiday') {
+      const dailyNames = [...new Set(targets
+        .filter(d => (wageTypes.get(d.userId) ?? 'monthly') === 'daily')
+        .map(d => d.userName || d.userId))]
+      if (dailyNames.length) {
+        res.status(400).json({ error: 'holiday_not_applicable_to_daily', workers: dailyNames.slice(0, 10) })
+        return
+      }
+    }
+
+    // Leave BALANCES are a monthly-employee concept: a daily wager's paid leave earns them a day
+    // (services/payroll.ts) but draws on no accrued balance.
     const monthlyTargets = tracking
       ? targets.filter(d => (wageTypes.get(d.userId) ?? 'monthly') !== 'daily')
       : []

@@ -3,7 +3,7 @@ import { CalendarClock, Check, Home } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
 import {
   fetchQueue, setDisposition, fetchWfhQueue, decideWfh,
-  dispositionLabel, REASON_LABELS, LEAVE_TYPE_LABELS, EXCEPTION_LABELS, fmtDuration,
+  dispositionLabel, dispositionAllowed, REASON_LABELS, LEAVE_TYPE_LABELS, EXCEPTION_LABELS, fmtDuration,
   type QueueDay, type Disposition, type UnauthorisedReason, type LeaveType, type AttendanceDay,
 } from './api'
 
@@ -96,7 +96,7 @@ function DayCard({ day, leaveTracking, onDone }: {
       </div>
 
       <div className="mt-2 flex flex-wrap gap-2">
-        {CHOICES.map(c => (
+        {CHOICES.filter(c => dispositionAllowed(c.key, day.wageType)).map(c => (
           <button
             key={c.key}
             onClick={() => choose(c.key)}

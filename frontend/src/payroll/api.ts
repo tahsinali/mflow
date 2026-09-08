@@ -81,8 +81,11 @@ export interface PayrollLine {
   // Only meaningful when wageType === 'daily' — the present-day count that produced `earned`
   // (earned = dailyRate × presentDays). Unset for a monthly line. Working days only.
   presentDays?: number
-  /** Days worked on a non-working day — their weekly off, or a holiday. Never counted as a day and
-   *  never priced as one: the hours are overtime, already inside approvedOtMinutes/otPay. */
+  /** Working days approved as PAID leave — a daily worker earns a full day for these, same as a
+   *  worked day. 0 for a monthly worker, whose salary already covers them. */
+  paidLeaveDays?: number
+  /** Days worked on a non-working day — their weekly off, or (monthly only) a holiday. Never counted
+   *  as a day and never priced as one: the hours are overtime, already inside approvedOtMinutes. */
   offDayWorkedDays?: number
   offDayOtMinutes?: number
   unauthorisedDays: number

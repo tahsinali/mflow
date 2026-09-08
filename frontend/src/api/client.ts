@@ -199,6 +199,25 @@ export function apiErrorDetail(e: unknown): Record<string, unknown> {
   try { return JSON.parse(raw) } catch { return { error: raw } }
 }
 
+// Fetch an authenticated binary endpoint and SAVE it, honouring the filename the server put in
+// Content-Disposition. Preferred over apiDownload for a report the reader keeps or forwards: a blob
+// opened in a tab is named after a random UUID once saved.
+export async function apiDownloadFile(path: string, fallbackName: string): Promise<void> {
+  const token = await getToken()
+  const res = await fetch(`${BASE_URL}/api${path}`, { headers: { Authorization: `Bearer ${token}` } })
+  if (!res.ok) throw new Error(await res.text())
+  const cd = res.headers.get('Content-Disposition') ?? ''
+  const name = /filename="?([^"]+)"?/.exec(cd)?.[1] || fallbackName
+  const url = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+}
+
 // Fetch an authenticated binary endpoint (e.g. a generated PDF) and open it in a new tab.
 export async function apiDownload(path: string): Promise<void> {
   const token = await getToken()

@@ -54,11 +54,14 @@ async function main() {
 
   let proposed = 0, flagged = 0
   for (const r of rows) {
-    if (!isNonWorkingDay(r.date, offDays.get(r.userId), holidays)) continue
+    const l = byUid.get(r.userId)
+    if (!l) continue
+    // A daily worker observes no holidays, so a holiday shift is an ordinary working day and was
+    // never off-day overtime to begin with — see calendarDay.ts isNonWorkingDay.
+    if (!isNonWorkingDay(r.date, offDays.get(r.userId), holidays, l.wageType !== 'daily')) continue
     const st = otState(r)
     if (st !== 'approved' && st !== 'rejected') continue
-    const l = byUid.get(r.userId)
-    if (!l || l.wageType !== 'daily') continue
+    if (l.wageType !== 'daily') continue
 
     const shiftMin = (l.dailyHours || 8) * 60
     const worked = r.workedMinutes ?? 0

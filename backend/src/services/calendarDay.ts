@@ -48,7 +48,31 @@ export function isNonWorkingDay(
   date: string,
   weeklyOffDay: number | null | undefined,
   holidays: Set<string>,
+  // Does this worker OBSERVE the org's holiday calendar? Monthly does; DAILY DOES NOT.
+  //
+  // "Holidays are not a concept for [daily wage employees]. It's a working day, unless approved as
+  // a paid leave for them." (Shobhit, 2026-09-07.) A salaried month absorbs a public holiday by
+  // definition; a daily worker is paid for days worked, and the mill runs. So for a daily worker a
+  // holiday is an ordinary working day: it stays IN their working-day denominator, working it pays
+  // a normal day rather than overtime, and NOT working it is leave — paid or unpaid, somebody
+  // decides. Defaults true so every caller that has not been taught the distinction keeps the old
+  // monthly-shaped behaviour rather than silently reclassifying somebody's month.
+  observesHolidays = true,
 ): boolean {
-  if (holidays.has(date)) return true
+  if (observesHolidays && holidays.has(date)) return true
   return weeklyOffDay != null && weekdayOf(date) === weeklyOffDay
 }
+
+/** The two pay models, and the one place a raw `User.wageType` is normalised into them.
+ *
+ *  Lives in this leaf module for the same reason `holidayDates` does: `services/attendanceCalendar.ts`
+ *  needs it during materialization (a daily worker observes no holidays), and it cannot import
+ *  `services/wages.ts` to get it — wages.ts imports attendanceCalendar, so that edge is a require
+ *  cycle. wages.ts re-exports both from here, so "unset means monthly" stays a single definition.
+ *
+ *  Unset resolves to MONTHLY on purpose. Daily is the model that earns overtime and skips holidays;
+ *  defaulting an unconfigured person into it would hand them entitlements nobody decided on. */
+export type WageType = 'daily' | 'monthly'
+
+export const resolveWageType = (wageType?: string | null): WageType =>
+  (wageType === 'daily' ? 'daily' : 'monthly')
