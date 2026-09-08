@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '../api/client'
+import { apiDownloadFile, apiGet, apiPost } from '../api/client'
 
 export interface DayPoint {
   date: string; units: number; gmv: number
@@ -88,6 +88,9 @@ export const fetchAnalytics = (o: { from?: string; to?: string; city?: string })
 
 export const fetchProductRows = (productName: string, o: { from?: string; to?: string; city?: string }) =>
   apiGet<{ rows: SaleRow[] }>(`/channel-sales/rows${qs({ productName, ...o })}`)
+
+export const downloadPdf = (o: { from?: string; to?: string; city?: string }) =>
+  apiDownloadFile(`/channel-sales/pdf${qs(o)}`, 'channel-sales.pdf')
 
 export const uploadCsv = (csv: string, filename: string) =>
   apiPost<UploadResult>('/channel-sales/upload', { csv, filename })

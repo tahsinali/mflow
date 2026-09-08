@@ -4,6 +4,7 @@ import ChannelSale from '../models/ChannelSale'
 import { ChannelSalesParseError } from '../services/channelSalesParse'
 import { ingestChannelSalesCsv } from '../services/channelSalesIngest'
 import { getChannelSalesAnalytics, getChannelSalesCoverage } from '../services/channelSalesAnalytics'
+import { streamChannelSalesPdf } from '../services/channelSalesPdf'
 import ChannelSalesInsight from '../models/ChannelSalesInsight'
 import { buildInsightFacts, factSignature, generateInsights } from '../services/channelSalesInsights'
 
@@ -50,6 +51,29 @@ router.get('/analytics', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[channel-sales analytics]', err)
     res.status(500).json({ error: 'analytics_failed' })
+  }
+})
+
+// The same report as a PDF, for the people who read it in mail rather than in the app. Built from
+// the identical analytics call, so the printout cannot drift from the screen.
+router.get('/pdf', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const city = String(req.query.city ?? '').trim().toUpperCase()
+    const scoped = city && city !== 'ALL' ? city : undefined
+    const from = dayParam(req.query.from) ?? undefined
+    const to = dayParam(req.query.to) ?? undefined
+    const a = await getChannelSalesAnalytics(res.locals.orgId, channelOf(req.query.channel), { from, to, city: scoped })
+    // The cached note only — generating one here would put an LLM call on a download click.
+    const doc = await ChannelSalesInsight.findOne({
+      orgId: res.locals.orgId,
+      channel: channelOf(req.query.channel),
+      scopeKey: scopeKeyOf(from ? String(req.query.from) : '', to ? String(req.query.to) : '', city),
+    }).lean() as any
+    streamChannelSalesPdf(res, a, { city, insight: doc?.text ?? null })
+  } catch (err) {
+    console.error('[channel-sales pdf]', err)
+    if (!res.headersSent) res.status(500).json({ error: 'pdf_failed' })
   }
 })
 

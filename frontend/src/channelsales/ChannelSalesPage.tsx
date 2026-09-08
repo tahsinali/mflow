@@ -2,14 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell, LabelList,
 } from 'recharts'
-import { Upload, TrendingUp, TrendingDown, X, Sparkles, RefreshCw } from 'lucide-react'
+import { Upload, TrendingUp, TrendingDown, X, Sparkles, RefreshCw, FileText } from 'lucide-react'
 import Card from '../ui/Card'
 import SegmentedControl from '../ui/SegmentedControl'
 import { useChartTheme } from '../ui/chartTheme'
 import { useStickyState } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import {
-  fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
+  downloadPdf, fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
   type Analytics, type Coverage, type GrowthStatus, type Insights, type PeriodPoint, type ProductStat,
   type SaleRow, type UploadResult,
 } from './api'
@@ -342,6 +342,7 @@ export default function ChannelSalesPage() {
   const [insightBusy, setInsightBusy] = useState(false)
   const autoGen = useRef(false)
 
+  const [pdfBusy, setPdfBusy] = useState(false)
   const [openProduct, setOpenProduct] = useState<string | null>(null)
   const [productRows, setProductRows] = useState<SaleRow[] | null>(null)
 
@@ -420,6 +421,14 @@ export default function ChannelSalesPage() {
       setUploading(false)
       if (fileRef.current) fileRef.current.value = ''
     }
+  }
+
+  // The PDF is rendered server-side from the same analytics call the page made, so the print and the
+  // screen cannot disagree. It carries whatever AI note is already cached for this scope — generating
+  // one here would hang a download click on an LLM call.
+  const onPdf = async () => {
+    setPdfBusy(true)
+    try { await downloadPdf(scope) } catch { setErr('Could not build the PDF.') } finally { setPdfBusy(false) }
   }
 
   const openRows = async (productName: string) => {
@@ -532,6 +541,14 @@ export default function ChannelSalesPage() {
               <Upload size={14} />{uploading ? 'Reading…' : 'Upload report'}
             </button>
             {hasData && <CsvButton onClick={exportCsv} />}
+            {hasData && (
+              <button
+                type="button" onClick={() => void onPdf()} disabled={pdfBusy}
+                className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-ink-soft hover:bg-surface-alt disabled:opacity-40"
+              >
+                <FileText size={13} /> {pdfBusy ? 'Building…' : 'Download PDF'}
+              </button>
+            )}
           </div>
         </div>
 
