@@ -31,7 +31,9 @@ const shortName = (s: string) => s.replace(/^Mill Story\s+(Mill Story\s+)?/i, ''
 
 // Growth that has no percentage means one of three things, and "—" told the reader they were the
 // same. Print the word instead, exactly as the table's chips do.
-const STATUS_WORD: Record<string, string> = { new: 'new', resumed: 'back', dormant: 'dormant' }
+const STATUS_WORD: Record<string, string> = {
+  new: 'new', resumed: 'back', dormant: 'dormant', no_prior: 'no prior',
+}
 const growthText = (p: number | null, status: string): string =>
   status === 'change' && p !== null ? signed(p) : (STATUS_WORD[status] ?? PH)
 

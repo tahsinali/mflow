@@ -468,3 +468,37 @@ describe('weeks clipped by the window edge', () => {
     expect(p.rangeTrendPct).toBe(0)               // flat, as it actually was
   })
 })
+
+// One month of data used to make every product report "dormant" month-on-month, which reads as "it
+// stopped selling" when it means "we have not been here two months". That is a fact about our
+// record, not about the product, and it now has its own state.
+describe('not enough history is NOT dormancy', () => {
+  const r = (day: string, units: number): SaleRowLite =>
+    row(day, 'sku-P', 'P', 'BLR', units, units * 100)
+
+  it('a single calendar month reports no_prior for MoM, but still a real WoW', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 28; i++) {
+      rows.push(r(new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10), 10))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const p = a.products[0]
+    expect(p.momStatus).toBe('no_prior')
+    expect(p.momPct).toBeNull()
+    expect(p.wowStatus).toBe('change')      // four weeks IS enough for week-on-week
+    expect(a.categories.every(c => c.momStatus === 'no_prior')).toBe(true)
+  })
+
+  it('two months apart still reports dormancy where a product really stopped', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 60; i++) {
+      const d = new Date(Date.UTC(2026, 6, 1) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(row(d, 'sku-A', 'Anchor', 'BLR', 10, 1000))
+      if (i < 20) rows.push(r(d, 10))       // P sells in July only
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const p = a.products.find(x => x.productName === 'P')!
+    expect(p.momStatus).toBe('change')      // July -> August is a real -100%
+    expect(p.momPct).toBe(-100)
+  })
+})

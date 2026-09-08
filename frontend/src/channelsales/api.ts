@@ -4,7 +4,7 @@ export interface DayPoint {
   date: string; units: number; gmv: number
   byCity: Record<string, { units: number; gmv: number }>
 }
-export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant'
+export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant' | 'no_prior'
 
 export interface PeriodPoint {
   key: string; label: string; from: string; to: string

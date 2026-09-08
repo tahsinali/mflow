@@ -29,7 +29,7 @@ export interface PeriodPoint {
   changePct: number | null
 }
 
-export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant'
+export type GrowthStatus = 'change' | 'new' | 'resumed' | 'dormant' | 'no_prior'
 
 export interface DayPoint {
   date: string; units: number; gmv: number
@@ -59,7 +59,11 @@ export interface ProductStat {
    *   'change'  — a real percentage; wowPct/momPct is set
    *   'new'     — this product's FIRST EVER sale (in this window) is in the latest period
    *   'resumed' — sold earlier, nothing in the prior period, selling again now
-   *   'dormant' — nothing in either the latest or the prior period; it has stopped
+   *   'dormant'  — nothing in either the latest or the prior period; it has stopped
+   *   'no_prior' — the CHANNEL has less than two of these periods on record, so nobody has a
+   *                figure. Distinct from dormant, which is a fact about the product: with one
+   *                month of data every product reported "dormant" month-on-month, which read as
+   *                "it stopped selling" when it meant "we have not been here two months".
    */
   wowStatus: GrowthStatus
   momStatus: GrowthStatus
@@ -357,7 +361,9 @@ export function computeChannelSalesAnalytics(
     own: SaleRowLite[], grain: 'week' | 'month',
   ): { pct: number | null; status: GrowthStatus } => {
     const pts = bucketPeriods(own, allFrom, allTo, grain)
-    if (pts.length < 2) return { pct: null, status: 'dormant' }
+    // Buckets span ALL history regardless of this product's rows, so fewer than two means the
+    // channel itself has not been recorded for two periods — not that this product went quiet.
+    if (pts.length < 2) return { pct: null, status: 'no_prior' }
     const last = pts[pts.length - 1], prior = pts[pts.length - 2]
     if (prior.units > 0) return { pct: last.changePct, status: 'change' }
     if (last.units <= 0) return { pct: null, status: 'dormant' }

@@ -131,17 +131,21 @@ function GrowthTile({ label, change, need }: {
 // A growth cell. A bare "—" told the reader that a brand-new launch and a product dead for months
 // were the same thing; each no-percentage case now says which it is.
 const STATUS_LABEL: Record<Exclude<GrowthStatus, 'change'>, string> = {
-  new: 'new', resumed: 'back', dormant: 'dormant',
+  new: 'new', resumed: 'back', dormant: 'dormant', no_prior: 'no prior',
 }
 const STATUS_TONE: Record<Exclude<GrowthStatus, 'change'>, string> = {
   new: 'bg-accent-soft text-accent',
   resumed: 'bg-good-soft text-good',
   dormant: 'bg-line text-ink-faint',
+  // Deliberately the flattest of the four: it is a statement about our own record, not about the
+  // product, and it should not read as a verdict on anything.
+  no_prior: 'bg-surface-alt text-ink-faint',
 }
 const STATUS_HELP: Record<Exclude<GrowthStatus, 'change'>, string> = {
   new: 'First sales in the latest period — no prior period to compare against',
   resumed: 'Sold before, went quiet, selling again — the previous period was empty',
   dormant: 'No sales in the latest period or the one before it',
+  no_prior: 'We hold less than two of these periods for the channel — there is no earlier one to compare against',
 }
 function GrowthCell({ pct, status, lastSale, period }: {
   pct: number | null; status: GrowthStatus; lastSale: string; period: string
