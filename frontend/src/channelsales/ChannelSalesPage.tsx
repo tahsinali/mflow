@@ -232,16 +232,21 @@ function Sparkline({ values, labels }: { values: number[]; labels: string[] }) {
 // Table sorting. `key` is a column id; city columns are 'city:BLR' etc. so the dynamic columns sort
 // through the same path as the fixed ones.
 type SortDir = 'asc' | 'desc'
-const sortValue = (p: ProductStat, key: string): number | string | null => {
+// The value/share/per-day/city columns hold whichever measure is on screen, so they sort by it too —
+// otherwise the GMV view would list GMV numbers in units order.
+const sortValue = (p: ProductStat, key: string, m: Measure): number | string | null => {
+  const own = measureValue(m, p.units, p.gmv)
   if (key === 'product') return p.productName.toLowerCase()
-  if (key === 'units' || key === 'unitsShare') return p.units
-  if (key === 'gmv' || key === 'gmvShare') return p.gmv
+  if (key === 'value' || key === 'share') return own
   if (key === 'wow') return p.wowPct
   if (key === 'mom') return p.momPct
   if (key === 'trend') return p.rangeTrendPct
   if (key === 'avgPrice') return p.avgPrice
-  if (key === 'perActiveDay') return p.unitsPerActiveDay
-  if (key.startsWith('city:')) return p.cities.find(c => c.city === key.slice(5))?.units ?? 0
+  if (key === 'perActiveDay') return p.activeDays ? own / p.activeDays : 0
+  if (key.startsWith('city:')) {
+    const c = p.cities.find(x => x.city === key.slice(5))
+    return c ? measureValue(m, c.units, c.gmv) : 0
+  }
   return null
 }
 
@@ -365,10 +370,12 @@ export default function ChannelSalesPage() {
   const m = (measure === 'gmv' ? 'gmv' : 'units') as Measure
   const [grain, setGrain] = useStickyState('channelSales.grain', 'day')
   const g = (['day', 'week', 'month'].includes(grain) ? grain : 'day') as Grain
-  // 'value'/'share' were the old measure-dependent columns; a browser that saved one of them still
-  // has it in local storage, and it now matches no column at all — read it as Units.
-  const [sortRaw, setSort] = useStickyState('channelSales.sort', 'units')
-  const sort = (sortRaw === 'value' || sortRaw === 'share') ? 'units' : sortRaw
+  // 'units'/'gmv'/'unitsShare'/'gmvShare' were the four fixed columns; a browser that saved one of
+  // them still has it in local storage, and it now matches no column — fold it onto its successor.
+  const [sortRaw, setSort] = useStickyState('channelSales.sort', 'value')
+  const sort = sortRaw === 'units' || sortRaw === 'gmv' ? 'value'
+    : sortRaw === 'unitsShare' || sortRaw === 'gmvShare' ? 'share'
+    : sortRaw
   const [sortDir, setSortDir] = useStickyState('channelSales.sortDir', 'desc')
   const dir = (sortDir === 'asc' ? 'asc' : 'desc') as SortDir
   // Clicking the active column flips direction; a new column starts at its natural end — biggest
@@ -522,7 +529,7 @@ export default function ChannelSalesPage() {
     const rows = [...(data?.products ?? [])]
     const sign = dir === 'asc' ? 1 : -1
     return rows.sort((a, b) => {
-      const av = sortValue(a, sort), bv = sortValue(b, sort)
+      const av = sortValue(a, sort, m), bv = sortValue(b, sort, m)
       // A null WoW/MoM means "no comparable prior period", not a value — it sinks to the bottom in
       // BOTH directions rather than sorting as if it were zero.
       if (av === null && bv === null) return 0
@@ -531,12 +538,13 @@ export default function ChannelSalesPage() {
       if (typeof av === 'string' || typeof bv === 'string') return sign * String(av).localeCompare(String(bv))
       return sign * (av - bv)
     })
-  }, [data, sort, dir])
+  }, [data, sort, dir, m])
 
   // Scale for the share bars: the largest value in the table, NOT the first row — the first row is
   // only the maximum while the table happens to be sorted by that column.
   const maxProduct = useMemo(
-    () => (data?.products ?? []).reduce((mx, p) => Math.max(mx, p.units), 0), [data])
+    () => (data?.products ?? []).reduce((mx, p) => Math.max(mx, measureValue(m, p.units, p.gmv)), 0),
+    [data, m])
 
   const exportCsv = () => {
     if (!data) return
@@ -839,7 +847,8 @@ export default function ChannelSalesPage() {
             <div className="flex items-center justify-between px-4 py-3">
               <h2 className="text-sm font-bold text-ink">Products</h2>
               <p className="text-xs text-ink-faint">
-                {products.length} grouped by name · WoW/MoM are all-time; Trend and Weekly cover the range
+                {products.length} grouped by name · showing {MEASURE_INLINE[m]} · WoW/MoM are
+                all-time, Trend and Weekly cover the range — all four on units/day
               </p>
             </div>
             <div className="overflow-x-auto">
@@ -847,14 +856,12 @@ export default function ChannelSalesPage() {
                 <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
                   <tr>
                     <SortHeader id="product" label="Product" align="left" sort={sort} dir={dir} onSort={onSort} />
-                    {/* Units AND GMV, always both. They answer different questions — units is pack
-                        events on the line, GMV is what the shopper paid — and the gap between a
-                        product's two shares is its price point. Hiding one behind a toggle is how a
-                        36%-of-units, 17%-of-GMV category reads as a problem. */}
-                    <SortHeader id="units" label="Units" sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="gmv" label="GMV" sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="unitsShare" label="Units share" sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="gmvShare" label="GMV share" sort={sort} dir={dir} onSort={onSort} />
+                    {/* One measure at a time — the Units/GMV toggle at the top of the page switches
+                        the whole table, so the value, the share, the per-day rate and every city
+                        column all read in the same unit. Avg price stays: it is the bridge between
+                        the two views, and it explains any gap between a product's two shares. */}
+                    <SortHeader id="value" label={MEASURES[m]} sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="share" label={`${MEASURES[m]} share`} sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="wow" label="WoW" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="mom" label="MoM" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="trend" label="Trend" sort={sort} dir={dir} onSort={onSort} />
@@ -887,35 +894,45 @@ export default function ChannelSalesPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-right tabular-nums text-ink">{u(p.units)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums text-ink">{rupees(p.gmv)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-ink">
+                          {m === 'gmv' ? rupees(p.gmv) : u(p.units)}
+                        </td>
                         <td className="px-3 py-2 text-right">
                           <div className="flex items-center justify-end gap-1.5">
-                            <span className="tabular-nums text-ink-soft">{pct1(p.unitsShare)}</span>
-                            {/* The bar always scales on UNITS, so the column reads as one ranking. */}
+                            <span className="tabular-nums text-ink-soft">
+                              {pct1(m === 'gmv' ? p.gmvShare : p.unitsShare)}
+                            </span>
+                            {/* The bar scales on the measure on screen, so it always agrees with the
+                                percentage beside it. */}
                             <span className="h-1.5 w-12 overflow-hidden rounded-full bg-line">
                               <span
                                 className="block h-full rounded-full"
-                                style={{ width: `${maxProduct ? (p.units / maxProduct) * 100 : 0}%`, background: chart.series[0] }}
+                                style={{ width: `${maxProduct ? (measureValue(m, p.units, p.gmv) / maxProduct) * 100 : 0}%`, background: chart.series[0] }}
                               />
                             </span>
                           </div>
                         </td>
-                        <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{pct1(p.gmvShare)}</td>
                         <GrowthCell pct={p.wowPct} status={p.wowStatus} lastSale={p.lastSale} period="week" />
                         <GrowthCell pct={p.momPct} status={p.momStatus} lastSale={p.lastSale} period="month" />
                         <TrendCell p={p} />
                         <Sparkline values={p.weeklyPerDay} labels={data.weekLabels} />
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                          {p.unitsPerActiveDay.toFixed(1)}
+                          {/* Divided by the product's OWN active days, not the window's — a product
+                              listed for five of thirty days is not selling at a sixth of the rate. */}
+                          {m === 'gmv'
+                            ? rupees(p.activeDays ? p.gmv / p.activeDays : 0)
+                            : p.unitsPerActiveDay.toFixed(1)}
                           <span className="ml-1 text-ink-faint">({p.activeDays}d)</span>
                         </td>
-                        {cities.map(c => (
-                          <td key={c} className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                            {u(p.cities.find(x => x.city === c)?.units ?? 0)}
-                          </td>
-                        ))}
+                        {cities.map(c => {
+                          const cs = p.cities.find(x => x.city === c)
+                          return (
+                            <td key={c} className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                              {m === 'gmv' ? rupees(cs?.gmv ?? 0) : u(cs?.units ?? 0)}
+                            </td>
+                          )
+                        })}
                       </tr>
                     )
                   })}
@@ -927,17 +944,16 @@ export default function ChannelSalesPage() {
           <Card className="mb-4 overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3">
               <h2 className="text-sm font-bold text-ink">Categories</h2>
-              <p className="text-xs text-ink-faint">{data.categories.length} groups, by listing name</p>
+              <p className="text-xs text-ink-faint">{data.categories.length} groups, by listing name · showing {MEASURE_INLINE[m]}</p>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
                   <tr>
                     <th className="px-4 py-2 text-left font-bold">Category</th>
-                    <th className="px-3 py-2 text-right font-bold">Units</th>
-                    <th className="px-3 py-2 text-right font-bold">GMV</th>
-                    <th className="px-3 py-2 text-right font-bold">Units share</th>
-                    <th className="px-3 py-2 text-right font-bold">GMV share</th>
+                    {/* Follows the same page-level Units/GMV toggle as the products table. */}
+                    <th className="px-3 py-2 text-right font-bold">{MEASURES[m]}</th>
+                    <th className="px-3 py-2 text-right font-bold">{MEASURES[m]} share</th>
                     <th className="px-3 py-2 text-right font-bold">Avg price</th>
                     <th className="px-3 py-2 text-right font-bold">Per day</th>
                     <th className="px-3 py-2 text-right font-bold">WoW</th>
@@ -953,15 +969,20 @@ export default function ChannelSalesPage() {
                         <span className="text-ink">{c.category}</span>
                         <span className="ml-1.5 text-xs text-ink-faint">{c.products}</span>
                       </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink">{u(c.units)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink">{rupees(c.gmv)}</td>
-                      {/* Both shares, always, side by side. The gap between them is the point: a
-                          cheap 100g line MUST hold more of the units than of the value, and reading
-                          one without the other is how that gets mistaken for a problem. */}
-                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{pct1(c.unitsShare)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{pct1(c.gmvShare)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink">
+                        {m === 'gmv' ? rupees(c.gmv) : u(c.units)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                        {pct1(m === 'gmv' ? c.gmvShare : c.unitsShare)}
+                      </td>
                       <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(c.avgPrice)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{c.unitsPerDay.toFixed(1)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                        {/* GMV/day divides by the same window length the units rate uses, rather
+                            than multiplying two already-rounded numbers. */}
+                        {m === 'gmv'
+                          ? rupees(data.window ? c.gmv / data.window.days : 0)
+                          : c.unitsPerDay.toFixed(1)}
+                      </td>
                       <GrowthCell pct={c.wowPct} status={c.wowStatus} lastSale="" period="week" />
                       <GrowthCell pct={c.momPct} status={c.momStatus} lastSale="" period="month" />
                       <CategoryTrendCell c={c} />
