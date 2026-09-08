@@ -232,9 +232,10 @@ function Sparkline({ values, labels }: { values: number[]; labels: string[] }) {
 // Table sorting. `key` is a column id; city columns are 'city:BLR' etc. so the dynamic columns sort
 // through the same path as the fixed ones.
 type SortDir = 'asc' | 'desc'
-const sortValue = (p: ProductStat, key: string, m: Measure): number | string | null => {
+const sortValue = (p: ProductStat, key: string): number | string | null => {
   if (key === 'product') return p.productName.toLowerCase()
-  if (key === 'value' || key === 'share') return measureValue(m, p.units, p.gmv)
+  if (key === 'units' || key === 'unitsShare') return p.units
+  if (key === 'gmv' || key === 'gmvShare') return p.gmv
   if (key === 'wow') return p.wowPct
   if (key === 'mom') return p.momPct
   if (key === 'trend') return p.rangeTrendPct
@@ -364,7 +365,10 @@ export default function ChannelSalesPage() {
   const m = (measure === 'gmv' ? 'gmv' : 'units') as Measure
   const [grain, setGrain] = useStickyState('channelSales.grain', 'day')
   const g = (['day', 'week', 'month'].includes(grain) ? grain : 'day') as Grain
-  const [sort, setSort] = useStickyState('channelSales.sort', 'value')
+  // 'value'/'share' were the old measure-dependent columns; a browser that saved one of them still
+  // has it in local storage, and it now matches no column at all — read it as Units.
+  const [sortRaw, setSort] = useStickyState('channelSales.sort', 'units')
+  const sort = (sortRaw === 'value' || sortRaw === 'share') ? 'units' : sortRaw
   const [sortDir, setSortDir] = useStickyState('channelSales.sortDir', 'desc')
   const dir = (sortDir === 'asc' ? 'asc' : 'desc') as SortDir
   // Clicking the active column flips direction; a new column starts at its natural end — biggest
@@ -518,7 +522,7 @@ export default function ChannelSalesPage() {
     const rows = [...(data?.products ?? [])]
     const sign = dir === 'asc' ? 1 : -1
     return rows.sort((a, b) => {
-      const av = sortValue(a, sort, m), bv = sortValue(b, sort, m)
+      const av = sortValue(a, sort), bv = sortValue(b, sort)
       // A null WoW/MoM means "no comparable prior period", not a value — it sinks to the bottom in
       // BOTH directions rather than sorting as if it were zero.
       if (av === null && bv === null) return 0
@@ -527,13 +531,12 @@ export default function ChannelSalesPage() {
       if (typeof av === 'string' || typeof bv === 'string') return sign * String(av).localeCompare(String(bv))
       return sign * (av - bv)
     })
-  }, [data, m, sort, dir])
+  }, [data, sort, dir])
 
   // Scale for the share bars: the largest value in the table, NOT the first row — the first row is
   // only the maximum while the table happens to be sorted by that column.
   const maxProduct = useMemo(
-    () => (data?.products ?? []).reduce((mx, p) => Math.max(mx, measureValue(m, p.units, p.gmv)), 0),
-    [data, m])
+    () => (data?.products ?? []).reduce((mx, p) => Math.max(mx, p.units), 0), [data])
 
   const exportCsv = () => {
     if (!data) return
@@ -549,6 +552,7 @@ export default function ChannelSalesPage() {
       { header: 'MoM status', value: r => r.momStatus },
       { header: 'Trend % in range (units/day)', value: r => (r.rangeTrendPct ?? '') },
       { header: 'Units share', value: r => r.unitsShare },
+      { header: 'GMV share', value: r => r.gmvShare },
       { header: 'Active days', value: r => r.activeDays },
       { header: 'Units per active day', value: r => r.unitsPerActiveDay },
       { header: 'First sale', value: r => r.firstSale },
@@ -843,8 +847,14 @@ export default function ChannelSalesPage() {
                 <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
                   <tr>
                     <SortHeader id="product" label="Product" align="left" sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="value" label={MEASURES[m]} sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="share" label="Share" sort={sort} dir={dir} onSort={onSort} />
+                    {/* Units AND GMV, always both. They answer different questions — units is pack
+                        events on the line, GMV is what the shopper paid — and the gap between a
+                        product's two shares is its price point. Hiding one behind a toggle is how a
+                        36%-of-units, 17%-of-GMV category reads as a problem. */}
+                    <SortHeader id="units" label="Units" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="gmv" label="GMV" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="unitsShare" label="Units share" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="gmvShare" label="GMV share" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="wow" label="WoW" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="mom" label="MoM" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="trend" label="Trend" sort={sort} dir={dir} onSort={onSort} />
@@ -860,8 +870,6 @@ export default function ChannelSalesPage() {
                 </thead>
                 <tbody>
                   {products.map(p => {
-                    const v = measureValue(m, p.units, p.gmv)
-                    const share = m === 'units' ? p.unitsShare : p.gmvShare
                     return (
                       <tr
                         key={p.productName}
@@ -879,20 +887,21 @@ export default function ChannelSalesPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-right tabular-nums text-ink">
-                          {m === 'units' ? u(v) : rupees(v)}
-                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums text-ink">{u(p.units)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-ink">{rupees(p.gmv)}</td>
                         <td className="px-3 py-2 text-right">
                           <div className="flex items-center justify-end gap-1.5">
-                            <span className="tabular-nums text-ink-soft">{pct1(share)}</span>
+                            <span className="tabular-nums text-ink-soft">{pct1(p.unitsShare)}</span>
+                            {/* The bar always scales on UNITS, so the column reads as one ranking. */}
                             <span className="h-1.5 w-12 overflow-hidden rounded-full bg-line">
                               <span
                                 className="block h-full rounded-full"
-                                style={{ width: `${maxProduct ? (v / maxProduct) * 100 : 0}%`, background: chart.series[0] }}
+                                style={{ width: `${maxProduct ? (p.units / maxProduct) * 100 : 0}%`, background: chart.series[0] }}
                               />
                             </span>
                           </div>
                         </td>
+                        <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{pct1(p.gmvShare)}</td>
                         <GrowthCell pct={p.wowPct} status={p.wowStatus} lastSale={p.lastSale} period="week" />
                         <GrowthCell pct={p.momPct} status={p.momStatus} lastSale={p.lastSale} period="month" />
                         <TrendCell p={p} />
@@ -925,7 +934,8 @@ export default function ChannelSalesPage() {
                 <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
                   <tr>
                     <th className="px-4 py-2 text-left font-bold">Category</th>
-                    <th className="px-3 py-2 text-right font-bold">{MEASURES[m]}</th>
+                    <th className="px-3 py-2 text-right font-bold">Units</th>
+                    <th className="px-3 py-2 text-right font-bold">GMV</th>
                     <th className="px-3 py-2 text-right font-bold">Units share</th>
                     <th className="px-3 py-2 text-right font-bold">GMV share</th>
                     <th className="px-3 py-2 text-right font-bold">Avg price</th>
@@ -943,9 +953,8 @@ export default function ChannelSalesPage() {
                         <span className="text-ink">{c.category}</span>
                         <span className="ml-1.5 text-xs text-ink-faint">{c.products}</span>
                       </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink">
-                        {m === 'units' ? u(c.units) : rupees(c.gmv)}
-                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink">{u(c.units)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink">{rupees(c.gmv)}</td>
                       {/* Both shares, always, side by side. The gap between them is the point: a
                           cheap 100g line MUST hold more of the units than of the value, and reading
                           one without the other is how that gets mistaken for a problem. */}
