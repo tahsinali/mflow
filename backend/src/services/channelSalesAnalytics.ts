@@ -1,4 +1,5 @@
 import ChannelSale from '../models/ChannelSale'
+import { CATEGORY_ORDER, categoryOf } from './channelSalesCategories'
 
 // Analytics over channel sell-through. Everything here is computed from the channel's own export and
 // nothing else — no join to our POs, jobs or dispatch.
@@ -99,6 +100,28 @@ export interface Mover {
   priorUnits: number
 }
 
+/**
+ * A category rollup carrying the SAME measures as a product row, computed the same way — so the
+ * category table and the product table can be read against each other without a mental conversion.
+ * Categories come from keyword rules on the listing name (see channelSalesCategories).
+ */
+export interface CategoryStat {
+  category: string
+  products: number
+  units: number
+  gmv: number
+  unitsShare: number
+  gmvShare: number
+  avgPrice: number
+  unitsPerDay: number
+  wowPct: number | null
+  wowStatus: GrowthStatus
+  momPct: number | null
+  momStatus: GrowthStatus
+  rangeTrendPct: number | null
+  weeklyPerDay: number[]
+}
+
 export interface ChannelSalesAnalytics {
   window: { from: string; to: string; days: number } | null
   summary: {
@@ -110,6 +133,7 @@ export interface ChannelSalesAnalytics {
   daily: DayPoint[]
   cities: CitySplit[]
   products: ProductStat[]
+  categories: CategoryStat[]
   movers: { risers: Mover[]; fallers: Mover[]; split: { priorFrom: string; priorTo: string; recentFrom: string; recentTo: string } | null }
   /** Week-over-week and month-over-month series for the whole channel, inside the window. */
   periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
@@ -240,7 +264,8 @@ export function computeChannelSalesAnalytics(
   const empty: ChannelSalesAnalytics = {
     window: null,
     summary: { units: 0, gmv: 0, avgPrice: 0, unitsPerDay: 0, products: 0, channelSkus: 0, top5UnitsShare: 0 },
-    daily: [], cities: [], products: [], movers: { risers: [], fallers: [], split: null },
+    daily: [], cities: [], products: [], categories: [],
+    movers: { risers: [], fallers: [], split: null },
     periods: { weekly: [], monthly: [] },
     periodsAllTime: { weekly: [], monthly: [] },
     weekLabels: [],
@@ -328,8 +353,9 @@ export function computeChannelSalesAnalytics(
   const allTo = new Date(Math.max(...allTs))
   // A null percentage has three quite different causes, and reporting all three as "—" told the
   // reader that a brand-new launch and a product dead for three months were the same thing.
-  const growth = (name: string, grain: 'week' | 'month'): { pct: number | null; status: GrowthStatus } => {
-    const own = byProduct.get(name) ?? []
+  const growthOf = (
+    own: SaleRowLite[], grain: 'week' | 'month',
+  ): { pct: number | null; status: GrowthStatus } => {
     const pts = bucketPeriods(own, allFrom, allTo, grain)
     if (pts.length < 2) return { pct: null, status: 'dormant' }
     const last = pts[pts.length - 1], prior = pts[pts.length - 2]
@@ -351,14 +377,25 @@ export function computeChannelSalesAnalytics(
   // (via `from`/`to`, not its own first and last sale), so the sparklines are comparable and a
   // product that stopped selling shows the drop to zero rather than a shorter line.
   const windowWeeks = bucketPeriods(rows, from, to, 'week')
-  const weekLabels = windowWeeks.map(w => w.label)
-  const seriesFor = (name: string): number[] =>
-    bucketPeriods(byWindowProduct.get(name) ?? [], from, to, 'week').map(w => w.perDay)
+  // A week clipped by the window edge is a thin rate estimate, and a thin estimate at an edge is
+  // exactly where a fitted line is most easily wrecked: a range starting on the 1st catches the
+  // month-start spike (index 173 against an average day) as a 2-day bucket running at double rate,
+  // and the fit then reads a 74% collapse that did not happen. Keep only buckets covering at least
+  // half their span — the same rule the page's headline growth already uses — for BOTH the fit and
+  // the drawn line, so the number and the shape are always the same points.
+  const keptWeeks = windowWeeks.map((w, i) => (w.days >= 4 ? i : -1)).filter(i => i >= 0)
+  const weekLabels = keptWeeks.map(i => windowWeeks[i].label)
+  const seriesOf = (own: SaleRowLite[]): number[] => {
+    const pts = bucketPeriods(own, from, to, 'week')
+    return keptWeeks.map(i => pts[i].perDay)
+  }
+  const seriesFor = (name: string): number[] => seriesOf(byWindowProduct.get(name) ?? [])
 
   const products: ProductStat[] = [...prod.entries()].map(([productName, a]) => {
     // Bucketing is the expensive part; do it once per grain rather than once per field.
-    const wow = growth(productName, 'week')
-    const mom = growth(productName, 'month')
+    const own = byProduct.get(productName) ?? []
+    const wow = growthOf(own, 'week')
+    const mom = growthOf(own, 'month')
     const series = seriesFor(productName)
     const fit = linearFitEnds(series)
     return {
@@ -388,6 +425,51 @@ export function computeChannelSalesAnalytics(
     }
   }).sort((x, y) => y.units - x.units)
 
+  // Category rollups. Growth is computed from the category's OWN rows (all history for wow/mom, the
+  // window for the trend and the sparkline) rather than by averaging its products' percentages — an
+  // average of percentages is not a percentage of the total, and the two disagree most exactly where
+  // a category is one big product and a tail of small ones.
+  const catRows = new Map<string, SaleRowLite[]>()          // all history, for wow/mom
+  for (const r of allRows) {
+    const k = categoryOf(r.productName)
+    const list = catRows.get(k)
+    if (list) list.push(r); else catRows.set(k, [r])
+  }
+  const catWindow = new Map<string, { units: number; gmv: number; products: Set<string>; rows: SaleRowLite[] }>()
+  for (const r of rows) {
+    const k = categoryOf(r.productName)
+    let a = catWindow.get(k)
+    if (!a) { a = { units: 0, gmv: 0, products: new Set(), rows: [] }; catWindow.set(k, a) }
+    a.units += r.units; a.gmv += r.gmv; a.products.add(r.productName); a.rows.push(r)
+  }
+  const categories: CategoryStat[] = [...catWindow.entries()].map(([category, a]) => {
+    const series = seriesOf(a.rows)
+    const fit = linearFitEnds(series)
+    const own = catRows.get(category) ?? []
+    const wow = growthOf(own, 'week')
+    const mom = growthOf(own, 'month')
+    return {
+      category,
+      products: a.products.size,
+      units: a.units,
+      gmv: round(a.gmv),
+      unitsShare: totalUnits ? round(a.units / totalUnits, 4) : 0,
+      gmvShare: totalGmv ? round(a.gmv / totalGmv, 4) : 0,
+      avgPrice: a.units ? round(a.gmv / a.units) : 0,
+      unitsPerDay: round(a.units / days, 1),
+      wowPct: wow.pct, wowStatus: wow.status,
+      momPct: mom.pct, momStatus: mom.status,
+      rangeTrendPct: fit && fit.start > 0
+        ? round((Math.max(0, fit.end) - fit.start) / fit.start * 100, 1) : null,
+      weeklyPerDay: series,
+    }
+  }).sort((x, y) => {
+    const ix = CATEGORY_ORDER.indexOf(x.category), iy = CATEGORY_ORDER.indexOf(y.category)
+    // Unlisted categories (a rule added without touching the order) fall to the bottom, by units.
+    if (ix !== iy) return (ix < 0 ? 99 : ix) - (iy < 0 ? 99 : iy)
+    return y.units - x.units
+  })
+
   const top5UnitsShare = totalUnits
     ? round(products.slice(0, 5).reduce((s, p) => s + p.units, 0) / totalUnits, 4) : 0
 
@@ -402,7 +484,7 @@ export function computeChannelSalesAnalytics(
       channelSkus: new Set(rows.map(r => r.channelSku)).size,
       top5UnitsShare,
     },
-    daily, cities, products,
+    daily, cities, products, categories,
     movers: computeMovers(rows, from, to),
     periods: {
       weekly: windowWeeks,

@@ -5,7 +5,8 @@ import { connectDB } from './db'
 import { as, makeOrg } from './test/http'
 import { parseChannelSalesCsv } from './services/channelSalesParse'
 import { computeChannelSalesAnalytics, type SaleRowLite } from './services/channelSalesAnalytics'
-import { buildInsightFacts, categoryOf, computeCycles, packSizeOf, templateInsights } from './services/channelSalesInsights'
+import { buildInsightFacts, computeCycles, packSizeOf, templateInsights } from './services/channelSalesInsights'
+import { categoryOf } from './services/channelSalesCategories'
 
 const real = () => parseChannelSalesCsv(
   readFileSync(join(__dirname, 'test/fixtures/firstclub-mtd-full.csv'), 'utf8')).rows as SaleRowLite[]
@@ -85,8 +86,22 @@ describe('channel sales insight facts', () => {
     expect(categoryOf('Mill Story Stone Grounded Kashmiri Chili 100g')).toBe('Spices & powders')
     expect(categoryOf('Mill Story Chilla Mix (Sprouted Green Moong)')).toBe('Pancake & batter mixes')
     expect(categoryOf('Mill Story Stone Grounded MP Sharbati Flour (Fine texture) 5kg')).toBe('Wheat flour')
-    expect(categoryOf('Mill Story Stone Grounded Ragi Flour 1kg')).toBe('Millet & other flour')
+    expect(categoryOf('Mill Story Stone Grounded Ragi Flour 1kg')).toBe('Millets & other flours')
     expect(categoryOf('Something Unmapped')).toBe('Other')
+    // Ordering decisions, each of which a re-ordering of the rules would silently break.
+    expect(categoryOf('Mill Story Slow Milled Khapli atta 400 g')).toBe('Wheat flour')
+    expect(categoryOf('Mill Story Stone Grounded Sattu')).toBe('Sattu & besan')
+    expect(categoryOf('Mill Story Stoneground Pure Besan 500 g')).toBe('Sattu & besan')
+    expect(categoryOf('Mill Story Stone Grounded Rajgira Atta (Amaranth) 500g')).toBe('Vrat & seasonal')
+    expect(categoryOf('Mill Story Stone Grounded Kuttu Atta 500g')).toBe('Vrat & seasonal')
+    expect(categoryOf('Mill Story Handpicked Makhana 100g')).toBe('Vrat & seasonal')
+    expect(categoryOf('Mill Story Sabudana 500g')).toBe('Vrat & seasonal')
+    // A buckwheat PANCAKE mix is a mix, not a vrat flour — the mixes rule runs first.
+    expect(categoryOf('Mill Story High Protein Pancake Mix - Chocolate Buckwheat 120 g')).toBe('Pancake & batter mixes')
+    // Thalipeeth reports as a flour, and the listing's own spelling is "Thallipeet".
+    expect(categoryOf('Mill Story Stone Grounded Thallipeet Mix 500g')).toBe('Millets & other flours')
+    expect(categoryOf('Mill Story Stone Grounded Multigrain Flour with Soyabean Flour 1kg')).toBe('Millets & other flours')
+    expect(categoryOf('Mill Story 2x Protein flour, Stone Grounded 1kg')).toBe('Millets & other flours')
   })
 
   it('reads pack size off the label and gives up rather than guessing', () => {

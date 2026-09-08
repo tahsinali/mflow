@@ -409,3 +409,62 @@ describe('weekly series behind the sparkline', () => {
     expect(c.rangeFitEnd).toBe(0)
   })
 })
+
+describe('category rollups', () => {
+  const r = (day: string, name: string, units: number, gmv: number): SaleRowLite =>
+    row(day, `sku-${name}`, name, 'BLR', units, gmv)
+
+  const rows: SaleRowLite[] = []
+  for (let i = 0; i < 28; i++) {
+    const d = new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10)
+    rows.push(r(d, 'Mill Story Premium Sharbati Freshly Milled Flour 1 kg', 10, 1290))
+    rows.push(r(d, 'Mill Story Stone Grounded Haldi 100g', 20, 1380))
+  }
+  const a = computeChannelSalesAnalytics(rows, rows)
+
+  it('rolls products up by category, with both shares', () => {
+    expect(a.categories.map(c => c.category)).toEqual(['Wheat flour', 'Spices & powders'])
+    const [wheat, spice] = a.categories
+    // Two thirds of the UNITS are spice; less than a third of the VALUE. That gap is the whole
+    // reason both shares are reported, so pin it.
+    expect(spice.unitsShare).toBeCloseTo(2 / 3, 3)
+    expect(spice.gmvShare).toBeCloseTo(1380 / (1290 + 1380), 3)
+    expect(spice.avgPrice).toBe(69)
+    expect(wheat.avgPrice).toBe(129)
+    expect(a.categories.reduce((s, c) => s + c.units, 0)).toBe(a.summary.units)
+    expect(Math.round(a.categories.reduce((s, c) => s + c.gmv, 0))).toBe(Math.round(a.summary.gmv))
+  })
+
+  it('reports in a fixed order, not by size, so the table does not reshuffle', () => {
+    // Spice outsells wheat on units here, yet wheat still leads — CATEGORY_ORDER decides.
+    expect(a.categories[0].category).toBe('Wheat flour')
+    expect(a.categories[0].units).toBeLessThan(a.categories[1].units)
+  })
+
+  it('carries the same growth measures as a product row', () => {
+    for (const c of a.categories) {
+      expect(c.weeklyPerDay).toHaveLength(a.weekLabels.length)
+      expect(c.unitsPerDay).toBeGreaterThan(0)
+      expect(['change', 'new', 'resumed', 'dormant']).toContain(c.wowStatus)
+    }
+  })
+})
+
+describe('weeks clipped by the window edge', () => {
+  const r = (day: string, units: number): SaleRowLite =>
+    row(day, 'sku-P', 'P', 'BLR', units, units * 100)
+
+  it('are excluded from the series, so a 2-day sliver cannot set the trend', () => {
+    // Sat 1 Aug – Sun 2 Aug is a 2-day week running at 4x rate (the month-start spike), then four
+    // full weeks at a flat 10/day. Included, the fit reads a collapse that never happened.
+    const rows: SaleRowLite[] = [r('2026-08-01', 40), r('2026-08-02', 40)]
+    for (let i = 0; i < 28; i++) {
+      rows.push(r(new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10), 10))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const p = a.products[0]
+    expect(a.weekLabels).toHaveLength(4)          // the 2-day bucket is dropped
+    expect(p.weeklyPerDay).toEqual([10, 10, 10, 10])
+    expect(p.rangeTrendPct).toBe(0)               // flat, as it actually was
+  })
+})

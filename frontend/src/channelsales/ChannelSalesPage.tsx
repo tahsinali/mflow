@@ -11,7 +11,7 @@ import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import {
   downloadPdf, fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
   type Analytics, type Coverage, type GrowthStatus, type Insights, type PeriodPoint, type ProductStat,
-  type SaleRow, type UploadResult,
+  type CategoryStat, type SaleRow, type UploadResult,
 } from './api'
 
 // Sell-through reported BY a sales channel (FirstClub today), analysed on its own terms — this page
@@ -158,7 +158,7 @@ function GrowthCell({ pct, status, lastSale, period }: {
   return (
     <td className="px-3 py-2 text-right">
       <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${STATUS_TONE[k]}`}
-            title={`${STATUS_HELP[k]}${k === 'dormant' ? ` · last sold ${fmtDay(lastSale)}` : ''}`}>
+            title={`${STATUS_HELP[k]}${k === 'dormant' && lastSale ? ` · last sold ${fmtDay(lastSale)}` : ''}`}>
         {STATUS_LABEL[k]}
       </span>
     </td>
@@ -185,6 +185,18 @@ function TrendCell({ p }: { p: ProductStat }) {
     <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(p.rangeTrendPct)}`}
         title={`Line fitted through ${weeks} weekly points: ${p.rangeFitStart} → ${p.rangeFitEnd} units/day`}>
       {signed(p.rangeTrendPct)}
+    </td>
+  )
+}
+
+function CategoryTrendCell({ c }: { c: CategoryStat }) {
+  if (c.rangeTrendPct === null) {
+    return <td className="px-3 py-2 text-right text-ink-faint" title="The range covers less than two weeks">—</td>
+  }
+  return (
+    <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(c.rangeTrendPct)}`}
+        title={`Line fitted through ${c.weeklyPerDay.length} weekly points of this category's units/day`}>
+      {signed(c.rangeTrendPct)}
     </td>
   )
 }
@@ -897,6 +909,59 @@ export default function ChannelSalesPage() {
                 </tbody>
               </table>
             </div>
+          </Card>
+
+          <Card className="mb-4 overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3">
+              <h2 className="text-sm font-bold text-ink">Categories</h2>
+              <p className="text-xs text-ink-faint">{data.categories.length} groups, by listing name</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
+                  <tr>
+                    <th className="px-4 py-2 text-left font-bold">Category</th>
+                    <th className="px-3 py-2 text-right font-bold">{MEASURES[m]}</th>
+                    <th className="px-3 py-2 text-right font-bold">Units share</th>
+                    <th className="px-3 py-2 text-right font-bold">GMV share</th>
+                    <th className="px-3 py-2 text-right font-bold">Avg price</th>
+                    <th className="px-3 py-2 text-right font-bold">Per day</th>
+                    <th className="px-3 py-2 text-right font-bold">WoW</th>
+                    <th className="px-3 py-2 text-right font-bold">MoM</th>
+                    <th className="px-3 py-2 text-right font-bold">Trend</th>
+                    <th className="px-3 py-2 text-left font-bold">Weekly</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.categories.map(c => (
+                    <tr key={c.category} className="border-b border-line-soft last:border-0">
+                      <td className="px-4 py-2">
+                        <span className="text-ink">{c.category}</span>
+                        <span className="ml-1.5 text-xs text-ink-faint">{c.products}</span>
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink">
+                        {m === 'units' ? u(c.units) : rupees(c.gmv)}
+                      </td>
+                      {/* Both shares, always, side by side. The gap between them is the point: a
+                          cheap 100g line MUST hold more of the units than of the value, and reading
+                          one without the other is how that gets mistaken for a problem. */}
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{pct1(c.unitsShare)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{pct1(c.gmvShare)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(c.avgPrice)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{c.unitsPerDay.toFixed(1)}</td>
+                      <GrowthCell pct={c.wowPct} status={c.wowStatus} lastSale="" period="week" />
+                      <GrowthCell pct={c.momPct} status={c.momStatus} lastSale="" period="month" />
+                      <CategoryTrendCell c={c} />
+                      <Sparkline values={c.weeklyPerDay} labels={data.weekLabels} />
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="px-4 py-2 text-[11px] text-ink-faint">
+              Categories are keyword rules on the channel's listing name — FirstClub sends no product
+              master. An unmatched listing reports as "Other" rather than being forced into a group.
+            </p>
           </Card>
 
           {openProduct && (

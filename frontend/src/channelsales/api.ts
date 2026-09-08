@@ -36,6 +36,22 @@ export interface ProductStat {
   lastSale: string
   cities: CitySplit[]
 }
+export interface CategoryStat {
+  category: string
+  products: number
+  units: number
+  gmv: number
+  unitsShare: number
+  gmvShare: number
+  avgPrice: number
+  unitsPerDay: number
+  wowPct: number | null
+  wowStatus: GrowthStatus
+  momPct: number | null
+  momStatus: GrowthStatus
+  rangeTrendPct: number | null
+  weeklyPerDay: number[]
+}
 export interface Mover {
   productName: string
   recentPerDay: number
@@ -53,6 +69,7 @@ export interface Analytics {
   daily: DayPoint[]
   cities: CitySplit[]
   products: ProductStat[]
+  categories: CategoryStat[]
   movers: {
     risers: Mover[]; fallers: Mover[]
     split: { priorFrom: string; priorTo: string; recentFrom: string; recentTo: string } | null

@@ -253,6 +253,31 @@ export function streamChannelSalesPdf(
     ...cityCols.map(c => n0(p.cities.find(x => x.city === c)?.units ?? 0)),
   ], L)
 
+  // ── Categories ──
+  header(doc, `Categories (${a.categories.length})`, L, W)
+  note(doc, 'Keyword groups on the channel’s listing name — FirstClub sends no product master. Both shares are shown side by side because the gap between them is price point, not performance: a cheap 100g line must hold more of the units than of the value.', L, W)
+  doc.moveDown(0.2)
+  table(doc, [
+    { label: 'Category', width: 170, align: 'left' },
+    { label: 'Prods', width: 45 },
+    { label: 'Units', width: 60 },
+    { label: 'Units share', width: 66 },
+    { label: 'GMV', width: 82 },
+    { label: 'GMV share', width: 62 },
+    { label: 'Avg price', width: 60 },
+    { label: 'Per day', width: 52 },
+    { label: 'WoW', width: 48, color: (c: any) => c.wowStatus === 'change' ? toneOf(c.wowPct) : MUTED },
+    { label: 'MoM', width: 48, color: (c: any) => c.momStatus === 'change' ? toneOf(c.momPct) : MUTED },
+    { label: 'Trend', width: 50, color: (c: any) => toneOf(c.rangeTrendPct) },
+    { label: 'Weekly', width: 74, align: 'left', indent: 10,
+      draw: (doc2, c: any, x, y) => sparkline(doc2, c.weeklyPerDay, x + 10, y, 58) },
+  ], a.categories, c => [
+    c.category, String(c.products), n0(c.units), pct(c.unitsShare), inr(c.gmv), pct(c.gmvShare),
+    inr(c.avgPrice), c.unitsPerDay.toFixed(1),
+    growthText(c.wowPct, c.wowStatus), growthText(c.momPct, c.momStatus),
+    c.rangeTrendPct === null ? PH : signed(c.rangeTrendPct), '',
+  ], L)
+
   // ── Cities ──
   if (a.cities.length > 1) {
     header(doc, 'Cities', L, W)
