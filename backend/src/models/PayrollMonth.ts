@@ -32,6 +32,14 @@ const LineSchema = new mongoose.Schema({
   weeklyOffDay: { type: Number },
   workingDays: { type: Number },
 
+  // The payout's `paid / planned` Days column, FROZEN because it is what the money was derived from
+  // (2026-09-12 redesign). `plannedDays` is NOT `workingDays` above: a monthly line's planned days
+  // are the org's `absenceDivisor` at close, a daily line's are their real working days, and both
+  // are clipped to the employment window on a part month. A line frozen before 2026-09 has neither,
+  // which is why the payout degrades to a bare count rather than inventing a denominator.
+  plannedDays: { type: Number },
+  paidDays: { type: Number },
+
   payableDays: { type: Number, default: 0 },
   // Only set for a wageType==='daily' line — the present-day count that actually produced `earned`
   // (earned = dailyRate × presentDays). Unset for a monthly line; `payableDays` explains that one.
@@ -52,8 +60,14 @@ const LineSchema = new mongoose.Schema({
   chargeableAbsenceDays: { type: Number, default: 0 },
   approvedOtMinutes: { type: Number, default: 0 },
 
+  // The payout's Salary column: the full monthly figure, pro-rated only for a part month. `earned`
+  // holds the same number and keeps its pre-existing meaning for MIS, which reads
+  // `earned − deduction + otPay` off these frozen lines (services/payroll.ts labourCostForMonth).
+  salary: { type: Number, default: 0 },
   earned: { type: Number, default: 0 },        // full wage, or pro-rated for a partial month
-  deduction: { type: Number, default: 0 },     // chargeableAbsenceDays × dailyRate
+  // chargeableAbsenceDays × dailyRate. Since 2026-09-12 this is populated for a DAILY line too —
+  // their absences used to be silently absent from `earned` instead of shown as a deduction.
+  deduction: { type: Number, default: 0 },
   otPay: { type: Number, default: 0 },
   advanceRecovered: { type: Number, default: 0 },
   netPayable: { type: Number, default: 0 },    // earned − deduction + otPay − advanceRecovered
@@ -88,6 +102,7 @@ const PayrollMonthSchema = new mongoose.Schema({
   },
 
   totals: {
+    salary: { type: Number, default: 0 },
     earned: { type: Number, default: 0 },
     deduction: { type: Number, default: 0 },
     otPay: { type: Number, default: 0 },

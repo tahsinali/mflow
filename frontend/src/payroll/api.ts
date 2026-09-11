@@ -75,6 +75,19 @@ export interface PayrollLine {
    *  2026-09 has neither, and a worker with no off day set has no working-day count at all. */
   weeklyOffDay?: number
   workingDays?: number
+  /** The payout's Days DENOMINATOR — how many days this worker was expected this month.
+   *
+   *  NOT `workingDays` above: a MONTHLY employee's planned days are the org's absence divisor (a
+   *  salaried month is a fixed length whatever the calendar holds), a DAILY wager's are their real
+   *  per-worker working days. Both clipped to the employment window on a part-month line.
+   *  Absent on a line frozen before 2026-09, and on an unpriceable one. */
+  plannedDays?: number
+  /** The payout's Days NUMERATOR — `plannedDays − unauthorisedDays`.
+   *
+   *  Days PAID, not days attended: approved leave and work-from-home are inside it because they are
+   *  paid. So the gap between this and `plannedDays` is always exactly the Unpaid column, which is
+   *  what lets the row be read left to right. */
+  paidDays?: number
   /** Days credited, counted over that worker's WORKING days only — a day they turned up on their
    *  own weekly off is never in here (see offDayWorkedDays). */
   payableDays: number
@@ -90,6 +103,13 @@ export interface PayrollLine {
   offDayOtMinutes?: number
   unauthorisedDays: number
   approvedOtMinutes: number
+  /** Unauthorised days absorbed before docking, and the days actually charged after it. Without
+   *  both, a row showing 3 unpaid days beside a 1-day deduction looks like an arithmetic error. */
+  absenceGraceDays?: number
+  chargeableAbsenceDays?: number
+  /** The Salary column: the full monthly figure, pro-rated only for a part month. The row reads
+   *  `salary − deduction + otPay − advance = net`. */
+  salary: number
   earned: number
   deduction: number
   otPay: number
@@ -104,7 +124,7 @@ export interface Payout {
   status: 'open' | 'closed'
   lines: PayrollLine[]
   policy: { absenceDivisor: number; otMultiplier: number; otThresholdMinutes: number }
-  totals: { earned: number; deduction: number; otPay: number; advanceRecovered: number; netPayable: number }
+  totals: { salary: number; earned: number; deduction: number; otPay: number; advanceRecovered: number; netPayable: number }
   blockers: Blockers | null
   canClose?: boolean
   outstanding: Record<string, number>

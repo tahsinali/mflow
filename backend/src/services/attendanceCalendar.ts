@@ -119,9 +119,28 @@ export function workingDaysForWorker(
   // a full month worked pays exactly that figure rather than a premium on top of it.
   observesHolidays = true,
 ): number | null {
-  if (weeklyOffDay == null) return null
   const { first, last } = monthBounds(month)
-  return eachDate(first, last)
+  return workingDaysInWindow(cal, first, last, weeklyOffDay, observesHolidays)
+}
+
+/** The same count over an ARBITRARY date window rather than a whole month — used for a part-month
+ *  joiner or leaver, whose planned days are the working days inside `[from, to]` and not the
+ *  month's. Split out rather than inlined at the call site so that the "is this date a working day
+ *  for this worker" rule stays in exactly one place: the payout denominator, the payslip's planned
+ *  days and the attendance auto-marking must never disagree about it.
+ *
+ *  Returns `null` on an unset `weeklyOffDay` for the same reason `workingDaysForWorker` does — the
+ *  caller must propagate "unknown" rather than substitute a number. */
+export function workingDaysInWindow(
+  cal: Pick<CalendarSettings, 'holidays'>,
+  from: string,
+  to: string,
+  weeklyOffDay: number | undefined,
+  observesHolidays = true,
+): number | null {
+  if (weeklyOffDay == null) return null
+  if (from > to) return 0
+  return eachDate(from, to)
     .filter(date => !isNonWorkingDay(date, weeklyOffDay, cal.holidays, observesHolidays)).length
 }
 

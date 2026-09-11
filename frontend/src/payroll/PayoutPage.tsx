@@ -2,9 +2,21 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Wallet, Lock } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
-import { fetchPayout, closeMonth, reopenMonth, rupees, fmtHours, type Payout } from './api'
+import { toCsv, downloadCsv, CsvButton } from '../lib/csv'
+import { fetchPayout, closeMonth, reopenMonth, rupees, fmtHours, type Payout, type PayrollLine } from './api'
 
 // The payout sheet: what each worker is owed, and the close that freezes it.
+//
+// THE ROW READS LEFT TO RIGHT (2026-09-12 redesign —
+// docs/superpowers/specs/2026-09-12-payout-page-readable-flow.md):
+//
+//     Worker | Days | Unpaid | Salary | Day rate | Deduction | OT | Advance | Net
+//                                 └──────── salary − deduction + OT − advance = net ────────┘
+//
+// `Earned` used to lead the money columns and was the reason the sheet did not read as a flow: for
+// a daily wager it is already NET of their absences, so there was no starting number anywhere on
+// the row. Salary starts it instead, and an absence is now shown as a deduction for both wage
+// types — the same rupees, presented as a subtraction rather than as a smaller earned figure.
 //
 // Closing is irreversible in practice — it snapshots the policy so that later tuning the divisor
 // or correcting a punch cannot rewrite a month that has been paid. That is the whole point, and it
@@ -19,6 +31,43 @@ const lastMonth = () => {
   const d = new Date()
   d.setDate(0)
   return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
+}
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+// Salary, for a line frozen before 2026-09 that has no `salary` field: `earned` held the same
+// number for a monthly employee, and is the closest honest stand-in for a daily one. Never invent.
+const salaryOf = (l: PayrollLine) => l.salary || l.earned
+
+// What the Days column is actually saying, spelled out — the numerator counts days PAID, not days
+// attended, so paid leave sits inside it and needs naming or the arithmetic looks wrong.
+function daysTitle(l: PayrollLine): string {
+  if (l.plannedDays == null) return 'Days credited this month.'
+  const bits = [
+    `${l.paidDays ?? 0} day(s) paid out of ${l.plannedDays} planned.`,
+    l.wageType === 'monthly'
+      ? 'A salaried month is a fixed length (the org absence divisor), whatever the calendar holds.'
+      : 'Planned days are this worker’s own working days: the month minus their weekly off minus holidays.',
+  ]
+  if ((l.paidLeaveDays ?? 0) > 0) bits.push(`Includes ${l.paidLeaveDays} day(s) of paid leave, which earn a full day.`)
+  if ((l.presentDays ?? 0) > 0) bits.push(`${l.presentDays} day(s) actually attended.`)
+  if (l.unauthorisedDays > 0) bits.push(`The ${l.unauthorisedDays}-day gap is unpaid absence — see Deduction.`)
+  if ((l.offDayWorkedDays ?? 0) > 0) {
+    bits.push(`Plus ${l.offDayWorkedDays} day(s) worked on a week-off or holiday, which are never counted as days — those hours pay as overtime.`)
+  }
+  return bits.join(' ')
+}
+
+// Why the deduction is what it is. A row showing 3 unpaid days beside a 1-day charge reads as an
+// arithmetic error unless the grace allowance is named.
+function deductionTitle(l: PayrollLine): string {
+  if (!l.deduction) return 'No unpaid absence charged this month.'
+  const charged = l.chargeableAbsenceDays ?? l.unauthorisedDays
+  const grace = l.absenceGraceDays ?? 0
+  const bits = [`${charged} unpaid day(s) charged at ${rupees(l.dailyRate ?? 0)}/day.`]
+  if (grace > 0) bits.push(`${grace} day(s) absorbed by this worker’s grace allowance first.`)
+  if (l.wageType === 'daily') bits.push('A daily wager has no grace allowance — an absent day is simply an unpaid day.')
+  return bits.join(' ')
 }
 
 export default function PayoutPage() {
@@ -64,9 +113,40 @@ export default function PayoutPage() {
   const closed = payout.status === 'closed'
   const b = payout.blockers
   const blocked = !closed && !payout.canClose
+  const recoveredFor = (l: PayrollLine) =>
+    closed ? (l.advanceRecovered || 0) : (Number(recoveries[l.userId]) || 0)
   // What the sheet will actually pay once the recoveries typed on this screen are applied.
   const previewNet = payout.lines.reduce(
     (s, l) => s + l.netPayable - (closed ? 0 : Number(recoveries[l.userId]) || 0), 0)
+  const advanceTotal = payout.lines.reduce((s, l) => s + recoveredFor(l), 0)
+
+  // The file is a safety copy as much as a report: reopening a month DELETES its frozen lines,
+  // including every hand-typed advance recovery, which exists nowhere else. So it carries the audit
+  // fields the screen has no room for, not just the visible columns.
+  function exportCsv() {
+    if (!payout) return
+    downloadCsv(`payout-${month}.csv`, toCsv(payout.lines, [
+      { header: 'Employee', value: l => l.userName },
+      { header: 'Wage type', value: l => l.wageType },
+      { header: 'Weekly off day', value: l => l.weeklyOffDay != null ? DAY_NAMES[l.weeklyOffDay] : '' },
+      { header: 'Planned days', value: l => l.plannedDays ?? '' },
+      { header: 'Days paid', value: l => l.paidDays ?? '' },
+      { header: 'Unpaid days', value: l => l.unauthorisedDays },
+      { header: 'Paid leave days', value: l => l.paidLeaveDays ?? 0 },
+      { header: 'Days attended', value: l => l.presentDays ?? '' },
+      { header: 'Off-day worked days', value: l => l.offDayWorkedDays ?? 0 },
+      { header: 'Salary', value: l => salaryOf(l) },
+      { header: 'Day rate', value: l => l.dailyRate ?? '' },
+      { header: 'Deduction', value: l => l.deduction },
+      { header: 'Chargeable absence days', value: l => l.chargeableAbsenceDays ?? '' },
+      { header: 'Grace days', value: l => l.absenceGraceDays ?? '' },
+      { header: 'Approved OT minutes', value: l => l.approvedOtMinutes },
+      { header: 'OT pay', value: l => l.otPay },
+      { header: 'Advance recovered', value: l => recoveredFor(l) },
+      { header: 'Advance outstanding', value: l => payout.outstanding[l.userId] ?? 0 },
+      { header: 'Net', value: l => l.netPayable - (closed ? 0 : recoveredFor(l)) },
+    ]))
+  }
 
   return (
     <div className="min-h-screen bg-surface-alt p-4 space-y-4 print:bg-surface">
@@ -76,9 +156,12 @@ export default function PayoutPage() {
         <input type="month" value={month} onChange={e => setParams({ month: e.target.value })}
           className="rounded-lg border border-line px-2 py-1 text-sm" />
         <Link to={`/payroll/month?month=${month}`} className="text-sm text-ink-soft hover:underline">← Month grid</Link>
-        <button onClick={() => window.print()} className="ml-auto rounded-lg border border-line px-3 py-1.5 text-sm text-ink-soft">
-          Print
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <CsvButton onClick={exportCsv} disabled={payout.lines.length === 0} />
+          <button onClick={() => window.print()} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-soft">
+            Print
+          </button>
+        </div>
       </div>
 
       {err && <p className="text-sm text-bad print:hidden">{err}</p>}
@@ -89,7 +172,7 @@ export default function PayoutPage() {
           <span>
             Closed{payout.closedByName && <> by {payout.closedByName}</>}
             {payout.closedAt && <> on {new Date(payout.closedAt).toLocaleDateString('en-IN')}</>}
-            {' '}· each worker priced on their own working days for the month.
+            {' '}· each worker priced on their own planned days for the month.
             These numbers are frozen and no longer track changes to wages or settings.
           </span>
           <button onClick={doReopen} disabled={busy}
@@ -111,14 +194,23 @@ export default function PayoutPage() {
         </div>
       )}
 
+      {/* The four tiles mirror the row and end on the number that matters. Advance recovery is
+          deliberately NOT among them and these do NOT reconcile to the last rupee (Shobhit,
+          2026-09-12): they answer "how is this month's wage bill structured", and an advance is a
+          timing difference in when cash moved, not a component of the bill. It settles per worker
+          on the row, which is the only place it belongs. */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
-          ['Earned', payout.totals.earned],
-          ['Deductions', -payout.totals.deduction],
-          ['Overtime', payout.totals.otPay],
-          ['Net payable', closed ? payout.totals.netPayable : previewNet],
-        ].map(([label, v]) => (
-          <div key={label as string} className="rounded-lg bg-surface p-3 shadow-sm">
+          ['Total salary', payout.totals.salary || payout.totals.earned,
+            'Every worker’s full monthly figure, pro-rated only for a part month.'],
+          ['Deductions', -payout.totals.deduction,
+            'Unpaid absence only — nothing else is docked here.'],
+          ['Overtime', payout.totals.otPay,
+            'Approved overtime, including work on a week-off or holiday priced pro-rata by hours.'],
+          ['Total to be paid', closed ? payout.totals.netPayable : previewNet,
+            `Net of ${rupees(advanceTotal)} advance recovery, which is settled per worker on the rows above and is not shown as a tile of its own.`],
+        ].map(([label, v, hint]) => (
+          <div key={label as string} className="rounded-lg bg-surface p-3 shadow-sm" title={hint as string}>
             <p className="text-[11px] text-ink-faint">{label as string}</p>
             <p className="text-base font-semibold tabular-nums text-ink">{rupees(v as number)}</p>
           </div>
@@ -130,10 +222,10 @@ export default function PayoutPage() {
           <thead className="border-b border-line-soft text-ink-soft">
             <tr>
               <th className="px-3 py-2 text-left font-medium">Worker</th>
-              <th className="px-3 py-2 text-right font-medium">Wage</th>
-              <th className="px-3 py-2 text-right font-medium" title="Days credited, out of the working days this month held for that worker (the month minus their own weekly off day minus holidays). A day worked on their week-off or a holiday is NOT counted here — it is paid as overtime instead, pro-rated by the hours worked.">Days</th>
-              <th className="px-3 py-2 text-right font-medium" title="Days recorded as unpaid leave. For a monthly employee these deduct past their grace allowance; a daily wager is simply not paid for a day they were not present.">Unpaid</th>
-              <th className="px-3 py-2 text-right font-medium">Earned</th>
+              <th className="px-3 py-2 text-right font-medium" title="Days paid, out of the days this worker was planned for. A salaried month is a fixed length (the org absence divisor); a daily wager's is their own calendar — the month minus their weekly off minus holidays. Paid leave counts as a day, because it is paid. Work on a week-off or holiday is never counted here — it pays as overtime instead.">Days</th>
+              <th className="px-3 py-2 text-right font-medium" title="Days recorded as unpaid leave. This is exactly the gap between the two Days numbers, and exactly what the Deduction column charges for — past the grace allowance, for a salaried employee.">Unpaid</th>
+              <th className="px-3 py-2 text-right font-medium" title="The full monthly figure, pro-rated only for a part month. Salary − Deduction + OT − Advance = Net.">Salary</th>
+              <th className="px-3 py-2 text-right font-medium" title="What one day is worth. A salaried employee is priced at salary ÷ the org absence divisor; a daily wager at salary ÷ their own working days for the month. The two therefore differ in a month whose calendar does not hold exactly the divisor.">Day rate</th>
               <th className="px-3 py-2 text-right font-medium">Deduction</th>
               <th className="px-3 py-2 text-right font-medium">OT</th>
               <th className="px-3 py-2 text-right font-medium">Advance</th>
@@ -148,25 +240,17 @@ export default function PayoutPage() {
                 <tr key={l.userId} className="border-b border-line-soft">
                   <td className="px-3 py-2">
                     <span className="font-medium text-ink">{l.userName}</span>
-                    {l.partialMonth && <span className="ml-1.5 text-[10px] text-ink-faint">part month</span>}
+                    {l.partialMonth && <span className="ml-1.5 text-[10px] text-ink-faint" title="Employed for only part of this month — the salary and planned days are pro-rated to the days they were actually on the roster.">part month</span>}
                     {l.missingWage && <span className="ml-1.5 text-[10px] text-bad">no wage</span>}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                    {l.wageType === 'daily' ? `${rupees(l.dailyRate ?? 0)}/day` : rupees(l.monthlyWage)}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                    {/* worked / possible. The denominator is what makes the numerator readable: a
-                        bare "26" tells nobody whether the month held 26 working days or 27. A closed
-                        month frozen before 2026-09 has no `workingDays`, so it degrades to the bare
-                        count rather than inventing a denominator. */}
-                    {l.wageType === 'daily' ? (l.presentDays ?? 0) : l.payableDays}
-                    {l.workingDays != null && <span className="text-ink-faint"> / {l.workingDays}</span>}
-                    {(l.paidLeaveDays ?? 0) > 0 && (
-                      <span className="ml-1 text-[10px] text-ink-faint"
-                        title={`Includes ${l.paidLeaveDays} day(s) of approved PAID leave, which earn a full day's wage.`}>
-                        incl {l.paidLeaveDays} pd lv
-                      </span>
-                    )}
+                  <td className="px-3 py-2 text-right tabular-nums text-ink-soft" title={daysTitle(l)}>
+                    {/* paid / planned. The denominator is what makes the numerator readable: a bare
+                        "26" tells nobody whether the month held 26 planned days or 27. A closed
+                        month frozen before 2026-09 has neither field, so it degrades to the old
+                        bare count rather than inventing a denominator. */}
+                    {l.plannedDays != null
+                      ? <>{l.paidDays ?? 0}<span className="text-ink-faint"> / {l.plannedDays}</span></>
+                      : (l.wageType === 'daily' ? (l.presentDays ?? 0) : l.payableDays)}
                     {(l.offDayWorkedDays ?? 0) > 0 && (
                       <span className="ml-1 text-[10px] text-ink-faint"
                         title={`Plus ${l.offDayWorkedDays} day(s) worked on a week-off or holiday, paid as overtime rather than counted here.`}>
@@ -175,8 +259,13 @@ export default function PayoutPage() {
                     )}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{l.unauthorisedDays || '—'}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-ink">{rupees(l.earned)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-warn">{l.deduction ? `−${rupees(l.deduction)}` : '—'}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-ink">{rupees(salaryOf(l))}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                    {l.dailyRate != null ? `${rupees(l.dailyRate)}/day` : '—'}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums text-warn" title={deductionTitle(l)}>
+                    {l.deduction ? `−${rupees(l.deduction)}` : '—'}
+                  </td>
                   <td className="px-3 py-2 text-right tabular-nums text-good">
                     {l.otPay ? `+${rupees(l.otPay)}` : '—'}
                     {l.approvedOtMinutes > 0 && <span className="ml-1 text-[10px] text-ink-faint">{fmtHours(l.approvedOtMinutes)}</span>}
