@@ -17,6 +17,17 @@ import { materializeMonth, materializeRange, workingDaysForWorker, calendarSetti
 //   D       = the month minus the worker's OWN weekly off day minus holidays. There is no
 //             org-level off day to fall back on: unset is a blocker, never a guess.
 //
+// AMENDED 2026-09-12 (docs/superpowers/specs/2026-09-12-payout-page-readable-flow.md). The two
+// wage types no longer share a denominator, and it is deliberate:
+//
+//   monthly → the month IS the org's `absenceDivisor` (26), whatever the calendar holds. Their own
+//             off day no longer prices anything, so an unset one no longer blocks the close.
+//   daily   → unchanged: their real per-worker working days.
+//
+// And a working day is now PAID unless it is recorded as unauthorised leave, for both types — so a
+// daily wager's absences surface as a `deduction` instead of silently shrinking `earned`. The money
+// is identical (`salary − unpaid × rate === paidDays × rate`); only the presentation moved.
+//
 // June 2026 is the month throughout — 30 days starting on a Monday, so:
 //   Sunday off  → 26 working days   (WAGE 26000 ⇒ ₹1000/day, which keeps the arithmetic readable)
 //   Tuesday off → 25 working days   (Tuesday falls 5 times)
@@ -161,7 +172,7 @@ describe('monthly workers', () => {
     expect(line.deduction).toBe(WAGE / WD_SUN)
   })
 
-  test('a worker whose off day is Tuesday is docked at the Tuesday divisor, not Sunday`s', async () => {
+  test('a MONTHLY worker is docked at the org divisor, not their own off day (2026-09-12)', async () => {
     const tue = await mkWorker('Tuesday Tara')
     await enrol(tue, WAGE, TUE)
     await cleanMonth()
@@ -169,8 +180,52 @@ describe('monthly workers', () => {
       { disposition: 'unauthorised_leave', unauthorisedReason: 'no_intimation' })
 
     const line = await lineFor(tue.firebaseUid)
+    // Their real calendar is still recorded — it drives their attendance auto-marking — but it is
+    // no longer what prices them. A salaried month is a fixed 26 days.
     expect(line.workingDays).toBe(WD_TUE)
-    expect(line.deduction).toBe(WAGE / WD_TUE)                  // ₹1040, not ₹1000
+    expect(line.plannedDays).toBe(26)
+    expect(line.deduction).toBe(WAGE / 26)                      // ₹1000 — the divisor, not WD_TUE
+    // This is the reversal: before 2026-09-12 the same row docked ₹1040.
+    expect(line.deduction).not.toBe(WAGE / WD_TUE)
+  })
+
+  test('a monthly month is 26 days even when the calendar holds fewer', async () => {
+    // Their own calendar gives 25 working days; the payout still plans and prices 26. A full month
+    // therefore reads 26/26 and pays the stated salary exactly — never a phantom shortfall.
+    const tue = await mkWorker('Tuesday Tara')
+    await enrol(tue, WAGE, TUE)
+    await cleanMonth()
+
+    const line = await lineFor(tue.firebaseUid)
+    expect(line.workingDays).toBe(WD_TUE)
+    expect(line.plannedDays).toBe(26)
+    expect(line.paidDays).toBe(26)
+    expect(line.salary).toBe(WAGE)
+    expect(line.deduction).toBe(0)
+    expect(line.netPayable).toBe(WAGE)
+  })
+
+  test('paid leave keeps a monthly employee whole, and is reported so the gap can be explained', async () => {
+    const ravi = await mkWorker('Ravi')
+    await enrol(ravi, WAGE, SUN, { absenceGraceDays: 2 })
+    await cleanMonth()
+    await setDaysFor(ravi, ['2026-06-02', '2026-06-03'], { disposition: 'approved_leave', unauthorisedReason: null })
+    await setDaysFor(ravi, ['2026-06-04', '2026-06-05'],
+      { disposition: 'unauthorised_leave', unauthorisedReason: 'no_intimation' })
+
+    const line = await lineFor(ravi.firebaseUid)
+    // Paid leave is INSIDE the numerator, because it is paid. The 2-day gap is the unpaid absence.
+    expect(line.plannedDays).toBe(26)
+    expect(line.paidDays).toBe(24)
+    expect(line.unauthorisedDays).toBe(2)
+    // `paidLeaveDays` used to be hardcoded 0 for a monthly line, leaving the Days tooltip unable to
+    // say why paid and planned differed.
+    expect(line.paidLeaveDays).toBe(2)
+    // ...and both absences sit inside the grace allowance, so nothing is charged. This is exactly
+    // the row that reads as an arithmetic error without the grace figure beside it.
+    expect(line.chargeableAbsenceDays).toBe(0)
+    expect(line.deduction).toBe(0)
+    expect(line.netPayable).toBe(WAGE)
   })
 })
 
@@ -192,8 +247,30 @@ describe('daily workers', () => {
     // day as of 2026-09-07 — the only two concepts a daily worker has.
     expect(line.presentDays).toBe(present)
     expect(line.paidLeaveDays).toBe(1)
-    expect(line.earned).toBe((WAGE / WD_SUN) * (present + 1))
-    expect(line.deduction).toBe(0)             // absence is simply unpaid; no absence math
+    // 2026-09-12: the absence is now SHOWN as a deduction against the full salary instead of
+    // silently never being added to `earned`. Same rupees, different presentation — which is the
+    // whole point of the payout redesign, and this assertion is what pins it.
+    expect(line.plannedDays).toBe(WD_SUN)
+    expect(line.paidDays).toBe(WD_SUN - 1)
+    expect(line.salary).toBe(WAGE)
+    expect(line.deduction).toBe(WAGE / WD_SUN)
+    expect(line.netPayable).toBe((WAGE / WD_SUN) * (present + 1))   // unchanged from before
+  })
+
+  test('an approved WFH day pays a daily wager a full day (was ₹0)', async () => {
+    // The bug: the daily branch counted `disposition === 'present'` alone, so an approved
+    // work-from-home day earned a daily wager nothing at all. Nothing special-cases `wfh` now —
+    // it simply is not unauthorised, so it is paid.
+    const dave = await mkWorker('Daily Dave', { daily: true })
+    await enrol(dave, WAGE, SUN)
+    await cleanMonth()
+    await setDaysFor(dave, ['2026-06-02'], { disposition: 'wfh', unauthorisedReason: null })
+
+    const line = await lineFor(dave.firebaseUid)
+    expect(line.paidDays).toBe(WD_SUN)          // nothing lost to the WFH day
+    expect(line.deduction).toBe(0)
+    expect(line.netPayable).toBe(WAGE)
+    expect(line.presentDays).toBe(WD_SUN)       // `wfh` counts as attended for reporting too
   })
 
   test('a clean month of exactly their working days pays exactly the salary', async () => {
@@ -241,9 +318,13 @@ describe('daily workers', () => {
 
     const present = await AttendanceDay.countDocuments({ orgId, userId: dave.firebaseUid, disposition: 'present' })
     const line = await lineFor(dave.firebaseUid)
-    expect(line.chargeableAbsenceDays).toBe(0)
-    expect(line.deduction).toBe(0)
-    expect(line.earned).toBe((WAGE / WD_SUN) * present)   // the 2 absent days simply aren't paid
+    // Grace is still ignored — the 5-day allowance buys this daily wager nothing. What changed on
+    // 2026-09-12 is only that the 2 unpaid days are now CHARGED visibly rather than silently
+    // omitted from `earned`; the take-home is byte-identical either way.
+    expect(line.absenceGraceDays).toBe(5)
+    expect(line.chargeableAbsenceDays).toBe(2)           // NOT reduced by the allowance
+    expect(line.deduction).toBe(2 * (WAGE / WD_SUN))
+    expect(line.netPayable).toBe((WAGE / WD_SUN) * present)
   })
 })
 
@@ -260,17 +341,40 @@ test('overtime is priced off salary ÷ working days ÷ daily hours, for both mod
       otMinutes: 60, otDecision: { state: 'approved', minutes: 60 }, otSource: 'human',
     })
   }
-  // Same salary, same hours, DIFFERENT off day ⇒ different overtime rate. 26000/26/8 = ₹125,
-  // 26000/25/8 = ₹130, both × the org's 1.5 multiplier.
-  expect((await lineFor(ravi.firebaseUid)).otPay).toBe(1 * (WAGE / WD_SUN / 8) * 1.5)
-  expect((await lineFor(tue.firebaseUid)).otPay).toBe(1 * (WAGE / WD_TUE / 8) * 1.5)
+  // Both are MONTHLY, so since 2026-09-12 both ride the org divisor and their off days no longer
+  // pull them apart: 26000/26/8 = ₹125 × the org's 1.5 multiplier, for each of them.
+  expect((await lineFor(ravi.firebaseUid)).otPay).toBe(1 * (WAGE / 26 / 8) * 1.5)
+  expect((await lineFor(tue.firebaseUid)).otPay).toBe(1 * (WAGE / 26 / 8) * 1.5)
+})
+
+test('a DAILY wager’s overtime still rides their own working days, not the divisor', async () => {
+  // The split, shown in one place: same salary, same hours, same month — the daily wager's hour is
+  // priced on their real calendar (25 working days) and the monthly employee's on the flat 26.
+  const dave = await mkWorker('Daily Dave', { daily: true })
+  const tara = await mkWorker('Tuesday Tara')
+  await enrol(dave, WAGE, TUE)
+  await enrol(tara, WAGE, TUE)
+  await cleanMonth()
+  for (const u of [dave, tara]) {
+    await setDaysFor(u, ['2026-06-03'], {
+      otMinutes: 60, otDecision: { state: 'approved', minutes: 60 }, otSource: 'human',
+    })
+  }
+  expect((await lineFor(dave.firebaseUid)).otPay).toBe(1 * (WAGE / WD_TUE / 8) * 1.5)
+  expect((await lineFor(tara.firebaseUid)).otPay).toBe(1 * (WAGE / 26 / 8) * 1.5)
 })
 
 // ── a missing off day is a blocker, never a guess ────────────────────────────
 
 describe('an unset weekly off day', () => {
-  test('makes the worker unpriceable rather than producing a confident ₹0', async () => {
-    const nobody = await mkWorker('No Offday Nina')
+  // NARROWED TO DAILY WAGERS 2026-09-12. A daily wager's entire payslip is priced off their own
+  // working-day count, so with no off day set there is no rate at all and the line is genuinely
+  // unpriceable — that must still block. A monthly employee is now priced off the org's
+  // `absenceDivisor` and is paid correctly without one, so holding a whole month's payout for a
+  // field that no longer prices anything on their line would be a deadlock, not a safeguard.
+
+  test('makes a DAILY wager unpriceable rather than producing a confident ₹0', async () => {
+    const nobody = await mkWorker('No Offday Nina', { daily: true })
     await enrol(nobody, WAGE, undefined)
     await cleanMonth()
 
@@ -278,18 +382,37 @@ describe('an unset weekly off day', () => {
     expect(line.missingOffDay).toBe(true)
     expect(line.workingDays).toBeUndefined()
     expect(line.dailyRate).toBeUndefined()
+    expect(line.plannedDays).toBeUndefined()     // no denominator invented for the Days column
+    expect(line.paidDays).toBeUndefined()
+    expect(line.salary).toBe(0)
     expect(line.earned).toBe(0)
     expect(line.netPayable).toBe(0)
   })
 
-  test('blocks the month close, naming the worker', async () => {
-    const nobody = await mkWorker('No Offday Nina')
+  test('blocks the month close for a DAILY wager, naming them', async () => {
+    const nobody = await mkWorker('No Offday Nina', { daily: true })
     await enrol(nobody, WAGE, undefined)
     await cleanMonth()
 
     const items = await openItems(orgId, MONTH)
     expect(items.workersWithoutOffDay).toContain('No Offday Nina')
     expect(hasBlockers(items)).toBe(true)
+  })
+
+  test('does NOT block, and pays in full, for a MONTHLY employee (2026-09-12)', async () => {
+    const sal = await mkWorker('No Offday Nadia')
+    await enrol(sal, WAGE, undefined)
+    await cleanMonth()
+
+    const line = await lineFor(sal.firebaseUid)
+    expect(line.missingOffDay).toBe(false)
+    expect(line.plannedDays).toBe(26)            // the org divisor, which needs no off day
+    expect(line.salary).toBe(WAGE)
+    expect(line.netPayable).toBe(WAGE)
+
+    const items = await openItems(orgId, MONTH)
+    expect(items.workersWithoutOffDay).toHaveLength(0)
+    expect(hasBlockers(items)).toBe(false)
   })
 
   test('auto-marks nothing, so their off days reach a human instead of being guessed', async () => {
@@ -301,8 +424,8 @@ describe('an unset weekly off day', () => {
     expect(sunday.disposition).toBeNull()        // queued, not silently marked weekly_off
   })
 
-  test('setting one clears the blocker and prices them', async () => {
-    const nobody = await mkWorker('No Offday Nina')
+  test('setting one clears the blocker and prices a daily wager', async () => {
+    const nobody = await mkWorker('No Offday Nina', { daily: true })
     await enrol(nobody, WAGE, undefined)
     await cleanMonth()
     expect(hasBlockers(await openItems(orgId, MONTH))).toBe(true)
@@ -310,8 +433,46 @@ describe('an unset weekly off day', () => {
     await WorkerWage.updateOne({ orgId, userId: nobody.firebaseUid }, { $set: { weeklyOffDay: SUN } })
     const line = await lineFor(nobody.firebaseUid)
     expect(line.missingOffDay).toBe(false)
-    expect(line.earned).toBe(WAGE)
+    expect(line.salary).toBe(WAGE)
     expect((await openItems(orgId, MONTH)).workersWithoutOffDay).toHaveLength(0)
+  })
+})
+
+// ── part-month joiners: required by the salary-minus-deduction row ───────────
+
+describe('a part-month joiner is pro-rated, not docked', () => {
+  // Without clipping, the redesigned row would show somebody who joined mid-month a half-salary
+  // "deduction" for the fortnight they were not employed — the deduction is derived from planned
+  // days, so an unclipped denominator invents an absence out of nothing.
+
+  test('a DAILY wager joining mid-month has planned days clipped to their window', async () => {
+    const joiner = await mkWorker('Daily Joiner', { daily: true, joinedOn: '2026-06-16' })
+    await enrol(joiner, WAGE, SUN)
+    await cleanMonth()
+
+    const line = await lineFor(joiner.firebaseUid)
+    expect(line.partialMonth).toBe(true)
+    // 16–30 June holds 13 working days for a Sunday-off worker (15 days − 2 Sundays).
+    expect(line.plannedDays).toBe(13)
+    expect(line.paidDays).toBe(13)
+    // The RATE is still the full month's — what one day is worth does not depend on when somebody
+    // joined. Only the count of days is clipped.
+    expect(line.dailyRate).toBe(WAGE / WD_SUN)
+    expect(line.salary).toBe((WAGE / WD_SUN) * 13)
+    expect(line.deduction).toBe(0)               // the fortnight before joining is NOT an absence
+  })
+
+  test('a MONTHLY joiner is pro-rated at the org divisor’s day rate', async () => {
+    const joiner = await mkWorker('Monthly Joiner', { joinedOn: '2026-06-16' })
+    await enrol(joiner, WAGE, SUN)
+    await cleanMonth()
+
+    const line = await lineFor(joiner.firebaseUid)
+    expect(line.partialMonth).toBe(true)
+    expect(line.plannedDays).toBe(13)
+    expect(line.dailyRate).toBe(WAGE / 26)
+    expect(line.salary).toBe((WAGE / 26) * 13)
+    expect(line.deduction).toBe(0)
   })
 })
 

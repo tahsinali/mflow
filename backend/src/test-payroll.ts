@@ -202,7 +202,13 @@ test('an unset wageType resolves to monthly — byte-identical to the existing m
   expect(line.dailyRate).toBe(WAGE / DIVISOR)
   expect(line.weeklyOffDay).toBe(0)
   expect(line.workingDays).toBe(DIVISOR)     // June 2026: 30 days − 4 Sundays
-  expect(line.presentDays).toBeUndefined()   // no meaning for a monthly line — payableDays is what explains `earned`
+  // 2026-09-12: `presentDays` is now populated for a monthly line too. It stopped driving the money
+  // for anyone (pay is plannedDays − unauthorisedDays) and became reporting, which the payout's
+  // Days tooltip and the CSV both need for a salaried employee as much as a daily one.
+  expect(line.presentDays).toBe(line.plannedDays! - 2)
+  expect(line.plannedDays).toBe(DIVISOR)     // the org divisor, which here equals the calendar
+  expect(line.paidDays).toBe(DIVISOR - 2)    // the 2-day gap is exactly the unpaid absence
+  expect(line.salary).toBe(WAGE)
 })
 
 test('a daily worker earns salary ÷ working days × present days only — unauthorised leave deducts nothing', async () => {
@@ -220,8 +226,10 @@ test('a daily worker earns salary ÷ working days × present days only — unaut
   // paid leave and unpaid leave, and `approved_leave` is the paid one. Before that it paid exactly
   // as much as absconding did, which made "approved" a cosmetic decision for them.
   expect(line.paidLeaveDays).toBe(1)
-  expect(line.earned).toBe(500 * (presentDays + 1))
-  expect(line.deduction).toBe(0)                          // no absence math for a daily worker
+  // 2026-09-12: the unauthorised day is now CHARGED against the full salary rather than silently
+  // omitted from `earned`. The take-home is unchanged — that equality is the point of the redesign.
+  expect(line.salary).toBe(500 * DIVISOR)
+  expect(line.deduction).toBe(500)                        // one unpaid day, shown rather than hidden
   expect(line.netPayable).toBe(500 * (presentDays + 1))
   // A daily worker now carries a real monthlyWage — it is the basis their day rate is derived from
   // (500 × 26 working days), not a field that stays 0 for their model.
@@ -231,17 +239,23 @@ test('a daily worker earns salary ÷ working days × present days only — unaut
   expect(line.presentDays).toBe(presentDays)
 })
 
-test('a daily worker who joins mid-month is not prorated — presentDays alone drives pay', async () => {
+test('a daily worker who joins mid-month is pro-rated explicitly, for the same money', async () => {
   const joiner = await makeUser(orgId, { displayName: 'Daily Joiner', wageType: 'daily', joinedOn: new Date('2026-06-16') })
   await enrolDaily(joiner, 500)
   await cleanMonth()
 
   const line = await lineFor(joiner.firebaseUid)
-  expect(line.partialMonth).toBe(false)     // no proration concept for a daily worker
+  // 2026-09-12: proration is now STATED rather than falling out of materialization. It has to be:
+  // the redesigned row derives the deduction from planned days, so an unclipped denominator would
+  // show this joiner a fortnight's "absence" they were never employed for.
+  expect(line.partialMonth).toBe(true)
   const presentDays = await AttendanceDay.countDocuments({ orgId, userId: joiner.firebaseUid, disposition: 'present' })
   expect(presentDays).toBeGreaterThan(0)
-  expect(line.earned).toBe(500 * presentDays)
-  // No day before the join date exists at all — proration falls out of materialization, not math.
+  expect(line.plannedDays).toBe(presentDays)
+  expect(line.salary).toBe(500 * presentDays)
+  expect(line.deduction).toBe(0)             // NOT docked for the days before they joined
+  expect(line.netPayable).toBe(500 * presentDays)
+  // No day before the join date exists at all — materialization still respects the window.
   const early = await AttendanceDay.countDocuments({ orgId, userId: joiner.firebaseUid, date: { $lt: '2026-06-16' } })
   expect(early).toBe(0)
 })
@@ -292,7 +306,12 @@ test('close freezes wageType and dailyRate for both models', async () => {
   // Frozen for BOTH models now — a monthly worker's day is worth something too (it prices their
   // absence deduction and their overtime hour), and freezing it records what that was in THIS month.
   expect(raviLine.dailyRate).toBe(WAGE / DIVISOR)
-  expect(raviLine.presentDays ?? null).toBeFalsy()
+  // `plannedDays` / `paidDays` / `salary` freeze alongside the rate: the payout renders a closed
+  // month straight off these lines, so without them its Days column has no denominator and its
+  // Salary column no number. A line frozen before 2026-09 has neither and degrades to a bare count.
+  expect(raviLine.plannedDays).toBe(DIVISOR)
+  expect(raviLine.paidDays).toBe(DIVISOR)
+  expect(raviLine.salary).toBe(WAGE)
   expect(dailyLine.wageType).toBe('daily')
   expect(dailyLine.dailyRate).toBe(500)
   expect(dailyLine.presentDays).toBe(dailyPresentDays)
@@ -305,7 +324,13 @@ test('close freezes wageType and dailyRate for both models', async () => {
   expect(frozen.presentDays).toBe(dailyPresentDays)
   const frozenRavi = doc.lines.find((l: any) => l.userId === ravi.firebaseUid)
   expect(frozenRavi.wageType).toBe('monthly')
-  expect(frozenRavi.presentDays ?? null).toBeFalsy()
+  // Populated for a monthly line since 2026-09-12, and PERSISTED — the Mongoose LineSchema silently
+  // drops any field it does not declare, which is exactly how a frozen month loses a column and a
+  // closed payout ends up with no denominator to render.
+  expect(frozenRavi.presentDays).toBeGreaterThan(0)
+  expect(frozenRavi.plannedDays).toBe(DIVISOR)
+  expect(frozenRavi.paidDays).toBe(DIVISOR)
+  expect(frozenRavi.salary).toBe(WAGE)
 })
 
 // `dailyRate` is a RETIRED input: it is never written and never read to price anything, so a stray
