@@ -120,6 +120,17 @@ export default function PayoutPage() {
     (s, l) => s + l.netPayable - (closed ? 0 : Number(recoveries[l.userId]) || 0), 0)
   const advanceTotal = payout.lines.reduce((s, l) => s + recoveredFor(l), 0)
 
+  // Days nobody has dispositioned yet. They sit INSIDE the paid numerator by design — the sheet
+  // prices a whole month and docks only recorded absence, which is how a salaried line has always
+  // worked and, since 2026-09-12, how a daily one does too. That is right at close (an undecided
+  // day is a close blocker, so a frozen month can never hold one) but it means a MID-MONTH sheet
+  // reads as though the rest of the month will be worked. Before the redesign a daily wager's
+  // figures instead accrued day by day, so this is a visible change of meaning on an open month and
+  // has to be said out loud rather than left for someone to discover in a total.
+  const undecidedOf = (l: PayrollLine) => l.plannedDays == null ? 0 : Math.max(
+    0, l.plannedDays - (l.presentDays ?? 0) - (l.paidLeaveDays ?? 0) - l.unauthorisedDays)
+  const undecided = payout.lines.reduce((s, l) => s + undecidedOf(l), 0)
+
   // The file is a safety copy as much as a report: reopening a month DELETES its frozen lines,
   // including every hand-typed advance recovery, which exists nowhere else. So it carries the audit
   // fields the screen has no room for, not just the visible columns.
@@ -194,6 +205,19 @@ export default function PayoutPage() {
         </div>
       )}
 
+      {!closed && undecided > 0 && (
+        <div className="rounded-lg border border-line bg-surface p-3 text-xs text-ink-soft print:hidden">
+          <p>
+            <span className="font-medium text-ink">This month is not finished.</span>{' '}
+            {undecided} day{undecided === 1 ? '' : 's'} across this sheet {undecided === 1 ? 'has' : 'have'} no
+            attendance decision yet, and the figures below <span className="font-medium">assume every one of
+            them is worked</span> — only recorded unpaid absence is deducted. Expect these totals to fall as
+            absences are marked on the{' '}
+            <Link className="underline" to={`/payroll/month?month=${month}`}>month grid</Link>.
+          </p>
+        </div>
+      )}
+
       {/* The four tiles mirror the row and end on the number that matters. Advance recovery is
           deliberately NOT among them and these do NOT reconcile to the last rupee (Shobhit,
           2026-09-12): they answer "how is this month's wage bill structured", and an advance is a
@@ -255,6 +279,12 @@ export default function PayoutPage() {
                       <span className="ml-1 text-[10px] text-ink-faint"
                         title={`Plus ${l.offDayWorkedDays} day(s) worked on a week-off or holiday, paid as overtime rather than counted here.`}>
                         +{l.offDayWorkedDays} off
+                      </span>
+                    )}
+                    {!closed && undecidedOf(l) > 0 && (
+                      <span className="ml-1 text-[10px] text-warn"
+                        title={`${undecidedOf(l)} day(s) still have no attendance decision. They are counted as paid above — mark any absences on the month grid before closing.`}>
+                        {undecidedOf(l)}?
                       </span>
                     )}
                   </td>
