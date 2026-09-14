@@ -11,9 +11,26 @@ export interface ParsedGrnLine { clientSku: string; batchCode?: string | null; r
 export interface ParsedGrn { poNumber?: string | null; invoiceNos?: string[]; priorityPoRef?: string | null; client: { name: string | null; gstin: string | null }; lines: ParsedGrnLine[] }
 
 // Matching key for invoice numbers: upper-case, every non-alphanumeric stripped, so MS/0412 ≡ MS-0412 ≡
-// "ms 0412". Compare with this; always STORE what was printed.
+// "ms 0412". A letter O inside the trailing number is read as zero — the GRN reader returns "MSO620" for
+// MS0620 off real client PDFs. Compare with this; always STORE what was printed.
 export function normInvoiceNo(s: string | null | undefined): string {
   return String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+    .replace(/[O0-9]+$/, tail => /\d/.test(tail) ? tail.replace(/O/g, '0') : tail)
+}
+
+// Every matching key an invoice-number FIELD answers to. Operators have typed a whole batch into one challan's
+// field ("ms0619 ms0620 ms0621", "Ms0652. MS0653.") when one truck carried several POs, so the field is split
+// on spaces/commas/semicolons/trailing dots into separate numbers (tokens without a digit dropped), plus the
+// whole field as one key so "MS 0412" still matches MS0412.
+export function invoiceNoKeys(field: string | null | undefined): Set<string> {
+  const keys = new Set<string>()
+  const whole = normInvoiceNo(field)
+  if (whole) keys.add(whole)
+  for (const tok of String(field ?? '').split(/[\s,;|&]+|\.(?=\s|$)/)) {
+    const k = normInvoiceNo(tok)
+    if (k && /\d/.test(k)) keys.add(k)
+  }
+  return keys
 }
 
 // Pure: shape + clean whatever Claude returned. Extracted so it's testable without a network call.

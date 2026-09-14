@@ -2,7 +2,7 @@ import mongoose from 'mongoose'
 import Challan from '../models/Challan'
 import SystemFlag from '../models/SystemFlag'
 import { attributedDispatchLines } from './dispatchAttribution'
-import { normInvoiceNo } from './grnParse'
+import { invoiceNoKeys, normInvoiceNo } from './grnParse'
 import { emitFlag } from './flags'
 
 // Per-invoice GRN attribution — the B2B Billing register's backbone (spec
@@ -72,8 +72,14 @@ export function decideAttribution(upload: UploadLite, candidates: CandidateChall
 
   const nos = [...new Map(upload.parsedInvoiceNos.map(n => [normInvoiceNo(n), n.trim()])).entries()].filter(([k]) => k)
   if (nos.length) {
-    const byNo = new Map(candidates.filter(c => !isPlaceholderInvoiceNo(c.externalInvoiceNo)).map(c => [normInvoiceNo(c.externalInvoiceNo), c]))
-    const matched = nos.flatMap(([k]) => byNo.has(k) ? [byNo.get(k)!] : [])
+    // A challan answers to every number in its field (a batch can be typed into one challan). A number shared by
+    // several of this PO's challans pins the GRN to all of them; the register splits the value.
+    const byNo = new Map<string, CandidateChallan[]>()
+    for (const c of candidates) {
+      if (isPlaceholderInvoiceNo(c.externalInvoiceNo)) continue
+      for (const k of invoiceNoKeys(c.externalInvoiceNo)) byNo.set(k, [...(byNo.get(k) ?? []), c])
+    }
+    const matched = nos.flatMap(([k]) => byNo.get(k) ?? [])
     const unplaced = nos.filter(([k]) => !byNo.has(k))
     if (!unplaced.length) return { kind: 'attach', challanIds: [...new Set(matched.map(c => c.challanId))], matchedBy: 'invoice_no' }
     // One number not on the PO → it can fill a placeholder, if exactly one placeholder is the plausible home.

@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest'
 import ExcelJS from 'exceljs'
-import { normalizeParsedGrn, normInvoiceNo } from './services/grnParse'
+import { invoiceNoKeys, normalizeParsedGrn, normInvoiceNo } from './services/grnParse'
 import { parseGrnXlsx } from './services/grnParseXlsx'
 import { suggestChannel } from './backfill-client-channel'
 
@@ -17,6 +17,20 @@ test('normInvoiceNo: separators, case and spaces are not significant', () => {
   expect(normInvoiceNo('ms-0412')).toBe('MS0412')
   expect(normInvoiceNo(' ms 0412 ')).toBe('MS0412')
   expect(normInvoiceNo(null)).toBe('')
+})
+
+test('normInvoiceNo: a letter O in the trailing number reads as zero (GRN reader misread), not elsewhere', () => {
+  expect(normInvoiceNo('MSO620')).toBe('MS0620')
+  expect(normInvoiceNo('MS0620')).toBe('MS0620')
+  expect(normInvoiceNo('SO')).toBe('SO')
+})
+
+test('invoiceNoKeys: a batch typed into one field answers to each number', () => {
+  expect([...invoiceNoKeys('ms0619 ms0620 ms0621')]).toEqual(expect.arrayContaining(['MS0619', 'MS0620', 'MS0621']))
+  expect(invoiceNoKeys('Ms0652. MS0653.  MS0656').has('MS0653')).toBe(true)
+  expect(invoiceNoKeys('MS 0412').has('MS0412')).toBe(true)
+  expect(invoiceNoKeys('MS 0412').has('MS')).toBe(false)
+  expect(invoiceNoKeys('MS/0412').has('MS0412')).toBe(true)
 })
 
 test('normalizeParsedGrn: keeps printed invoice numbers, drops blanks and normalised duplicates', () => {

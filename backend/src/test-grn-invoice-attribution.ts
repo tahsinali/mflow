@@ -26,6 +26,12 @@ describe('decideAttribution (pure)', () => {
     expect(d).toEqual({ kind: 'attach', challanIds: ['b'], matchedBy: 'invoice_no' })
   })
 
+  test('batch-typed challan field and a misread O still match (real prod shapes)', () => {
+    const cands = [cand('a', 'ms0619 ms0620 ms0621 ms0622 ms0623', { S1: 5 }), cand('b', 'MS0618', { S1: 5 })]
+    expect(decideAttribution(up(['MSO620'], { S1: 5 }), cands, new Set())).toEqual({ kind: 'attach', challanIds: ['a'], matchedBy: 'invoice_no' })
+    expect(decideAttribution(up(['MAO648'], { S1: 5 }), cands, new Set())).toEqual({ kind: 'unallocated', note: 'invoice_mismatch' })
+  })
+
   test('a GRN citing two invoices receipts both dispatches (Noice shape)', () => {
     const cands = [cand('a', 'MS/1', { '783207': 10, '951845': 5 }), cand('b', 'MS/2', { '846391': 8 })]
     expect(decideAttribution(up(['MS/1', 'MS/2'], { '783207': 10, '846391': 8, '951845': 5 }), cands, new Set()))
