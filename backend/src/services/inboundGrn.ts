@@ -201,7 +201,7 @@ export async function processInboundGrn(
       }
       const r = await commitGrn(org.orgId, po.poNumber, po.clientGstin, {
         uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
-        fileHash, fileUrl: null, parsedPoNumber: parsed.poNumber ?? null, parsedLines: parsed.lines,
+        fileHash, fileUrl: null, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedLines: parsed.lines,
         source: 'inbound_email', sourceEmailFrom: extractEmail(evt.from), sourceEmailId: evt.emailId,
       })
       if (!r.ok) {

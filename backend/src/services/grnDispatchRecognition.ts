@@ -47,7 +47,9 @@ export async function recognizeDispatchFromGrn(
   // 2. A dispatch must NOT already be recorded (idempotency + never double-dispatch).
   const attributed = await attributedDispatchLines(orgId, poNumber)
   if (attributed.reduce((s, l) => s + l.dispatchedUnits, 0) > 0) return { ok: false, error: 'already_dispatched' }
-  if (await Challan.exists({ orgId, externalInvoiceNo: REF(poNumber) })) return { ok: false, error: 'already_recognised' }
+  // challanNo too: the GRN-attribution write-back can replace the GRNDISP-* externalInvoiceNo with the real
+  // invoice number, but challanNo keeps the REF — so the recognised challan is still found.
+  if (await Challan.exists({ orgId, $or: [{ externalInvoiceNo: REF(poNumber) }, { challanNo: REF(poNumber) }] })) return { ok: false, error: 'already_recognised' }
   if (await isPoClosed(orgId, poNumber, clientGstin)) return { ok: false, error: 'po_closed' }
 
   // 2b. A GRN-recognised dispatch is JOB-LESS by design — correct ONLY when no production job stands behind

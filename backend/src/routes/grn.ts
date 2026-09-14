@@ -43,7 +43,7 @@ router.post('/resolve', requireAuth, async (req, res) => {
         : await parseGrnPdf(dataBase64)
       await GrnParseCache.updateOne(
         { orgId, fileHash },
-        { $set: { fileUrl: fileUrl ?? null, parsedPoNumber: parsed.poNumber ?? null, parsedClient: parsed.client, parsedLines: parsed.lines, createdAt: new Date() } },
+        { $set: { fileUrl: fileUrl ?? null, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedClient: parsed.client, parsedLines: parsed.lines, createdAt: new Date() } },
         { upsert: true },
       )
       const r = await resolveGrnToPo(orgId, parsed, fileHash, fileUrl)
@@ -103,6 +103,7 @@ router.post('/commit', requireAuth, async (req, res) => {
       const r = await commitGrn(orgId, poNumber, clientGstin, {
         uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
         fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null,
+        parsedInvoiceNos: cached.parsedInvoiceNos ?? [],
         parsedLines: cached.parsedLines ?? [],
       }, it?.confirmDuplicate === true)   // operator ticked "add anyway" past the content-dup warning
       if (r.ok) await GrnParseCache.deleteOne({ orgId, fileHash })

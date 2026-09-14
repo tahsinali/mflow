@@ -59,6 +59,7 @@ import reportsRouter from './routes/reports'
 import planRouter from './routes/plan'
 import productionRouter from './routes/production'
 import productLaunchesRouter from './routes/productLaunches'
+import billingRouter from './routes/billing'
 
 // Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
 // `index.ts` wires those for prod; tests import this directly via supertest (L2 route-contract).
@@ -135,6 +136,7 @@ export function createApp() {
   app.use('/api/reminders', remindersRouter)
   app.use('/api/bank-statements', bankStatementsRouter)
   app.use('/api/channel-sales', channelSalesRouter)
+  app.use('/api/billing', billingRouter)
   app.use('/api/todos', todosRouter)
   app.use('/api/attendance', attendanceRouter)
   app.use('/api/payroll', payrollRouter)

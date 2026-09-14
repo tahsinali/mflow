@@ -21,6 +21,14 @@ const UploadSchema = new Schema({
   source: { type: String, enum: ['upload', 'inbound_email'], default: 'upload' },
   sourceEmailFrom: { type: String, default: null },
   sourceEmailId: { type: String, default: null },
+  // Per-invoice attribution (B2B Billing register). A PO can ship on several challans; a GRN copy receipts one
+  // or more of them, keyed by the invoice number(s) the client prints on it. See services/invoiceAttribution.ts.
+  parsedInvoiceNos: { type: [String], default: [] },  // our invoice number(s) as printed on the GRN copy
+  challanIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Challan' }], default: [] },   // empty = unallocated
+  matchedBy: { type: String, enum: ['invoice_no', 'qty_fit', 'manual', null], default: null },
+  // Why an upload is NOT attributed: 'invoice_mismatch' (cites an invoice no dispatch on the PO carries —
+  // flagged), 'ambiguous' (no clear qty fit), 'no_dispatch' (nothing dispatched on the PO yet). null otherwise.
+  attributionNote: { type: String, enum: ['invoice_mismatch', 'ambiguous', 'no_dispatch', null], default: null },
 }, { _id: false })
 
 const ReconLineSchema = new Schema({

@@ -12,6 +12,7 @@ const GrnParseCacheSchema = new Schema({
   fileHash: { type: String, required: true },
   fileUrl: { type: String, default: null },
   parsedPoNumber: { type: String, default: null },
+  parsedInvoiceNos: { type: [String], default: [] },
   parsedClient: { name: { type: String, default: null }, gstin: { type: String, default: null } },
   parsedLines: { type: [ParsedLineSchema], default: [] },
   createdAt: { type: Date, default: Date.now },
