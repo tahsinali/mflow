@@ -36,6 +36,11 @@ const ChallanSchema = new mongoose.Schema({
   invoiceNo: String,   // assigned at dispatch
   ewayBillNo: String,        // external e-way bill number (generated outside MFlow; legally required >Rs.50k)
   externalInvoiceNo: String, // optional external/accounting invoice number for this consignment
+  // Where externalInvoiceNo came from: keyed at dispatch, or read off the client's GRN copy later (filling a
+  // blank / GRNDISP-* placeholder, or a human confirming the GRN's number on the B2B Billing register).
+  invoiceNoSource: { type: String, enum: ['dispatch', 'grn'], default: 'dispatch' },
+  invoiceNoFromGrnAt: Date,
+  invoiceNoSetBy: String,    // 'grn-attribution' (automatic) or the uid who confirmed it
   gstMode: { type: String, enum: ['intra', 'inter'] },
   lines: { type: [ChallanLineSchema], default: [] },
   status: { type: String, enum: ['draft', 'dispatched', 'reconciled', 'discrepancy'], default: 'draft' },

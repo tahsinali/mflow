@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { apiGet, apiPut } from '../api/client'
 
 type ClientFmt = { clientGstin: string; clientName: string; format: 'millstory' | 'noice' }
-type ClientTerm = { clientGstin: string; clientName: string; shortName: string; paymentTermsDays: number; billingEmail: string; sendReminders: boolean }
+type ClientChannel = 'firstclub' | 'noice' | 'blinkit'
+type ClientTerm = { clientGstin: string; clientName: string; shortName: string; paymentTermsDays: number; billingEmail: string; sendReminders: boolean; channel: ClientChannel | null }
 
 // Client master — the sell-side counterpart to Vendors. Pulled out of Company Admin so client
 // payment terms (AR) and per-client batch-code format live in one place. Managers only
@@ -27,7 +28,7 @@ export default function ClientSetupPage() {
   const saveClientTerm = async (c: ClientTerm) => {
     setSavingClient(c.clientGstin)
     try {
-      await apiPut('/client-terms', { clientGstin: c.clientGstin, clientName: c.clientName, shortName: c.shortName, paymentTermsDays: c.paymentTermsDays, billingEmail: c.billingEmail, sendReminders: c.sendReminders })
+      await apiPut('/client-terms', { clientGstin: c.clientGstin, clientName: c.clientName, shortName: c.shortName, paymentTermsDays: c.paymentTermsDays, billingEmail: c.billingEmail, sendReminders: c.sendReminders, channel: c.channel })
       setDirtyClients(prev => { const n = new Set(prev); n.delete(c.clientGstin); return n })
     } catch { await load() }
     finally { setSavingClient(null) }
@@ -60,6 +61,16 @@ export default function ClientSetupPage() {
                   <input type="text" value={c.shortName} placeholder={c.clientName || '—'} maxLength={24}
                     onChange={e => updateClientTerm(c.clientGstin, { shortName: e.target.value })}
                     className="w-28 border border-line rounded px-2 py-1 text-sm" />
+                </label>
+                <label className="text-[11px] text-ink-soft flex items-center gap-1" title="Sales channel this client bills under — groups invoices on B2B Billing">
+                  Channel
+                  <select value={c.channel ?? ''} onChange={e => updateClientTerm(c.clientGstin, { channel: (e.target.value || null) as ClientChannel | null })}
+                    className="border border-line rounded px-1.5 py-1 text-sm">
+                    <option value="">Untagged</option>
+                    <option value="firstclub">FirstClub</option>
+                    <option value="noice">Noice</option>
+                    <option value="blinkit">Blinkit</option>
+                  </select>
                 </label>
                 <label className="text-[11px] text-ink-soft flex items-center gap-1">
                   Terms

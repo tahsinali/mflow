@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import ClientTerms from '../models/ClientTerms'
+import ClientTerms, { CLIENT_CHANNELS } from '../models/ClientTerms'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import Challan from '../models/Challan'
 import { requireAuth, hasRole } from '../middleware/auth'
@@ -35,6 +35,7 @@ router.get('/', requireAuth, async (_req, res) => {
         paymentTermsDays: c?.paymentTermsDays ?? 0,
         billingEmail: c?.billingEmail ?? '',
         sendReminders: c?.sendReminders ?? false,
+        channel: c?.channel ?? null,
       }
     })
     .sort((a, b) => (a.clientName || '').localeCompare(b.clientName || ''))
@@ -60,6 +61,11 @@ router.put('/', requireAuth, async (req, res) => {
     set.billingEmail = e
   }
   if (b.sendReminders !== undefined) set.sendReminders = !!b.sendReminders
+  if (b.channel !== undefined) {
+    const ch = b.channel === null || b.channel === '' ? null : String(b.channel)
+    if (ch !== null && !(CLIENT_CHANNELS as readonly string[]).includes(ch)) return res.status(400).json({ error: 'invalid_channel' })
+    set.channel = ch
+  }
   await ClientTerms.findOneAndUpdate({ orgId: res.locals.orgId, clientGstin }, { $set: set }, { upsert: true })
   res.json({ ok: true })
 })

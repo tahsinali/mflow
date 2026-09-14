@@ -1,6 +1,6 @@
 import { Readable } from 'stream'
 import ExcelJS from 'exceljs'
-import { normalizeParsedGrn, type ParsedGrn } from './grnParse'
+import { normalizeParsedGrn, normInvoiceNo, type ParsedGrn } from './grnParse'
 
 // One client sends its GRN as an Excel "Combined GRN" sheet instead of a PDF. We parse it by MAPPED
 // COLUMNS (no LLM) and hand the result through the SAME `normalizeParsedGrn` → `resolveGrnToPo` →
@@ -48,8 +48,14 @@ const PO_HEADERS = new Set(['po_number', 'po number', 'po', 'ponumber', 'po no',
 const BATCH_HEADERS = new Set(['batch', 'batch code', 'batchcode', 'lot', 'lot number', 'batch no'])
 const DMG_HEADERS = new Set(['damaged', 'damaged qty', 'damage', 'damaged quantity'])
 const REJ_HEADERS = new Set(['rejected', 'rejected qty', 'reject', 'rejected quantity'])
+// Our (supplier) invoice number as the client records it. Never the GRN/ASN id — those aren't ours.
+const INVOICE_HEADERS = new Set([
+  'invoice no', 'invoice number', 'invoice_no', 'invoice_number', 'invoice', 'invoiceno',
+  'vendor invoice no', 'vendor invoice number', 'vendor_invoice_no', 'vendor_invoice_number',
+  'supplier invoice', 'supplier invoice no', 'supplier invoice number', 'supplier_invoice_no',
+])
 
-interface GrnCols { sku: number; qty: number; po?: number; batch?: number; damaged?: number; rejected?: number }
+interface GrnCols { sku: number; qty: number; po?: number; batch?: number; damaged?: number; rejected?: number; invoice?: number }
 
 // Locate the GRN columns in a worksheet's header row (row 1). Returns null when the required columns
 // (SKU + received quantity) aren't both present — i.e. this isn't the GRN sheet. When both the exact
@@ -64,6 +70,7 @@ function findGrnColumns(ws: ExcelJS.Worksheet): GrnCols | null {
     if (BATCH_HEADERS.has(h) && col.batch == null) col.batch = c
     if (DMG_HEADERS.has(h) && col.damaged == null) col.damaged = c
     if (REJ_HEADERS.has(h) && col.rejected == null) col.rejected = c
+    if (INVOICE_HEADERS.has(h) && col.invoice == null) col.invoice = c
   })
   if (col.sku == null || col.qty == null) return null
   return col as GrnCols
@@ -84,11 +91,16 @@ function parseGrnFromWorkbook(wb: ExcelJS.Workbook): ParsedGrn {
 
   const lines: { clientSku: string; batchCode?: string | null; receivedQty: number; damagedQty?: number | null; rejectedQty?: number | null }[] = []
   const poSet = new Set<string>()
+  const invoiceSet = new Map<string, string>()   // normalised → first printed form
   for (let r = 2; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     const sku = cellText(row.getCell(col.sku).value)
     const qty = cellNum(row.getCell(col.qty).value)
     if (col.po) { const p = cellText(row.getCell(col.po).value); if (p) poSet.add(p) }
+    if (col.invoice) {
+      const inv = cellText(row.getCell(col.invoice).value)
+      if (normInvoiceNo(inv) && !invoiceSet.has(normInvoiceNo(inv))) invoiceSet.set(normInvoiceNo(inv), inv)
+    }
     if (!sku || qty == null) continue        // blank / incomplete row → skip (mirrors PDF junk-line drop)
     lines.push({
       clientSku: sku, receivedQty: qty,
@@ -101,7 +113,8 @@ function parseGrnFromWorkbook(wb: ExcelJS.Workbook): ParsedGrn {
   // Multi-PO guard: exactly one distinct po_number → use it; zero → null; MORE than one → null, so the
   // orchestrator sends it to a human rather than mis-filing every line under whichever PO appeared first.
   const poNumber = poSet.size === 1 ? [...poSet][0] : null
-  return normalizeParsedGrn({ poNumber, client: { name: null, gstin: null }, lines })
+  // Every distinct invoice number cited — a GRN can receipt several dispatches of the PO.
+  return normalizeParsedGrn({ poNumber, invoiceNos: [...invoiceSet.values()], client: { name: null, gstin: null }, lines })
 }
 
 export async function parseGrnXlsx(base64Xlsx: string): Promise<ParsedGrn> {

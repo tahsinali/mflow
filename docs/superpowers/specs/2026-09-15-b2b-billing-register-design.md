@@ -1,6 +1,7 @@
 # B2B billing register: one row per invoice
 
-**Status:** DESIGN, not built yet. Worktree `~/code/mflow-b2b-sales-dashboard`, branch `feat/b2b-sales-dashboard`.
+**Status:** BUILT 2026-09-15 on `feat/b2b-sales-dashboard`. §3 below was revised during the build; see
+"Revision after the prod dry run" at the end, which supersedes the one-GRN-one-invoice rules and the field names.
 **Raised by:** Shobhit, 2026-09-15: "know how much billing I have done so far in the month already."
 **Decisions by:** Shobhit, 2026-09-15, in the brainstorm recorded below.
 
@@ -244,3 +245,48 @@ even when a channel filter is applied, so the full picture is always one glance 
    Noice/Moksh and Blinkit and confirm the parser pulls it out. If a parsed GRN comes back with no invoice number,
    treat that as a parser gap to fix, not a normal qty-fit case. For xlsx feeds, record the actual header name
    in `INVOICE_HEADERS`.
+
+## Revision after the prod dry run (2026-09-15, during the build)
+
+A read-only dry run of the attribution backfill against prod (`MONGODB_DB=mflow`, `--no-reparse`) showed the
+"one GRN copy receipts exactly one invoice" model in §3 is wrong for real data. Out of 338 GRN uploads, 70
+came out ambiguous under it:
+
+- **Noice/Moksh: one GRN receipts several dispatches of a PO** (50). The GRN named SKUs 783207, 846391 and
+  951845, while the PO's two challans each carried a subset.
+- **FirstClub: several GRN copies for one dispatch** (6). The second copy found the only challan on the PO
+  already claimed.
+- **Genuine ties** (14). Several dispatches of the same SKU that quantities can't tell apart. The invoice
+  number printed on the GRN (D10) resolves these once the re-read runs.
+
+**What changed (supersedes §2–§5 where they conflict):**
+
+- **Fields are lists.**
+  - `ParsedGrn.invoiceNos: string[]`, and `GrnReceipt.grns[].parsedInvoiceNos: [String]`.
+  - `grns[].challanIds: [ObjectId]`, where empty means unallocated.
+  - The xlsx parser collects every distinct invoice number instead of nulling on more than one.
+  - The PDF prompt asks for an array.
+- **Attribution** (`services/invoiceAttribution.ts` `decideAttribution`):
+  - Every printed number matches a dispatch on the PO → attach to all of them.
+  - Exactly one number not on the PO → it fills a placeholder, if exactly one placeholder is the plausible home
+    (one placeholder, or a strict qty-fit winner among several). That is the only write-back.
+  - Anything else with numbers → `invoice_mismatch` + flag, no write.
+  - No numbers, one dispatch on the PO → attach, even if another copy already claimed it.
+  - No numbers, several dispatches → strict single-dispatch qty fit among unclaimed dispatches. A tie is
+    `ambiguous`.
+  - If no single dispatch holds every SKU, attach to the unclaimed dispatches that together cover the GRN's SKUs.
+- **Register value split:**
+  - Uploads pinned to the same set of challans are pooled.
+  - `allocateReceived` splits the pool per SKU in dispatch order: each challan takes up to what it shipped, and
+    any excess goes to the last one.
+- **Human resolution API:** `POST /api/billing/grn-attribution
+  { grnReceiptId, fileHash, challanIds[], useGrnInvoiceNo?: { challanId, invoiceNo, expectedInvoiceNo } }`.
+  `invoiceNo` must be one printed on that GRN.
+- **Scripts take `--commit`** (repo convention), not `--apply`. The attribution backfill's dry run calls the
+  same `attributeReceiptUploads` with `{ dryRun: true }`.
+
+**Prod dry run after the revision** (no re-read): 267 attributed by quantity, 45 waiting on a dispatch that was
+never recorded (correct), 26 ambiguous, 0 flags, 0 write-backs.
+
+**Flags are board-only.** `grn_invoice_mismatch` is severity `warning`, and `flagEmail` only emails `critical`
+types, so it shows on the Alarms board and not in email.

@@ -46,6 +46,7 @@ import {
   Wheat,
   ListOrdered,
   Rocket,
+  IndianRupee,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -153,6 +154,9 @@ export const NAV: NavSectionDef[] = [
       // moving out there", not "what did we ship".
       // plant_manager ONLY (not MGRS) — channel commercial performance, gated server-side too.
       { label: 'Channel Sales', path: '/channel-sales', icon: ShoppingCart, roles: ['plant_manager'] },
+      // What WE billed: one row per invoice (dispatched challan), GST-inclusive, with the GRN value the client
+      // acknowledged against that invoice. plant_manager ONLY — all ₹, gated server-side (routes/billing.ts).
+      { label: 'B2B Billing', path: '/b2b-billing', icon: IndianRupee, roles: ['plant_manager'] },
       // Per-worker output vs their own normal. Oversight sees the whole team (decliners first) and can
       // drill into anyone; a floor worker sees only their own trend (self-view via /me).
       { label: 'Worker Trends', path: '/productivity-trend', icon: TrendingUp, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager', 'miller', 'siever', 'packer'] },

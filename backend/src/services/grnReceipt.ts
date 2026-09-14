@@ -6,12 +6,14 @@ import {
 import { refreshCloseoutReconForPo } from './poCloseout'
 import { reconcileReceivableCreditForPo } from './accountEntries'
 import { attributedDispatchLines } from './dispatchAttribution'
+import { attributeReceiptUploads, resolveMismatchFlags } from './invoiceAttribution'
 
 const DISPATCHED_STATUSES = ['dispatched', 'reconciled', 'discrepancy'] as const
 
 export interface GrnCommitEntry {
   uploadedBy: string; uploadedByName?: string | null; fileHash: string; fileUrl?: string | null
   parsedPoNumber?: string | null
+  parsedInvoiceNos?: string[]
   parsedLines: { clientSku: string; batchCode?: string | null; receivedQty: number; damagedQty?: number | null; rejectedQty?: number | null }[]
   // Provenance — defaults to a human upload; the inbound-email pipeline sets 'inbound_email' + the trail.
   source?: 'upload' | 'inbound_email'
@@ -61,6 +63,10 @@ export async function recomputeAndSave(doc: any, orgId: string, poNumber: string
     reconciliation: { ...recon, lines: reconLines },
     status: recon.hasDiscrepancy ? 'discrepancy' : 'reconciled',
   })
+  // Pin each upload to the challan(s) it receipts (B2B Billing). Non-fatal: attribution is reporting, and a
+  // failure must never block the GRN save — the next recompute (or the backfill) retries it.
+  try { await attributeReceiptUploads(doc, orgId, poNumber, clientGstin) }
+  catch (e) { console.error('[grn invoice attribution]', e) }
   doc.markModified('grns'); doc.markModified('reconciliation')
   await doc.save()
   await Challan.updateMany(
@@ -125,7 +131,8 @@ export async function commitGrn(
   ;(doc.get('grns') as any[]).push({
     uploadedAt: new Date(), uploadedBy: entry.uploadedBy, uploadedByName: entry.uploadedByName ?? null,
     fileHash: entry.fileHash, fileUrl: entry.fileUrl ?? null,
-    parsedPoNumber: entry.parsedPoNumber ?? null, parsedLines: entry.parsedLines,
+    parsedPoNumber: entry.parsedPoNumber ?? null, parsedInvoiceNos: entry.parsedInvoiceNos ?? [],
+    parsedLines: entry.parsedLines,
     source: entry.source ?? 'upload',
     sourceEmailFrom: entry.sourceEmailFrom ?? null, sourceEmailId: entry.sourceEmailId ?? null,
   })
@@ -146,6 +153,8 @@ export async function removeGrnDoc(
   if (idx < 0) return { ok: false, error: 'grn_not_found' }
   const po = doc.get('poNumber') as string, gstin = doc.get('clientGstin') as string
   grns.splice(idx, 1)
+  // A removed document can't still be mis-citing an invoice.
+  try { await resolveMismatchFlags(orgId, fileHash, 'system') } catch (e) { console.error('[grn remove flags]', e) }
   if (grns.length === 0) {
     await doc.deleteOne()
     await Challan.updateMany(
@@ -178,6 +187,8 @@ export async function moveGrnDoc(
   const idx = grns.findIndex(g => g.fileHash === fileHash)
   if (idx < 0) return { ok: false, error: 'grn_not_found' }
   const entry = (grns[idx] as any).toObject ? (grns[idx] as any).toObject() : { ...grns[idx] }
+  // Its challan pin belonged to the old PO — re-attribute against the destination's dispatches.
+  entry.challanIds = []; entry.matchedBy = null; entry.attributionNote = null
 
   // Content-dedup on the destination — it may already carry a re-forward of this same document.
   let dest = await GrnReceipt.findOne({ orgId, poNumber, clientGstin })

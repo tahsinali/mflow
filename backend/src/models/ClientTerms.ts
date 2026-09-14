@@ -1,5 +1,8 @@
 import mongoose from 'mongoose'
 
+export const CLIENT_CHANNELS = ['firstclub', 'noice', 'blinkit'] as const
+export type ClientChannel = typeof CLIENT_CHANNELS[number]
+
 // Per-client accounts-receivable terms. One row per (org, clientGstin) — mirrors ClientBatchFormat.
 // Drives when payment is expected on a dispatch (dueDate = dispatchedAt + paymentTermsDays) and, when
 // billingEmail is set + sendReminders is on, whether the client gets an outward reminder digest.
@@ -11,6 +14,9 @@ const ClientTermsSchema = new mongoose.Schema({
   paymentTermsDays: { type: Number, default: 0 }, // net days from dispatch; 0 = due on dispatch
   billingEmail: { type: String },                 // where outward AR reminders go (optional)
   sendReminders: { type: Boolean, default: false }, // opt-in to emailing THIS client dunning digests
+  // B2B sales channel this client bills under (B2B Billing register). Brand, not legal entity: Moksh → noice,
+  // Zomato Hyperpure → blinkit. null = untagged, shown as "Untagged" so it can't silently drop out of a total.
+  channel: { type: String, enum: [...CLIENT_CHANNELS, null], default: null },
   createdBy: { type: String },
 }, { timestamps: true })
 

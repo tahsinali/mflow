@@ -5,12 +5,28 @@ export interface ParsedGrnLine { clientSku: string; batchCode?: string | null; r
 // document's own `poNumber` can be the CLIENT's internal PO (not one we key on) while OUR PO number is
 // cited elsewhere — e.g. in the covering email's order name "…Po(139015)". The inbound pipeline mines that
 // from the email text and sets it here; the PDF/xlsx parsers never populate it. See `poCandidates`.
-export interface ParsedGrn { poNumber?: string | null; priorityPoRef?: string | null; client: { name: string | null; gstin: string | null }; lines: ParsedGrnLine[] }
+// invoiceNos: OUR invoice number(s) as the client printed them on the GRN copy (the ones we sent them) — used
+// to attribute the GRN to its challan(s) when a PO ships on several (services/invoiceAttribution.ts). A GRN
+// can receipt more than one dispatch, so it can cite more than one invoice.
+export interface ParsedGrn { poNumber?: string | null; invoiceNos?: string[]; priorityPoRef?: string | null; client: { name: string | null; gstin: string | null }; lines: ParsedGrnLine[] }
+
+// Matching key for invoice numbers: upper-case, every non-alphanumeric stripped, so MS/0412 ≡ MS-0412 ≡
+// "ms 0412". Compare with this; always STORE what was printed.
+export function normInvoiceNo(s: string | null | undefined): string {
+  return String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
 
 // Pure: shape + clean whatever Claude returned. Extracted so it's testable without a network call.
 export function normalizeParsedGrn(raw: any): ParsedGrn {
   const poRaw = raw?.poNumber
   const poNumber = typeof poRaw === 'string' && poRaw.trim() ? poRaw.trim() : null
+  // Accept an array or a lone value; keep printed forms, drop blanks and normalised duplicates.
+  const invRaw = raw?.invoiceNos ?? raw?.invoiceNo
+  const seen = new Set<string>()
+  const invoiceNos = (Array.isArray(invRaw) ? invRaw : invRaw == null ? [] : [invRaw])
+    .filter((v: any) => typeof v === 'string' || typeof v === 'number')
+    .map((v: any) => String(v).trim())
+    .filter((v: string) => { const k = normInvoiceNo(v); if (!k || seen.has(k)) return false; seen.add(k); return true })
   const nameRaw = raw?.client?.name
   const gstinRaw = raw?.client?.gstin
   const client = {
@@ -25,7 +41,7 @@ export function normalizeParsedGrn(raw: any): ParsedGrn {
       damagedQty: Number.isFinite(l.damagedQty) ? Number(l.damagedQty) : null,
       rejectedQty: Number.isFinite(l.rejectedQty) ? Number(l.rejectedQty) : null,
     }))
-  return { poNumber, client, lines }
+  return { poNumber, invoiceNos, client, lines }
 }
 
 // Parse a client GRN PDF into received quantities + PO + client by handing the PDF straight to Claude.
@@ -36,6 +52,7 @@ export async function parseGrnPdf(base64Pdf: string): Promise<ParsedGrn> {
 
   const instruction = `Extract this Goods Receipt Note (GRN). Return ONLY a JSON object, no prose:
 {"poNumber": string|null,            // the purchase-order number this GRN references, if shown
+ "invoiceNos": [string],             // the SUPPLIER's (vendor's) invoice number(s) this GRN receipts, exactly as printed — NOT the GRN/ASN/receipt number; [] if none shown
  "client": {"name": string|null,     // the receiving client/company name, if shown
             "gstin": string|null},   // the client's GSTIN, if shown
  "lines": [{"clientSku": string,     // the SKU / item code received
