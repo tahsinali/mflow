@@ -1,0 +1,31 @@
+# What NOT to upload to Cloud Build when running `gcloud run deploy --source .`
+#
+# This file is load-bearing and its absence is not a no-op. Without it gcloud logs
+# "Not using ignore file" and zips the WHOLE folder — 454 MB, of which 441 MB is
+# node_modules — and the upload to GCS times out at 300s and retries forever. A deploy
+# then hangs with no build ever submitted and no error, which is what happened on
+# 2026-09-21 (20 minutes, three timeouts, zero output).
+#
+# `.dockerignore` does NOT cover this. That file is read by the Docker build, which
+# happens on the server AFTER the upload; this one governs the upload itself.
+#
+# Safe to exclude node_modules and dist because the Dockerfile builds both inside the
+# container: `npm ci` then `npm run build`. Never exclude package*.json, tsconfig*.json,
+# src/ or the Dockerfile itself.
+
+# Installed and built on the server — see Dockerfile
+node_modules
+dist
+
+# Secrets never leave the laptop. Cloud Run gets its config from the service's own
+# environment variables, not from a .env in the image.
+.env
+.env.*
+
+.git
+.gitignore
+*.log
+
+# Local scratch
+.DS_Store
+coverage
