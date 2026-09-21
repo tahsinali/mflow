@@ -79,8 +79,11 @@ export interface WageRow {
   // Per-worker leave accrual override, or null when this worker follows the org default. Null and 0
   // are different: 0 is an explicit "accrues nothing" that must survive an org-wide rate being set
   // later. Monthly employees only.
+  // Per-worker leave accrual overrides, one `<type>PerMonth` per leave type (backend
+  // services/leave.ts rateField). null = follow the org default.
   casualPerMonth: number | null
   annualPerMonth: number | null
+  sickPerMonth: number | null
   effectiveMonth: string; active: boolean; inherited: boolean; wageType: WageType
 }
 export interface WageWorker {
@@ -133,6 +136,7 @@ export interface WageWrite {
    *  org default, a number to pin this worker's own rate. Halves allowed, nothing finer. */
   casualPerMonth?: number | null
   annualPerMonth?: number | null
+  sickPerMonth?: number | null
 }
 export const addWage = (row: WageWrite, effectiveMonth: string) =>
   apiPost('/reports/wages', { ...row, effectiveMonth })

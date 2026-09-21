@@ -34,6 +34,16 @@ Worktree `~/code/mflow-leave-fix`, branch `feat/leave-fix`. Spec:
   whole-month; the tabs are a reading lens. **Carries a real bug fix:** a whole-column bulk
   disposition used to hit the entire roster, so marking a holiday while reading the monthly tab
   silently gave daily wagers a zero-pay day. Now scoped to the visible group.
+- **SICK LEAVE added as a third type** (Shobhit, 2026-09-21), configurable on the web like the
+  others — its own org rate, its own per-worker override, its own balance, and applicable for by
+  the worker. No special rules (no certificate threshold, no separate approver): every extra rule
+  is one more thing the approver has to know. `unauthorisedReason: 'unwell'` is deliberately NOT
+  sick leave and stays separate — it is an uncleared absence, not an approved paid balance.
+- **The leave types are now ONE list.** A balance was a literal `{ casual, annual }` that every
+  consumer destructured, so a third type touched eighteen call sites. `services/leave.ts`
+  `LEAVE_TYPES` + `rateField()` is now the source; `LeavePolicy.rates` and `LeaveBalance` are
+  `Record<LeaveType, number>`; accrual, the policy route, wage overrides, both grids, the pickers
+  and the CLI all loop. A fourth type is ~6 lines.
 - **Still to do before deploy:** browser verification (`verifier-ui` needs the seeded passwords),
   then HR must actually set the policy — the code changes nothing until somebody picks a start
   month. 51 leave tests green; both builds clean.

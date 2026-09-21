@@ -2,7 +2,10 @@ import 'dotenv/config'
 import { connectDB } from './db'
 import Organization from './models/Organization'
 import LeaveLedger from './models/LeaveLedger'
-import { accrueThrough, balancesFor, eachMonth, leavePolicy, prevMonth } from './services/leave'
+import {
+  accrueThrough, balancesFor, eachMonth, leavePolicy, prevMonth, rateField,
+  LEAVE_TYPES, type LeaveRates,
+} from './services/leave'
 import { enrolledWorkers, orgToday } from './services/attendanceCalendar'
 import { wageTypesForWorkers } from './services/wages'
 
@@ -16,7 +19,7 @@ import { wageTypesForWorkers } from './services/wages'
 // stays as the break-glass path and as the way to switch an org on before that deploy.
 //
 // WHAT IT DOES
-//   1. writes settings.leave.{casualPerMonth, annualPerMonth, accrualFrom}
+//   1. writes settings.leave.{<type>PerMonth for every LEAVE_TYPE, accrualFrom}
 //   2. runs accrueThrough, which credits EVERY fully-elapsed month from accrualFrom onward
 //
 // Step 2 is the dangerous half. Accrual is driven on read and walks the whole range in one go, so
@@ -32,9 +35,11 @@ import { wageTypesForWorkers } from './services/wages'
 // because that back-credits months the org has already been running without — the one change here
 // that silently hands out leave nobody approved.
 //
-// Run:   MONGODB_DB=mflow npx ts-node src/set-leave-policy.ts millstory-bangalore 2026-09 1 1.5
-// Apply: MONGODB_DB=mflow npx ts-node src/set-leave-policy.ts millstory-bangalore 2026-09 1 1.5 --apply
-//                                                             <orgId>          <from> <cas> <ann>
+// Rates are positional, in services/leave.ts LEAVE_TYPES order: casual, annual, sick.
+//
+// Run:   MONGODB_DB=mflow npx ts-node src/set-leave-policy.ts millstory-bangalore 2026-09 1 1.5 0.5
+// Apply: MONGODB_DB=mflow npx ts-node src/set-leave-policy.ts millstory-bangalore 2026-09 1 1.5 0.5 --apply
+//                                                             <orgId>          <from> <casual annual sick>
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 
@@ -48,16 +53,19 @@ const parseRate = (s: string): number | null => {
 async function run() {
   const orgId = process.argv[2]
   const from = process.argv[3]
-  const casual = parseRate(process.argv[4] ?? '')
-  const annual = parseRate(process.argv[5] ?? '')
+  // One positional rate per type, in LEAVE_TYPES order — so adding a type extends the CLI rather
+  // than needing new flags.
+  const parsed = LEAVE_TYPES.map((t, i) => [t, parseRate(process.argv[4 + i] ?? '')] as const)
   const apply = process.argv.includes('--apply')
   const force = process.argv.includes('--force')
 
-  if (!orgId || !from || !MONTH_RE.test(from) || casual === null || annual === null) {
-    console.error('usage: set-leave-policy.ts <orgId> <YYYY-MM> <casualPerMonth> <annualPerMonth> [--apply] [--force]')
-    console.error('       rates are days per month, halves allowed (18/year = 1.5)')
+  if (!orgId || !from || !MONTH_RE.test(from) || parsed.some(([, n]) => n === null)) {
+    console.error(`usage: set-leave-policy.ts <orgId> <YYYY-MM> ${LEAVE_TYPES.map(t => `<${t}>`).join(' ')} [--apply] [--force]`)
+    console.error('       rates are days per month, halves allowed (18/year = 1.5); 0 = this type accrues nothing')
     process.exit(2)
   }
+  const rates = Object.fromEntries(parsed) as LeaveRates
+  const totalPerMonth = LEAVE_TYPES.reduce((a, t) => a + rates[t], 0)
 
   await connectDB()
   const db = (await import('mongoose')).default.connection.db?.databaseName
@@ -77,12 +85,12 @@ async function run() {
   const wageTypes = await wageTypesForWorkers(orgId, workers.map(w => w.userId))
   const monthly = workers.filter(w => (wageTypes.get(w.userId) ?? 'monthly') === 'monthly')
 
-  console.log('current :', JSON.stringify(current))
-  console.log('new     :', JSON.stringify({ casualPerMonth: casual, annualPerMonth: annual, accrualFrom: from }))
+  console.log('current :', JSON.stringify({ ...current.rates, accrualFrom: current.accrualFrom ?? null }))
+  console.log('new     :', JSON.stringify({ ...rates, accrualFrom: from }))
   console.log(`today   : ${today}  (last creditable month: ${prevMonth(thisMonth)})`)
   console.log(`workers : ${monthly.length} monthly of ${workers.length} enrolled — daily wagers accrue nothing`)
   console.log(`credits : ${months.length} month(s)${months.length ? ` — ${months[0]} … ${months[months.length - 1]}` : ' — nothing yet, the month in progress is credited once it ends'}`)
-  console.log(`        ≈ ${(months.length * (casual + annual) * monthly.length).toFixed(1)} day(s) of leave across the roster\n`)
+  console.log(`        ≈ ${(months.length * totalPerMonth * monthly.length).toFixed(1)} day(s) of leave across the roster\n`)
 
   // Moving the floor EARLIER back-credits months the org has been running without. Allowed — an org
   // may legitimately be adopting the feature mid-year — but never as a side effect of a rate change.
@@ -103,8 +111,7 @@ async function run() {
 
   await Organization.updateOne({ slug: orgId }, {
     $set: {
-      'settings.leave.casualPerMonth': casual,
-      'settings.leave.annualPerMonth': annual,
+      ...Object.fromEntries(LEAVE_TYPES.map(t => [`settings.leave.${rateField(t)}`, rates[t]])),
       'settings.leave.accrualFrom': from,
     },
   })
@@ -113,8 +120,9 @@ async function run() {
 
   const balances = await balancesFor(orgId, monthly.map(w => w.userId))
   for (const w of monthly) {
-    const b = balances.get(w.userId) ?? { casual: 0, annual: 0 }
-    console.log(`  ${(w.userName || w.userId).padEnd(24)} casual ${String(b.casual).padStart(5)}   annual ${String(b.annual).padStart(5)}`)
+    const b = balances.get(w.userId)
+    const cols = LEAVE_TYPES.map(t => `${t} ${String(b?.[t] ?? 0).padStart(5)}`).join('   ')
+    console.log(`  ${(w.userName || w.userId).padEnd(24)} ${cols}`)
   }
   console.log('\nLeave is now ON for this org: paid leave will ask which balance it comes out of.')
   console.log('Days already recorded as paid leave carry no type and still debit nothing — tag them by')

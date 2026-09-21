@@ -301,11 +301,16 @@ export const EXCEPTION_LABELS: Record<string, string> = {
 
 // ── leave types and work-from-home ───────────────────────────────────────────
 
-export type LeaveType = 'casual' | 'annual'
+// Mirrors backend services/leave.ts LEAVE_TYPES, which is the list. Adding a type here plus a
+// label is the whole frontend cost — every screen loops over LEAVE_TYPES rather than naming them.
+export type LeaveType = 'casual' | 'annual' | 'sick'
+
+export const LEAVE_TYPES: LeaveType[] = ['casual', 'annual', 'sick']
 
 export const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
   casual: 'Casual',
   annual: 'Annual',
+  sick: 'Sick',
 }
 
 // A pending request is NOT a decision: the day stays undecided and stays in the confirm queue until
@@ -421,7 +426,16 @@ export const decideLeave = (groupId: string, action: 'approved' | 'rejected', no
 export const withdrawLeave = (groupId: string) =>
   apiPost<{ days: LeaveRequestDay[] }>(`/attendance/leave-request/${groupId}/withdraw`, {})
 
-export interface LeaveBalance { casual: number; annual: number }
+/** Days available, per type — keyed, so a new leave type needs no change here or in any consumer. */
+export type LeaveBalance = Record<LeaveType, number>
+
+/** Balances carry halves (a pro-rata joining month accrues in half days), so 1 renders as "1" and
+ *  1.5 as "1.5" rather than everything carrying a pointless decimal. */
+export const fmtLeaveDays = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
+
+/** Does this worker have anything at all recorded? A worker with every balance at zero is one the
+ *  org has not started accruing for, and showing them three zeroes says less than showing nothing. */
+export const hasAnyLeave = (b: LeaveBalance) => LEAVE_TYPES.some(t => (b[t] ?? 0) !== 0)
 
 /** The caller's OWN leave balance. Self-only, like My Wage — the endpoint takes no userId and reads
  *  the caller's token. Opening it also brings accrual up to date (backend services/leave.ts). */

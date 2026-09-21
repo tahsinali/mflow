@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { CalendarHeart, Settings2 } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
-import { setDisposition, LEAVE_TYPE_LABELS, type LeaveType } from '../attendance/api'
+import {
+  setDisposition, fmtLeaveDays as fmtDays, LEAVE_TYPES, LEAVE_TYPE_LABELS, type LeaveType,
+} from '../attendance/api'
 import {
   fetchLeaveRoster, fetchLeaveLedger, postLeaveEntry, patchLeavePolicy, leaveBackfillMonths,
   type LeaveRoster, type LeaveWorker, type LeaveEntry, type LeaveBalance, type LeavePolicy,
   type UntypedLeaveDay,
 } from './api'
 
-// Casual and annual leave balances — HR's tab.
+// Leave balances — HR's tab. The types are attendance/api.ts LEAVE_TYPES (casual, annual, sick);
+// every column, field and picker on this page loops over that list rather than naming them, so
+// adding a type is one line there plus a label.
 //
 // Monthly employees only: a daily wager earns per day PRESENT, so leave of any kind already pays
 // them nothing and a balance would price nothing. They are absent from this page entirely rather
@@ -24,10 +28,6 @@ const KIND_LABELS: Record<string, string> = {
   adjustment: 'Adjustment',
   lapse: 'Lapsed',
 }
-
-/** Balances carry halves (a pro-rata joining month accrues in half days), so 1 renders as "1" and
- *  1.5 as "1.5" rather than everything carrying a pointless decimal. */
-const fmtDays = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
 
 const balanceClass = (n: number) => (n < 0 ? 'text-bad font-semibold' : 'text-ink')
 
@@ -48,7 +48,7 @@ export default function LeavePage() {
   if (loading) return <div className="p-4 text-sm text-ink-soft">Loading…</div>
 
   const policy = data?.policy
-  const negative = (data?.workers ?? []).filter(w => w.balance.casual < 0 || w.balance.annual < 0)
+  const negative = (data?.workers ?? []).filter(w => LEAVE_TYPES.some(t => (w.balance[t] ?? 0) < 0))
 
   return (
     <div className="min-h-screen space-y-4 bg-surface-alt p-4">
@@ -93,8 +93,9 @@ export default function LeavePage() {
           <thead className="border-b border-line-soft text-ink-soft">
             <tr>
               <th className="px-3 py-2 text-left font-medium">Employee</th>
-              <th className="px-3 py-2 text-right font-medium">Casual</th>
-              <th className="px-3 py-2 text-right font-medium">Annual</th>
+              {LEAVE_TYPES.map(t => (
+                <th key={t} className="px-3 py-2 text-right font-medium">{LEAVE_TYPE_LABELS[t]}</th>
+              ))}
               <th className="px-3 py-2 text-right font-medium">Total</th>
               <th className="px-3 py-2" />
             </tr>
@@ -106,14 +107,13 @@ export default function LeavePage() {
                   <span className="font-medium text-ink">{w.userName}</span>
                   {w.leftOn && <span className="ml-2 text-[11px] text-ink-faint">left {w.leftOn}</span>}
                 </td>
-                <td className={`px-3 py-2 text-right tabular-nums ${balanceClass(w.balance.casual)}`}>
-                  {fmtDays(w.balance.casual)}
-                </td>
-                <td className={`px-3 py-2 text-right tabular-nums ${balanceClass(w.balance.annual)}`}>
-                  {fmtDays(w.balance.annual)}
-                </td>
+                {LEAVE_TYPES.map(t => (
+                  <td key={t} className={`px-3 py-2 text-right tabular-nums ${balanceClass(w.balance[t] ?? 0)}`}>
+                    {fmtDays(w.balance[t] ?? 0)}
+                  </td>
+                ))}
                 <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                  {fmtDays(w.balance.casual + w.balance.annual)}
+                  {fmtDays(LEAVE_TYPES.reduce((a, t) => a + (w.balance[t] ?? 0), 0))}
                 </td>
                 <td className="px-3 py-2 text-right">
                   <button onClick={() => setOpen(w)} className="text-xs text-accent hover:underline">
@@ -123,7 +123,7 @@ export default function LeavePage() {
               </tr>
             ))}
             {(data?.workers ?? []).length === 0 && (
-              <tr><td colSpan={5} className="px-3 py-6 text-center text-sm text-ink-faint">
+              <tr><td colSpan={LEAVE_TYPES.length + 3} className="px-3 py-6 text-center text-sm text-ink-faint">
                 No monthly employees on the wage register.
               </td></tr>
             )}
@@ -149,7 +149,7 @@ function LedgerDrawer({ worker, onClose, onChanged }: {
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const [type, setType] = useState<'casual' | 'annual'>('casual')
+  const [type, setType] = useState<LeaveType>('casual')
   const [kind, setKind] = useState<'opening' | 'adjustment'>('adjustment')
   const [days, setDays] = useState('')
   const [note, setNote] = useState('')
@@ -180,7 +180,7 @@ function LedgerDrawer({ worker, onClose, onChanged }: {
         onClick={e => e.stopPropagation()}>
         <p className="font-medium text-ink">{worker.userName}</p>
         <p className="mt-0.5 text-[11px] text-ink-faint">
-          Casual {fmtDays(balance.casual)} · Annual {fmtDays(balance.annual)}
+          {LEAVE_TYPES.map(t => `${LEAVE_TYPE_LABELS[t]} ${fmtDays(balance[t] ?? 0)}`).join(' · ')}
         </p>
 
         {err && <p className="mt-2 text-xs text-bad">{err}</p>}
@@ -191,7 +191,7 @@ function LedgerDrawer({ worker, onClose, onChanged }: {
               <span className={`w-14 shrink-0 tabular-nums ${e.days < 0 ? 'text-bad' : 'text-good'}`}>
                 {e.days > 0 ? '+' : ''}{fmtDays(e.days)}
               </span>
-              <span className="w-16 shrink-0 text-ink-soft">{e.type === 'casual' ? 'Casual' : 'Annual'}</span>
+              <span className="w-16 shrink-0 text-ink-soft">{LEAVE_TYPE_LABELS[e.type] ?? e.type}</span>
               <span className="text-ink">{KIND_LABELS[e.kind] ?? e.kind}</span>
               <span className="text-ink-faint">{e.date ?? e.month}</span>
               {e.note && <span className="truncate text-ink-faint">· {e.note}</span>}
@@ -210,10 +210,9 @@ function LedgerDrawer({ worker, onClose, onChanged }: {
               <option value="adjustment">Adjustment</option>
               <option value="opening">Opening balance</option>
             </select>
-            <select value={type} onChange={e => setType(e.target.value as 'casual' | 'annual')}
+            <select value={type} onChange={e => setType(e.target.value as LeaveType)}
               className="rounded-lg border border-line px-2 py-1.5 text-xs">
-              <option value="casual">Casual</option>
-              <option value="annual">Annual</option>
+              {LEAVE_TYPES.map(t => <option key={t} value={t}>{LEAVE_TYPE_LABELS[t]}</option>)}
             </select>
             <input value={days} onChange={e => setDays(e.target.value)} placeholder="Days"
               inputMode="decimal"
@@ -251,8 +250,9 @@ function LedgerDrawer({ worker, onClose, onChanged }: {
 // Rates here are the mill's DEFAULT. A per-employee override lives on the Employees page and wins
 // where it is set.
 function PolicyPanel({ policy, onSaved }: { policy: LeavePolicy; onSaved: () => void }) {
-  const [casual, setCasual] = useState(String(policy.casualPerMonth))
-  const [annual, setAnnual] = useState(String(policy.annualPerMonth))
+  // One editable field per leave type, keyed — so a new type appears here automatically.
+  const [rates, setRates] = useState<Record<string, string>>(
+    () => Object.fromEntries(LEAVE_TYPES.map(t => [t, String(policy.rates[t] ?? 0)])))
   const [from, setFrom] = useState(policy.accrualFrom ?? '')
   const [open, setOpen] = useState(!policy.accrualFrom)
   const [busy, setBusy] = useState(false)
@@ -263,16 +263,14 @@ function PolicyPanel({ policy, onSaved }: { policy: LeavePolicy; onSaved: () => 
   // something anyone should do by clicking Save once.
   const [confirmMonths, setConfirmMonths] = useState<number | null>(null)
 
-  const dirty = casual !== String(policy.casualPerMonth)
-    || annual !== String(policy.annualPerMonth)
+  const dirty = LEAVE_TYPES.some(t => rates[t] !== String(policy.rates[t] ?? 0))
     || from !== (policy.accrualFrom ?? '')
 
   async function save(confirm = false) {
     setBusy(true); setErr(''); setDone('')
     try {
       const r = await patchLeavePolicy({
-        casualPerMonth: Number(casual),
-        annualPerMonth: Number(annual),
+        ...Object.fromEntries(LEAVE_TYPES.map(t => [`${t}PerMonth`, Number(rates[t] || 0)])),
         ...(from ? { accrualFrom: from } : {}),
         ...(confirm ? { confirm: true } : {}),
       })
@@ -291,9 +289,12 @@ function PolicyPanel({ policy, onSaved }: { policy: LeavePolicy; onSaved: () => 
   if (!open) {
     return (
       <p className="text-xs text-ink-soft">
-        Accruing {fmtDays(policy.casualPerMonth)} casual and {fmtDays(policy.annualPerMonth)} annual
-        day{policy.annualPerMonth === 1 ? '' : 's'} per completed month, from {policy.accrualFrom}.
-        Individual rates can be set per employee. Nothing lapses — both types carry forward.{' '}
+        Accruing{' '}
+        {LEAVE_TYPES.filter(t => (policy.rates[t] ?? 0) > 0)
+          .map(t => `${fmtDays(policy.rates[t])} ${LEAVE_TYPE_LABELS[t].toLowerCase()}`)
+          .join(', ') || 'nothing'}{' '}
+        per completed month, from {policy.accrualFrom}. Individual rates can be set per employee.
+        Nothing lapses — every type carries forward.{' '}
         <button onClick={() => setOpen(true)} className="text-accent hover:underline">Change</button>
       </p>
     )
@@ -305,16 +306,14 @@ function PolicyPanel({ policy, onSaved }: { policy: LeavePolicy; onSaved: () => 
         <Settings2 className="h-3.5 w-3.5" /> Leave policy
       </p>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="text-[11px] text-ink-faint">
-          Casual / month
-          <input value={casual} onChange={e => setCasual(e.target.value)} inputMode="decimal"
-            className="mt-0.5 block w-24 rounded-lg border border-line px-2 py-1.5 text-xs tabular-nums" />
-        </label>
-        <label className="text-[11px] text-ink-faint">
-          Annual / month
-          <input value={annual} onChange={e => setAnnual(e.target.value)} inputMode="decimal"
-            className="mt-0.5 block w-24 rounded-lg border border-line px-2 py-1.5 text-xs tabular-nums" />
-        </label>
+        {LEAVE_TYPES.map(t => (
+          <label key={t} className="text-[11px] text-ink-faint">
+            {LEAVE_TYPE_LABELS[t]} / month
+            <input value={rates[t] ?? ''} inputMode="decimal"
+              onChange={e => setRates(r => ({ ...r, [t]: e.target.value }))}
+              className="mt-0.5 block w-24 rounded-lg border border-line px-2 py-1.5 text-xs tabular-nums" />
+          </label>
+        ))}
         <label className="text-[11px] text-ink-faint">
           Accruing from
           <input type="month" value={from} onChange={e => setFrom(e.target.value)}
@@ -328,9 +327,9 @@ function PolicyPanel({ policy, onSaved }: { policy: LeavePolicy; onSaved: () => 
       {/* Both halves of the rule, because each one alone is a trap: a rate with no start month
           accrues nothing forever, and a start month in the past credits every month since it. */}
       <p className="text-[11px] text-ink-faint">
-        Halves are allowed (18 days a year is 1.5 a month). A month is credited once it has fully
-        ENDED — September's days land on 1 October. Months before the start month are never
-        credited, and nothing lapses: both types carry forward.
+        Halves are allowed (18 days a year is 1.5 a month); 0 means that type accrues nothing. A
+        month is credited once it has fully ENDED — September's days land on 1 October. Months
+        before the start month are never credited, and nothing lapses: every type carries forward.
       </p>
 
       {confirmMonths !== null && (

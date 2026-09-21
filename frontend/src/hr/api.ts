@@ -73,7 +73,10 @@ export const saveHolidays = (holidays: Holiday[]) =>
 // (backend services/leave.ts explains why that runs on read rather than on a timer).
 export type LeaveKind = 'accrual' | 'debit' | 'opening' | 'adjustment' | 'lapse'
 
-export interface LeaveBalance { casual: number; annual: number }
+/** Days available, per leave type. Re-exported from attendance/api.ts so there is one definition
+ *  of what a balance is across HR and the worker-facing screens. */
+export type { LeaveBalance, LeaveType } from '../attendance/api'
+import type { LeaveBalance, LeaveType } from '../attendance/api'
 
 export interface LeaveWorker {
   userId: string
@@ -84,8 +87,9 @@ export interface LeaveWorker {
 }
 
 export interface LeavePolicy {
-  casualPerMonth: number
-  annualPerMonth: number
+  /** Org-default accrual rates, days per month, keyed by leave type. Per-worker overrides live on
+   *  the wage row and are edited on the Employees page. */
+  rates: Record<LeaveType, number>
   accrualFrom?: string
   wfhBackdateDays: number
 }
@@ -110,7 +114,7 @@ export interface LeaveRoster {
 
 export interface LeaveEntry {
   _id: string
-  type: 'casual' | 'annual'
+  type: LeaveType
   kind: LeaveKind
   days: number
   month: string
@@ -126,7 +130,7 @@ export const fetchLeaveLedger = (userId: string) =>
 
 /** The two things HR types by hand. Accruals and debits are owned by the server. */
 export const postLeaveEntry = (userId: string, body: {
-  type: 'casual' | 'annual'
+  type: LeaveType
   kind: 'opening' | 'adjustment'
   days: number
   note?: string
@@ -139,8 +143,8 @@ export const postLeaveEntry = (userId: string, body: {
  *  answers 409 `confirm_backfill` with the month count and the caller has to resend with
  *  `confirm: true`. See `leaveBackfillMonths` below. */
 export const patchLeavePolicy = (body: {
-  casualPerMonth?: number
-  annualPerMonth?: number
+  /** `<type>PerMonth` for any leave type — casualPerMonth, annualPerMonth, sickPerMonth. */
+  [rateField: string]: number | string | boolean | undefined
   accrualFrom?: string
   wfhBackdateDays?: number
   confirm?: boolean

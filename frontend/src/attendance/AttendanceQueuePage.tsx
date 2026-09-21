@@ -4,7 +4,7 @@ import { apiErrorMessage } from '../api/client'
 import {
   fetchQueue, setDisposition, fetchWfhQueue, decideWfh,
   fetchLeaveQueue, decideLeave, groupApplications, fmtDateSpan,
-  dispositionLabel, dispositionAllowed, REASON_LABELS, LEAVE_TYPE_LABELS, EXCEPTION_LABELS, fmtDuration,
+  dispositionLabel, dispositionAllowed, REASON_LABELS, LEAVE_TYPES, LEAVE_TYPE_LABELS, EXCEPTION_LABELS, fmtDuration,
   type QueueDay, type Disposition, type UnauthorisedReason, type LeaveType, type AttendanceDay,
   type LeaveApplication, type LeaveBalance,
 } from './api'
@@ -29,7 +29,6 @@ const CHOICES: { key: Disposition; tone: string }[] = [
 ]
 
 const REASONS = Object.keys(REASON_LABELS) as UnauthorisedReason[]
-const LEAVE_TYPES = Object.keys(LEAVE_TYPE_LABELS) as LeaveType[]
 
 const fmtDate = (d: string) =>
   new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', {
@@ -246,7 +245,7 @@ function LeaveCard({ app, balance, canApprove, onDone }: {
     } catch (e) { setErr(apiErrorMessage(e)); setBusy(false) }
   }
 
-  const have = app.type && balance ? (app.type === 'casual' ? balance.casual : balance.annual) : null
+  const have = app.type && balance ? (balance[app.type] ?? 0) : null
   const after = have == null ? null : have - app.dates.length
 
   return (

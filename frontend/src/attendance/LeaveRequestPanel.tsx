@@ -3,7 +3,7 @@ import { CalendarHeart } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
 import {
   requestLeave, fetchMyLeaveRequests, withdrawLeave, fetchMyLeave, groupApplications, fmtDateSpan,
-  LEAVE_TYPE_LABELS, type LeaveType, type LeaveApplication, type LeaveBalance,
+  LEAVE_TYPES, LEAVE_TYPE_LABELS, type LeaveType, type LeaveApplication, type LeaveBalance,
 } from './api'
 
 // The worker's own leave application, on the punch screen.
@@ -123,14 +123,14 @@ export default function LeaveRequestPanel({ today, onChanged }: {
               negative (the approver decides on judgement, not on the ledger), so this informs the
               choice rather than blocking it. */}
           <div className="flex flex-wrap gap-2">
-            {(Object.keys(LEAVE_TYPE_LABELS) as LeaveType[]).map(t => (
+            {LEAVE_TYPES.map(t => (
               <button key={t} onClick={() => setType(t)}
                 className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${type === t
                   ? 'border-ink bg-ink text-canvas' : 'border-line text-ink-soft'}`}>
                 {LEAVE_TYPE_LABELS[t]}
                 {balance && (
                   <span className={type === t ? ' opacity-80' : ' text-ink-faint'}>
-                    {' '}· {fmtDays(t === 'casual' ? balance.casual : balance.annual)} left
+                    {' '}· {fmtDays(balance[t] ?? 0)} left
                   </span>
                 )}
               </button>

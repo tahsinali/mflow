@@ -10,7 +10,7 @@ import {
 import { isNonWorkingDay } from './calendarDay'
 import { OT_UNSETTLED_OR, approvedOtMinutes } from './otApproval'
 import { wageForMonth, employmentBoundedWagePool, WageType } from './wages'
-import { leavePolicy, negativeBalances } from './leave'
+import { hasAnyRate, leavePolicy, negativeBalances } from './leave'
 import User from '../models/User'
 import { bucketForRoles } from './pnlLines'
 import { monthElapsed } from './misMonth'
@@ -248,8 +248,7 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
     negativeLeaveBalances: negativeLeave.map(uid => nameOf.get(uid) ?? uid),
     // Only worth saying when somebody actually meant to run leave: rates at zero and no floor is
     // simply an org that hasn't adopted the feature, not a misconfiguration to nag about.
-    leaveAccrualUnconfigured:
-      !policy.accrualFrom && (policy.casualPerMonth > 0 || policy.annualPerMonth > 0),
+    leaveAccrualUnconfigured: !policy.accrualFrom && hasAnyRate(policy),
   }
 }
 

@@ -5,7 +5,7 @@ import { apiErrorMessage } from '../api/client'
 import { useAuth, type Role } from '../auth/AuthContext'
 import {
   setDisposition, markOvertime, dispositionLabel, dispositionAbbr, dispositionAllowed, DISPOSITION_KEYS,
-  WAGE_DEPENDENT_KEYS, REASON_LABELS, LEAVE_TYPE_LABELS, OT_STATUS_LABELS, fmtDuration,
+  WAGE_DEPENDENT_KEYS, REASON_LABELS, LEAVE_TYPES, LEAVE_TYPE_LABELS, OT_STATUS_LABELS, fmtDuration,
   type Disposition, type UnauthorisedReason, type AttendanceDay, type LabelWageType, type LeaveType,
 } from '../attendance/api'
 import { fetchGrid, bulkDisposition, CELL_STYLE, type MonthGrid, type GridCell } from './api'
@@ -32,7 +32,6 @@ const dayNum = (d: string) => Number(d.slice(8, 10))
 // day out of nothing with nobody having asked for it. It still RENDERS in the grid and the legend.
 const CHOICES: Disposition[] = ['present', 'approved_leave', 'unauthorised_leave', 'weekly_off', 'holiday']
 const REASONS = Object.keys(REASON_LABELS) as UnauthorisedReason[]
-const LEAVE_TYPES = Object.keys(LEAVE_TYPE_LABELS) as LeaveType[]
 
 // Mirrors backend ATTENDANCE_MANAGEMENT_ROLES (services/roles.ts) — who may TYPE overtime in, as
 // distinct from who may approve it. This only decides whether the client shows the affordance; the

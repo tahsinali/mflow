@@ -12,12 +12,30 @@ import { wageTypesForWorkers } from './wages'
 // file owns the three things that write to it: the monthly accrual, a day taken, and a day given
 // back.
 
-export type LeaveType = 'casual' | 'annual'
-export const LEAVE_TYPES: LeaveType[] = ['casual', 'annual']
+// THE LIST OF LEAVE TYPES, and the only place it is written down.
+//
+// Adding one is deliberately a one-line change here plus a label on the frontend. It used to be
+// far more than that: a balance was a literal `{ casual, annual }` and every consumer destructured
+// it, so `sick` (added 2026-09-21, Shobhit) touched eighteen call sites. Everything below is now
+// keyed by type and loops, so a fourth type — bereavement, maternity — costs this line, the two
+// schema enums (LeaveLedger.type, AttendanceDay.leaveType/leaveRequest.type), a rate field on
+// Organization + WorkerWage, and a display label.
+export type LeaveType = 'casual' | 'annual' | 'sick'
+export const LEAVE_TYPES: LeaveType[] = ['casual', 'annual', 'sick']
+
+/** The org-settings field holding a type's accrual rate, and the per-worker override field on
+ *  WorkerWage — the same name on both by convention, so neither has to be enumerated. */
+export const rateField = (type: LeaveType) => `${type}PerMonth` as const
+
+/** Days per month, per type. A rate of 0 is meaningful: that type accrues nothing. */
+export type LeaveRates = Record<LeaveType, number>
+
+export const zeroRates = (): LeaveRates =>
+  Object.fromEntries(LEAVE_TYPES.map(t => [t, 0])) as LeaveRates
 
 export interface LeavePolicy {
-  casualPerMonth: number
-  annualPerMonth: number
+  /** Org-default accrual rates. Per-worker overrides live on WorkerWage — see ratesForMonth. */
+  rates: LeaveRates
   /** 'YYYY-MM'. No accrual happens at all until this is set — see accrueThrough. */
   accrualFrom?: string
   wfhBackdateDays: number
@@ -27,12 +45,18 @@ export async function leavePolicy(orgId: string): Promise<LeavePolicy> {
   const org = await Organization.findOne({ slug: orgId }).select('settings.leave').lean() as any
   const l = org?.settings?.leave ?? {}
   return {
-    casualPerMonth: Number(l.casualPerMonth ?? 0),
-    annualPerMonth: Number(l.annualPerMonth ?? 0),
+    rates: Object.fromEntries(
+      LEAVE_TYPES.map(t => [t, Number(l[rateField(t)] ?? 0)]),
+    ) as LeaveRates,
     accrualFrom: l.accrualFrom || undefined,
     wfhBackdateDays: Number(l.wfhBackdateDays ?? 7),
   }
 }
+
+/** Does this org accrue anything at all? Rates with no `accrualFrom` credit nothing, forever —
+ *  surfaced as a misconfiguration rather than left silent (services/payroll.ts openItems). */
+export const hasAnyRate = (policy: LeavePolicy): boolean =>
+  LEAVE_TYPES.some(t => policy.rates[t] > 0)
 
 /** Is this org actually running leave balances?
  *
@@ -103,14 +127,14 @@ export function accrualForMonth(perMonth: number, employedDays: number, monthDay
  *  no override. Undefined on the wage row means "use the org default"; an explicit 0 does not. */
 async function ratesForMonth(
   orgId: string, month: string, policy: LeavePolicy,
-): Promise<Map<string, { casual: number; annual: number }>> {
-  const out = new Map<string, { casual: number; annual: number }>()
+): Promise<Map<string, LeaveRates>> {
+  const out = new Map<string, LeaveRates>()
   for (const row of await effectiveWageRows(orgId, month)) {
     if (!row.userId) continue
-    out.set(String(row.userId), {
-      casual: row.casualPerMonth == null ? policy.casualPerMonth : Number(row.casualPerMonth),
-      annual: row.annualPerMonth == null ? policy.annualPerMonth : Number(row.annualPerMonth),
-    })
+    out.set(String(row.userId), Object.fromEntries(LEAVE_TYPES.map(t => {
+      const own = row[rateField(t)]
+      return [t, own == null ? policy.rates[t] : Number(own)]
+    })) as LeaveRates)
   }
   return out
 }
@@ -170,11 +194,11 @@ export async function accrueThrough(orgId: string, actorUid: string): Promise<Ac
     for (const w of monthly) {
       if (!employedInRange(w, first, last)) continue
       const employedDays = employedDaysIn(w, first, last)
-      const rate = rates.get(w.userId) ?? { casual: policy.casualPerMonth, annual: policy.annualPerMonth }
+      const rate = rates.get(w.userId) ?? policy.rates
 
       for (const type of LEAVE_TYPES) {
         if (done.has(`${w.userId}|${type}|${month}`)) continue
-        const days = accrualForMonth(type === 'casual' ? rate.casual : rate.annual, employedDays, monthDays)
+        const days = accrualForMonth(rate[type], employedDays, monthDays)
         // A zero accrual writes no row on purpose: it records nothing, and writing it would claim
         // the (worker, type, month) slot so a policy set later could never backfill that month.
         if (days <= 0) continue
@@ -209,9 +233,11 @@ function employedDaysIn(w: EnrolledWorker, first: string, last: string): number 
   return from > to ? 0 : daysBetween(from, to)
 }
 
-export interface LeaveBalance { casual: number; annual: number }
+/** Days available, per type. Keyed rather than named so a new type needs no consumer change —
+ *  and so nobody can read a balance for a type that does not exist. */
+export type LeaveBalance = Record<LeaveType, number>
 
-const ZERO: LeaveBalance = { casual: 0, annual: 0 }
+const zeroBalance = (): LeaveBalance => zeroRates()
 
 /** userId -> balance, summed from the ledger. Pass `userIds` to scope it; omit for the whole org. */
 export async function balancesFor(orgId: string, userIds?: string[]): Promise<Map<string, LeaveBalance>> {
@@ -227,16 +253,17 @@ export async function balancesFor(orgId: string, userIds?: string[]): Promise<Ma
   const out = new Map<string, LeaveBalance>()
   for (const r of rows) {
     const uid = String(r._id.userId)
-    const cur = out.get(uid) ?? { ...ZERO }
-    if (r._id.type === 'casual') cur.casual = r.days
-    else cur.annual = r.days
+    const cur = out.get(uid) ?? zeroBalance()
+    // A row for a type no longer in LEAVE_TYPES is ignored rather than crashing a whole roster's
+    // balances: retiring a type must not make history unreadable.
+    if (LEAVE_TYPES.includes(r._id.type)) cur[r._id.type as LeaveType] = r.days
     out.set(uid, cur)
   }
   return out
 }
 
 export const balanceFor = async (orgId: string, userId: string): Promise<LeaveBalance> =>
-  (await balancesFor(orgId, [userId])).get(userId) ?? { ...ZERO }
+  (await balancesFor(orgId, [userId])).get(userId) ?? zeroBalance()
 
 /**
  * Record that an attendance day was taken as leave, replacing whatever was recorded for that day
@@ -273,6 +300,6 @@ export async function clearLeaveDay(orgId: string, dayId: any): Promise<void> {
 export async function negativeBalances(orgId: string, userIds: string[]): Promise<string[]> {
   const balances = await balancesFor(orgId, userIds)
   return [...balances.entries()]
-    .filter(([, b]) => b.casual < 0 || b.annual < 0)
+    .filter(([, b]) => LEAVE_TYPES.some(t => b[t] < 0))
     .map(([uid]) => uid)
 }

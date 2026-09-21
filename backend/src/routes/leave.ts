@@ -7,11 +7,12 @@ import { HR_WAGES_ROLES } from '../services/roles'
 import { enrolledWorkers, orgToday } from '../services/attendanceCalendar'
 import { wageTypesForWorkers } from '../services/wages'
 import {
-  accrueThrough, balancesFor, balanceFor, leavePolicy, eachMonth, prevMonth,
+  accrueThrough, balancesFor, balanceFor, leavePolicy, eachMonth, prevMonth, rateField, zeroRates,
   LEAVE_TYPES, type LeaveType,
 } from '../services/leave'
 
-// Casual and annual leave balances — HR's tab, plus each worker's own view of their own balance.
+// Leave balances — HR's tab, plus each worker's own view of their own balance. The types are
+// services/leave.ts LEAVE_TYPES (casual, annual, sick); nothing here enumerates them.
 //
 // A balance is never stored; it is the sum of LeaveLedger. Accrual is driven from the reads here
 // (services/leave.ts accrueThrough explains why it is not on a timer), so simply opening this page
@@ -78,7 +79,7 @@ router.get('/', requireAuth, async (_req, res) => {
         userName: w.userName,
         joinedOn: w.joinedOn,
         leftOn: w.leftOn ?? null,
-        balance: balances.get(w.userId) ?? { casual: 0, annual: 0 },
+        balance: balances.get(w.userId) ?? zeroRates(),
       })),
     })
   } catch (err) {
@@ -87,7 +88,7 @@ router.get('/', requireAuth, async (_req, res) => {
   }
 })
 
-// PATCH /api/hr/leave/policy  { casualPerMonth?, annualPerMonth?, accrualFrom?, wfhBackdateDays?, confirm? }
+// PATCH /api/hr/leave/policy  { <type>PerMonth?…, accrualFrom?, wfhBackdateDays?, confirm? }
 //
 // THE SWITCH THAT TURNS LEAVE ON. Until this is written the whole feature is inert and silently so:
 // accrual is gated on `accrualFrom` (services/leave.ts accrueThrough) and so is whether a paid-leave
@@ -110,10 +111,13 @@ router.patch('/policy', requireAuth, async (req, res) => {
     const n = Number(v)
     return Number.isFinite(n) && n >= 0 && n <= 31 && (n * 2) % 1 === 0 ? n : null
   }
-  for (const key of ['casualPerMonth', 'annualPerMonth'] as const) {
+  // Every type's rate, derived from the type list rather than enumerated — adding a leave type
+  // must not mean remembering to widen this loop.
+  for (const type of LEAVE_TYPES) {
+    const key = rateField(type)
     if (body[key] === undefined) continue
     const n = rate(body[key])
-    if (n === null) { res.status(400).json({ error: 'invalid_rate' }); return }
+    if (n === null) { res.status(400).json({ error: 'invalid_rate', type }); return }
     set[`settings.leave.${key}`] = n
   }
 

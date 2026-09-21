@@ -38,8 +38,8 @@ described a fix nobody could perform.
 
 ### The fix
 
-`PATCH /api/hr/leave/policy` (HR_WAGES_ROLES), and a policy panel on the Leave page carrying
-casual/month, annual/month and the accrual start month. Two guards:
+`PATCH /api/hr/leave/policy` (HR_WAGES_ROLES), and a policy panel on the Leave page carrying a
+per-month rate for every leave type plus the accrual start month. Two guards:
 
 - **Rates are halves-only, 0–31.** Pro-rata accrual already produces halves; thirds are noise.
 - **Moving the start month backwards needs confirming.** Accrual walks every completed month from
@@ -69,7 +69,7 @@ approver's judgement, not on what the ledger says.
 Days dispositioned `approved_leave` before tracking was on carry no `leaveType` and debited
 nothing. `GET /api/hr/leave` now returns `untypedDays` — those days **from the accrual start month
 onward only**, so switching on in September never reaches back into August's settled record. The
-Leave page lists them with a casual/annual picker per day.
+Leave page lists them with a leave-type picker per day.
 
 Tagging goes through the ordinary `POST /attendance/day/:id/disposition` route, which already
 debits. One writer of a leave debit, so this stays a to-do list rather than a second source.
@@ -154,6 +154,39 @@ Payout tiles are summed from the **visible** lines rather than read off `payout.
 still totalling both groups while the table shows one is exactly the confusion the split exists to
 end. CSV exports the visible group and says so in the filename.
 
+## 5a. Sick leave — a third type, and the refactor that made it cheap
+
+> **A (Shobhit, 2026-09-21): "for monthly employees, need to add another leave type which is sick
+> leave. accrual logic etc can be configured on web similar to other leaves."**
+
+`sick` is mechanically identical to casual and annual: it accrues monthly in arrears on its own
+configurable rate, is spent a day at a time, may go negative, never lapses, is a monthly-employee
+concept only, and a worker can apply for it themselves. It is deliberately given **no special
+rules** — no certificate threshold, no separate approval path, no distinct pay treatment. Every
+extra rule is another thing the approver has to know, and the mill has not asked for one.
+
+Adding it cost eighteen call sites, because a balance was a literal `{ casual, annual }` and every
+consumer destructured it. So the type list is now the single source and everything keys off it:
+
+- `services/leave.ts` owns `LEAVE_TYPES`, `rateField(type)` (`` `${type}PerMonth` ``, the field
+  name on both `Organization.settings.leave` and `WorkerWage`), `LeaveRates` and `LeaveBalance`,
+  both `Record<LeaveType, number>`.
+- `LeavePolicy.casualPerMonth` / `.annualPerMonth` are gone, replaced by `policy.rates` — one
+  source, so no screen can disagree with the route.
+- Accrual, the policy route, the wage-row overrides, the Employees grid columns, the Leave page
+  columns and policy fields, the balance readouts, the applicant's type picker and the one-off
+  script all **loop**. Nothing enumerates the types.
+
+A fourth type (bereavement, maternity) is now: one entry in `LEAVE_TYPES`, one in the frontend's
+mirror plus a label, three schema enums (`LeaveLedger.type`, `AttendanceDay.leaveType`,
+`AttendanceDay.leaveRequest.type`), and a rate field on `Organization` + `WorkerWage`.
+
+**`unauthorisedReason: 'unwell'` is NOT sick leave**, and the two stay separate. Sick leave is a
+paid accrued balance somebody approves; `unwell` is an absence nobody cleared that happened to be
+illness. Converting one into the other would spend a balance without an approval and would rewrite
+the meaning of every `unwell` day already recorded. The comment on `UNAUTHORISED_REASONS` that
+anticipated "a future paid-sick-leave policy" has been updated to say so.
+
 ## 6. What this does NOT do
 
 - **No automatic leave approval, ever.** Approval is the only thing that spends a balance.
@@ -161,7 +194,10 @@ end. CSV exports the visible group and says so in the filename.
   (Shobhit, 2026-08-27). The `lapse` ledger kind still exists unwritten.
 - **No negative-balance enforcement.** Still a warning, never a blocker.
 - **No half-day leave.** Unchanged (dropped 2026-08-06).
-- **Daily wagers are untouched** — no balance, no accrual, no application form.
+- **Daily wagers are untouched** — no balance, no accrual, no application form, for any of the
+  three types.
+- **Sick leave gets no special handling** — no medical-certificate rule, no separate approver, no
+  different pay treatment. See §5a.
 
 ## 7. Verification
 
@@ -170,7 +206,13 @@ end. CSV exports the visible group and says so in the filename.
   day and approving twice does not double-spend, rejection spends nothing, overdrawing still goes
   through, supervisor can see but not decide, a worker cannot approve or withdraw someone else's,
   cross-org isolation.
-- `test-leave-balance.ts` — 6 new policy tests: the save switches accrual on and credits
+- `test-leave-balance.ts` — 5 sick-leave tests (accrues on its own rate independently; a sick day
+  debits sick and nothing else; a per-worker override of 0 beats an org rate of 3; the policy route
+  validates it like the others and reports which type failed; a negative sick balance surfaces),
+  plus 2 in `test-leave-request.ts` (a worker applies for sick and it debits sick; an unknown type
+  is refused). Balance assertions are zero-filled from `zeroRates()` so a fourth type does not mean
+  rewriting the file.
+- `test-leave-balance.ts` — 6 policy tests: the save switches accrual on and credits
   immediately; a backwards floor needs confirming and writes **nothing** on the refusal; rate and
   range validation; role gate; `untypedDays` lists September and never August.
 - Backend `tsc --noEmit` clean, frontend `npm run build` clean, full backend suite green apart from

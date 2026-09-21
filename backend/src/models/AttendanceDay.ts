@@ -57,9 +57,14 @@ const HistorySchema = new mongoose.Schema({
 const DISPOSITIONS = ['present', 'wfh', 'weekly_off', 'holiday', 'approved_leave', 'unauthorised_leave']
 
 // Why a worker was absent without clearance. Recorded so patterns are visible (who is absent often,
-// and why) and so a future paid-sick-leave policy has history to build on. It is deliberately NOT
-// an input to the math: every reason deducts identically. "Unauthorised" means "not cleared in
-// advance", not "no good cause".
+// and why). It is deliberately NOT an input to the math: every reason deducts identically.
+// "Unauthorised" means "not cleared in advance", not "no good cause".
+//
+// `unwell` here is NOT sick leave. Sick leave is a paid, accrued balance a worker draws on
+// (`leaveType: 'sick'`, added 2026-09-21); this is an absence nobody cleared, which happened to be
+// illness. The two stay separate on purpose: turning `unwell` into a sick-leave debit would spend
+// a balance on the worker's behalf without anybody approving it, and would rewrite the meaning of
+// every `unwell` day already recorded.
 const UNAUTHORISED_REASONS = ['unwell', 'family_emergency', 'personal_leave', 'no_intimation']
 
 const AttendanceDaySchema = new mongoose.Schema({
@@ -102,7 +107,7 @@ const AttendanceDaySchema = new mongoose.Schema({
   // balances existed has no type, debits nothing, and still costs nothing. New behaviour is gated on
   // this field being PRESENT rather than on a deploy date, so legacy days are untouched — the same
   // rule the workflow-change checklist states for a task's completion data.
-  leaveType: { type: String, enum: ['casual', 'annual'], default: null },
+  leaveType: { type: String, enum: ['casual', 'annual', 'sick'], default: null },
   // 'auto'  — set by materialization from the calendar or the punches. Re-derived on every run, so
   //           adding a holiday after the fact corrects days nobody has touched.
   // 'human' — a person decided. NEVER overwritten by materialization or by a recompute.
@@ -205,7 +210,7 @@ const AttendanceDaySchema = new mongoose.Schema({
   // there is nothing for the worker's choice of type to mean. Enforced at the route.
   leaveRequest: {
     state: { type: String, enum: ['pending', 'approved', 'rejected', 'withdrawn'] },
-    type: { type: String, enum: ['casual', 'annual'] },
+    type: { type: String, enum: ['casual', 'annual', 'sick'] },
     reason: { type: String, default: '' },
     // Shared by every day of one application. Indexed — it is how a decision is applied.
     groupId: { type: String },

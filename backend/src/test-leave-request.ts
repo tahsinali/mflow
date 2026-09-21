@@ -55,7 +55,7 @@ beforeEach(async () => {
     displayName: 'Ravi', joinedOn: new Date('2026-01-01'), wageType: 'monthly',
   })
   await enrol(ravi)
-  await setPolicy({ casualPerMonth: 2, annualPerMonth: 1, accrualFrom: '2026-06' })
+  await setPolicy({ casualPerMonth: 2, annualPerMonth: 1, sickPerMonth: 1, accrualFrom: '2026-06' })
   today = await orgToday(orgId)
 })
 
@@ -63,6 +63,31 @@ const apply = (body: Record<string, unknown>) =>
   worker().post('/api/attendance/leave-request').send(body)
 
 describe('applying', () => {
+  // Sick leave is the third type and deliberately not a special case — a worker applies for it,
+  // and it is granted, exactly like the other two.
+  test('a worker can apply for sick leave and it debits the sick balance', async () => {
+    const [d1] = nextWorkingDays(1)
+    const before = await balanceFor(orgId, ravi.firebaseUid)
+    const { body } = await apply({ from: d1, leaveType: 'sick', reason: 'fever' })
+    expect(body.days[0].leaveRequest.type).toBe('sick')
+
+    await pm().post(`/api/attendance/leave-request/${body.groupId}/decide`).send({ action: 'approved' })
+
+    const after = await balanceFor(orgId, ravi.firebaseUid)
+    expect(after.sick).toBe(before.sick - 1)
+    expect(after.casual).toBe(before.casual)
+    expect(after.annual).toBe(before.annual)
+    const day = await AttendanceDay.findOne({ orgId, date: d1 }).lean() as any
+    expect(day.leaveType).toBe('sick')
+  })
+
+  test('a leave type that does not exist is refused', async () => {
+    const [d1] = nextWorkingDays(1)
+    const res = await apply({ from: d1, leaveType: 'sabbatical' })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('invalid_leave_type')
+  })
+
   test('a worker applies for their own days and gets a pending application back', async () => {
     const [d1, d2] = nextWorkingDays(2)
     const res = await apply({ from: d1, to: d2, leaveType: 'casual', reason: 'wedding' })

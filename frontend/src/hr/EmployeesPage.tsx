@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { fetchEmployees, fetchEmployeeProfile, updateEmployeeProfile, updateEmployment, type EmployeeRow, type WageType } from './api'
 import { fetchWages, addWage, bulkSaveWages, type WageRow, type WageWrite } from '../reports/api'
+import { LEAVE_TYPES, LEAVE_TYPE_LABELS, type LeaveType } from '../attendance/api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const thisMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
@@ -74,11 +75,11 @@ type GridRow = {
   shiftStart: string
   weeklyOffDay: string
   grace: string
-  // Per-worker leave accrual. BLANK means "follow the org default" and is not the same as '0',
-  // which is an explicit decision that this person accrues nothing — a distinction the wire format
-  // keeps too (omit / null / number, see WageWrite).
-  casual: string
-  annual: string
+  // Per-worker leave accrual, one slot per leave type (attendance/api.ts LEAVE_TYPES). BLANK means
+  // "follow the org default" and is not the same as '0', which is an explicit decision that this
+  // person accrues nothing — a distinction the wire format keeps too (omit / null / number, see
+  // WageWrite). Keyed rather than named so adding a type adds a column, not a schema change here.
+  leave: Record<LeaveType, string>
 }
 const gridRowOf = (emp: EmployeeRow, rate: WageRow | undefined): GridRow => ({
   daily: emp.wageType === 'daily',
@@ -87,13 +88,15 @@ const gridRowOf = (emp: EmployeeRow, rate: WageRow | undefined): GridRow => ({
   shiftStart: rate?.shiftStart != null ? minutesToClock(rate.shiftStart) : '',
   weeklyOffDay: rate?.weeklyOffDay != null ? String(rate.weeklyOffDay) : '',
   grace: String(rate?.absenceGraceDays ?? 0),
-  casual: rate?.casualPerMonth != null ? String(rate.casualPerMonth) : '',
-  annual: rate?.annualPerMonth != null ? String(rate.annualPerMonth) : '',
+  leave: Object.fromEntries(LEAVE_TYPES.map(t => {
+    const v = (rate as Record<string, unknown> | undefined)?.[`${t}PerMonth`]
+    return [t, v != null ? String(v) : '']
+  })) as Record<LeaveType, string>,
 })
 const sameRow = (a: GridRow, b: GridRow) =>
   a.daily === b.daily && a.rate === b.rate && a.dailyHours === b.dailyHours &&
   a.shiftStart === b.shiftStart && a.weeklyOffDay === b.weeklyOffDay && a.grace === b.grace &&
-  a.casual === b.casual && a.annual === b.annual
+  LEAVE_TYPES.every(t => a.leave[t] === b.leave[t])
 
 // The employee master — plant-manager + hr gated (it carries bank details and pay-driving fields,
 // stricter than the app's general money gate). Users & Roles keeps access (email, roles, login code,
@@ -296,7 +299,7 @@ export default function EmployeesPage() {
       // Checked separately rather than folded into the else-if chain above: those fields are all
       // one-per-row, these are two, and a bad accrual should be named even when the row already has
       // another complaint.
-      for (const [label, raw] of [['casual leave', g.casual], ['annual leave', g.annual]] as const) {
+      for (const [label, raw] of LEAVE_TYPES.map(t => [`${LEAVE_TYPE_LABELS[t].toLowerCase()} leave`, g.leave[t]] as const)) {
         if (g.daily || raw.trim() === '') continue
         const n = Number(raw)
         // Halves are allowed — 1.5 days a month is an ordinary annual-leave policy — but nothing
@@ -328,8 +331,9 @@ export default function EmployeesPage() {
           // null clears the override and falls the worker back to the org default; a number pins
           // their own rate. A daily wager accrues nothing whatever is typed, so their cells are
           // disabled and always send null.
-          casualPerMonth: g.daily || g.casual.trim() === '' ? null : Number(g.casual),
-          annualPerMonth: g.daily || g.annual.trim() === '' ? null : Number(g.annual),
+          ...Object.fromEntries(LEAVE_TYPES.map(t => [
+            `${t}PerMonth`, g.daily || g.leave[t].trim() === '' ? null : Number(g.leave[t]),
+          ])),
         }
       })
       const res = await bulkSaveWages(payload, month)
@@ -461,8 +465,12 @@ export default function EmployeesPage() {
                 <th className="px-3 py-2 font-normal" title="When this person's shift STARTS. Blank = the mill's default window. Used for late-arrival detection, so it is per-person: daily workers rarely start at the same time.">Shift start</th>
                 <th className="px-3 py-2 font-normal">Week off</th>
                 <th className="px-3 py-2 font-normal text-right">Grace</th>
-                <th className="px-3 py-2 font-normal text-right" title="Casual leave accrued per completed month. Blank follows the org default.">CL/mo</th>
-                <th className="px-3 py-2 font-normal text-right" title="Annual leave accrued per completed month. Blank follows the org default.">AL/mo</th>
+                {LEAVE_TYPES.map(t => (
+                  <th key={t} className="px-3 py-2 font-normal text-right"
+                    title={`${LEAVE_TYPE_LABELS[t]} leave accrued per completed month. Blank follows the org default.`}>
+                    {LEAVE_TYPE_LABELS[t].slice(0, 1)}L/mo
+                  </th>
+                ))}
                 <th className="px-3 py-2 font-normal text-right">Per day</th>
               </tr>
             </thead>
@@ -529,18 +537,14 @@ export default function EmployeesPage() {
                     {/* Leave accrual is MONTHLY-only for the same reason grace is: a daily wager's
                         leave already pays nothing, so a balance would price nothing. Blank = follow
                         the org default; a number pins this worker's own rate. */}
-                    <td className="px-3 py-2">
-                      <input type="number" min="0" max="31" step="0.5" placeholder="—"
-                        value={g.daily ? '' : g.casual} disabled={g.daily}
-                        onChange={e => setCell(r.firebaseUid, { casual: e.target.value })}
-                        className="w-14 border border-line rounded-lg p-1 text-sm text-right tabular-nums disabled:bg-surface-alt disabled:border-line-soft" />
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="number" min="0" max="31" step="0.5" placeholder="—"
-                        value={g.daily ? '' : g.annual} disabled={g.daily}
-                        onChange={e => setCell(r.firebaseUid, { annual: e.target.value })}
-                        className="w-14 border border-line rounded-lg p-1 text-sm text-right tabular-nums disabled:bg-surface-alt disabled:border-line-soft" />
-                    </td>
+                    {LEAVE_TYPES.map(t => (
+                      <td key={t} className="px-3 py-2">
+                        <input type="number" min="0" max="31" step="0.5" placeholder="—"
+                          value={g.daily ? '' : g.leave[t]} disabled={g.daily}
+                          onChange={e => setCell(r.firebaseUid, { leave: { ...g.leave, [t]: e.target.value } })}
+                          className="w-14 border border-line rounded-lg p-1 text-sm text-right tabular-nums disabled:bg-surface-alt disabled:border-line-soft" />
+                      </td>
+                    ))}
                     <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums text-xs">
                       {perDay == null
                         ? <span className="text-bad italic">{offDay == null ? 'no week off' : 'no salary'}</span>
@@ -619,8 +623,11 @@ export default function EmployeesPage() {
                     {from.shiftStart !== to.shiftStart && <li>shift start {from.shiftStart || 'mill default'} → <b>{to.shiftStart || 'mill default'}</b></li>}
                     {from.weeklyOffDay !== to.weeklyOffDay && <li>week off {from.weeklyOffDay === '' ? 'not set' : DAYS_SHORT[Number(from.weeklyOffDay)]} → <b>{to.weeklyOffDay === '' ? 'not set' : DAYS_SHORT[Number(to.weeklyOffDay)]}</b></li>}
                     {from.grace !== to.grace && <li>grace days {from.grace} → <b>{to.grace}</b></li>}
-                    {from.casual !== to.casual && <li>casual leave/month {from.casual || 'default'} → <b>{to.casual || 'default'}</b></li>}
-                    {from.annual !== to.annual && <li>annual leave/month {from.annual || 'default'} → <b>{to.annual || 'default'}</b></li>}
+                    {LEAVE_TYPES.filter(t => from.leave[t] !== to.leave[t]).map(t => (
+                      <li key={t}>
+                        {LEAVE_TYPE_LABELS[t].toLowerCase()} leave/month {from.leave[t] || 'default'} → <b>{to.leave[t] || 'default'}</b>
+                      </li>
+                    ))}
                   </ul>
                 </div>
               ))}
