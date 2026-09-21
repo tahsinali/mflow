@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarClock, Check, Home } from 'lucide-react'
+import { CalendarClock, Check, Home, CalendarHeart } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
 import {
   fetchQueue, setDisposition, fetchWfhQueue, decideWfh,
+  fetchLeaveQueue, decideLeave, groupApplications, fmtDateSpan,
   dispositionLabel, dispositionAllowed, REASON_LABELS, LEAVE_TYPE_LABELS, EXCEPTION_LABELS, fmtDuration,
   type QueueDay, type Disposition, type UnauthorisedReason, type LeaveType, type AttendanceDay,
+  type LeaveApplication, type LeaveBalance,
 } from './api'
 
 // The daily attendance queue — the supervisor's minute of work each morning.
@@ -217,20 +219,101 @@ function WfhCard({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
   )
 }
 
+// A leave APPLICATION waiting on a decision — every day of it, decided as one thing.
+//
+// Decided per application rather than per day on purpose: leave is asked for in stretches, and
+// granting two days of a three-day trip gives the worker a plan they cannot use. One row per day
+// is still what is stored (a debit is per day), which is why this card names the span.
+//
+// Approval is what spends the balance. The balance shown is what they have NOW — it is context,
+// not a limit: a balance is allowed to go negative, because leave is granted on the approver's
+// judgement and not on what the ledger says.
+function LeaveCard({ app, balance, canApprove, onDone }: {
+  app: LeaveApplication
+  balance: LeaveBalance | undefined
+  canApprove: boolean
+  onDone: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [note, setNote] = useState('')
+
+  async function decide(action: 'approved' | 'rejected') {
+    setBusy(true); setErr('')
+    try {
+      await decideLeave(app.groupId, action, note || undefined)
+      onDone()
+    } catch (e) { setErr(apiErrorMessage(e)); setBusy(false) }
+  }
+
+  const have = app.type && balance ? (app.type === 'casual' ? balance.casual : balance.annual) : null
+  const after = have == null ? null : have - app.dates.length
+
+  return (
+    <li className="px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <span className="font-medium text-ink">{app.userName || app.userId}</span>
+          <span className="ml-2 text-xs text-ink-soft">{fmtDateSpan(app.dates)}</span>
+        </div>
+        <span className="text-xs text-ink-faint">
+          {app.dates.length} day{app.dates.length === 1 ? '' : 's'}
+          {app.type ? ` · ${LEAVE_TYPE_LABELS[app.type].toLowerCase()}` : ''}
+        </span>
+      </div>
+      {app.reason && <p className="mt-1 text-xs text-ink-soft">“{app.reason}”</p>}
+      {have != null && (
+        <p className="mt-1 text-[11px] text-ink-faint">
+          Balance {have} → <span className={after != null && after < 0 ? 'text-warn' : ''}>{after}</span>
+          {after != null && after < 0 && ' — this takes them below zero, which is allowed'}
+        </p>
+      )}
+      {canApprove ? (
+        <>
+          <input value={note} onChange={e => setNote(e.target.value)} placeholder="Note (optional)"
+            maxLength={300}
+            className="mt-2 w-full rounded-lg border border-line px-2 py-1 text-xs" />
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button onClick={() => decide('approved')} disabled={busy}
+              className="rounded-lg bg-good px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40">
+              Approve — paid leave
+            </button>
+            <button onClick={() => decide('rejected')} disabled={busy}
+              className="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-ink-soft disabled:opacity-40">
+              Reject
+            </button>
+          </div>
+        </>
+      ) : (
+        // Visibility without authority: a supervisor needs to know who is asking to be off next
+        // week to plan the floor, but granting it is the plant manager's call.
+        <p className="mt-1.5 text-[11px] text-ink-faint">Waiting on the plant manager.</p>
+      )}
+      {err && <p className="mt-2 text-xs text-bad">{err}</p>}
+    </li>
+  )
+}
+
 export default function AttendanceQueuePage() {
   const [days, setDays] = useState<QueueDay[]>([])
   const [oldest, setOldest] = useState<string | null>(null)
   const [leaveTracking, setLeaveTracking] = useState(false)
   const [wfh, setWfh] = useState<AttendanceDay[]>([])
+  const [leaveApps, setLeaveApps] = useState<LeaveApplication[]>([])
+  const [leaveBalances, setLeaveBalances] = useState<Record<string, LeaveBalance>>({})
+  const [canApproveLeave, setCanApproveLeave] = useState(false)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
 
   const load = useCallback(async () => {
     setErr('')
     try {
-      const [r, w] = await Promise.all([fetchQueue(), fetchWfhQueue()])
+      const [r, w, l] = await Promise.all([fetchQueue(), fetchWfhQueue(), fetchLeaveQueue()])
       setDays(r.days); setOldest(r.oldest); setLeaveTracking(r.leaveTracking)
       setWfh(w.days)
+      setLeaveApps(groupApplications(l.days))
+      setLeaveBalances(l.balances)
+      setCanApproveLeave(l.canApprove)
     } catch (e) {
       setErr(apiErrorMessage(e))
     } finally { setLoading(false) }
@@ -264,6 +347,27 @@ export default function AttendanceQueuePage() {
 
       {err && <p className="text-sm text-bad">{err}</p>}
 
+      {/* Leave applications first: a WFH claim is about a day that has already passed, while a
+          leave application is usually about one that has not — deciding it late is the one that
+          leaves somebody not knowing whether to come in. */}
+      {leaveApps.length > 0 && (
+        <div className="overflow-hidden rounded-lg bg-surface shadow-sm">
+          <div className="flex items-center gap-2 border-b border-line-soft px-4 py-2">
+            <CalendarHeart className="h-4 w-4 text-ink-soft" />
+            <p className="text-sm font-medium text-ink-soft">
+              Leave · {leaveApps.length} to decide
+            </p>
+          </div>
+          <ul className="divide-y divide-line">
+            {leaveApps.map(a => (
+              <LeaveCard key={a.groupId} app={a} balance={leaveBalances[a.userId]}
+                canApprove={canApproveLeave}
+                onDone={() => setLeaveApps(as => as.filter(x => x.groupId !== a.groupId))} />
+            ))}
+          </ul>
+        </div>
+      )}
+
       {wfh.length > 0 && (
         <div className="overflow-hidden rounded-lg bg-surface shadow-sm">
           <div className="flex items-center gap-2 border-b border-line-soft px-4 py-2">
@@ -281,7 +385,7 @@ export default function AttendanceQueuePage() {
         </div>
       )}
 
-      {days.length === 0 && wfh.length === 0 && !err && (
+      {days.length === 0 && wfh.length === 0 && leaveApps.length === 0 && !err && (
         <div className="rounded-lg bg-surface p-6 text-center shadow-sm">
           <Check className="mx-auto h-6 w-6 text-good" />
           <p className="mt-2 text-sm text-ink-soft">Nothing to confirm.</p>

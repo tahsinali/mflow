@@ -1,15 +1,23 @@
 import { Router, Response } from 'express'
+import mongoose from 'mongoose'
 import AttendancePunch from '../models/AttendancePunch'
 import AttendanceDay from '../models/AttendanceDay'
 import User from '../models/User'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { attendanceSettings, classifyLocation, punchDecision, localDateKey, recomputeAround, recomputeDay, openSessionStaleAfterMs } from '../services/attendance'
-import { materializeQueueWindow, orgToday, shiftDate, QUEUE_LOOKBACK_DAYS } from '../services/attendanceCalendar'
+import {
+  materializeQueueWindow, orgToday, shiftDate, eachDate, calendarSettings, offDaysForMonth,
+  isNonWorkingDay, QUEUE_LOOKBACK_DAYS,
+} from '../services/attendanceCalendar'
 import { DISPOSITIONS, UNAUTHORISED_REASONS } from '../models/AttendanceDay'
 import { otState, otEligible, submitOt } from '../services/otApproval'
-import { ATTENDANCE_MANAGEMENT_ROLES } from '../services/roles'
+import { ATTENDANCE_MANAGEMENT_ROLES, LEAVE_APPROVAL_ROLES } from '../services/roles'
 import { wageTypesForWorkers } from '../services/wages'
-import { debitLeaveDay, clearLeaveDay, leaveTrackingEnabled, LEAVE_TYPES, type LeaveType, leavePolicy } from '../services/leave'
+import {
+  debitLeaveDay, clearLeaveDay, leaveTrackingEnabled, trackingFromPolicy, balancesFor,
+  LEAVE_TYPES, type LeaveType, leavePolicy,
+} from '../services/leave'
+import { notifyLeaveRequest } from '../services/leaveRequestNotify'
 import PayrollMonth from '../models/PayrollMonth'
 import { enrolledWorkers, employedOn } from '../services/attendanceCalendar'
 
@@ -89,6 +97,19 @@ const serializeDay = (d: any) => ({
     byName: d.wfhRequest.byName ?? '',
     at: d.wfhRequest.at ?? null,
     note: d.wfhRequest.note ?? '',
+  } : null,
+  // Same collapse-when-absent rule as wfhRequest: null unless somebody has actually applied for
+  // this day as leave.
+  leaveRequest: d.leaveRequest?.state ? {
+    state: d.leaveRequest.state,
+    type: d.leaveRequest.type ?? null,
+    reason: d.leaveRequest.reason ?? '',
+    groupId: d.leaveRequest.groupId ?? '',
+    submittedByName: d.leaveRequest.submittedByName ?? '',
+    submittedAt: d.leaveRequest.submittedAt ?? null,
+    byName: d.leaveRequest.byName ?? '',
+    at: d.leaveRequest.at ?? null,
+    note: d.leaveRequest.note ?? '',
   } : null,
 })
 
@@ -198,6 +219,10 @@ router.get('/me/today', requireAuth, async (_req, res) => {
       state: last?.type === 'in' ? 'in' : 'out',
       wageType,
       wfhBackdateDays: policy.wfhBackdateDays,
+      // Whether this org runs leave balances at all. The apply-for-leave affordance asks the worker
+      // WHICH balance a day comes out of, so it must not be offered where there is no balance to
+      // draw on — and discovering that from a rejected submission would mean filling the form twice.
+      leaveTracking: trackingFromPolicy(policy),
       staleOpenSession,
       openSince: last?.type === 'in' ? new Date(last.at).toISOString() : null,
       lastPunch: last ? serializePunch(last) : null,
@@ -784,6 +809,298 @@ router.post('/wfh/:id/decide', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[attendance] wfh decide failed', err)
     res.status(500).json({ error: 'wfh_decide_failed' })
+  }
+})
+
+// ── leave applications ───────────────────────────────────────────────────────
+//
+// The worker asks for days off and says WHICH balance they come out of; the plant manager (or HR)
+// decides. Shaped like the work-from-home block above — a request is not a decision, so a pending
+// one writes no disposition and the day stays in the confirm queue — with the two differences
+// AttendanceDay.leaveRequest explains: the worker chooses the leave type, and an application can
+// span several days and is decided as one thing.
+//
+// Before this existed (2026-09-21) leave was only ever recorded BACKWARDS, by a supervisor
+// dispositioning a day somebody had already missed. That works for an absence discovered after the
+// fact; it is the wrong shape for leave somebody is planning, and it left the worker with no say
+// in which balance their day came out of.
+
+const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
+// How far ahead leave may be applied for. Long enough for a wedding or a trip home booked months
+// out; short enough that a fat-fingered year cannot park a pending request in 2031 where nothing
+// will ever surface it.
+const LEAVE_MAX_AHEAD_DAYS = 180
+// One application, not a year off. Anything longer is a conversation with HR, not a form.
+const LEAVE_MAX_SPAN_DAYS = 31
+
+const canApproveLeave = (res: Response) => LEAVE_APPROVAL_ROLES.some(r => hasRole(res, r))
+
+/** Every pending day of one application, oldest first. */
+const groupDays = (orgId: string, groupId: string) =>
+  AttendanceDay.find({ orgId, 'leaveRequest.groupId': groupId }).sort({ date: 1 }).lean() as Promise<any[]>
+
+// POST /api/attendance/leave-request  { from, to?, leaveType, reason? }
+// The worker applies for THEIR OWN days. No userId in the body, for the same reason the WFH route
+// has none: an application is a statement about your own time, and accepting one for somebody else
+// would let anyone spend anyone's balance.
+router.post('/leave-request', requireAuth, async (req, res) => {
+  const orgId = res.locals.orgId as string
+  const uid = res.locals.uid as string
+  const byName = (res.locals.displayName as string) || ''
+  const from = String(req.body?.from ?? '')
+  const to = String(req.body?.to ?? from)
+  const leaveType = req.body?.leaveType
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : ''
+
+  if (!DATE_RE.test(from) || !DATE_RE.test(to)) { res.status(400).json({ error: 'invalid_date' }); return }
+  if (to < from) { res.status(400).json({ error: 'invalid_range' }); return }
+  if (!LEAVE_TYPES.includes(leaveType)) { res.status(400).json({ error: 'invalid_leave_type' }); return }
+
+  try {
+    const [tracking, today, workers, wageType] = await Promise.all([
+      leaveTrackingEnabled(orgId),
+      orgToday(orgId),
+      enrolledWorkers(orgId),
+      wageTypesForWorkers(orgId, [uid]).then(m => m.get(uid) ?? 'monthly'),
+    ])
+
+    // No balance to draw on ⇒ the worker's choice of type would mean nothing, and approval would
+    // debit nothing. The whole affordance is hidden client-side in this case; this is the gate.
+    if (!tracking) { res.status(400).json({ error: 'leave_tracking_off' }); return }
+    // Monthly only, the same rule the ledger itself is built on: a daily wager earns per day
+    // present, so leave of either kind already pays them nothing and draws on nothing. Their day
+    // off is a disposition their supervisor records, not a balance they spend.
+    if (wageType === 'daily') { res.status(400).json({ error: 'monthly_only' }); return }
+
+    const worker = workers.find(w => w.userId === uid)
+    if (!worker) { res.status(403).json({ error: 'not_enrolled' }); return }
+
+    if (eachDate(from, to).length > LEAVE_MAX_SPAN_DAYS) { res.status(400).json({ error: 'range_too_long' }); return }
+    // Backdating is bounded at the start of the CURRENT month, not by the WFH backdate window:
+    // those are different questions. A WFH claim says "I worked, you just didn't see it", which
+    // decays with memory; a late leave application is really an absence that already happened, and
+    // that belongs to whoever confirms attendance. Applying for a day earlier this month is still
+    // allowed — people do ask the morning after.
+    if (from < `${today.slice(0, 7)}-01`) { res.status(400).json({ error: 'too_old' }); return }
+    if (to > shiftDate(today, LEAVE_MAX_AHEAD_DAYS)) { res.status(400).json({ error: 'too_far_ahead' }); return }
+
+    // A closed month's payout is frozen. Turning one of its days into paid leave now would make the
+    // attendance record and the payslip disagree with no way to tell which is true.
+    const months = [...new Set(eachDate(from, to).map(d => d.slice(0, 7)))]
+    if (await PayrollMonth.exists({ orgId, month: { $in: months } })) {
+      res.status(409).json({ error: 'month_closed' }); return
+    }
+
+    // Days this worker does not work anyway. Silently left out rather than refused: somebody asking
+    // for Monday to Wednesday over a Sunday means the three working days, and charging them a day
+    // of balance for a day they already had off would be taking money for nothing. Reported back
+    // so the screen can say which days were not counted.
+    const cal = await calendarSettings(orgId)
+    const offDay = (await offDaysForMonth(orgId, from.slice(0, 7))).get(uid)
+    const offDayLater = (await offDaysForMonth(orgId, to.slice(0, 7))).get(uid)
+    const skipped: string[] = []
+    const wanted: string[] = []
+    for (const date of eachDate(from, to)) {
+      if (!employedOn(worker, date)) { skipped.push(date); continue }
+      const own = date.slice(0, 7) === from.slice(0, 7) ? offDay : offDayLater
+      if (isNonWorkingDay(date, own, cal.holidays, true)) { skipped.push(date); continue }
+      wanted.push(date)
+    }
+    if (!wanted.length) { res.status(400).json({ error: 'no_working_days', skipped }); return }
+
+    // Every day of the application has to be available before any of it is written. A partly
+    // granted stretch is worse than a refused one: the worker plans around days they were never
+    // given, and nothing on either screen says which half is real.
+    const existing = await AttendanceDay.find({ orgId, userId: uid, date: { $in: wanted } }).lean() as any[]
+    for (const d of existing) {
+      if (d.firstInAt || (d.workedMinutes ?? 0) > 0) {
+        res.status(409).json({ error: 'day_has_punches', date: d.date }); return
+      }
+      if (d.dispositionSource === 'human') {
+        res.status(409).json({ error: 'already_decided', date: d.date }); return
+      }
+      if (d.leaveRequest?.state === 'pending') { res.status(409).json({ error: 'already_requested', date: d.date }); return }
+      if (d.wfhRequest?.state === 'pending') { res.status(409).json({ error: 'wfh_pending', date: d.date }); return }
+    }
+
+    const at = new Date()
+    const groupId = new mongoose.Types.ObjectId().toString()
+    const request = {
+      state: 'pending', type: leaveType, reason, groupId,
+      submittedBy: uid, submittedByName: byName, submittedAt: at,
+    }
+    // Upsert, because materialization deliberately stops at yesterday — leave applied for next
+    // Tuesday has no row yet. Created in the same shape materialization would, so when that date
+    // arrives nothing about the day looks hand-made.
+    //
+    // `any[]`, as materializeRange's own bulk ops are: the generated model type demands every
+    // default-ed subdocument field on a $set, which would mean writing empty `note`/`byName` here
+    // and claiming a decision exists before anyone has made one.
+    const ops: any[] = wanted.map(date => ({
+      updateOne: {
+        filter: { orgId, userId: uid, date },
+        update: {
+          $setOnInsert: {
+            orgId, userId: uid, userName: worker.userName || byName, date,
+            status: 'absent', workedMinutes: 0, otMinutes: 0, exceptions: [],
+            reviewState: 'clean', disposition: null, dispositionSource: 'auto',
+            isTest: false, createdBy: uid,
+          },
+          $set: { leaveRequest: request },
+          $push: { history: { event: 'leave_requested', by: uid, byName, at, note: [leaveType, reason].filter(Boolean).join(' · ') } },
+        },
+        upsert: true,
+      },
+    }))
+    await AttendanceDay.bulkWrite(ops, { ordered: false })
+
+    const days = await groupDays(orgId, groupId)
+    void notifyLeaveRequest(orgId, days, 'submitted')
+    res.json({ groupId, days: days.map(serializeDay), skipped })
+  } catch (err) {
+    console.error('[attendance] leave request failed', err)
+    res.status(500).json({ error: 'leave_request_failed' })
+  }
+})
+
+// GET /api/attendance/leave-request/mine — the worker's own applications, newest first.
+// Declared BEFORE the parameterised decide/withdraw routes: Express matches in order.
+router.get('/leave-request/mine', requireAuth, async (_req, res) => {
+  const orgId = res.locals.orgId as string
+  try {
+    const days = await AttendanceDay.find({
+      orgId, userId: res.locals.uid, 'leaveRequest.state': { $ne: null },
+    }).sort({ date: -1 }).limit(90).lean() as any[]
+    res.json({ days: days.map(serializeDay) })
+  } catch (err) {
+    console.error('[attendance] leave mine failed', err)
+    res.status(500).json({ error: 'attendance_load_failed' })
+  }
+})
+
+// GET /api/attendance/leave-request — everything waiting on a decision, oldest first.
+//
+// Open to every attendance role, not just the approvers: a supervisor has to know who is off next
+// week to plan the floor, and that is a different question from who may grant it. `canApprove`
+// says which of the two the caller is; the decide route below is the real gate.
+router.get('/leave-request', requireAuth, async (_req, res) => {
+  if (!canReview(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  try {
+    const days = await AttendanceDay.find({ orgId, 'leaveRequest.state': 'pending' })
+      .sort({ date: 1, userName: 1 }).limit(500).lean() as any[]
+    // The balance each applicant would be left with, so the approver decides with the number in
+    // front of them. Not a gate: a balance is allowed to go negative (services/leave.ts), because
+    // leave is granted on the approver's judgement and not on what the ledger says.
+    const balances = await balancesFor(orgId, [...new Set(days.map(d => d.userId))])
+    res.json({
+      canApprove: canApproveLeave(res),
+      days: days.map(serializeDay),
+      balances: Object.fromEntries(balances),
+    })
+  } catch (err) {
+    console.error('[attendance] leave queue failed', err)
+    res.status(500).json({ error: 'attendance_load_failed' })
+  }
+})
+
+// POST /api/attendance/leave-request/:groupId/decide  { action: 'approved'|'rejected', note? }
+//
+// Decides the whole APPLICATION — every pending day that carries this groupId. Approval is what
+// makes the days paid leave and what spends the balance; nothing else does.
+router.post('/leave-request/:groupId/decide', requireAuth, async (req, res) => {
+  if (!canApproveLeave(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  const uid = res.locals.uid as string
+  const byName = (res.locals.displayName as string) || ''
+  const action = req.body?.action
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : ''
+  if (action !== 'approved' && action !== 'rejected') { res.status(400).json({ error: 'invalid_action' }); return }
+
+  try {
+    const all = await groupDays(orgId, String(req.params.groupId))
+    const pending = all.filter(d => d.leaveRequest?.state === 'pending')
+    if (!all.length) { res.status(404).json({ error: 'not_found' }); return }
+    if (!pending.length) { res.status(409).json({ error: 'not_pending' }); return }
+    if (await PayrollMonth.exists({ orgId, month: { $in: [...new Set(pending.map(d => String(d.date).slice(0, 7)))] } })) {
+      res.status(409).json({ error: 'month_closed' }); return
+    }
+
+    const at = new Date()
+    for (const day of pending) {
+      const type = day.leaveRequest?.type as LeaveType | undefined
+      const set: Record<string, unknown> = {
+        'leaveRequest.state': action, 'leaveRequest.by': uid,
+        'leaveRequest.byName': byName, 'leaveRequest.at': at, 'leaveRequest.note': note,
+      }
+      if (action === 'approved') {
+        // Written as a HUMAN disposition so no recompute and no materialization can undo it — the
+        // same guarantee that protects an approved WFH day. Rejection deliberately writes none: the
+        // day goes back to undecided, which is where the ordinary confirm queue picks it up.
+        set.disposition = 'approved_leave'
+        set.dispositionSource = 'human'
+        set.dispositionBy = uid
+        set.dispositionByName = byName
+        set.dispositionAt = at
+        set.leaveType = type ?? null
+        set.unauthorisedReason = null
+      }
+      // Conditioned on still being pending — two approvers acting at once must not both apply, and
+      // a second application must not debit the balance twice.
+      const r = await AttendanceDay.updateOne(
+        { _id: day._id, orgId, 'leaveRequest.state': 'pending' },
+        {
+          $set: set,
+          $push: {
+            history: {
+              event: action === 'approved' ? 'leave_approved' : 'leave_rejected',
+              by: uid, byName, at, note,
+            },
+          },
+        },
+      )
+      if (!r.modifiedCount) continue
+      // The balance moves only after the day is safely recorded, and only for a real approval. A
+      // rejected day never was leave, so it must not cost one.
+      if (action === 'approved' && type) await debitLeaveDay({ ...day, orgId }, type, uid)
+    }
+
+    const days = await groupDays(orgId, String(req.params.groupId))
+    void notifyLeaveRequest(orgId, days, action)
+    res.json({ days: days.map(serializeDay) })
+  } catch (err) {
+    console.error('[attendance] leave decide failed', err)
+    res.status(500).json({ error: 'leave_decide_failed' })
+  }
+})
+
+// POST /api/attendance/leave-request/:groupId/withdraw
+// The worker cancels their own pending application — plans change, and a request left to be
+// rejected sits in somebody's queue blocking a month close for nothing. Self-only and
+// pending-only: once it is granted, giving the day back is the approver's decision, not a
+// unilateral one (and the balance has already moved).
+router.post('/leave-request/:groupId/withdraw', requireAuth, async (req, res) => {
+  const orgId = res.locals.orgId as string
+  const uid = res.locals.uid as string
+  const byName = (res.locals.displayName as string) || ''
+  try {
+    const all = await groupDays(orgId, String(req.params.groupId))
+    if (!all.length) { res.status(404).json({ error: 'not_found' }); return }
+    if (all.some(d => d.userId !== uid)) { res.status(403).json({ error: 'not_yours' }); return }
+    if (!all.some(d => d.leaveRequest?.state === 'pending')) { res.status(409).json({ error: 'not_pending' }); return }
+
+    const at = new Date()
+    await AttendanceDay.updateMany(
+      { orgId, userId: uid, 'leaveRequest.groupId': String(req.params.groupId), 'leaveRequest.state': 'pending' },
+      {
+        $set: { 'leaveRequest.state': 'withdrawn', 'leaveRequest.at': at },
+        $push: { history: { event: 'leave_withdrawn', by: uid, byName, at, note: '' } },
+      },
+    )
+    res.json({ days: (await groupDays(orgId, String(req.params.groupId))).map(serializeDay) })
+  } catch (err) {
+    console.error('[attendance] leave withdraw failed', err)
+    res.status(500).json({ error: 'leave_withdraw_failed' })
   }
 })
 

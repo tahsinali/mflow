@@ -30,7 +30,8 @@ const HistorySchema = new mongoose.Schema({
     type: String,
     enum: ['resolved', 'corrected', 'marked_absent', 'reopened', 'dispositioned', 'disposition_changed',
            'ot_submitted', 'ot_sent_back', 'ot_approved', 'ot_rejected', 'ot_cleared', 'ot_reopened',
-           'wfh_requested', 'wfh_approved', 'wfh_rejected', 'wfh_withdrawn'],
+           'wfh_requested', 'wfh_approved', 'wfh_rejected', 'wfh_withdrawn',
+           'leave_requested', 'leave_approved', 'leave_rejected', 'leave_withdrawn'],
     required: true,
   },
   by: { type: String },
@@ -180,12 +181,52 @@ const AttendanceDaySchema = new mongoose.Schema({
     note: { type: String, default: '' },
   },
 
+  // ── leave applications ───────────────────────────────────────────────────
+  // A worker ASKING for a day off, in advance, choosing which balance it comes out of. The same
+  // shape as `wfhRequest` above and for the same reasons — a request is not a decision, so a
+  // pending one sets no disposition, stays in the confirm queue and blocks month close — with two
+  // differences that matter:
+  //
+  //   1. `leaveType` is chosen by the WORKER, not by the approver. That is the whole point: the
+  //      person taking the day says whether it is casual or annual, and approval debits exactly
+  //      that balance (services/leave.ts debitLeaveDay). An approver who disagrees rejects it.
+  //   2. `groupId` ties the days of ONE application together. Leave is asked for in stretches
+  //      ("Mon to Wed"), and an approver must decide the application, not three unrelated days —
+  //      approving two of three days would grant a trip nobody can take. One row per day is still
+  //      what is stored, because a debit is per day and the ledger's idempotency key is the day
+  //      (LeaveLedger.dayId); the group is how they are decided together.
+  //
+  // Approval sets `disposition: 'approved_leave'` + `leaveType` with `dispositionSource: 'human'`,
+  // so neither a recompute nor materialization can undo it, and debits the balance. Rejection and
+  // withdrawal leave the day undecided, back in the ordinary queue.
+  //
+  // Only ever raised on a day with NO punches and no human decision, and only when the org actually
+  // runs leave balances (services/leave.ts leaveTrackingEnabled) — without a balance to draw on
+  // there is nothing for the worker's choice of type to mean. Enforced at the route.
+  leaveRequest: {
+    state: { type: String, enum: ['pending', 'approved', 'rejected', 'withdrawn'] },
+    type: { type: String, enum: ['casual', 'annual'] },
+    reason: { type: String, default: '' },
+    // Shared by every day of one application. Indexed — it is how a decision is applied.
+    groupId: { type: String },
+    submittedBy: { type: String },
+    submittedByName: { type: String, default: '' },
+    submittedAt: { type: Date },
+    by: { type: String },
+    byName: { type: String, default: '' },
+    at: { type: Date },
+    note: { type: String, default: '' },
+  },
+
   isTest: { type: Boolean, default: false },     // not job-tied — stays out of the test-data purge
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 
 // The approver's queue: everything still waiting on a decision, oldest first.
 AttendanceDaySchema.index({ orgId: 1, 'wfhRequest.state': 1, date: 1 })
+AttendanceDaySchema.index({ orgId: 1, 'leaveRequest.state': 1, date: 1 })
+// Deciding or withdrawing an application addresses every day of it at once.
+AttendanceDaySchema.index({ orgId: 1, 'leaveRequest.groupId': 1 })
 
 AttendanceDaySchema.index({ orgId: 1, userId: 1, date: 1 }, { unique: true })
 AttendanceDaySchema.index({ orgId: 1, reviewState: 1, date: -1 })

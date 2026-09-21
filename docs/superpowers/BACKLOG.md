@@ -2,6 +2,42 @@
 
 Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
+## BUILT, NOT DEPLOYED — 2026-09-21 leave switched on + employee leave applications + wage-type tabs
+
+Worktree `~/code/mflow-leave-fix`, branch `feat/leave-fix`. Spec:
+`docs/superpowers/specs/2026-09-21-leave-switch-on-and-applications.md`.
+
+- **The leave feature had never been switched on.** `settings.leave` was unset on every org, and
+  nothing in the app could write it — no route, no admin control, no script, only a banner naming
+  a database path. Both reported symptoms (leave taken deducts nothing; no month-start accrual)
+  are that one missing write: `accrueThrough` and `leaveTrackingEnabled` are both gated on
+  `settings.leave.accrualFrom`. Ledger, accrual, debit and their tests all shipped in August 2026
+  and sat dark for six weeks with every screen looking like it worked.
+- **`PATCH /api/hr/leave/policy` + a policy panel on the Leave page** (HR_WAGES_ROLES). Rates in
+  halves, 0–31. Moving the start month backwards answers `409 confirm_backfill` with the month
+  count and needs `confirm: true` — accrual walks every completed month from the floor in one read,
+  so a floor set months back is a windfall for the whole roster. The save credits immediately.
+- **Accrual stays in ARREARS** (Shobhit, 2026-09-21) — September's days land 1 October. No code
+  change. Accepted consequence: first-month leave shows a negative balance until month end, which
+  is allowed by design.
+- **August is frozen, September gets tagged** (Shobhit, 2026-09-21). `GET /hr/leave` returns
+  `untypedDays` — paid-leave days with no type, from the accrual start month onward ONLY — with a
+  casual/annual picker on the Leave page. Tagging goes through the existing disposition route, so
+  there stays exactly one writer of a leave debit.
+- **Employees now apply for their own leave, choosing the balance** (Shobhit, 2026-09-21: "goes as
+  a request to plant manager"). `AttendanceDay.leaveRequest`, modelled on `wfhRequest`: a pending
+  request writes no disposition and blocks month close. Multi-day applications are decided whole
+  via `groupId`. Approver = `LEAVE_APPROVAL_ROLES` (plant_manager + hr, the latter as cover);
+  every attendance role can SEE the queue via `canApprove: false`. Weekly offs and holidays inside
+  a requested range are skipped, not charged. Email on submit and on decision.
+- **Monthly / Daily tabs on the month grid and the payout.** The close and its blockers stay
+  whole-month; the tabs are a reading lens. **Carries a real bug fix:** a whole-column bulk
+  disposition used to hit the entire roster, so marking a holiday while reading the monthly tab
+  silently gave daily wagers a zero-pay day. Now scoped to the visible group.
+- **Still to do before deploy:** browser verification (`verifier-ui` needs the seeded passwords),
+  then HR must actually set the policy — the code changes nothing until somebody picks a start
+  month. 51 leave tests green; both builds clean.
+
 ## SHIPPED — 2026-08-21 daily-wage-only overtime + salary-optional wage rows (live: mflow-api-00359-s27 + hosting)
 
 Three floor-reported fixes on the Employees/attendance path. Merge `2291a20`.

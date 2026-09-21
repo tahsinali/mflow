@@ -6,7 +6,7 @@ import WorkerWage from './models/WorkerWage'
 import AttendanceDay from './models/AttendanceDay'
 import LeaveLedger from './models/LeaveLedger'
 import User from './models/User'
-import { accrualForMonth, accrueThrough, balanceFor, eachMonth } from './services/leave'
+import { accrualForMonth, accrueThrough, balanceFor, eachMonth, leavePolicy } from './services/leave'
 import { materializeRange } from './services/attendanceCalendar'
 
 // Casual and annual leave balances.
@@ -324,4 +324,90 @@ test('a worker with no wageType set is treated as monthly', async () => {
   await setPolicy({ casualPerMonth: 1, annualPerMonth: 0, accrualFrom: '2026-06' })
   await accrueThrough(orgId, 'actor')
   expect((await balanceFor(orgId, ravi.firebaseUid)).casual).toBeGreaterThan(0)
+})
+
+// The policy route — the switch that turns the whole feature on.
+//
+// Everything above is gated on `settings.leave.accrualFrom`, and until 2026-09-21 nothing in the
+// app could write it: the ledger, the accrual and the debit all shipped in August and all sat
+// dark, showing balances that never moved. These tests exist so that cannot recur silently.
+describe('leave policy', () => {
+  const thisMonth = () => new Date().toISOString().slice(0, 7)
+  const prev = (m: string) => {
+    const d = new Date(Date.parse(`${m}-01T00:00:00Z`))
+    d.setUTCMonth(d.getUTCMonth() - 1)
+    return d.toISOString().slice(0, 7)
+  }
+
+  test('setting the start month switches accrual on and credits straight away', async () => {
+    await enrol(ravi)
+    expect(await balanceFor(orgId, ravi.firebaseUid)).toEqual({ casual: 0, annual: 0 })
+
+    const res = await hr().patch('/api/hr/leave/policy')
+      .send({ casualPerMonth: 1, annualPerMonth: 1.5, accrualFrom: prev(thisMonth()) })
+
+    expect(res.status).toBe(200)
+    expect(res.body.policy.accrualFrom).toBe(prev(thisMonth()))
+    // Credited by the save itself, not left for the next page load — the symptom of this feature
+    // being off was that nothing visibly happened.
+    expect(res.body.credited).toBe(2)
+    expect(await balanceFor(orgId, ravi.firebaseUid)).toEqual({ casual: 1, annual: 1.5 })
+  })
+
+  // Accrual walks every completed month from the floor in one go, so moving it back is a windfall
+  // for the whole roster. Allowed, never accidental.
+  test('a start month that back-credits more than one month needs confirming', async () => {
+    await enrol(ravi)
+    const res = await hr().patch('/api/hr/leave/policy')
+      .send({ casualPerMonth: 1, annualPerMonth: 0, accrualFrom: '2026-01' })
+
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe('confirm_backfill')
+    expect(res.body.months).toBeGreaterThan(1)
+    // Nothing written on the refusal — not the policy, not a single ledger row.
+    expect(await balanceFor(orgId, ravi.firebaseUid)).toEqual({ casual: 0, annual: 0 })
+    expect((await leavePolicy(orgId)).accrualFrom).toBeUndefined()
+
+    const confirmed = await hr().patch('/api/hr/leave/policy')
+      .send({ casualPerMonth: 1, annualPerMonth: 0, accrualFrom: '2026-01', confirm: true })
+    expect(confirmed.status).toBe(200)
+    expect((await balanceFor(orgId, ravi.firebaseUid)).casual).toBe(res.body.months)
+  })
+
+  test('rates may be halves but never thirds, and never out of range', async () => {
+    for (const bad of [0.3, -1, 32]) {
+      const res = await hr().patch('/api/hr/leave/policy').send({ casualPerMonth: bad })
+      expect(res.status).toBe(400)
+      expect(res.body.error).toBe('invalid_rate')
+    }
+    expect((await hr().patch('/api/hr/leave/policy').send({ casualPerMonth: 1.5 })).status).toBe(200)
+  })
+
+  test('a start month far in the future is a typo, not a policy', async () => {
+    const res = await hr().patch('/api/hr/leave/policy').send({ accrualFrom: '2126-01' })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('accrual_from_out_of_range')
+  })
+
+  test('only the wage roles may set it', async () => {
+    expectDenied(await sup().patch('/api/hr/leave/policy').send({ casualPerMonth: 1 }), [403])
+  })
+})
+
+// Paid-leave days recorded while tracking was off carry no type and debit nothing. Once it is on,
+// the ones from the accrual month onward have to be findable — the months BEFORE it are settled
+// and deliberately stay invisible (Shobhit, 2026-09-21: August untouched, September HR tags).
+test('untyped paid-leave days are listed from the accrual month onward, and never before it', async () => {
+  await enrol(ravi)
+  for (const date of ['2026-08-10', '2026-09-10']) {
+    await AttendanceDay.create({
+      orgId, userId: ravi.firebaseUid, userName: 'Ravi', date,
+      disposition: 'approved_leave', dispositionSource: 'human', leaveType: null, createdBy: 'seed',
+    })
+  }
+  await setPolicy({ casualPerMonth: 1, annualPerMonth: 0, accrualFrom: '2026-09' })
+
+  const res = await hr().get('/api/hr/leave')
+  expect(res.status).toBe(200)
+  expect(res.body.untypedDays.map((d: any) => d.date)).toEqual(['2026-09-10'])
 })

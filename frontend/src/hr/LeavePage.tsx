@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CalendarHeart } from 'lucide-react'
+import { CalendarHeart, Settings2 } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
+import { setDisposition, LEAVE_TYPE_LABELS, type LeaveType } from '../attendance/api'
 import {
-  fetchLeaveRoster, fetchLeaveLedger, postLeaveEntry,
-  type LeaveRoster, type LeaveWorker, type LeaveEntry, type LeaveBalance,
+  fetchLeaveRoster, fetchLeaveLedger, postLeaveEntry, patchLeavePolicy, leaveBackfillMonths,
+  type LeaveRoster, type LeaveWorker, type LeaveEntry, type LeaveBalance, type LeavePolicy,
+  type UntypedLeaveDay,
 } from './api'
 
 // Casual and annual leave balances — HR's tab.
@@ -58,25 +60,21 @@ export default function LeavePage() {
 
       {err && <p className="text-sm text-bad">{err}</p>}
 
-      {/* Rates set but no start month ⇒ nothing is credited at all, ever, and the only symptom
-          would be balances that never move. Say so rather than looking like it is working. */}
-      {data?.accrualUnconfigured && (
+      {/* No start month ⇒ NOTHING works: no accrual, and paid leave draws on no balance, because
+          the server gates both on it. That was this feature's state from August 2026 until
+          2026-09-21 — shipped, tested, and switched off with no way to switch it on. Say so
+          loudly, and put the switch right here. */}
+      {policy && !policy.accrualFrom && (
         <div className="rounded-lg border border-warn bg-warn-soft p-3 text-xs text-warn">
-          Leave accrual has no start month set, so nothing is being credited. Set
-          <span className="font-medium"> leave.accrualFrom </span>
-          before relying on these balances — without it, switching it on later would back-credit
-          every month since each person joined.
+          <p className="font-medium">Leave is not switched on for this mill.</p>
+          <p className="mt-0.5">
+            Until a start month is set, nothing accrues and a day of paid leave comes out of no
+            balance. Set the policy below.
+          </p>
         </div>
       )}
 
-      {policy && (
-        <p className="text-xs text-ink-soft">
-          Accruing {fmtDays(policy.casualPerMonth)} casual and {fmtDays(policy.annualPerMonth)} annual
-          day{policy.annualPerMonth === 1 ? '' : 's'} per completed month
-          {policy.accrualFrom ? `, from ${policy.accrualFrom}` : ''}. Individual rates can be set per
-          employee. Nothing lapses — both types carry forward.
-        </p>
-      )}
+      {policy && <PolicyPanel policy={policy} onSaved={load} />}
 
       {negative.length > 0 && (
         <p className="text-xs text-ink-soft">
@@ -84,6 +82,10 @@ export default function LeavePage() {
           accrued. That is allowed — leave is granted on the approver's judgement, not on the
           balance — and it does not block a payout.
         </p>
+      )}
+
+      {(data?.untypedDays ?? []).length > 0 && (
+        <UntypedDaysPanel days={data!.untypedDays} onChanged={load} />
       )}
 
       <div className="overflow-x-auto rounded-lg bg-surface shadow-sm">
@@ -235,6 +237,168 @@ function LedgerDrawer({ worker, onClose, onChanged }: {
 
         <button onClick={onClose} className="mt-4 text-xs text-ink-soft hover:underline">Close</button>
       </div>
+    </div>
+  )
+}
+
+// The leave POLICY — the switch that turns the whole feature on.
+//
+// This panel exists because for six weeks it didn't. The ledger, the monthly accrual and the
+// per-day debit all shipped in August 2026 and all sat dark, because every one of them is gated on
+// `accrualFrom` and nothing in the app could write it. The symptom was the worst kind: balances
+// that stayed at zero and leave days that cost nothing, with every screen looking like it worked.
+//
+// Rates here are the mill's DEFAULT. A per-employee override lives on the Employees page and wins
+// where it is set.
+function PolicyPanel({ policy, onSaved }: { policy: LeavePolicy; onSaved: () => void }) {
+  const [casual, setCasual] = useState(String(policy.casualPerMonth))
+  const [annual, setAnnual] = useState(String(policy.annualPerMonth))
+  const [from, setFrom] = useState(policy.accrualFrom ?? '')
+  const [open, setOpen] = useState(!policy.accrualFrom)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [done, setDone] = useState('')
+  // Set by the server's 409 when the start month would back-credit more than one completed month.
+  // Held rather than auto-confirmed: crediting nine months of leave to the whole roster is not
+  // something anyone should do by clicking Save once.
+  const [confirmMonths, setConfirmMonths] = useState<number | null>(null)
+
+  const dirty = casual !== String(policy.casualPerMonth)
+    || annual !== String(policy.annualPerMonth)
+    || from !== (policy.accrualFrom ?? '')
+
+  async function save(confirm = false) {
+    setBusy(true); setErr(''); setDone('')
+    try {
+      const r = await patchLeavePolicy({
+        casualPerMonth: Number(casual),
+        annualPerMonth: Number(annual),
+        ...(from ? { accrualFrom: from } : {}),
+        ...(confirm ? { confirm: true } : {}),
+      })
+      setConfirmMonths(null)
+      setDone(r.credited > 0
+        ? `Saved. ${r.credited} accrual entr${r.credited === 1 ? 'y' : 'ies'} credited.`
+        : 'Saved.')
+      onSaved()
+    } catch (e) {
+      const months = leaveBackfillMonths(e)
+      if (months !== null) setConfirmMonths(months)
+      else setErr(apiErrorMessage(e))
+    } finally { setBusy(false) }
+  }
+
+  if (!open) {
+    return (
+      <p className="text-xs text-ink-soft">
+        Accruing {fmtDays(policy.casualPerMonth)} casual and {fmtDays(policy.annualPerMonth)} annual
+        day{policy.annualPerMonth === 1 ? '' : 's'} per completed month, from {policy.accrualFrom}.
+        Individual rates can be set per employee. Nothing lapses — both types carry forward.{' '}
+        <button onClick={() => setOpen(true)} className="text-accent hover:underline">Change</button>
+      </p>
+    )
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-line bg-surface p-3">
+      <p className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
+        <Settings2 className="h-3.5 w-3.5" /> Leave policy
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-[11px] text-ink-faint">
+          Casual / month
+          <input value={casual} onChange={e => setCasual(e.target.value)} inputMode="decimal"
+            className="mt-0.5 block w-24 rounded-lg border border-line px-2 py-1.5 text-xs tabular-nums" />
+        </label>
+        <label className="text-[11px] text-ink-faint">
+          Annual / month
+          <input value={annual} onChange={e => setAnnual(e.target.value)} inputMode="decimal"
+            className="mt-0.5 block w-24 rounded-lg border border-line px-2 py-1.5 text-xs tabular-nums" />
+        </label>
+        <label className="text-[11px] text-ink-faint">
+          Accruing from
+          <input type="month" value={from} onChange={e => setFrom(e.target.value)}
+            className="mt-0.5 block rounded-lg border border-line px-2 py-1.5 text-xs" />
+        </label>
+        <button onClick={() => void save()} disabled={busy || !dirty || !from}
+          className="rounded-lg bg-ink px-3 py-1.5 text-xs font-semibold text-canvas disabled:opacity-40">
+          {busy ? 'Saving…' : 'Save policy'}
+        </button>
+      </div>
+      {/* Both halves of the rule, because each one alone is a trap: a rate with no start month
+          accrues nothing forever, and a start month in the past credits every month since it. */}
+      <p className="text-[11px] text-ink-faint">
+        Halves are allowed (18 days a year is 1.5 a month). A month is credited once it has fully
+        ENDED — September's days land on 1 October. Months before the start month are never
+        credited, and nothing lapses: both types carry forward.
+      </p>
+
+      {confirmMonths !== null && (
+        <div className="rounded-lg border border-warn bg-warn-soft p-2.5 text-xs text-warn">
+          <p>
+            Starting from {from} credits {confirmMonths} completed month
+            {confirmMonths === 1 ? '' : 's'} to every monthly employee at once.
+          </p>
+          <div className="mt-1.5 flex gap-2">
+            <button onClick={() => void save(true)} disabled={busy}
+              className="rounded-lg bg-warn px-2.5 py-1 font-medium text-white disabled:opacity-40">
+              Yes, credit {confirmMonths} month{confirmMonths === 1 ? '' : 's'}
+            </button>
+            <button onClick={() => setConfirmMonths(null)} className="hover:underline">Cancel</button>
+          </div>
+        </div>
+      )}
+      {err && <p className="text-xs text-bad">{err}</p>}
+      {done && <p className="text-xs text-good">{done}</p>}
+    </div>
+  )
+}
+
+// Paid-leave days recorded before the org ran balances. They carry no leave type, so they cost
+// nobody anything — right for the months before leave was adopted, wrong for the ones after, which
+// is why the server only lists days from the accrual start month onward.
+//
+// Picking a balance here goes through the ordinary disposition route, the same one the month grid
+// uses, so there is exactly one writer of a leave debit and this stays a to-do list.
+function UntypedDaysPanel({ days, onChanged }: { days: UntypedLeaveDay[]; onChanged: () => void }) {
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+
+  async function tag(day: UntypedLeaveDay, type: LeaveType) {
+    setBusy(day._id); setErr('')
+    try {
+      await setDisposition(day._id, { disposition: 'approved_leave', leaveType: type })
+      onChanged()
+    } catch (e) { setErr(apiErrorMessage(e)) }
+    finally { setBusy('') }
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-line bg-surface p-3">
+      <p className="text-xs font-medium text-ink-soft">
+        {days.length} paid-leave day{days.length === 1 ? '' : 's'} with no balance picked
+      </p>
+      <p className="text-[11px] text-ink-faint">
+        These were recorded before leave balances were switched on, so they have come out of
+        nothing. Choose which balance each one belongs to and it will be deducted.
+      </p>
+      {err && <p className="text-xs text-bad">{err}</p>}
+      <ul className="divide-y divide-line-soft">
+        {days.map(d => (
+          <li key={d._id} className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
+            <span className="font-medium text-ink">{d.userName || d.userId}</span>
+            <span className="text-ink-faint">{d.date}</span>
+            <span className="ml-auto flex gap-1.5">
+              {(Object.keys(LEAVE_TYPE_LABELS) as LeaveType[]).map(t => (
+                <button key={t} onClick={() => void tag(d, t)} disabled={busy === d._id}
+                  className="rounded-lg border border-accent px-2 py-0.5 text-accent hover:bg-accent-soft disabled:opacity-40">
+                  {LEAVE_TYPE_LABELS[t]}
+                </button>
+              ))}
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

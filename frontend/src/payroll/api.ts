@@ -41,6 +41,8 @@ export interface Blockers {
   openIrregularities: number
   /** Work-from-home claims nobody has decided. Blocks close, like pending overtime. */
   pendingWfh: number
+  /** Leave applications nobody has decided. Blocks close for the same reason. */
+  pendingLeave: number
   workersWithoutWage: string[]
   /** Warnings, NOT blockers — see backend services/payroll.ts OpenItems. A negative balance is
    *  allowed by design, and an unconfigured accrual start is a setup gap, not a hole in the payout. */

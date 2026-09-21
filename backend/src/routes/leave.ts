@@ -1,11 +1,14 @@
 import { Router, Response } from 'express'
 import LeaveLedger from '../models/LeaveLedger'
+import AttendanceDay from '../models/AttendanceDay'
+import Organization from '../models/Organization'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { HR_WAGES_ROLES } from '../services/roles'
-import { enrolledWorkers } from '../services/attendanceCalendar'
+import { enrolledWorkers, orgToday } from '../services/attendanceCalendar'
 import { wageTypesForWorkers } from '../services/wages'
 import {
-  accrueThrough, balancesFor, balanceFor, leavePolicy, LEAVE_TYPES, type LeaveType,
+  accrueThrough, balancesFor, balanceFor, leavePolicy, eachMonth, prevMonth,
+  LEAVE_TYPES, type LeaveType,
 } from '../services/leave'
 
 // Casual and annual leave balances — HR's tab, plus each worker's own view of their own balance.
@@ -44,8 +47,28 @@ router.get('/', requireAuth, async (_req, res) => {
     const monthly = workers.filter(w => (wageTypes.get(w.userId) ?? 'monthly') !== 'daily')
     const balances = await balancesFor(orgId, monthly.map(w => w.userId))
 
+    // Paid-leave days recorded while tracking was OFF. They carry no `leaveType`, so they debited
+    // nothing and still cost nothing — which is correct for the months before the org adopted the
+    // feature, and wrong for the ones after. Listed from the accrual start month onward only, so
+    // switching leave on in September never reaches back into August's settled record (Shobhit,
+    // 2026-09-21: "august leaves to stay untouched, september leaves is something that the hr
+    // tags"). Re-picking the balance on the month grid is what fixes one — that path already
+    // debits (routes/attendance.ts /disposition), so this is a to-do list, not a second writer.
+    const untypedDays = policy.accrualFrom
+      ? (await AttendanceDay.find({
+          orgId,
+          userId: { $in: monthly.map(w => w.userId) },
+          disposition: 'approved_leave',
+          leaveType: null,
+          date: { $gte: `${policy.accrualFrom}-01` },
+        }).sort({ date: 1 }).limit(200).select('userId userName date').lean() as any[])
+      : []
+
     res.json({
       policy,
+      untypedDays: untypedDays.map(d => ({
+        _id: String(d._id), userId: d.userId, userName: d.userName ?? '', date: d.date,
+      })),
       // Surfaced rather than silently doing nothing: an org that set accrual RATES but no start
       // month accrues nothing at all, forever, and the only symptom would be balances that never
       // move. See services/leave.ts accrueThrough.
@@ -61,6 +84,81 @@ router.get('/', requireAuth, async (_req, res) => {
   } catch (err) {
     console.error('[leave] roster failed', err)
     res.status(500).json({ error: 'leave_load_failed' })
+  }
+})
+
+// PATCH /api/hr/leave/policy  { casualPerMonth?, annualPerMonth?, accrualFrom?, wfhBackdateDays?, confirm? }
+//
+// THE SWITCH THAT TURNS LEAVE ON. Until this is written the whole feature is inert and silently so:
+// accrual is gated on `accrualFrom` (services/leave.ts accrueThrough) and so is whether a paid-leave
+// day draws on a balance at all (leaveTrackingEnabled), so an org that never set a policy accrues
+// nothing, debits nothing, and shows balances that never move. That is exactly what happened here —
+// the ledger, the accrual and the debit all shipped and tested in August 2026 with no way for
+// anybody to switch them on, so they sat dark until 2026-09-21.
+//
+// Rates are in `settings.leave` rather than per worker because that is the org default; individual
+// overrides live on WorkerWage (effective-dated) and are edited on the Employees page.
+router.patch('/policy', requireAuth, async (req, res) => {
+  if (!canManage(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  const body = req.body ?? {}
+  const set: Record<string, unknown> = {}
+
+  // Halves are allowed — a mill that gives 18 days a year is 1.5 a month, and pro-rata accrual
+  // already produces halves (services/leave.ts accrualForMonth).
+  const rate = (v: unknown) => {
+    const n = Number(v)
+    return Number.isFinite(n) && n >= 0 && n <= 31 && (n * 2) % 1 === 0 ? n : null
+  }
+  for (const key of ['casualPerMonth', 'annualPerMonth'] as const) {
+    if (body[key] === undefined) continue
+    const n = rate(body[key])
+    if (n === null) { res.status(400).json({ error: 'invalid_rate' }); return }
+    set[`settings.leave.${key}`] = n
+  }
+
+  if (body.wfhBackdateDays !== undefined) {
+    const d = Number(body.wfhBackdateDays)
+    if (!Number.isInteger(d) || d < 0 || d > 60) { res.status(400).json({ error: 'invalid_backdate_days' }); return }
+    set['settings.leave.wfhBackdateDays'] = d
+  }
+
+  try {
+    const current = await leavePolicy(orgId)
+    const thisMonth = (await orgToday(orgId)).slice(0, 7)
+
+    if (body.accrualFrom !== undefined) {
+      const from = String(body.accrualFrom ?? '')
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(from)) { res.status(400).json({ error: 'invalid_accrual_from' }); return }
+      // Bounded both ways. A floor in the distant past back-credits a windfall the moment the next
+      // page loads; one in the distant future is a typo that accrues nothing, forever, with no
+      // symptom but balances that never move — the very failure this route exists to end.
+      const horizon = `${Number(thisMonth.slice(0, 4)) + 1}-${thisMonth.slice(5, 7)}`
+      if (from < '2020-01' || from > horizon) { res.status(400).json({ error: 'accrual_from_out_of_range' }); return }
+
+      // Accrual is driven on READ and credits every fully-elapsed month at once, so moving this
+      // floor backwards hands the whole roster a windfall on the next page load. Not refused — HR
+      // may legitimately be adopting the feature mid-year — but never done by accident: the caller
+      // is told how many months it would credit and has to say yes.
+      const months = eachMonth(from, prevMonth(thisMonth)).length
+      if (months > 1 && from !== current.accrualFrom && body.confirm !== true) {
+        res.status(409).json({ error: 'confirm_backfill', months })
+        return
+      }
+      set['settings.leave.accrualFrom'] = from
+    }
+
+    if (!Object.keys(set).length) { res.status(400).json({ error: 'nothing_to_update' }); return }
+    await Organization.updateOne({ slug: orgId }, { $set: set })
+
+    // Credit immediately rather than on the next page load, so the person who just set the policy
+    // sees what it did — the whole reason this feature went unnoticed for six weeks is that its
+    // effects were invisible.
+    const accrual = await accrueThrough(orgId, res.locals.uid as string)
+    res.json({ policy: await leavePolicy(orgId), credited: accrual.credited })
+  } catch (err) {
+    console.error('[leave] policy update failed', err)
+    res.status(500).json({ error: 'leave_policy_failed' })
   }
 })
 

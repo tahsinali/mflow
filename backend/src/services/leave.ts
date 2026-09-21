@@ -46,8 +46,13 @@ export async function leavePolicy(orgId: string): Promise<LeavePolicy> {
  *  accrueThrough), so requiring a type then would debit balances that nothing ever credits. That
  *  combination is surfaced instead — services/payroll.ts openItems leaveAccrualUnconfigured. */
 export async function leaveTrackingEnabled(orgId: string): Promise<boolean> {
-  return Boolean((await leavePolicy(orgId)).accrualFrom)
+  return trackingFromPolicy(await leavePolicy(orgId))
 }
+
+/** The same question answered off a policy already in hand — for a caller that has just read one
+ *  and must not read it again (routes/attendance.ts /me/today). One definition of "leave is on",
+ *  so a screen can never disagree with the route that would refuse it. */
+export const trackingFromPolicy = (policy: LeavePolicy): boolean => Boolean(policy.accrualFrom)
 
 const DAY_MS = 86_400_000
 const monthOf = (date: string) => date.slice(0, 7)

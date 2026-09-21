@@ -9,6 +9,7 @@ import {
   type Disposition, type UnauthorisedReason, type AttendanceDay, type LabelWageType, type LeaveType,
 } from '../attendance/api'
 import { fetchGrid, bulkDisposition, CELL_STYLE, type MonthGrid, type GridCell } from './api'
+import { WageTypeTabs, WAGE_TAB_LABELS, type WageTab } from './WageTypeTabs'
 
 // The ops-manager month grid: workers × days.
 //
@@ -49,6 +50,8 @@ export default function MonthGridPage() {
   const [err, setErr] = useState('')
   const [sel, setSel] = useState<{ cell: GridCell; userName: string; wageType: LabelWageType } | null>(null)
   const [bulk, setBulk] = useState<{ userId?: string; date?: string } | null>(null)
+  // Which pay model is being read. The two share a grid and nothing else — see WageTypeTabs.
+  const [tab, setTab] = useState<WageTab>('monthly')
 
   const load = useCallback(async () => {
     setErr('')
@@ -71,27 +74,48 @@ export default function MonthGridPage() {
     if (!bulk || !grid) return
     try {
       const dates = bulk.date ? [bulk.date] : grid.dates
-      const userIds = bulk.userId ? [bulk.userId] : undefined
+      // A COLUMN bulk is scoped to the group on screen, never the whole roster. Marking a holiday
+      // while reading the monthly tab must not reach the daily wagers behind it — they observe no
+      // holidays at all, and a bulk action nobody can see is invisible and unrecoverable at scale.
+      const userIds = bulk.userId ? [bulk.userId] : visible.map(r => r.userId)
       await bulkDisposition(month, { dates, userIds, disposition: d, unauthorisedReason: reason, leaveType })
       setBulk(null)
       await load()
     } catch (e) { setErr(apiErrorMessage(e)) }
   }
 
+  const allRows = grid?.rows ?? []
+  const dates = grid?.dates ?? []
+  const counts: Record<WageTab, number> = {
+    monthly: allRows.filter(r => r.wageType === 'monthly').length,
+    daily: allRows.filter(r => r.wageType === 'daily').length,
+  }
+  // With only one group on the roster there are no tabs, so the lens must fall back to the group
+  // that exists — otherwise a daily-only mill opens on an empty "monthly" grid.
+  const activeTab: WageTab = counts[tab] > 0 ? tab : (counts.daily > 0 ? 'daily' : 'monthly')
+  const visible = allRows.filter(r => r.wageType === activeTab)
+  // Undecided days per group, so the tab the user is NOT on still shows work outstanding.
+  const unresolvedBy: Partial<Record<WageTab, number>> = {
+    monthly: allRows.filter(r => r.wageType === 'monthly').reduce((s, r) => s + r.unresolved, 0),
+    daily: allRows.filter(r => r.wageType === 'daily').reduce((s, r) => s + r.unresolved, 0),
+  }
+
   if (loading) return <div className="p-4 text-sm text-ink-soft">Loading…</div>
 
   const b = grid?.blockers
-  const totalUnresolved = grid?.rows.reduce((s, r) => s + r.unresolved, 0) ?? 0
+  // Whole-roster, deliberately: the close is one act for the mill, so what gates it is counted
+  // across both groups however the grid is being read.
+  const totalUnresolved = allRows.reduce((s, r) => s + r.unresolved, 0)
   // Mirrors backend hasBlockers: only the things that genuinely stop a close. The leave warnings
   // below are deliberately not part of it.
-  const blocked = Boolean(totalUnresolved || b?.pendingOt || b?.pendingWfh || b?.openIrregularities
-    || b?.workersWithoutWage.length)
+  const blocked = Boolean(totalUnresolved || b?.pendingOt || b?.pendingWfh || b?.pendingLeave
+    || b?.openIrregularities || b?.workersWithoutWage.length)
 
   // The legend has to describe a MIXED roster. Two of the five dispositions read differently for a
   // daily wager than for a monthly employee (their leave pays nothing either way), so those two are
   // listed once per wage type actually on screen and qualified — rather than picking one pair and
   // quietly mislabelling the other group. With a single-wage-type roster nothing is duplicated.
-  const wageTypesOnScreen = [...new Set((grid?.rows ?? []).map(r => r.wageType))].sort()
+  const wageTypesOnScreen = [...new Set(visible.map(r => r.wageType))].sort()
   const legendTypes: LabelWageType[] = wageTypesOnScreen.length ? wageTypesOnScreen : ['monthly']
   // Holiday is dropped from the legend when NOBODY on screen observes holidays — an all-daily
   // roster. On a mixed roster it stays, because the monthly half still has them.
@@ -129,6 +153,9 @@ export default function MonthGridPage() {
                 {/* A pending WFH claim blocks for the same reason pending overtime does: left alone
                     it is either silently forfeited or silently paid. */}
                 {b.pendingWfh > 0 && <li>{b.pendingWfh} work-from-home claim{b.pendingWfh > 1 ? 's' : ''} undecided — <Link className="underline" to="/attendance/queue">confirm attendance</Link>.</li>}
+                {/* A leave application left waiting is either taken as absence the worker never
+                    agreed to, or paid as leave nobody granted. Same argument as a pending WFH claim. */}
+                {b.pendingLeave > 0 && <li>{b.pendingLeave} day{b.pendingLeave > 1 ? 's' : ''} of leave applied for and undecided — <Link className="underline" to="/attendance/queue">confirm attendance</Link>.</li>}
                 {b.openIrregularities > 0 && <li>{b.openIrregularities} unresolved punch irregularit{b.openIrregularities > 1 ? 'ies' : 'y'} — <Link className="underline" to="/attendance/review">attendance review</Link>.</li>}
                 {b.workersWithoutWage.length > 0 && <li>No wage on file for {b.workersWithoutWage.join(', ')} — they would compute to ₹0.</li>}
               </ul>
@@ -155,6 +182,8 @@ export default function MonthGridPage() {
         </div>
       )}
 
+      <WageTypeTabs tab={activeTab} onPick={setTab} counts={counts} flags={unresolvedBy} />
+
       {/* Wide content scrolls inside its own container so the page body never scrolls sideways. */}
       <div className="overflow-x-auto rounded-lg bg-surface shadow-sm">
         <table className="min-w-max text-xs">
@@ -163,7 +192,8 @@ export default function MonthGridPage() {
               <th className="sticky left-0 z-10 bg-surface px-3 py-2 text-left font-medium text-ink-soft">Worker</th>
               {grid?.dates.map(d => (
                 <th key={d} className="px-1 py-2 font-normal text-ink-faint">
-                  <button onClick={() => setBulk({ date: d })} className="hover:text-ink" title="Apply to this day for everyone">
+                  <button onClick={() => setBulk({ date: d })} className="hover:text-ink"
+                    title={`Apply to this day for every ${activeTab === 'daily' ? 'daily wager' : 'monthly employee'} shown`}>
                     {dayNum(d)}
                   </button>
                 </th>
@@ -171,7 +201,7 @@ export default function MonthGridPage() {
             </tr>
           </thead>
           <tbody>
-            {grid?.rows.map(row => {
+            {visible.map(row => {
               const byDate = new Map(row.cells.map(c => [c.date, c]))
               return (
                 <tr key={row.userId} className="border-b border-line-soft">
@@ -181,7 +211,7 @@ export default function MonthGridPage() {
                     </button>
                     {row.unresolved > 0 && <span className="ml-2 text-[10px] text-bad">{row.unresolved}</span>}
                   </td>
-                  {grid.dates.map(d => {
+                  {dates.map(d => {
                     const c = byDate.get(d)
                     if (!c) {
                       // Outside the employment window — not a gap in attendance.
@@ -254,9 +284,11 @@ export default function MonthGridPage() {
           monthly wording — the documented default for a screen with no one worker in view. */}
       {bulk && (
         <Picker
-          title={bulk.date ? `All workers · ${bulk.date}` : `${grid?.rows.find(r => r.userId === bulk.userId)?.userName} · whole month`}
+          title={bulk.date
+            ? `${WAGE_TAB_LABELS[activeTab]} · ${bulk.date}`
+            : `${allRows.find(r => r.userId === bulk.userId)?.userName} · whole month`}
           subtitle="Fills only the days still undecided — existing decisions are left alone."
-          wageType={bulk.userId ? grid?.rows.find(r => r.userId === bulk.userId)?.wageType : undefined}
+          wageType={bulk.userId ? allRows.find(r => r.userId === bulk.userId)?.wageType : activeTab}
           leaveTracking={grid?.leaveTracking ?? false}
           onPick={applyBulk}
           onClose={() => setBulk(null)}
