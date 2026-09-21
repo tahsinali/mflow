@@ -34,6 +34,9 @@ export interface TodayState {
   wageType: 'daily' | 'monthly'
   /** How many days back a WFH claim may reach. Org config — see Organization.settings.leave. */
   wfhBackdateDays: number
+  /** Whether the org runs leave balances at all. Applying for leave means choosing WHICH balance
+   *  the day comes out of, so the affordance stays hidden where there is no balance to draw on. */
+  leaveTracking: boolean
 }
 
 export interface DayException { code: string; detail: string }
@@ -170,6 +173,8 @@ export interface AttendanceDay {
   leaveType: LeaveType | null
   // Null unless somebody has claimed this day as work-from-home.
   wfhRequest: WfhRequest | null
+  // Null unless somebody has applied for this day as leave.
+  leaveRequest: LeaveRequest | null
   dispositionSource: 'auto' | 'human'
   dispositionNote: string
   dispositionByName: string
@@ -296,11 +301,16 @@ export const EXCEPTION_LABELS: Record<string, string> = {
 
 // ── leave types and work-from-home ───────────────────────────────────────────
 
-export type LeaveType = 'casual' | 'annual'
+// Mirrors backend services/leave.ts LEAVE_TYPES, which is the list. Adding a type here plus a
+// label is the whole frontend cost — every screen loops over LEAVE_TYPES rather than naming them.
+export type LeaveType = 'casual' | 'annual' | 'sick'
+
+export const LEAVE_TYPES: LeaveType[] = ['casual', 'annual', 'sick']
 
 export const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
   casual: 'Casual',
   annual: 'Annual',
+  sick: 'Sick',
 }
 
 // A pending request is NOT a decision: the day stays undecided and stays in the confirm queue until
@@ -327,7 +337,105 @@ export const fetchWfhQueue = () => apiGet<{ days: AttendanceDay[] }>('/attendanc
 export const decideWfh = (id: string, action: 'approved' | 'rejected', note?: string) =>
   apiPost<{ day: AttendanceDay }>(`/attendance/wfh/${id}/decide`, { action, note })
 
-export interface LeaveBalance { casual: number; annual: number }
+// ── leave applications ───────────────────────────────────────────────────────
+//
+// The worker asks for days off and says which balance they come from; the plant manager (or HR)
+// decides. Same shape as a WFH claim — a request is not a decision — with two differences: the
+// WORKER picks the leave type, and one application can span several days and is decided as one
+// thing (`groupId`). See backend models/AttendanceDay.ts leaveRequest.
+
+export interface LeaveRequest {
+  state: 'pending' | 'approved' | 'rejected' | 'withdrawn'
+  /** Which balance the worker asked for it to come out of. */
+  type: LeaveType | null
+  reason: string
+  /** Shared by every day of one application — what a decision is applied to. */
+  groupId: string
+  submittedByName: string
+  submittedAt: string | null
+  byName: string
+  at: string | null
+  note: string
+}
+
+/** A day carrying a leave request, which is how both the worker's list and the approver's queue
+ *  arrive. Grouped into applications for display with `groupApplications` below. */
+export type LeaveRequestDay = AttendanceDay & { leaveRequest: LeaveRequest }
+
+export interface LeaveApplication {
+  groupId: string
+  userId: string
+  userName: string
+  type: LeaveType | null
+  state: LeaveRequest['state']
+  reason: string
+  note: string
+  byName: string
+  dates: string[]
+}
+
+/** One application per groupId, days in order. Rows arrive per DAY because a debit is per day
+ *  (backend LeaveLedger.dayId), but nobody reads leave a day at a time — "Mon to Wed, casual" is
+ *  the unit a worker asked for and the unit an approver decides. */
+export function groupApplications(days: LeaveRequestDay[]): LeaveApplication[] {
+  const by = new Map<string, LeaveApplication>()
+  for (const d of days) {
+    const r = d.leaveRequest
+    const g = by.get(r.groupId)
+    if (g) { g.dates.push(d.date); continue }
+    by.set(r.groupId, {
+      groupId: r.groupId, userId: d.userId, userName: d.userName,
+      type: r.type, state: r.state, reason: r.reason, note: r.note, byName: r.byName,
+      dates: [d.date],
+    })
+  }
+  return [...by.values()].map(a => ({ ...a, dates: [...a.dates].sort() }))
+}
+
+/** "3 Oct" or "3–5 Oct" — a stretch of leave reads as one thing. */
+export function fmtDateSpan(dates: string[]): string {
+  if (!dates.length) return ''
+  const fmt = (d: string, withMonth = true) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', {
+    day: 'numeric', ...(withMonth ? { month: 'short' as const } : {}), timeZone: 'UTC',
+  })
+  if (dates.length === 1) return fmt(dates[0])
+  const [a, b] = [dates[0], dates[dates.length - 1]]
+  return `${fmt(a, a.slice(0, 7) !== b.slice(0, 7))} – ${fmt(b)}`
+}
+
+/** The worker applies for their OWN days. No userId — see the route. `to` defaults to `from`. */
+export const requestLeave = (body: { from: string; to?: string; leaveType: LeaveType; reason?: string }) =>
+  apiPost<{ groupId: string; days: LeaveRequestDay[]; skipped: string[] }>('/attendance/leave-request', body)
+
+export const fetchMyLeaveRequests = () =>
+  apiGet<{ days: LeaveRequestDay[] }>('/attendance/leave-request/mine')
+
+/** The queue is visible to every attendance role; `canApprove` says whether THIS caller may decide
+ *  it (backend services/roles.ts LEAVE_APPROVAL_ROLES). Balances ride along so the approver sees
+ *  what the application would leave behind — a warning, never a gate. */
+export const fetchLeaveQueue = () =>
+  apiGet<{
+    canApprove: boolean
+    days: LeaveRequestDay[]
+    balances: Record<string, LeaveBalance>
+  }>('/attendance/leave-request')
+
+export const decideLeave = (groupId: string, action: 'approved' | 'rejected', note?: string) =>
+  apiPost<{ days: LeaveRequestDay[] }>(`/attendance/leave-request/${groupId}/decide`, { action, note })
+
+export const withdrawLeave = (groupId: string) =>
+  apiPost<{ days: LeaveRequestDay[] }>(`/attendance/leave-request/${groupId}/withdraw`, {})
+
+/** Days available, per type — keyed, so a new leave type needs no change here or in any consumer. */
+export type LeaveBalance = Record<LeaveType, number>
+
+/** Balances carry halves (a pro-rata joining month accrues in half days), so 1 renders as "1" and
+ *  1.5 as "1.5" rather than everything carrying a pointless decimal. */
+export const fmtLeaveDays = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
+
+/** Does this worker have anything at all recorded? A worker with every balance at zero is one the
+ *  org has not started accruing for, and showing them three zeroes says less than showing nothing. */
+export const hasAnyLeave = (b: LeaveBalance) => LEAVE_TYPES.some(t => (b[t] ?? 0) !== 0)
 
 /** The caller's OWN leave balance. Self-only, like My Wage — the endpoint takes no userId and reads
  *  the caller's token. Opening it also brings accrual up to date (backend services/leave.ts). */

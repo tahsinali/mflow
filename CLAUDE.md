@@ -156,6 +156,11 @@ The full 28-task flour workflow (auth, task engine + handoffs, all role UIs, mil
 - `seed-users.ts` — creates 5 core users (plant mgr, ops, QM, supervisor, miller)
 - `seed-more-users.ts` — creates remaining 4 roles (inv mgr, siever, packer, dispatcher)
 - `seed-test-job.ts` — creates a Ragi Flour job with 28 tasks for testing
+- `set-leave-policy.ts` — one-off: switches LEAVE BALANCES on for an org (`settings.leave`). The
+  deployed backend already gates accrual and the which-balance prompt on `accrualFrom`, so this
+  script alone turns leave on in prod with no deploy. Dry run by default; refuses to move
+  `accrualFrom` earlier without `--force` (that back-credits the whole roster). Superseded by the
+  in-app editor (`PATCH /api/hr/leave/policy`) once that is live.
 - **Test-data convention (`isTest`):** test data is keyed off the **production job**, not standalone rows.
   - `ProductionJob.isTest` **defaults to `true`** at the schema level. App routes (`jobs.ts`, `po.ts`) override this per-org: `isTest = settings.mode === 'pilot'` read inline (so live-mode jobs are real; there is no longer an `isPilotMode`/`orgMode.ts` helper). **Footgun:** any *new* code path that creates a job without explicitly setting `isTest` inherits the `true` default and becomes invisible test data (e.g. filtered out of Watchtower). Always set it explicitly.
   - **Master/config models default `isTest: false`** (`Vendor`, `PackingMaterial`, `MaterialBom`, `MaterialPO`, `PoDraft`, `StockAdjustment`, `StockFlag`, `Driver`, `Truck`). These are reference data you build once and carry across go-live, and **"Purge test data" never touches them** — even if a row is tagged `isTest: true`. Routes do NOT pilot-tag them.

@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { Wallet, Timer, HandCoins, AlertCircle } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
 import { fetchMyWage, rupees, fmtHours, fmtMonth, type MyWage } from './api'
-import { fetchMyLeave, type LeaveBalance } from '../attendance/api'
+import {
+  fetchMyLeave, hasAnyLeave, LEAVE_TYPES, LEAVE_TYPE_LABELS, type LeaveBalance,
+} from '../attendance/api'
 
 // The worker's own pay. Self-only — the endpoint takes no userId and reads the caller's token,
 // so there is no version of this screen that shows somebody else's money.
@@ -123,14 +125,15 @@ export default function MyWagePage() {
               so leave of any kind already pays them nothing and a balance would mean nothing to
               them. A negative balance is possible and is shown as it is: leave is granted on the
               approver's judgement, not on what the balance says. */}
-          {leave && c.wageType !== 'daily' && (leave.casual !== 0 || leave.annual !== 0) && (
+          {leave && c.wageType !== 'daily' && hasAnyLeave(leave) && (
             <div className="rounded-lg border bg-surface p-4">
               <p className="text-xs uppercase tracking-wide text-ink-soft">Leave left</p>
               <div className="mt-2 divide-y">
-                <Row label="Casual" value={fmtLeave(leave.casual)} />
-                <Row label="Annual" value={fmtLeave(leave.annual)} />
+                {LEAVE_TYPES.map(t => (
+                  <Row key={t} label={LEAVE_TYPE_LABELS[t]} value={fmtLeave(leave[t] ?? 0)} />
+                ))}
               </div>
-              {(leave.casual < 0 || leave.annual < 0) && (
+              {LEAVE_TYPES.some(t => (leave[t] ?? 0) < 0) && (
                 <p className="mt-2 text-xs text-ink-soft">
                   A negative balance means you have taken more leave than you have accrued so far.
                   It does not reduce your pay.

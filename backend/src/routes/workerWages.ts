@@ -5,6 +5,7 @@ import User from '../models/User'
 import { wageForMonth, sumWagePool } from '../services/wages'
 import { employedOn, orgToday, calendarSettings, monthBounds } from '../services/attendanceCalendar'
 import { HR_WAGES_ROLES } from '../services/roles'
+import { LEAVE_TYPES, rateField } from '../services/leave'
 
 // The worker wage register — a pure RATE BOOK (design doc §2). Gated on HR_WAGES_ROLES
 // (plant_manager + hr — services/roles.ts) because it is pure ₹ — this is the base every payout
@@ -52,8 +53,8 @@ const serialize = (w: any) => ({
   // Per-worker leave accrual, or null when this worker simply follows the org default. Null and 0
   // are DIFFERENT: 0 is an explicit decision that this person accrues nothing, and it has to
   // survive somebody later setting an org-wide rate.
-  casualPerMonth: w.casualPerMonth ?? null,
-  annualPerMonth: w.annualPerMonth ?? null,
+  // Per-type accrual overrides, keyed off the type list — `null` means "use the org default".
+  ...Object.fromEntries(LEAVE_TYPES.map(t => [rateField(t), w[rateField(t)] ?? null])),
   effectiveMonth: w.effectiveMonth,
   active: w.active !== false,
 })
@@ -215,10 +216,8 @@ async function upsertWageRow(
   // Three-state like shiftStart / weeklyOffDay, and for the same reason: omit to leave alone, null
   // to fall back to the org default, a number to pin this worker's own rate. Halves allowed —
   // 1.5 days a month is an ordinary annual-leave policy.
-  const casual = threeState(row?.casualPerMonth, 0, 31, true)
-  if (casual.error) return { ok: false, error: casual.error }
-  const annual = threeState(row?.annualPerMonth, 0, 31, true)
-  if (annual.error) return { ok: false, error: annual.error }
+  const leaveRates = LEAVE_TYPES.map(t => [t, threeState(row?.[rateField(t)], 0, 31, true)] as const)
+  for (const [, r] of leaveRates) if (r.error) return { ok: false, error: r.error }
 
   const shift = threeState(row?.shiftStart, 0, 1439)
   if (shift.error) return { ok: false, error: shift.error }
@@ -240,15 +239,13 @@ async function upsertWageRow(
   if (wageSet !== undefined) set.monthlyWage = wageSet
   if (shift.set !== undefined) set.shiftStart = shift.set
   if (off.set !== undefined) set.weeklyOffDay = off.set
-  if (casual.set !== undefined) set.casualPerMonth = casual.set
-  if (annual.set !== undefined) set.annualPerMonth = annual.set
+  for (const [t, r] of leaveRates) if (r.set !== undefined) set[rateField(t)] = r.set
 
   const unset: Record<string, 1> = { dailyRate: 1 }
   if (wageClear) unset.monthlyWage = 1
   if (shift.clear) unset.shiftStart = 1
   if (off.clear) unset.weeklyOffDay = 1
-  if (casual.clear) unset.casualPerMonth = 1
-  if (annual.clear) unset.annualPerMonth = 1
+  for (const [t, r] of leaveRates) if (r.clear) unset[rateField(t)] = 1
 
   await WorkerWage.findOneAndUpdate(
     { orgId, userId, effectiveMonth },

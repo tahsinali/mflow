@@ -272,6 +272,13 @@ const OrgSchema = new mongoose.Schema({
     leave: {
       casualPerMonth: { type: Number, default: 0, min: 0, max: 31 },
       annualPerMonth: { type: Number, default: 0, min: 0, max: 31 },
+      // Sick leave (added 2026-09-21, Shobhit). Mechanically identical to the other two — it
+      // accrues monthly in arrears, is spent a day at a time, may go negative, and never lapses.
+      // Deliberately NOT given its own rules (no certificate threshold, no separate approval
+      // path): every extra rule is another thing the approver has to know, and the mill has not
+      // asked for one. The field name follows the `<type>PerMonth` convention services/leave.ts
+      // `rateField` derives, so nothing enumerates these.
+      sickPerMonth: { type: Number, default: 0, min: 0, max: 31 },
       // The first month leave is ever accrued for. Days/months before this are never credited.
       //
       // This is a HARD FLOOR and it must be set before the feature is used in earnest, for exactly

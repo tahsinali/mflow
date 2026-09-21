@@ -7,6 +7,7 @@ import {
   type TodayState, type Punch, type PunchType,
 } from './api'
 import WfhPanel from './WfhPanel'
+import LeaveRequestPanel from './LeaveRequestPanel'
 
 // The floor-facing attendance screen. Deliberately one decision wide: the worker's name, the time,
 // and a single large button. No dropdowns, no date pickers, no forms — most people using this are
@@ -187,6 +188,13 @@ export default function PunchPage() {
           hasPunchesToday={data.todayPunches.length > 0}
           onChanged={() => void load()}
         />
+      )}
+
+      {/* Applying for leave. Monthly employees only and only where the org actually runs balances
+          — the form asks WHICH balance the day comes out of, and there is nothing to ask when
+          there is no balance to draw on (backend services/leave.ts leaveTrackingEnabled). */}
+      {data?.enabled && data.wageType !== 'daily' && data.leaveTracking && (
+        <LeaveRequestPanel today={data.today} onChanged={() => void load()} />
       )}
 
       {!!data?.todayPunches.length && (

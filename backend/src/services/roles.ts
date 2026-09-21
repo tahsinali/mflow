@@ -60,6 +60,20 @@ export const ATTENDANCE_MANAGEMENT_ROLES = [
 ]
 export const HR_WAGES_ROLES = ['plant_manager', 'hr']
 
+// Who DECIDES a worker's leave application (routes/attendance.ts, the leave-request block).
+//
+// Deliberately narrower than ATTENDANCE_MANAGEMENT_ROLES and not a reuse of HR_WAGES_ROLES:
+// granting leave is the plant manager's call (Shobhit, 2026-09-21 — "goes as a request to plant
+// manager"), the same mark-vs-approve split overtime already draws. `hr` is included because HR
+// administers the balance the day is drawn from and is the standing cover when the plant manager
+// is off the floor — a leave queue with exactly one person able to clear it stalls the moment that
+// person takes leave themselves.
+//
+// SEEING the queue is wider (every attendance role): a supervisor has to know who is off next week
+// to plan the floor, and visibility is not authority. The GET returns the queue with a `canApprove`
+// flag; only this list may act on it.
+export const LEAVE_APPROVAL_ROLES = ['plant_manager', 'hr']
+
 // The HOLIDAY CALENDAR (routes/holidays.ts). Same membership as HR_WAGES_ROLES today, and
 // deliberately a separate constant rather than a reuse: the reason is different. Holidays carry no
 // ₹ and no PII — this list is narrow because a holiday is a PAY INPUT (it moves every worker's

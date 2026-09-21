@@ -22,7 +22,8 @@ import mongoose from 'mongoose'
 //                indefinitely (Shobhit, 2026-08-27). It is in the enum so adding a leave year later
 //                is a service change, not a migration.
 const KINDS = ['accrual', 'debit', 'opening', 'adjustment', 'lapse']
-const LEAVE_TYPES = ['casual', 'annual']
+// Mirrors services/leave.ts LEAVE_TYPES, which is the list. 'sick' added 2026-09-21.
+const LEAVE_TYPES = ['casual', 'annual', 'sick']
 
 const LeaveLedgerSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },

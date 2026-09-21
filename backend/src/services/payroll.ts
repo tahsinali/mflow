@@ -10,7 +10,7 @@ import {
 import { isNonWorkingDay } from './calendarDay'
 import { OT_UNSETTLED_OR, approvedOtMinutes } from './otApproval'
 import { wageForMonth, employmentBoundedWagePool, WageType } from './wages'
-import { leavePolicy, negativeBalances } from './leave'
+import { hasAnyRate, leavePolicy, negativeBalances } from './leave'
 import User from '../models/User'
 import { bucketForRoles } from './pnlLines'
 import { monthElapsed } from './misMonth'
@@ -145,6 +145,10 @@ export interface OpenItems {
    *  overtime does: left unsettled the day is either silently forfeited (the worker loses a day's
    *  pay) or silently paid (the mill does). See AttendanceDay.wfhRequest. */
   pendingWfh: number
+  /** Leave applications nobody has decided yet. BLOCKS close on the same argument as a pending WFH
+   *  claim: a day left waiting is either taken as absence the worker never agreed to or paid as
+   *  leave nobody granted. See AttendanceDay.leaveRequest. */
+  pendingLeave: number
   workersWithoutWage: string[]
   /** Employed workers with no `weeklyOffDay`. They cannot be priced at all (see PayrollLine
    *  .missingOffDay), so this blocks close exactly like a missing wage does. Named, not counted —
@@ -196,7 +200,7 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
   // nobody could ever clear (they have no grid row to act on) is a deadlock, not a safeguard.
   const range = { orgId, ...employedRowsFilter(workers, first, last) }
 
-  const [unresolvedDays, pendingOt, openIrregularities, wages, policy, pendingWfh] = await Promise.all([
+  const [unresolvedDays, pendingOt, openIrregularities, wages, policy, pendingWfh, pendingLeave] = await Promise.all([
     AttendanceDay.countDocuments({ ...range, disposition: null }),
     // Overtime nobody has settled — `pending` or `sent_back`. Left alone it is either silently
     // forfeited (the worker loses money) or silently paid (the mill does), so it blocks. `approved`
@@ -210,6 +214,7 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
     wageForMonth(orgId, month),
     leavePolicy(orgId),
     AttendanceDay.countDocuments({ ...range, 'wfhRequest.state': 'pending' }),
+    AttendanceDay.countDocuments({ ...range, 'leaveRequest.state': 'pending' }),
   ])
 
   const employed = workers.filter(w => employedInRange(w, first, last))
@@ -221,6 +226,7 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
     pendingOt,
     openIrregularities,
     pendingWfh,
+    pendingLeave,
     // A worker materialized into the month with no effective wage would silently compute to ₹0.
     // BOTH types are checked on `monthlyWage` now — a daily worker's pay is monthlyWage/workingDays
     // × daysPresent, so a legacy row carrying only the retired `dailyRate` genuinely has no usable
@@ -242,8 +248,7 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
     negativeLeaveBalances: negativeLeave.map(uid => nameOf.get(uid) ?? uid),
     // Only worth saying when somebody actually meant to run leave: rates at zero and no floor is
     // simply an org that hasn't adopted the feature, not a misconfiguration to nag about.
-    leaveAccrualUnconfigured:
-      !policy.accrualFrom && (policy.casualPerMonth > 0 || policy.annualPerMonth > 0),
+    leaveAccrualUnconfigured: !policy.accrualFrom && hasAnyRate(policy),
   }
 }
 
@@ -252,6 +257,7 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
 // make a month unclosable.
 export const hasBlockers = (o: OpenItems): boolean =>
   o.unresolvedDays > 0 || o.pendingOt > 0 || o.openIrregularities > 0 || o.pendingWfh > 0 ||
+  o.pendingLeave > 0 ||
   o.workersWithoutWage.length > 0 || o.workersWithoutOffDay.length > 0
 
 /**

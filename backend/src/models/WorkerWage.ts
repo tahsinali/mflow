@@ -68,6 +68,7 @@ const WorkerWageSchema = new mongoose.Schema({
   // this model, so a policy change is a new row, never an edit to history.
   casualPerMonth: { type: Number, min: 0, max: 31 },
   annualPerMonth: { type: Number, min: 0, max: 31 },
+  sickPerMonth: { type: Number, min: 0, max: 31 },
   effectiveMonth: { type: String, required: true },         // 'YYYY-MM' — applies from here onward
   active: { type: Boolean, default: true, index: true },
   isTest: { type: Boolean, default: false },

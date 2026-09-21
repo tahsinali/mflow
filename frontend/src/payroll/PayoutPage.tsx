@@ -4,6 +4,7 @@ import { Wallet, Lock } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
 import { toCsv, downloadCsv, CsvButton } from '../lib/csv'
 import { fetchPayout, closeMonth, reopenMonth, rupees, fmtHours, type Payout, type PayrollLine } from './api'
+import { WageTypeTabs, WAGE_TAB_LABELS, type WageTab } from './WageTypeTabs'
 
 // The payout sheet: what each worker is owed, and the close that freezes it.
 //
@@ -75,6 +76,9 @@ export default function PayoutPage() {
   const month = params.get('month') || lastMonth()
   const [payout, setPayout] = useState<Payout | null>(null)
   const [recoveries, setRecoveries] = useState<Record<string, string>>({})
+  // Which pay model the sheet is being read in. The two price a month completely differently — see
+  // WageTypeTabs — so they are read apart. The CLOSE is not split: it is one act for the mill.
+  const [tab, setTab] = useState<WageTab>('monthly')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -115,10 +119,27 @@ export default function PayoutPage() {
   const blocked = !closed && !payout.canClose
   const recoveredFor = (l: PayrollLine) =>
     closed ? (l.advanceRecovered || 0) : (Number(recoveries[l.userId]) || 0)
+
+  const counts: Record<WageTab, number> = {
+    monthly: payout.lines.filter(l => l.wageType === 'monthly').length,
+    daily: payout.lines.filter(l => l.wageType === 'daily').length,
+  }
+  // No tabs on a single-model roster, so the lens falls back to whichever group exists.
+  const activeTab: WageTab = counts[tab] > 0 ? tab : (counts.daily > 0 ? 'daily' : 'monthly')
+  const split = counts.monthly > 0 && counts.daily > 0
+  const lines = split ? payout.lines.filter(l => l.wageType === activeTab) : payout.lines
+
+  // The tiles describe WHAT IS ON SCREEN, so they are summed from the visible lines rather than
+  // read off payout.totals — a tile that silently kept totalling both groups while the table
+  // showed one is the exact confusion the split exists to end. The whole-mill figure is still
+  // stated, once, beside the close button, because the close is a whole-mill act.
+  const sum = (f: (l: PayrollLine) => number) => lines.reduce((s, l) => s + f(l), 0)
   // What the sheet will actually pay once the recoveries typed on this screen are applied.
-  const previewNet = payout.lines.reduce(
+  const previewNet = lines.reduce(
     (s, l) => s + l.netPayable - (closed ? 0 : Number(recoveries[l.userId]) || 0), 0)
-  const advanceTotal = payout.lines.reduce((s, l) => s + recoveredFor(l), 0)
+  const advanceTotal = lines.reduce((s, l) => s + recoveredFor(l), 0)
+  const wholeMonthNet = payout.lines.reduce(
+    (s, l) => s + l.netPayable - (closed ? 0 : Number(recoveries[l.userId]) || 0), 0)
 
   // Days nobody has dispositioned yet. They sit INSIDE the paid numerator by design — the sheet
   // prices a whole month and docks only recorded absence, which is how a salaried line has always
@@ -129,14 +150,21 @@ export default function PayoutPage() {
   // has to be said out loud rather than left for someone to discover in a total.
   const undecidedOf = (l: PayrollLine) => l.plannedDays == null ? 0 : Math.max(
     0, l.plannedDays - (l.presentDays ?? 0) - (l.paidLeaveDays ?? 0) - l.unauthorisedDays)
-  const undecided = payout.lines.reduce((s, l) => s + undecidedOf(l), 0)
+  const undecided = lines.reduce((s, l) => s + undecidedOf(l), 0)
+  // Per group, so the tab that is NOT open still advertises the days it is waiting on.
+  const undecidedBy: Partial<Record<WageTab, number>> = {
+    monthly: payout.lines.filter(l => l.wageType === 'monthly').reduce((s, l) => s + undecidedOf(l), 0),
+    daily: payout.lines.filter(l => l.wageType === 'daily').reduce((s, l) => s + undecidedOf(l), 0),
+  }
 
   // The file is a safety copy as much as a report: reopening a month DELETES its frozen lines,
   // including every hand-typed advance recovery, which exists nowhere else. So it carries the audit
   // fields the screen has no room for, not just the visible columns.
   function exportCsv() {
     if (!payout) return
-    downloadCsv(`payout-${month}.csv`, toCsv(payout.lines, [
+    // The visible group only, named in the filename. Exporting both while reading one would hand
+    // somebody a file that does not match the sheet they were looking at.
+    downloadCsv(split ? `payout-${month}-${activeTab}.csv` : `payout-${month}.csv`, toCsv(lines, [
       { header: 'Employee', value: l => l.userName },
       { header: 'Wage type', value: l => l.wageType },
       { header: 'Weekly off day', value: l => l.weeklyOffDay != null ? DAY_NAMES[l.weeklyOffDay] : '' },
@@ -199,6 +227,7 @@ export default function PayoutPage() {
           <ul className="mt-1 space-y-0.5">
             {b.unresolvedDays > 0 && <li>{b.unresolvedDays} day{b.unresolvedDays > 1 ? 's' : ''} with no decision — <Link className="underline" to={`/payroll/month?month=${month}`}>month grid</Link>.</li>}
             {b.pendingOt > 0 && <li>{b.pendingOt} overtime day{b.pendingOt > 1 ? 's' : ''} undecided — <Link className="underline" to={`/payroll/overtime?month=${month}`}>review overtime</Link>.</li>}
+            {b.pendingLeave > 0 && <li>{b.pendingLeave} day{b.pendingLeave > 1 ? 's' : ''} of leave applied for and undecided — <Link className="underline" to="/attendance/queue">confirm attendance</Link>.</li>}
             {b.openIrregularities > 0 && <li>{b.openIrregularities} unresolved punch irregularit{b.openIrregularities > 1 ? 'ies' : 'y'} — <Link className="underline" to="/attendance/review">attendance review</Link>.</li>}
             {b.workersWithoutWage.length > 0 && <li>No wage on file for {b.workersWithoutWage.join(', ')}.</li>}
           </ul>
@@ -209,7 +238,8 @@ export default function PayoutPage() {
         <div className="rounded-lg border border-line bg-surface p-3 text-xs text-ink-soft print:hidden">
           <p>
             <span className="font-medium text-ink">This month is not finished.</span>{' '}
-            {undecided} day{undecided === 1 ? '' : 's'} across this sheet {undecided === 1 ? 'has' : 'have'} no
+            {undecided} day{undecided === 1 ? '' : 's'} across{' '}
+            {split ? WAGE_TAB_LABELS[activeTab].toLowerCase() : 'this sheet'} {undecided === 1 ? 'has' : 'have'} no
             attendance decision yet, and the figures below <span className="font-medium">assume every one of
             them is worked</span> — only recorded unpaid absence is deducted. Expect these totals to fall as
             absences are marked on the{' '}
@@ -223,15 +253,18 @@ export default function PayoutPage() {
           2026-09-12): they answer "how is this month's wage bill structured", and an advance is a
           timing difference in when cash moved, not a component of the bill. It settles per worker
           on the row, which is the only place it belongs. */}
+      <WageTypeTabs tab={activeTab} onPick={setTab} counts={counts}
+        flags={closed ? undefined : undecidedBy} />
+
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
-          ['Total salary', payout.totals.salary || payout.totals.earned,
+          ['Total salary', sum(l => salaryOf(l)),
             'Every worker’s full monthly figure, pro-rated only for a part month.'],
-          ['Deductions', -payout.totals.deduction,
+          ['Deductions', -sum(l => l.deduction),
             'Unpaid absence only — nothing else is docked here.'],
-          ['Overtime', payout.totals.otPay,
+          ['Overtime', sum(l => l.otPay),
             'Approved overtime, including work on a week-off or holiday priced pro-rata by hours.'],
-          ['Total to be paid', closed ? payout.totals.netPayable : previewNet,
+          ['Total to be paid', closed ? sum(l => l.netPayable) : previewNet,
             `Net of ${rupees(advanceTotal)} advance recovery, which is settled per worker on the rows above and is not shown as a tile of its own.`],
         ].map(([label, v, hint]) => (
           <div key={label as string} className="rounded-lg bg-surface p-3 shadow-sm" title={hint as string}>
@@ -257,7 +290,7 @@ export default function PayoutPage() {
             </tr>
           </thead>
           <tbody>
-            {payout.lines.map(l => {
+            {lines.map(l => {
               const owed = payout.outstanding[l.userId] ?? 0
               const typed = Number(recoveries[l.userId]) || 0
               return (
@@ -323,7 +356,7 @@ export default function PayoutPage() {
                 </tr>
               )
             })}
-            {payout.lines.length === 0 && (
+            {lines.length === 0 && (
               <tr><td colSpan={9} className="px-3 py-6 text-center text-ink-faint">
                 No workers enrolled in payroll for {month}. Set a wage on the Worker Wages page first.
               </td></tr>
@@ -339,6 +372,9 @@ export default function PayoutPage() {
             {busy ? 'Closing…' : `Close ${month} and freeze these numbers`}
           </button>
           <p className="text-[11px] text-ink-faint">
+            {/* The tabs are a reading lens; the close is not scoped by one. Stated here because
+                closing from the monthly tab also freezes every daily wager's line. */}
+            {split && <>Closes the whole month — both groups, {rupees(wholeMonthNet)} in all. </>}
             Once closed, later changes to wages, settings or punches will not alter this sheet.
           </p>
         </div>
