@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Timer } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
-import { fetchOt, decideOt, fmtHours, type OtDay } from './api'
+import { fetchOt, decideOt, currentMonth, fmtHours, type OtDay } from './api'
 
 // Overtime approval. Only approved overtime is ever paid, and undecided overtime BLOCKS month close
 // — so this queue has to reach empty before payout. That strictness is deliberate: left alone,
@@ -16,12 +16,6 @@ import { fetchOt, decideOt, fmtHours, type OtDay } from './api'
 // correction) are both UNSETTLED — both keep the month from closing. 'approved'/'rejected' are
 // settled. canApprove (from the server) tells this screen whether the caller may decide at all: a
 // marker (who typed the minutes in) can only watch the queue, not act on it.
-
-const lastMonth = () => {
-  const d = new Date()
-  d.setDate(0)
-  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
-}
 
 const isUnsettled = (s: OtDay['otStatus']) => s === 'pending' || s === 'sent_back'
 
@@ -121,7 +115,7 @@ function OtRow({ day, canApprove, onDone }: { day: OtDay; canApprove: boolean; o
 
 export default function OvertimePage() {
   const [params, setParams] = useSearchParams()
-  const month = params.get('month') || lastMonth()
+  const month = params.get('month') || currentMonth()
   const [days, setDays] = useState<OtDay[]>([])
   const [canApprove, setCanApprove] = useState(false)
   const [loading, setLoading] = useState(true)

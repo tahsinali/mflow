@@ -276,3 +276,20 @@ export const fetchMyWage = () => apiGet<MyWage>('/payroll/me/wage')
 
 export const fmtMonth = (m: string) =>
   new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+/**
+ * The month the mill is currently in, 'YYYY-MM'. The default month for the attendance grid, the
+ * payout sheet and the overtime queue.
+ *
+ * These three used to open on the month just ENDED, each with its own copy of a `lastMonth()`
+ * helper doing `d.setDate(0)`. The reasoning was that a payout is a month-end job — but these
+ * screens are opened all month long to check attendance, and landing on a finished month made the
+ * current month's data look missing (Shobhit, 2026-09-25: "i would much rather see current
+ * month"). Closing the previous month is now one click of the month picker, which is the rarer
+ * action of the two.
+ *
+ * Asia/Kolkata, not the browser's zone: a payroll month is the MILL's month, and a laptop set to
+ * another timezone must not change which month somebody is looking at on the 1st or the 31st.
+ */
+export const currentMonth = () =>
+  new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)

@@ -3,7 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Wallet, Lock } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
 import { toCsv, downloadCsv, CsvButton } from '../lib/csv'
-import { fetchPayout, closeMonth, reopenMonth, rupees, fmtHours, type Payout, type PayrollLine } from './api'
+import {
+  fetchPayout, closeMonth, reopenMonth, currentMonth, rupees, fmtHours,
+  type Payout, type PayrollLine,
+} from './api'
 import { WageTypeTabs, WAGE_TAB_LABELS, type WageTab } from './WageTypeTabs'
 
 // The payout sheet: what each worker is owed, and the close that freezes it.
@@ -27,12 +30,6 @@ import { WageTypeTabs, WAGE_TAB_LABELS, type WageTab } from './WageTypeTabs'
 // Advance recovery is entered here, per worker, per month — deliberately manual rather than an
 // auto-installment schedule. It is capped twice server-side: never more than the worker still owes,
 // and never enough to take their net pay below zero.
-
-const lastMonth = () => {
-  const d = new Date()
-  d.setDate(0)
-  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
-}
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
@@ -73,7 +70,7 @@ function deductionTitle(l: PayrollLine): string {
 
 export default function PayoutPage() {
   const [params, setParams] = useSearchParams()
-  const month = params.get('month') || lastMonth()
+  const month = params.get('month') || currentMonth()
   const [payout, setPayout] = useState<Payout | null>(null)
   const [recoveries, setRecoveries] = useState<Record<string, string>>({})
   // Which pay model the sheet is being read in. The two price a month completely differently — see

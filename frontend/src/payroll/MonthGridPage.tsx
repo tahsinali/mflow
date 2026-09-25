@@ -8,7 +8,7 @@ import {
   WAGE_DEPENDENT_KEYS, REASON_LABELS, LEAVE_TYPES, LEAVE_TYPE_LABELS, OT_STATUS_LABELS, fmtDuration,
   type Disposition, type UnauthorisedReason, type AttendanceDay, type LabelWageType, type LeaveType,
 } from '../attendance/api'
-import { fetchGrid, bulkDisposition, CELL_STYLE, type MonthGrid, type GridCell } from './api'
+import { fetchGrid, bulkDisposition, currentMonth, CELL_STYLE, type MonthGrid, type GridCell } from './api'
 import { WageTypeTabs, WAGE_TAB_LABELS, type WageTab } from './WageTypeTabs'
 
 // The ops-manager month grid: workers × days.
@@ -18,12 +18,6 @@ import { WageTypeTabs, WAGE_TAB_LABELS, type WageTab } from './WageTypeTabs'
 // entirely green. A wall of red means the daily loop has lapsed — which is exactly the failure this
 // design exists to prevent, so the unresolved count is stated plainly rather than left to be
 // inferred from the colours.
-
-const lastMonth = () => {
-  const d = new Date()
-  d.setDate(0)
-  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
-}
 
 const dayNum = (d: string) => Number(d.slice(8, 10))
 
@@ -43,7 +37,7 @@ const otUnsettled = (s: GridCell['otStatus']) => s === 'pending' || s === 'sent_
 export default function MonthGridPage() {
   const { user } = useAuth()
   const canMarkOt = OT_MARK_ROLES.some(r => (user?.roles ?? []).includes(r))
-  const [month, setMonth] = useState(lastMonth())
+  const [month, setMonth] = useState(currentMonth())
   const [grid, setGrid] = useState<MonthGrid | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
