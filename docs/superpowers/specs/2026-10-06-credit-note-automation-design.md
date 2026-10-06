@@ -5,7 +5,8 @@
 piece shortage or piece damage, they simply send back a debit note... if we do not create a credit note
 against it, it will add to our outward GST liability."
 **Decisions by:** Shobhit, 2026-10-06, in the brainstorm recorded below.
-**Sample document:** `MBF-DN787921` (20-08-2026), parsed in §3.
+**Sample documents:** `MBF-DN787921` (20-08-2026), parsed in §3; five more (13-09 → 05-10-2026) in §3a, which
+**overturn Finding 1** — the invoice number is usually blank.
 
 ## The problem
 
@@ -25,7 +26,7 @@ MFlow already computes the shortage per invoice (B2B Billing register) and alrea
 | D2 | **Interface-first: every credit note is confirmed by a human.** Auto-detection pre-fills the fields; it never issues on its own. A debit note confidently matched to the *wrong* invoice is the dangerous failure — it produces a credit note with a wrong GST reference that nobody looks at. A confirmation step on every one is cheap against an irreversible mistake. |
 | D3 | **MFlow numbers and dates the credit note, at confirmation.** `CN/FY/n` through the existing `Counter` (sibling of `assignInvoiceNo`). "Awaiting confirmation" burns no number, so a debit note can sit, be re-parsed, or be rejected at zero cost. |
 | D4 | **Revisit D3 if turnover reaches ₹10 crore.** Confirmed below ₹10cr AATO (Shobhit, 2026-10-06). Since 1 Apr 2025, an AATO of ₹10cr+ cannot report a document to the IRP **more than 30 days after its document date**, credit notes included — and dating at confirmation plus a monthly batch to the CA would breach that for anything dated early in the month. Above the threshold, the number and date must move to export time, and the post-confirmation download becomes an unnumbered preview. |
-| D5 | **One debit note = one invoice.** No fan-out; none of `decideAttribution`'s multi-challan machinery is needed. |
+| D5 | **One debit note = one invoice, many lines.** No fan-out across invoices; none of `decideAttribution`'s multi-challan machinery is needed. A debit note can carry several SKU lines (§3a), including **zero-quantity lines** that must be dropped, not credited at ₹0. |
 | D6 | **The credit note's value equals the debit note's value.** Taxable amount, units and the GST split are taken from the debit note; **HSN comes from our challan line** (their document carries none). Deliberately NOT recomputed from our own rate: they have already deducted that exact figure from a payment, so crediting a different one would make our AR and their AP diverge permanently. Our GRN shortage is shown as a sanity check (D8), never used to compute. |
 | D7 | **Two references, not one.** The GST reference is the *original* invoice (`MS0750`); AR nets against the bill the credit was actually set off against (`MS0826`). Both stored. See §3, Finding 2. |
 | D8 | **Verify, but show rather than gate.** Their claimed shortage is displayed beside ours (`dispatched − accepted`) with a ₹1 tolerance — the threshold the GRN overview already uses for a material variance. The human decides; the system does not block. |
@@ -100,7 +101,8 @@ Credit*; system generated, no signature.
 | Total | ₹333.31 |
 | Credits Applied Bills | Bill `MS0826`, 23-08-2026, bill amount 23,713.50, payment amount 333.31 |
 
-**Finding 1 — the invoice number is printed on the document**, in a fixed `Notes` block with the GRN and PO
+**Finding 1 — the invoice number is printed on the document** *(true for this sample only — see §3a: blank on
+all five later ones)*, in a fixed `Notes` block with the GRN and PO
 numbers. And because `Reference number == GRN No`, there are **two independent routes** to the invoice: the
 printed number, and GRN ID → the `GrnReceipt` upload → its already-pinned `challanIds`. Cross-check them against
 each other and against our computed shortage: three-way agreement is available before anything is confirmed.
@@ -118,6 +120,49 @@ is in **pieces** (11), directly comparable to `Challan.lines.dispatchedUnits` �
 **Rounding.** Their rate carries three decimals and they round the subtotal *before* adding tax; `lineValue()`
 rounds only at the end. Identical here, divergent by a paisa in principle — hence D8's ₹1 tolerance rather than
 an equality test.
+
+## §3a. Five more debit notes (13-09 → 05-10-2026) — what changed
+
+| Note # | Date | Type | Lines (qty × rate) | Sub / Total | GRN No | Po No | Invoice No | Applied bill |
+|---|---|---|---|---|---|---|---|---|
+| BLR-DN833226 | 13-09 | QDN | 1kg 42 × 52.381 | 2,200.00 / 2,310.00 | BLR000175244 | BLRPO144173 | *blank* | MS1011, 13-09 |
+| MBF-DN847694 | 23-09 | *absent* | 5kg 0 · **1kg 3 × 52.38095** · 400g 0 | 157.14 / 165.00 | MBF000236209 | MBFPO166957 | *blank* | MS1094, 23-09 |
+| MBF-DN850694 | 25-09 | *absent* | **5kg 1 × 253.37143 · 1kg 1 × 52.38095** · 400g 0 | 305.75 / 321.03 | MBF000236544 | MBFPO167513 | *blank* | MS1104, 25-09 |
+| BLR-DN853731 | 27-09 | QDN | 400g 36 × 23.8095 | 857.14 / 900.00 | BLR000181517 | BLRPO148708 | *blank* | MS1119, 27-09 |
+| BLR-DN862517 | 05-10 | *absent* | **5kg 4 × 253.37143 · 1kg 8 × 52.38095** | 1,432.54 / 1,504.16 | BLR000184476 | BLRPO150917 | *blank* | MS1165, **03-10** |
+
+**Finding 3 — `Invoice No` is blank on 5 of 6.** The printed number (§2 rank 1) is the exception, not the
+rule. **The Po No is the primary route**: `Challan.poNumbers` (indexed) and `GrnReceipt.poNumber` both key on it,
+and `GrnReceipt` has **no GRN-number field at all**, so the "GRN No → upload" route in Finding 1 does not exist
+as written — GRN No is only an audit field. Revised ranking in §2.
+
+**Finding 4 — multi-line, with zero-quantity padding.** Two documents list the whole SKU family and put `0.00` on
+the lines not short. Parse every line, drop `qty == 0`, credit the rest. `lines[]` was already an array in §4;
+D5 now says so.
+
+**Finding 5 — `Discrepancy Type` is optional.** Absent on 3 of 5. D9 already makes it info-only; the parser
+must treat it as nullable, never as a required field whose absence parks the row.
+
+**Finding 6 — the tax block has noise rows.** `CGST0-Reform (0%) 0.00` / `SGST0-Reform (0%) 0.00` appear beside
+the real 2.5% rows, in no fixed order. Parse tax rows as `{kind, rate, amount}`, drop zero-rate zero-amount rows,
+then assert `taxable + Σtax == total` within ₹0.01. The `-Reform` suffix is a label, not a rate.
+
+**Finding 7 — rounding: per line, then tax on the subtotal.** Each line amount is rounded (253.37143 → 253.37),
+tax is computed once on the subtotal (305.75 × 2.5% = 7.64375 → 7.64). All six reproduce to the paisa this way.
+Confirms D6: take their figures, don't recompute.
+
+**Finding 8 — two warehouse prefixes, `BLR-` and `MBF-`,** carried consistently through note #, GRN and PO
+(`BLR-DN…` / `BLR000…` / `BLRPO…`). Same Moksh GSTIN on both. The note-number dedupe key must include the prefix
+(it does, as a whole string); nothing else changes.
+
+**Finding 9 — the applied bill can predate the debit note** (BLR-DN862517: DN 05-10, bill MS1165 03-10). Every
+document still lists exactly one applied bill; open item 2 stays open with six-for-six singletons.
+
+**Finding 10 — the rates look like a GST-inclusive price ÷ 1.05**: 52.38095 = 55/1.05, 23.80952 = 25/1.05,
+253.37143 = 266.04/1.05. The August 400g line was 28.857 (≈ 30.30/1.05) against 23.80952 in September — the same
+SKU at two prices. Either our price changed between the two invoices, or theirs is not our invoice price. This
+is open item 1, and it is now a sharper question: check both against the `unitSellPrice` on the matched
+challans before deciding how loudly D9's rate check speaks.
 
 ## Design
 
@@ -151,12 +196,15 @@ cannot double-credit.
 The screen pre-selects a best guess and **shows where it came from**, because that is what tells the confirmer
 how hard to look:
 
-1. `Invoice No` printed on the PDF → the challan whose `externalInvoiceNo` matches (`invoiceNoKeys` / `normInvoiceNo`)
-2. `GRN No` → the `GrnReceipt` upload with that reference → its pinned `challanIds`
+1. `Invoice No` printed on the PDF → the challan whose `externalInvoiceNo` matches (`invoiceNoKeys` / `normInvoiceNo`).
+   Rare (1 of 6) but decisive when present.
+2. `Po No` → challans with that PO in `poNumbers` (same client GSTIN). **One challan → that's the suggestion.**
+   Several → narrow by the `GrnReceipt` (keyed on `poNumber`) uploads' pinned `challanIds`, then by
+   per-SKU fit: the challan whose dispatched-minus-accepted units cover every credited line.
 3. Amount fit against the per-invoice shortfall MFlow already computes for that customer in the window
 4. Nothing — the confirmer picks from candidates
 
-Where 1 and 2 disagree, **show both**. No flag type, no `attributionNote` enum: the human is already looking.
+Where 1 and 2 disagree, **show both**. `GRN No` is stored for audit only — nothing in MFlow is keyed on it. No flag type, no `attributionNote` enum: the human is already looking.
 
 ### 3. The section — `/credit-notes`
 
@@ -180,13 +228,14 @@ Plus the **Confirmed, never exported** view (D16) and an **upload a debit note**
 
 ```
 orgId, clientGstin, clientName, isTest                  // isTest explicit — see CLAUDE.md footgun
-debitNote:  { number, date, referenceNumber, discrepancyType, grnNo, poNo,
+debitNote:  { number, date, referenceNumber, discrepancyType /*nullable*/, grnNo, poNo,
               claimedInvoiceNo, fileHash, fileUrl, source, emailId }
 challanId, invoiceNo, invoiceDate                       // D7: the GST reference (MS0750)
 appliedTo:  [{ invoiceNo, challanId, amount, billDate }] // D7: the AR application (MS0826); array per §Open
 suggestedBy: 'invoice_no' | 'grn_no' | 'amount_fit' | null
-lines:      [{ clientSku, productLabel, hsn, units, unitSellPrice, gstRate,
-               taxable, cgst, sgst, igst }]              // money from OUR challan snapshot (D6)
+lines:      [{ clientSku, productLabel, hsn, units, rate, gstRate,
+               taxable, cgst, sgst, igst }]              // money from THEIR debit note; hsn + clientSku
+                                                         // from OUR challan line (D6). qty-0 lines dropped.
 totals:     { taxable, cgst, sgst, igst, total }
 claimed:    { units, taxable, total }, variance          // their figures, kept for audit
 status:     'parked' | 'awaiting_confirmation' | 'confirmed' | 'exported' | 'rejected'
@@ -223,10 +272,10 @@ CN-covered shortfalls from the `grn_credit` computation — spreads the rule acr
 
 ## Open items (none block the build)
 
-1. **Does the debit note's rate ever differ from the rate on the original invoice?** The sample's 28.857 wants
-   confirming against the `MS0750` challan line. Per D9 a difference is surfaced rather than classified — but it
+1. **Does the debit note's rate ever differ from the rate on the original invoice?** Sharpened by Finding 10:
+   400g at 28.857 (Aug) vs 23.80952 (Sept). Check both against the matched challans' `unitSellPrice`. Per D9 a difference is surfaced rather than classified — but it
    is worth knowing whether it ever actually happens before deciding how loudly.
-2. **Can `Credits Applied Bills` list more than one bill?** Fine for GST either way (the reference stays the
+2. **Can `Credits Applied Bills` list more than one bill?** Six-for-six singletons so far. Fine for GST either way (the reference stays the
    original invoice), but the AR netting has to split — hence the array in §4.
 3. **`grn_credit` supersession** — confirm the provisional-then-cancel approach in §6.
 4. **Separately tracked, not part of this build:** `Bangalore_<PO>` in the GRN subject is a PO reference nothing
