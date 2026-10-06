@@ -41,6 +41,10 @@ router.post('/resolve', requireAuth, async (req, res) => {
         ext === 'xlsx' || ext === 'xls' ? await parseGrnXlsx(dataBase64)
         : ext === 'csv' ? await parseGrnCsv(dataBase64)
         : await parseGrnPdf(dataBase64)
+      // A debit note is not a receipt — filing it would write phantom received quantities (see grnParse).
+      if (parsed.documentKind === 'debit_note') {
+        results.push({ fileName, resolution: 'no_po', parsedPoNumber: parsed.poNumber ?? null, parsedClient: parsed.client, fileHash, error: 'debit_note_not_grn' }); continue
+      }
       await GrnParseCache.updateOne(
         { orgId, fileHash },
         { $set: { fileUrl: fileUrl ?? null, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedClient: parsed.client, parsedLines: parsed.lines, createdAt: new Date() } },

@@ -57,6 +57,11 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
       allowedSenders: s?.inboundGrn?.allowedSenders ?? [],
       xlsxSenders: s?.inboundGrn?.xlsxSenders ?? [],
     },
+    inboundDebitNote: {
+      enabled: s?.inboundDebitNote?.enabled ?? false,
+      address: s?.inboundDebitNote?.address ?? '',
+      allowedSenders: s?.inboundDebitNote?.allowedSenders ?? [],
+    },
     inboundPo: {
       enabled: s?.inboundPo?.enabled ?? false,
       address: s?.inboundPo?.address ?? '',
@@ -246,6 +251,18 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     const allow = new Set(senders)
     if (xlsxSenders.some((s: string) => !allow.has(s))) return res.status(400).json({ error: 'xlsx_sender_not_allowlisted' })
     set['settings.inboundGrn'] = { enabled, address, allowedSenders: Array.from(new Set(senders)), xlsxSenders: Array.from(new Set(xlsxSenders)) }
+  }
+  if (body.inboundDebitNote !== undefined) {
+    const id = body.inboundDebitNote ?? {}
+    const enabled = id.enabled === true
+    // Address is optional: with none, debit notes are claimed off the GRN address by subject alone.
+    const address = String(id.address ?? '').trim().toLowerCase()
+    if (address && !EMAIL.test(address)) return res.status(400).json({ error: 'invalid_inbound_address' })
+    const rawSenders = id.allowedSenders ?? []
+    if (!Array.isArray(rawSenders) || rawSenders.length > 50) return res.status(400).json({ error: 'invalid_inbound_senders' })
+    const senders = rawSenders.map((s: unknown) => String(s ?? '').trim().toLowerCase()).filter(Boolean)
+    if (senders.some((s: string) => !INBOUND_SENDER.test(s))) return res.status(400).json({ error: 'invalid_inbound_senders' })
+    set['settings.inboundDebitNote'] = { enabled, address, allowedSenders: Array.from(new Set(senders)) }
   }
   if (body.inboundPo !== undefined) {
     const ip = body.inboundPo ?? {}
