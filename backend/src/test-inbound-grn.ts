@@ -231,3 +231,43 @@ test('processInboundGrn guards a matched PO whose dispatched SKUs do NOT overlap
   expect(out.reason).toBe('sku_mismatch')
   expect(await GrnReceipt.findOne({ orgId: 'A', poNumber: 'PO1' })).toBeNull()   // nothing filed
 })
+
+// ---- Gmail forwarding confirmation -----------------------------------------------------------------
+
+test('forwardingRequester reads the mailbox off both Gmail and Workspace-branded subjects', async () => {
+  const { forwardingRequester } = await import('./services/resendInbound')
+  expect(forwardingRequester('(#123456789) Gmail Forwarding Confirmation - Receive Mail from Jo@Acme.com')).toBe('jo@acme.com')
+  expect(forwardingRequester('(The Millery Forwarding confirmation – Receive mail from shobhit@millstory.in')).toBe('shobhit@millstory.in')
+  expect(forwardingRequester('GRN PO1')).toBeNull()
+})
+
+test('a Gmail forwarding confirmation is relayed to the allowlisted mailbox that asked, never filed', async () => {
+  await connectDB(); await seedOrgA()
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+  const fetchPdf = vi.fn()
+  const out = await processInboundGrn(
+    { emailId: 'em_fwd', from: 'Gmail Team <forwarding-noreply@google.com>', to: ['grn@in.millstory.in'], subject: '(#998877) Gmail Forwarding Confirmation - Receive Mail from jo@direct.com' },
+    { ...deps, fetchPdf, fetchBody: async () => 'Confirmation code: 998877\nhttps://mail-settings.google.com/mail/vf-xyz' },
+  )
+  expect(out).toEqual({ status: 'skipped', reason: 'forwarding_confirmation_relayed' })
+  expect(fetchPdf).not.toHaveBeenCalled()
+  expect(spy).toHaveBeenCalledOnce()
+  expect(spy.mock.calls[0][0]).toEqual(['jo@direct.com'])
+  expect(spy.mock.calls[0][3]).toContain('998877')
+  spy.mockRestore()
+})
+
+test('a forwarding confirmation for a mailbox NOT on the allowlist is not relayed; ops are told instead', async () => {
+  await connectDB(); await seedOrgA()
+  await Organization.updateOne({ slug: 'A' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+  const out = await processInboundGrn(
+    { emailId: 'em_fwd2', from: 'forwarding-noreply@google.com', to: ['grn@in.millstory.in'], subject: '(#1) Gmail Forwarding Confirmation - Receive Mail from stranger@evil.com' },
+    { ...deps, fetchBody: async () => 'Confirmation code: 1' },
+  )
+  expect(out).toEqual({ status: 'rejected', reason: 'forwarding_confirmation_not_allowlisted' })
+  expect(spy).toHaveBeenCalledOnce()
+  expect(spy.mock.calls[0][0]).toEqual(['ops@millstory.in'])
+  expect(spy.mock.calls[0][3]).not.toContain('Confirmation code: 1')   // the code itself never goes out
+  spy.mockRestore()
+})

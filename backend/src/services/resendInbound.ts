@@ -41,6 +41,18 @@ export function verifyResendSignature(
   })
 }
 
+// Gmail sends the forwarding confirmation (the code that ACTIVATES an auto-forward) from this fixed address,
+// never from the human who set the forward up — so it can never be on an inbox's allowlist.
+export const FORWARDING_CONFIRMATION_SENDER = 'forwarding-noreply@google.com'
+
+// The mailbox asking to forward to us, read off the confirmation's subject: "(#123) Gmail Forwarding
+// Confirmation - Receive Mail from jo@acme.com" (Workspace brands it, e.g. "The Millery Forwarding
+// confirmation – Receive mail from …"). null when the subject doesn't name one.
+export function forwardingRequester(subject: string | null | undefined): string | null {
+  const m = /receive mail from\s+<?([^\s<>()]+@[^\s<>()]+?)>?\s*\)?\s*$/i.exec(String(subject ?? '').trim())
+  return m ? m[1].toLowerCase() : null
+}
+
 // Pull the bare address out of a `From` value that may be `"Acme Foods <ap@acme.com>"` or plain.
 export function extractEmail(raw: string | null | undefined): string {
   const s = String(raw ?? '').trim()
