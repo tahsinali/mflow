@@ -43,6 +43,8 @@ MFlow already computes the shortage per invoice (B2B Billing register) and alrea
 | D19 | **Client address: parse once, then store.** Take Moksh's registered address off the first debit note, write it to `ClientTerms`, and let a human correct it. A credit note must print the recipient's name, address and GSTIN; `ClientTerms` has no address field today. |
 | D20 | **Aging deadline: 30 November following the end of the FY of the supply** (or the annual return, whichever is earlier). After that a credit note is a commercial credit only and cannot reduce tax. |
 
+| D21 | **The debit note's unit rate always equals our invoice's ex-GST unit price** (Shobhit, 2026-10-06). Prices change often and without notice, so the rate is a *fingerprint of which invoice* the debit note is about. Two uses: (a) **ranking** — among the PO's candidate challans, prefer the one whose line `unitSellPrice` matches each credited line's rate; (b) **verification** — on the suggested invoice, a per-line rate mismatch means *wrong invoice*, not a pricing dispute, and is shown loudly beside the variance. Compare within ±0.005/unit (their print truncates: `23.8095` vs `23.80952` on different notes). Still show, don't gate (D8). |
+
 ## What exists (verified 2026-10-06)
 
 - **Intake.** `routes/webhooks.ts` → Resend inbound; pipelines ordered sales → PO → **GRN (catch-all)**. A stage
@@ -161,8 +163,9 @@ document still lists exactly one applied bill; open item 2 stays open with six-f
 **Finding 10 — the rates look like a GST-inclusive price ÷ 1.05**: 52.38095 = 55/1.05, 23.80952 = 25/1.05,
 253.37143 = 266.04/1.05. The August 400g line was 28.857 (≈ 30.30/1.05) against 23.80952 in September — the same
 SKU at two prices. Either our price changed between the two invoices, or theirs is not our invoice price. This
-is open item 1, and it is now a sharper question: check both against the `unitSellPrice` on the matched
-challans before deciding how loudly D9's rate check speaks.
+was open item 1 — **resolved (Shobhit, 2026-10-06): our price changed.** Prices change often and without
+notice, but **the debit note's unit rate (ex-GST) always equals our invoice's `unitSellPrice` (ex-GST)** —
+e.g. 400g at 23.8095. See D21.
 
 ## Design
 
@@ -200,7 +203,8 @@ how hard to look:
    Rare (1 of 6) but decisive when present.
 2. `Po No` → challans with that PO in `poNumbers` (same client GSTIN). **One challan → that's the suggestion.**
    Several → narrow by the `GrnReceipt` (keyed on `poNumber`) uploads' pinned `challanIds`, then by
-   per-SKU fit: the challan whose dispatched-minus-accepted units cover every credited line.
+   **per-line rate match (D21)** — the challan whose `unitSellPrice` equals each credited line's rate — then
+   per-SKU fit: dispatched-minus-accepted units that cover every credited line.
 3. Amount fit against the per-invoice shortfall MFlow already computes for that customer in the window
 4. Nothing — the confirmer picks from candidates
 
@@ -272,8 +276,8 @@ CN-covered shortfalls from the `grn_credit` computation — spreads the rule acr
 
 ## Open items (none block the build)
 
-1. **Does the debit note's rate ever differ from the rate on the original invoice?** Sharpened by Finding 10:
-   400g at 28.857 (Aug) vs 23.80952 (Sept). Check both against the matched challans' `unitSellPrice`. Per D9 a difference is surfaced rather than classified — but it
+1. ~~Does the debit note's rate ever differ from the rate on the original invoice?~~ **Resolved → D21:** never;
+   it always equals our ex-GST unit price. Prices themselves change often (400g: 28.857 Aug → 23.8095 Sept). Per D9 a difference is surfaced rather than classified — but it
    is worth knowing whether it ever actually happens before deciding how loudly.
 2. **Can `Credits Applied Bills` list more than one bill?** Six-for-six singletons so far. Fine for GST either way (the reference stays the
    original invoice), but the AR netting has to split — hence the array in §4.
