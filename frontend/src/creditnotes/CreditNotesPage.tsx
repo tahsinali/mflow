@@ -1,0 +1,336 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { apiGet, apiPost, apiDownload, apiDownloadFile, apiErrorCode } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+import Card from '../ui/Card'
+import Badge from '../ui/Badge'
+import SegmentedControl from '../ui/SegmentedControl'
+
+// Credit notes against client debit notes. A debit note arrives (email or upload), MFlow suggests which of our
+// invoices it is about, a human confirms — only then is a CN/<fy>/<n> numbered and a PDF issued. Nothing is
+// ever issued on its own (D2). plant_manager / ops_manager / accountant (D18); dismiss is plant_manager only.
+// Spec: docs/superpowers/specs/2026-10-06-credit-note-automation-design.md
+
+interface DnLine { description: string; packSizeGrams: number | null; clientSku: string | null; units: number; rate: number; amount: number }
+interface Row {
+  _id: string; status: 'parked' | 'awaiting_confirmation' | 'confirmed' | 'exported' | 'rejected'
+  parkReason: string | null; clientGstin: string | null; clientName: string | null
+  debitNote: {
+    number: string | null; date: string | null; discrepancyType: string | null; grnNo: string | null; poNo: string | null
+    claimedInvoiceNo: string | null; lines: DnLine[]; taxable: number | null; total: number | null
+    appliedBills: { invoiceNo: string; billDate: string | null; amount: number }[]; source: 'inbound_email' | 'upload'; emailSubject: string | null
+  }
+  creditNoteNo: string | null; creditNoteDate: string | null; invoiceNo: string | null; invoiceDate: string | null
+  totals?: { taxable: number; cgst: number; sgst: number; igst: number; total: number }
+  confirmedByName: string | null; rejectReason: string | null; rejectedByName: string | null; createdAt: string
+}
+interface CandLine { clientSku: string | null; productLabel: string | null; hsn: string | null; units: number; unitSellPrice: number | null }
+interface Check { dnIndex: number; challanLine: CandLine | null; rateOk: boolean | null; unitsOk: boolean | null }
+interface Candidate { challanId: string; invoiceNo: string | null; invoiceDate: string | null; poNumbers: string[]; via: ('invoice_no' | 'po_no' | 'manual')[]; checks: Check[] }
+interface Detail {
+  row: Row; candidates: Candidate[]; partyAddress: string | null
+  suggestion: { challanId: string | null; suggestedBy: 'invoice_no' | 'po_no' | null }
+  shortage: Record<string, { dispatched: number; accepted: number; short: number }> | null
+}
+
+const inr = (n: number | null | undefined) => n == null ? '—' : `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+// Debit-note dates are calendar days stored at UTC midnight; CN/invoice dates are instants shown in IST.
+const calDay = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—'
+const istDay = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—'
+
+const PARK_TEXT: Record<string, string> = {
+  sender_not_allowed: 'came from a sender not on the inbound allowlist — not read',
+  no_pdf: 'the email had no PDF attached',
+  subject_unrecognised: 'the email subject didn\'t match the expected debit-note format',
+  company_identity_unset: 'our legal name / GSTIN is not set in Company Profile',
+  recipient_not_us: 'doesn\'t appear to be addressed to our company',
+  unknown_client: 'raised by a GSTIN we have never dispatched to',
+  subject_number_mismatch: 'note number in the subject differs from the PDF',
+  subject_issuer_mismatch: 'company in the subject differs from the PDF',
+  no_note_number: 'no debit note number could be read',
+  no_po_or_invoice: 'names neither a PO nor an invoice',
+  exception: 'an unexpected error while reading it',
+}
+const parkText = (r: string | null) => !r ? '' : PARK_TEXT[r]
+  ?? (r.startsWith('arithmetic:') ? 'its figures didn\'t add up on our read — likely a misread digit'
+    : r.startsWith('not_a_debit_note:') ? 'the attachment doesn\'t look like a debit note' : r)
+const CONFIRM_ERR: Record<string, string> = {
+  invoice_no_missing: 'That dispatch has no invoice number yet — a credit note must cite the original invoice.',
+  line_not_on_invoice: 'Not every debit-note item is on that invoice. Pick the invoice that carried them.',
+  hsn_missing: 'An invoice line has no HSN code.',
+  mixed_gst_rates: 'The debit note mixes tax rates — raise this one by hand.',
+  no_tax: 'No tax rows were read from the debit note.',
+  company_profile_incomplete: 'Company Profile needs legal name, GSTIN and billing address before a credit note can be issued.',
+  not_awaiting: 'Someone else just acted on this — reload.',
+  invoice_not_found: 'That invoice could not be found for this client.',
+}
+const viaLabel = (c: Candidate, po: string | null) => c.via.includes('invoice_no') ? 'printed on the debit note' : c.via.includes('po_no') ? `dispatch on ${po ?? 'the PO'}` : 'picked by hand'
+
+type Tab = 'todo' | 'issued' | 'dismissed'
+
+function readBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const rd = new FileReader()
+    rd.onload = () => resolve(String(rd.result).split(',')[1] ?? '')
+    rd.onerror = () => reject(new Error('file_read_failed'))
+    rd.readAsDataURL(file)
+  })
+}
+
+export default function CreditNotesPage() {
+  const { user } = useAuth()
+  const isPm = !!user?.roles.includes('plant_manager')
+  const [tab, setTab] = useState<Tab>('todo')
+  const [rows, setRows] = useState<Row[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [err, setErr] = useState('')
+  const [open, setOpen] = useState<string | null>(null)
+  const [uploadMsg, setUploadMsg] = useState('')
+  const [uploading, setUploading] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const load = useCallback(async () => {
+    setErr('')
+    try { setRows((await apiGet<{ rows: Row[] }>('/credit-notes')).rows) }
+    catch { setErr('Could not load credit notes.') }
+    finally { setLoaded(true) }
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  const todo = useMemo(() => rows.filter(r => r.status === 'awaiting_confirmation' || r.status === 'parked'), [rows])
+  const issued = useMemo(() => rows.filter(r => r.status === 'confirmed' || r.status === 'exported'), [rows])
+  const dismissed = useMemo(() => rows.filter(r => r.status === 'rejected'), [rows])
+  const issuedTotals = useMemo(() => issued.reduce((s, r) => ({ taxable: s.taxable + (r.totals?.taxable ?? 0), tax: s.tax + (r.totals ? r.totals.cgst + r.totals.sgst + r.totals.igst : 0), total: s.total + (r.totals?.total ?? 0) }), { taxable: 0, tax: 0, total: 0 }), [issued])
+
+  const onUpload = async (f: File | undefined) => {
+    if (!f) return
+    setUploading(true); setUploadMsg('')
+    try {
+      const out = await apiPost<{ status: string; reason: string; number?: string; id?: string }>('/credit-notes/upload', { dataBase64: await readBase64(f) })
+      setUploadMsg(out.status === 'awaiting_confirmation' ? `${out.number} read — awaiting confirmation below.`
+        : out.status === 'parked' ? `${out.number ?? 'Debit note'} parked: ${parkText(out.reason)}.`
+        : out.reason === 'duplicate_number' || out.reason === 'duplicate_file' ? `${out.number ?? 'This debit note'} is already here.`
+        : `Not filed (${out.reason}).`)
+      await load(); setTab('todo'); if (out.id) setOpen(out.id)
+    } catch { setUploadMsg('Could not read that file. Is it the debit note PDF?') }
+    finally { setUploading(false); if (fileRef.current) fileRef.current.value = '' }
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 p-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold">Credit Notes</h1>
+          <p className="text-sm text-ink-soft">Every client debit note needs a credit note from us — until then we pay output GST on goods they didn't accept.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input ref={fileRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={e => onUpload(e.target.files?.[0])} />
+          <button onClick={() => fileRef.current?.click()} disabled={uploading}
+            className="rounded-lg border border-accent bg-accent-soft px-3 py-1.5 text-sm text-accent disabled:opacity-40">
+            {uploading ? 'Reading…' : 'Upload a debit note'}
+          </button>
+        </div>
+      </div>
+      {uploadMsg && <p className="text-sm text-ink-soft">{uploadMsg}</p>}
+
+      <SegmentedControl
+        value={tab} onChange={v => setTab(v as Tab)}
+        options={[
+          { value: 'todo', label: `To confirm${todo.length ? ` (${todo.length})` : ''}` },
+          { value: 'issued', label: 'Issued' },
+          { value: 'dismissed', label: 'Dismissed' },
+        ]}
+      />
+
+      {err && <p className="text-sm text-bad">{err}</p>}
+      {!loaded ? <p className="text-sm text-ink-faint">Loading…</p> : tab === 'todo' ? (
+        todo.length === 0 ? <Card className="p-6 text-sm text-ink-faint">Nothing waiting. New debit notes appear here as they arrive.</Card> : (
+          <div className="space-y-2">
+            {todo.map(r => (
+              <Card key={r._id} className="overflow-hidden">
+                <button onClick={() => setOpen(open === r._id ? null : r._id)} className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 p-3 text-left text-sm">
+                  <span className="font-semibold">{r.debitNote.number ?? '(unread)'}</span>
+                  <span className="text-ink-soft">{calDay(r.debitNote.date)}</span>
+                  <span>{r.clientName ?? '—'}</span>
+                  {r.debitNote.poNo && <span className="text-ink-soft">PO {r.debitNote.poNo}</span>}
+                  <span className="text-ink-soft">{r.debitNote.lines.reduce((s, l) => s + l.units, 0) || '—'} pcs · {inr(r.debitNote.total)}</span>
+                  {r.debitNote.discrepancyType && <span className="text-xs text-ink-faint">{r.debitNote.discrepancyType}</span>}
+                  <span className="ml-auto">{r.status === 'parked' ? <Badge tone="warn">parked</Badge> : <Badge tone="neutral">to confirm</Badge>}</span>
+                </button>
+                {r.status === 'parked' && <p className="px-3 pb-2 text-xs text-warn">Parked: {parkText(r.parkReason)}</p>}
+                {open === r._id && <DetailPanel id={r._id} isPm={isPm} onDone={async () => { setOpen(null); await load() }} />}
+              </Card>
+            ))}
+          </div>
+        )
+      ) : tab === 'issued' ? (
+        <Card className="overflow-x-auto">
+          <div className="flex flex-wrap gap-6 border-b border-line p-3 text-sm">
+            <span><span className="text-ink-soft">Credit notes</span> <b>{issued.length}</b></span>
+            <span><span className="text-ink-soft">Taxable</span> <b>{inr(issuedTotals.taxable)}</b></span>
+            <span><span className="text-ink-soft">GST</span> <b>{inr(issuedTotals.tax)}</b></span>
+            <span><span className="text-ink-soft">Total</span> <b>{inr(issuedTotals.total)}</b></span>
+          </div>
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-ink-soft">
+              <tr><th className="p-2">Credit note</th><th className="p-2">Date</th><th className="p-2">Against invoice</th><th className="p-2">Debit note</th><th className="p-2">Customer</th><th className="p-2 text-right">Taxable</th><th className="p-2 text-right">GST</th><th className="p-2 text-right">Total</th><th className="p-2" /></tr>
+            </thead>
+            <tbody>
+              {issued.map(r => (
+                <tr key={r._id} className="border-t border-line">
+                  <td className="p-2 font-semibold">{r.creditNoteNo}</td>
+                  <td className="p-2">{istDay(r.creditNoteDate)}</td>
+                  <td className="p-2">{r.invoiceNo} <span className="text-xs text-ink-faint">{istDay(r.invoiceDate)}</span></td>
+                  <td className="p-2">{r.debitNote.number}</td>
+                  <td className="p-2">{r.clientName}</td>
+                  <td className="p-2 text-right">{inr(r.totals?.taxable)}</td>
+                  <td className="p-2 text-right">{inr(r.totals ? r.totals.cgst + r.totals.sgst + r.totals.igst : null)}</td>
+                  <td className="p-2 text-right">{inr(r.totals?.total)}</td>
+                  <td className="p-2 text-right"><button className="text-accent underline" onClick={() => apiDownloadFile(`/credit-notes/${r._id}/credit-note.pdf`, 'credit-note.pdf')}>PDF</button></td>
+                </tr>
+              ))}
+              {issued.length === 0 && <tr><td colSpan={9} className="p-4 text-ink-faint">No credit notes issued yet.</td></tr>}
+            </tbody>
+          </table>
+        </Card>
+      ) : (
+        <Card className="divide-y divide-line">
+          {dismissed.map(r => (
+            <div key={r._id} className="p-3 text-sm">
+              <span className="font-semibold">{r.debitNote.number ?? '(unread)'}</span> <span className="text-ink-soft">{r.clientName} · {inr(r.debitNote.total)}</span>
+              <p className="text-xs text-ink-soft">Dismissed by {r.rejectedByName || 'plant manager'}: {r.rejectReason}</p>
+            </div>
+          ))}
+          {dismissed.length === 0 && <p className="p-4 text-sm text-ink-faint">Nothing dismissed.</p>}
+        </Card>
+      )}
+    </div>
+  )
+}
+
+function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: () => Promise<void> }) {
+  const [d, setD] = useState<Detail | null>(null)
+  const [extra, setExtra] = useState<Candidate[] | null>(null)
+  const [pick, setPick] = useState<string | null>(null)
+  const [address, setAddress] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+
+  useEffect(() => {
+    apiGet<Detail>(`/credit-notes/${id}`).then(r => { setD(r); setPick(r.suggestion.challanId); setAddress(r.partyAddress ?? '') })
+      .catch(() => setMsg('Could not load this debit note.'))
+  }, [id])
+  if (!d) return <p className="border-t border-line p-3 text-sm text-ink-faint">{msg || 'Loading…'}</p>
+
+  const { row } = d
+  const dn = row.debitNote
+  const all = [...d.candidates, ...(extra ?? []).filter(e => !d.candidates.some(c => c.challanId === e.challanId))]
+  const chosen = all.find(c => c.challanId === pick) ?? null
+  const canConfirm = row.status === 'awaiting_confirmation' && !!chosen?.invoiceNo && chosen.checks.every(k => k.challanLine)
+  const rateBad = chosen?.checks.some(k => k.rateOk === false)
+
+  // Our shortage vs their claim (D8) — show, never gate. Value compared ex-GST at their rate, ₹1 tolerance.
+  const ourShort = (l: DnLine, k?: Check) => {
+    const sku = k?.challanLine?.clientSku ?? l.clientSku
+    return sku && d.shortage ? d.shortage[sku]?.short ?? null : null
+  }
+  const ourValue = dn.lines.reduce<number | null>((s, l, i) => { const u = ourShort(l, chosen?.checks[i]); return s == null || u == null ? null : s + u * l.rate }, 0)
+  const valueOk = ourValue != null && dn.taxable != null && Math.abs(ourValue - dn.taxable) <= 1
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setMsg('')
+    try { await fn(); await onDone() }
+    catch (e) { const c = apiErrorCode(e); setMsg(CONFIRM_ERR[c] ?? `Failed (${c || 'error'}).`) }
+    finally { setBusy(false) }
+  }
+  const confirm = () => act(() => apiPost(`/credit-notes/${id}/confirm`, { challanId: pick, partyAddress: address.trim() || undefined }))
+  const dismiss = () => {
+    const reason = window.prompt('Dismiss — no credit note will be raised against this debit note. Why?')
+    if (reason?.trim()) act(() => apiPost(`/credit-notes/${id}/dismiss`, { reason: reason.trim() }))
+  }
+  const reparse = () => act(() => apiPost(`/credit-notes/${id}/reparse`))
+
+  return (
+    <div className="space-y-4 border-t border-line p-3 text-sm">
+      <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-ink-soft">
+        {dn.grnNo && <span>GRN {dn.grnNo}</span>}
+        <span>Their deduction applied to {dn.appliedBills.map(b => `${b.invoiceNo} (${inr(b.amount)})`).join(', ') || '—'}</span>
+        <span>{dn.source === 'upload' ? 'Uploaded' : `Email: ${dn.emailSubject ?? ''}`}</span>
+        <button className="text-accent underline" onClick={() => apiDownload(`/credit-notes/${id}/debit-note.pdf`)}>View debit note PDF</button>
+      </div>
+
+      {row.status === 'parked' ? (
+        <div className="space-y-2">
+          <p className="text-warn">Parked because {parkText(row.parkReason)}. Check the PDF; if it is a genuine debit note to us, re-read it, or upload a corrected copy from the top of the page.</p>
+          <div className="flex gap-2">
+            <button onClick={reparse} disabled={busy} className="rounded-lg border border-accent bg-accent-soft px-3 py-1.5 text-accent disabled:opacity-40">Re-read it</button>
+            {isPm && <button onClick={dismiss} disabled={busy} className="rounded-lg border border-line px-3 py-1.5 text-ink-soft disabled:opacity-40">Dismiss…</button>}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div>
+            <p className="mb-1 font-semibold">Against which of our invoices?</p>
+            {d.suggestion.challanId && <p className="mb-2 text-xs text-ink-soft">Suggested from the {d.suggestion.suggestedBy === 'invoice_no' ? 'invoice number printed on the debit note' : `PO ${dn.poNo} and matching prices`} — check it.</p>}
+            {!d.suggestion.challanId && <p className="mb-2 text-xs text-warn">No confident suggestion — pick the invoice that carried these items.</p>}
+            <div className="space-y-1">
+              {all.map(c => (
+                <label key={c.challanId} className={`flex flex-wrap items-center gap-x-3 rounded-lg border px-3 py-2 ${pick === c.challanId ? 'border-accent bg-accent-soft' : 'border-line'}`}>
+                  <input type="radio" name={`inv-${id}`} checked={pick === c.challanId} onChange={() => setPick(c.challanId)} />
+                  <b>{c.invoiceNo ?? 'no invoice no.'}</b>
+                  <span className="text-ink-soft">{istDay(c.invoiceDate)}</span>
+                  <span className="text-xs text-ink-faint">{viaLabel(c, dn.poNo)}</span>
+                  {c.challanId === d.suggestion.challanId && <Badge tone="good">suggested</Badge>}
+                  {!c.invoiceNo && <Badge tone="bad">can't cite — no invoice number</Badge>}
+                </label>
+              ))}
+              {all.length === 0 && <p className="text-xs text-ink-faint">No dispatch found on PO {dn.poNo ?? '—'}.</p>}
+            </div>
+            {extra == null && <button className="mt-1 text-xs text-accent underline" onClick={() => apiGet<{ candidates: Candidate[] }>(`/credit-notes/${id}/invoices`).then(r => setExtra(r.candidates)).catch(() => setMsg('Could not load invoices.'))}>Show all invoices for this client</button>}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-left text-ink-soft"><tr><th className="p-1">Item (their debit note)</th><th className="p-1 text-right">They credit</th><th className="p-1 text-right">Their rate</th><th className="p-1 text-right">Our invoice rate</th><th className="p-1 text-right">Our shortage on PO</th><th className="p-1 text-right">Amount</th></tr></thead>
+              <tbody>
+                {dn.lines.map((l, i) => {
+                  const k = chosen?.checks[i]
+                  const short = ourShort(l, k)
+                  return (
+                    <tr key={i} className="border-t border-line">
+                      <td className="p-1">{k?.challanLine?.productLabel ?? l.description}{chosen && !k?.challanLine && <span className="ml-1 text-bad">— not on this invoice</span>}</td>
+                      <td className="p-1 text-right">{l.units}</td>
+                      <td className="p-1 text-right">{l.rate}</td>
+                      <td className={`p-1 text-right ${k?.rateOk === false ? 'font-bold text-bad' : ''}`}>{k?.challanLine?.unitSellPrice ?? '—'}{k?.rateOk === true && ' ✓'}</td>
+                      <td className={`p-1 text-right ${short != null && short !== l.units ? 'text-warn' : ''}`}>{short ?? '—'}</td>
+                      <td className="p-1 text-right">{inr(l.amount)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+            <p className="mt-1 text-xs text-ink-soft">
+              Taxable {inr(dn.taxable)} · credit total {inr(dn.total)} ·{' '}
+              {ourValue == null ? 'no GRN on file to compare against' : valueOk ? <span className="text-good">matches our shortage ✓</span> : <span className="text-warn">our shortage values at {inr(ourValue)} — differs</span>}
+            </p>
+            {rateBad && <p className="mt-1 font-semibold text-bad">Their rate differs from this invoice's price. The debit note rate always equals the invoice price — this is probably the wrong invoice.</p>}
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs text-ink-soft">{row.clientName}'s registered address (printed on the credit note — correct it if needed)</label>
+            <textarea value={address} onChange={e => setAddress(e.target.value)} rows={2} className="w-full rounded-lg border border-line px-3 py-1.5 text-sm" />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={confirm} disabled={busy || !canConfirm} className="rounded-lg bg-accent px-4 py-1.5 font-semibold text-white disabled:opacity-40">
+              {busy ? 'Working…' : `Confirm & issue credit note${chosen?.invoiceNo ? ` against ${chosen.invoiceNo}` : ''}`}
+            </button>
+            {isPm && <button onClick={dismiss} disabled={busy} className="rounded-lg border border-line px-3 py-1.5 text-ink-soft disabled:opacity-40">Dismiss…</button>}
+            {!canConfirm && <span className="text-xs text-ink-faint">{!chosen ? 'Pick an invoice.' : !chosen.invoiceNo ? 'That dispatch has no invoice number.' : 'Every item must be on the chosen invoice.'}</span>}
+          </div>
+        </>
+      )}
+      {msg && <p className="text-bad">{msg}</p>}
+    </div>
+  )
+}
+

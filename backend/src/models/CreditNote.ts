@@ -32,6 +32,20 @@ const AppliedBillSchema = new Schema({
   challanId: { type: Schema.Types.ObjectId, ref: 'Challan', default: null },
 }, { _id: false })
 
+// One line of the ISSUED credit note — snapshotted at confirmation and never recomputed (D13). Money is the
+// debit note's (D6); identity (sku/label/hsn) is our challan line's.
+const CreditNoteLineSchema = new Schema({
+  clientSku: { type: String, default: null },
+  productLabel: { type: String, required: true },
+  hsn: { type: String, required: true },
+  units: { type: Number, required: true },
+  rate: { type: Number, required: true },           // ex-GST, as on the debit note
+  gstRate: { type: Number, required: true },        // from the debit note's tax rows (D9)
+  taxable: { type: Number, required: true },
+  cgst: { type: Number, default: 0 }, sgst: { type: Number, default: 0 }, igst: { type: Number, default: 0 },
+  invoiceRate: { type: Number, default: null },     // our challan's unitSellPrice — D21 audit trail
+}, { _id: false })
+
 const CreditNoteSchema = new Schema({
   orgId: { type: String, required: true, index: true },
   clientGstin: { type: String, default: null },     // null only on a parked row we could not read
@@ -68,11 +82,20 @@ const CreditNoteSchema = new Schema({
   invoiceNo: { type: String, default: null },
   invoiceDate: { type: Date, default: null },
   suggestedBy: { type: String, enum: ['invoice_no', 'po_no', 'amount_fit', null], default: null },
+  // Snapshot at confirmation (D13): the PDF renders from these, never from live Company Profile / ClientTerms.
+  seller: { legalName: String, gstin: String, address: String },
+  party: { name: String, gstin: String, address: String },
+  gstMode: { type: String, enum: ['intra', 'inter', null], default: null },
+  lines: { type: [CreditNoteLineSchema], default: [] },
+  totals: { taxable: Number, cgst: Number, sgst: Number, igst: Number, total: Number },
+  confirmingAt: { type: Date, default: null },      // short-lived lock so two confirmers can't both burn a number
   creditNoteNo: { type: String, default: null },
   creditNoteDate: { type: Date, default: null },
   confirmedBy: { type: String, default: null },
+  confirmedByName: { type: String, default: null },
   confirmedAt: { type: Date, default: null },
   rejectedBy: { type: String, default: null },
+  rejectedByName: { type: String, default: null },
   rejectedAt: { type: Date, default: null },
   rejectReason: { type: String, default: null },
 

@@ -17,6 +17,9 @@ const ClientTermsSchema = new mongoose.Schema({
   // B2B sales channel this client bills under (B2B Billing register). Brand, not legal entity: Moksh → noice,
   // Zomato Hyperpure → blinkit. null = untagged, shown as "Untagged" so it can't silently drop out of a total.
   channel: { type: String, enum: [...CLIENT_CHANNELS, null], default: null },
+  // Registered address, printed on credit notes we issue to this client (D19). Captured from their first debit
+  // note at confirmation; a human may correct it. Optional — nothing else reads it.
+  address: { type: String },
   createdBy: { type: String },
 }, { timestamps: true })
 

@@ -154,7 +154,7 @@ beforeEach(() => {
 test('a debit note forwarded to the GRN inbox is queued awaiting confirmation, unnumbered', async () => {
   await connectDB(); await seed()
   const out = await processInboundDebitNote(evt('BLR-DN862517'), depsFor('BLR-DN862517'))
-  expect(out).toEqual({ status: 'awaiting_confirmation', reason: 'queued', number: 'BLR-DN862517' })
+  expect(out).toMatchObject({ status: 'awaiting_confirmation', reason: 'queued', number: 'BLR-DN862517' })
   const row = await CreditNote.findOne({ orgId: 'A' }).select('+debitNote.pdf').lean() as any
   expect(row).toMatchObject({ status: 'awaiting_confirmation', parkReason: null, creditNoteNo: null, clientGstin: MOKSH.gstin, isTest: false })
   expect(row.debitNote).toMatchObject({ number: 'BLR-DN862517', poNo: 'BLRPO150917', total: 1504.16, taxable: 1432.54, source: 'inbound_email', emailId: 'em_BLR-DN862517' })
