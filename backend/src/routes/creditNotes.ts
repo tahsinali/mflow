@@ -1,0 +1,215 @@
+import { Router } from 'express'
+import { requireAuth, hasRole } from '../middleware/auth'
+import CreditNote from '../models/CreditNote'
+import ClientTerms from '../models/ClientTerms'
+import Organization from '../models/Organization'
+import { CREDIT_NOTE_ROLES, ingestDebitNote } from '../services/inboundDebitNote'
+import { findCandidates, manualCandidates, rankCandidates, checkLines, poShortage } from '../services/creditNoteMatch'
+import { confirmCreditNote } from '../services/creditNoteConfirm'
+import { renderCreditNotePdf } from '../services/creditNotePdf'
+
+// Credit notes against client debit notes (docs/superpowers/specs/2026-10-06-credit-note-automation-design.md).
+// The intake pipeline (services/inboundDebitNote.ts) fills the queue; a human confirms every one (D2).
+// Access is deliberately wider than hasMoneyAccess (D18): ops_manager runs this workflow. Dismissing — saying
+// "no credit note will be raised" — is plant_manager only (D24).
+const router = Router()
+const canView = (res: any) => CREDIT_NOTE_ROLES.some(r => hasRole(res, r))
+const STATUSES = ['parked', 'awaiting_confirmation', 'confirmed', 'exported', 'rejected']
+const ISSUED: ('confirmed' | 'exported')[] = ['confirmed', 'exported']
+
+// GET /api/credit-notes?status=awaiting_confirmation,parked — newest debit note first. Never returns the PDF bytes.
+router.get('/', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const wanted = String(req.query.status ?? '').split(',').map(s => s.trim()).filter(s => STATUSES.includes(s)) as any[]
+  try {
+    const rows = await CreditNote.find({ orgId: res.locals.orgId, ...(wanted.length ? { status: { $in: wanted } } : {}) })
+      .sort({ creditNoteDate: -1, 'debitNote.date': -1, createdAt: -1 }).limit(500).lean()
+    res.json({ rows })
+  } catch (err) {
+    console.error('[credit-notes] list failed', err)
+    res.status(500).json({ error: 'credit_notes_list_failed' })
+  }
+})
+
+// GET /api/credit-notes/counts — drives the nav badge: everything a human still owes an answer.
+router.get('/counts', requireAuth, async (_req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const [awaiting, parked] = await Promise.all([
+      CreditNote.countDocuments({ orgId, status: 'awaiting_confirmation' }),
+      CreditNote.countDocuments({ orgId, status: 'parked' }),
+    ])
+    res.json({ awaiting, parked, toConfirm: awaiting + parked })
+  } catch (err) {
+    console.error('[credit-notes] counts failed', err)
+    res.status(500).json({ error: 'credit_notes_counts_failed' })
+  }
+})
+
+// POST /api/credit-notes/upload { dataBase64 } — a debit note that never came by email (or came garbled).
+// Same ingest as email; the human bringing it in stands in for the subject check. A parked row with the same
+// note number is superseded.
+router.post('/upload', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const dataBase64 = String(req.body?.dataBase64 ?? '')
+  if (!dataBase64) return res.status(400).json({ error: 'no_file' })
+  try {
+    const org = await Organization.findOne({ slug: res.locals.orgId }).select('slug settings company').lean()
+    const out = await ingestDebitNote(org, { base64: dataBase64, source: 'upload', subjectClass: null, quiet: true })
+    res.json(out)
+  } catch (err) {
+    console.error('[credit-notes] upload failed', err)
+    res.status(500).json({ error: 'debit_note_upload_failed' })
+  }
+})
+
+// GET /api/credit-notes/:id — one row plus everything the confirmer judges with: candidate invoices (each with
+// per-line rate/units checks), the suggestion and where it came from, and our own shortage on the PO.
+router.get('/:id', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const row = await CreditNote.findOne({ _id: req.params.id, orgId }).lean() as any
+    if (!row) return res.status(404).json({ error: 'not_found' })
+    const dn = row.debitNote ?? {}
+    const canMatch = row.status === 'awaiting_confirmation' && row.clientGstin
+    const candidates = canMatch ? await findCandidates(orgId, row.clientGstin, dn.poNo ?? null, dn.claimedInvoiceNo ?? null) : []
+    const suggestion = canMatch ? rankCandidates(dn.claimedInvoiceNo ?? null, dn.lines ?? [], candidates) : { challanId: null, suggestedBy: null }
+    const shortage = row.clientGstin ? await poShortage(orgId, row.clientGstin, dn.poNo ?? null) : null
+    const terms = row.clientGstin ? await ClientTerms.findOne({ orgId, clientGstin: row.clientGstin }).select('address').lean() as any : null
+    res.json({
+      row, suggestion, shortage,
+      partyAddress: terms?.address ?? dn.issuer?.address ?? null,
+      candidates: candidates.map(c => ({ ...c, checks: checkLines(dn.lines ?? [], c) })),
+    })
+  } catch (err) {
+    console.error('[credit-notes] detail failed', err)
+    res.status(500).json({ error: 'credit_note_detail_failed' })
+  }
+})
+
+// GET /api/credit-notes/:id/invoices — "Change invoice": any recent dispatch to this client.
+router.get('/:id/invoices', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const row = await CreditNote.findOne({ _id: req.params.id, orgId: res.locals.orgId }).select('clientGstin debitNote.lines').lean() as any
+    if (!row?.clientGstin) return res.status(404).json({ error: 'not_found' })
+    const cands = await manualCandidates(res.locals.orgId, row.clientGstin)
+    res.json({ candidates: cands.map(c => ({ ...c, checks: checkLines(row.debitNote?.lines ?? [], c) })) })
+  } catch (err) {
+    console.error('[credit-notes] invoices failed', err)
+    res.status(500).json({ error: 'credit_note_invoices_failed' })
+  }
+})
+
+// POST /api/credit-notes/:id/confirm { challanId, partyAddress? } — number, date and snapshot it (D3/D13).
+// partyAddress, when sent, is the human's correction of the client's registered address (D19) — saved to
+// ClientTerms so the next credit note prints it too.
+router.post('/:id/confirm', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const challanId = String(req.body?.challanId ?? '')
+  if (!/^[0-9a-f]{24}$/i.test(challanId)) return res.status(400).json({ error: 'invoice_required' })
+  try {
+    const orgId = res.locals.orgId
+    const partyAddress = typeof req.body?.partyAddress === 'string' ? req.body.partyAddress.trim().slice(0, 500) : ''
+    if (partyAddress) {
+      const row = await CreditNote.findOne({ _id: req.params.id, orgId }).select('clientGstin clientName').lean() as any
+      if (row?.clientGstin) await ClientTerms.updateOne(
+        { orgId, clientGstin: row.clientGstin },
+        { $set: { address: partyAddress }, $setOnInsert: { clientName: row.clientName, createdBy: res.locals.uid } },
+        { upsert: true },
+      ).catch((e: any) => { if (e?.code !== 11000) throw e })   // concurrent first insert — the other writer won
+    }
+    // Record whether the confirmer took the suggestion or overrode it — the audit of how hard anyone looked.
+    const row = await CreditNote.findOne({ _id: req.params.id, orgId }).select('clientGstin status debitNote.poNo debitNote.claimedInvoiceNo debitNote.lines').lean() as any
+    let suggestedBy: 'invoice_no' | 'po_no' | null = null
+    if (row?.status === 'awaiting_confirmation' && row.clientGstin) {
+      const dn = row.debitNote ?? {}
+      const s = rankCandidates(dn.claimedInvoiceNo ?? null, dn.lines ?? [], await findCandidates(orgId, row.clientGstin, dn.poNo ?? null, dn.claimedInvoiceNo ?? null))
+      if (s.challanId === challanId) suggestedBy = s.suggestedBy
+    }
+    const out = await confirmCreditNote(orgId, String(req.params.id), challanId, { uid: res.locals.uid, name: res.locals.displayName || '' }, new Date(), suggestedBy)
+    if (!out.ok) return res.status(out.error === 'not_found' ? 404 : 409).json({ error: out.error })
+    res.json(out)
+  } catch (err) {
+    console.error('[credit-notes] confirm failed', err)
+    res.status(500).json({ error: 'credit_note_confirm_failed' })
+  }
+})
+
+// POST /api/credit-notes/:id/dismiss { reason } — no credit note will be raised. plant_manager only (D24).
+router.post('/:id/dismiss', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const reason = String(req.body?.reason ?? '').trim().slice(0, 500)
+  if (!reason) return res.status(400).json({ error: 'reason_required' })
+  try {
+    const r = await CreditNote.findOneAndUpdate(
+      { _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['awaiting_confirmation', 'parked'] }, confirmingAt: null },
+      { $set: { status: 'rejected', rejectReason: reason, rejectedBy: res.locals.uid, rejectedByName: res.locals.displayName || '', rejectedAt: new Date() } },
+    )
+    if (!r) return res.status(409).json({ error: 'not_dismissable' })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[credit-notes] dismiss failed', err)
+    res.status(500).json({ error: 'credit_note_dismiss_failed' })
+  }
+})
+
+// POST /api/credit-notes/:id/reparse — re-read a parked row's stored PDF. Opening it here vouches for the
+// subject line; every document-level check (parties, arithmetic) runs again.
+router.post('/:id/reparse', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const row = await CreditNote.findOne({ _id: req.params.id, orgId, status: 'parked' }).select('+debitNote.pdf debitNote.source debitNote.emailId debitNote.emailSubject').lean() as any
+    if (!row) return res.status(409).json({ error: 'not_parked' })
+    const pdf = row.debitNote?.pdf
+    if (!pdf) return res.status(409).json({ error: 'no_stored_pdf' })
+    const base64 = (Buffer.isBuffer(pdf) ? pdf : Buffer.from(pdf.buffer ?? pdf)).toString('base64')
+    const org = await Organization.findOne({ slug: orgId }).select('slug settings company').lean()
+    const out = await ingestDebitNote(org, {
+      base64, source: row.debitNote.source ?? 'inbound_email', emailId: row.debitNote.emailId, subject: row.debitNote.emailSubject,
+      subjectClass: null, replaceId: String(row._id), quiet: true,
+    })
+    res.json(out)
+  } catch (err) {
+    console.error('[credit-notes] reparse failed', err)
+    res.status(500).json({ error: 'debit_note_reparse_failed' })
+  }
+})
+
+// GET /api/credit-notes/:id/debit-note.pdf — the original document, for the confirmer to read.
+router.get('/:id/debit-note.pdf', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const row = await CreditNote.findOne({ _id: req.params.id, orgId: res.locals.orgId }).select('+debitNote.pdf debitNote.number').lean() as any
+    if (!row?.debitNote?.pdf) return res.status(404).json({ error: 'not_found' })
+    const buf = Buffer.isBuffer(row.debitNote.pdf) ? row.debitNote.pdf : Buffer.from(row.debitNote.pdf.buffer ?? row.debitNote.pdf)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `inline; filename="${String(row.debitNote.number ?? 'debit-note').replace(/[^\w.-]/g, '_')}.pdf"`)
+    res.send(buf)
+  } catch (err) {
+    console.error('[credit-notes] pdf failed', err)
+    res.status(404).json({ error: 'not_found' })
+  }
+})
+
+// GET /api/credit-notes/:id/credit-note.pdf — our issued credit note, rendered from its snapshot (D13). A
+// download is a preview, not an export: it never freezes anything (D15).
+router.get('/:id/credit-note.pdf', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const row = await CreditNote.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ISSUED } }).lean() as any
+    if (!row) return res.status(404).json({ error: 'not_found' })
+    const buf = await renderCreditNotePdf(row)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="CN-${String(row.creditNoteNo).replace(/[^\w.-]/g, '_')}.pdf"`)
+    res.send(buf)
+  } catch (err) {
+    console.error('[credit-notes] cn pdf failed', err)
+    res.status(500).json({ error: 'credit_note_pdf_failed' })
+  }
+})
+
+export default router

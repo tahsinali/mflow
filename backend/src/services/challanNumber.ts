@@ -26,3 +26,11 @@ export async function assignInvoiceNo(orgId: string, now: Date = new Date()): Pr
   const fy = financialYear(now)
   return `INV/${fy}/${await nextSeq(orgId, 'invoice', fy)}`
 }
+
+// Credit notes we issue against client debit notes. MFlow is the only issuer (spec D22). Short FY ("26-27") +
+// 4-digit pad keeps it at 13 chars, inside GST's 16-character document-number limit. Assigned at confirmation
+// only, so a debit note that is parked or dismissed never consumes a number.
+export async function assignCreditNoteNo(orgId: string, now: Date = new Date()): Promise<string> {
+  const fy = financialYear(now)
+  return `CN/${fy.slice(2)}/${String(await nextSeq(orgId, 'credit_note', fy)).padStart(4, '0')}`
+}

@@ -200,6 +200,15 @@ const OrgSchema = new mongoose.Schema({
       // Which channel's data arrives at this address (matches ChannelSale.channel).
       channel: { type: String, default: 'firstclub' },
     },
+    // Inbound DEBIT NOTES → credit notes awaiting confirmation (services/inboundDebitNote.ts). Claims mail at its
+    // own `address`, OR at the inboundGrn address when the subject is a debit note — clients auto-forward
+    // everything to one mailbox, so the subject is the only discriminator. `allowedSenders` adds to the GRN
+    // allowlist for mail arriving via the GRN address. Runs BEFORE the GRN catch-all.
+    inboundDebitNote: {
+      enabled: { type: Boolean, default: false },
+      address: { type: String, default: '' },
+      allowedSenders: { type: [String], default: [] },
+    },
     inboundPo: {
       enabled: { type: Boolean, default: false },
       address: { type: String, default: '' },

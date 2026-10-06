@@ -226,6 +226,7 @@ export default function GrnUploadFormPage() {
                             ? <span className="text-warn">looks like a duplicate · <button type="button" className="underline hover:no-underline" disabled={busy} onClick={() => confirmDuplicate(r.fileHash)}>add anyway</button></span>
                           : r.committed ? <span className="text-bad">{friendlyGrnError(r.committed)}</span>
                           : r.resolution === 'duplicate' ? <span className="text-ink-faint">already uploaded</span>
+                          : r.error === 'debit_note_not_grn' ? <span className="text-bad">this is a debit note, not a GRN — upload it on Credit Notes</span>
                           : r.error ? <span className="text-bad">{r.error}</span>
                           : <span className="text-ink-faint">ready</span>}
                         {r.committed !== 'ok' && (

@@ -8,7 +8,10 @@ export interface ParsedGrnLine { clientSku: string; batchCode?: string | null; r
 // invoiceNos: OUR invoice number(s) as the client printed them on the GRN copy (the ones we sent them) — used
 // to attribute the GRN to its challan(s) when a PO ships on several (services/invoiceAttribution.ts). A GRN
 // can receipt more than one dispatch, so it can cite more than one invoice.
-export interface ParsedGrn { poNumber?: string | null; invoiceNos?: string[]; priorityPoRef?: string | null; client: { name: string | null; gstin: string | null }; lines: ParsedGrnLine[] }
+// documentKind: what the document says it IS. A client debit note ("Vendor Credits") parsed as a GRN would write
+// phantom received quantities into GrnReceipt — corrupting the very shortage a credit note is checked against —
+// so both GRN paths refuse anything that self-describes as a debit note. Absent ⇒ treated as a GRN.
+export interface ParsedGrn { documentKind?: 'grn' | 'debit_note' | 'other'; poNumber?: string | null; invoiceNos?: string[]; priorityPoRef?: string | null; client: { name: string | null; gstin: string | null }; lines: ParsedGrnLine[] }
 
 // Matching key for invoice numbers: upper-case, every non-alphanumeric stripped, so MS/0412 ≡ MS-0412 ≡
 // "ms 0412". A letter O inside the trailing number is read as zero — the GRN reader returns "MSO620" for
@@ -58,7 +61,9 @@ export function normalizeParsedGrn(raw: any): ParsedGrn {
       damagedQty: Number.isFinite(l.damagedQty) ? Number(l.damagedQty) : null,
       rejectedQty: Number.isFinite(l.rejectedQty) ? Number(l.rejectedQty) : null,
     }))
-  return { poNumber, invoiceNos, client, lines }
+  const kindRaw = String(raw?.documentKind ?? 'grn').toLowerCase()
+  const documentKind = kindRaw === 'debit_note' || kindRaw === 'other' ? kindRaw : 'grn'
+  return { documentKind, poNumber, invoiceNos, client, lines }
 }
 
 // Parse a client GRN PDF into received quantities + PO + client by handing the PDF straight to Claude.
@@ -68,7 +73,8 @@ export async function parseGrnPdf(base64Pdf: string): Promise<ParsedGrn> {
   const client = new Anthropic({ apiKey })
 
   const instruction = `Extract this Goods Receipt Note (GRN). Return ONLY a JSON object, no prose:
-{"poNumber": string|null,            // the purchase-order number this GRN references, if shown
+{"documentKind": "grn"|"debit_note"|"other",   // "debit_note" for a debit note / vendor credit / credit note; "grn" for a goods receipt
+ "poNumber": string|null,            // the purchase-order number this GRN references, if shown
  "invoiceNos": [string],             // the SUPPLIER's (vendor's) invoice number(s) this GRN receipts, exactly as printed — NOT the GRN/ASN/receipt number; [] if none shown
  "client": {"name": string|null,     // the receiving client/company name, if shown
             "gstin": string|null},   // the client's GSTIN, if shown

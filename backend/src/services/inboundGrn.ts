@@ -157,6 +157,14 @@ export async function processInboundGrn(
     }
 
     const parsed = await parse(file.base64)
+    // A debit note that slipped past the subject discriminator (inboundDebitNote) must never be filed as a GRN.
+    if (parsed.documentKind === 'debit_note') {
+      await notify(org.settings, 'A debit note reached the GRN inbox — not filed', [
+        `"${evt.subject ?? '(no subject)'}" from ${extractEmail(evt.from)} reads as a DEBIT NOTE, not a GRN, so it was NOT filed as a receipt.`,
+        'Upload it on the Credit Notes page instead — a credit note must be raised against it.',
+      ])
+      return { status: 'review', reason: 'debit_note_not_grn' }
+    }
     // Some clients name OUR PO only in the covering email (their GRN cites their own PO number). Best-effort:
     // mine a parenthesised PO ref from the email subject + body and let the matcher try it before the
     // document's PO number. A body-fetch hiccup must not sink the GRN — fall back to the attachment alone.

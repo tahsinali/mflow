@@ -135,6 +135,16 @@ export function fetchInboundPdfBase64(
     'grn.pdf')
 }
 
+// Fetch a debit-note PDF attachment (prefers a "DN"-named PDF — Moksh names it after the note, e.g.
+// "BLR-DN833226.pdf" — else the first PDF).
+export function fetchInboundDebitNotePdfBase64(
+  emailId: string, apiKey: string,
+): Promise<{ filename: string; base64: string } | null> {
+  return fetchInboundAttachmentBase64(emailId, apiKey,
+    a => a.contentType.toLowerCase().includes('pdf') || a.filename.toLowerCase().endsWith('.pdf'),
+    'debit-note.pdf', 'dn')
+}
+
 // Fetch the GRN Excel attachment of an inbound email as base64 (one client sends xlsx GRNs; prefers
 // a "grn"-named sheet, else the first one). The zip they also attach is ignored — the xlsx is a
 // separate top-level attachment. Detection is content-type (spreadsheet MIME) first, `.xlsx`/`.xls`

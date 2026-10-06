@@ -1,4 +1,5 @@
 import {
+  ReceiptText,
   ListChecks,
   Gauge,
   AlertTriangle,
@@ -59,7 +60,7 @@ export interface NavItem {
   path: string
   icon: LucideIcon
   roles: Role[]
-  badgeKey?: 'myUpkeep' | 'toTriage'
+  badgeKey?: 'myUpkeep' | 'toTriage' | 'creditNotes'
 }
 
 // A group: an expandable parent (one level of nesting) holding leaf children.
@@ -157,6 +158,10 @@ export const NAV: NavSectionDef[] = [
       // What WE billed: one row per invoice (dispatched challan), GST-inclusive, with the GRN value the client
       // acknowledged against that invoice. plant_manager ONLY — all ₹, gated server-side (routes/billing.ts).
       { label: 'B2B Billing', path: '/b2b-billing', icon: IndianRupee, roles: ['plant_manager'] },
+      // Credit notes we owe against client debit notes. Wider than B2B Billing on purpose (spec D18): ops_manager
+      // runs this workflow. The badge is every debit note still awaiting a human — without it this is a page
+      // nobody opens, and an unanswered debit note is GST we keep paying.
+      { label: 'Credit Notes', path: '/credit-notes', icon: ReceiptText, roles: ['plant_manager', 'ops_manager', 'accountant'], badgeKey: 'creditNotes' },
       // Per-worker output vs their own normal. Oversight sees the whole team (decliners first) and can
       // drill into anyone; a floor worker sees only their own trend (self-view via /me).
       { label: 'Worker Trends', path: '/productivity-trend', icon: TrendingUp, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager', 'miller', 'siever', 'packer'] },

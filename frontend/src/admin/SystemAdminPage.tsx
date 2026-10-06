@@ -92,6 +92,8 @@ export default function SystemAdminPage() {
   const [newInboundSender, setNewInboundSender] = useState('')
   const [savingInbound, setSavingInbound] = useState(false)
   const [inboundErr, setInboundErr] = useState<string | null>(null)
+  // Debit notes ride the GRN mailbox + allowlist (subject tells them apart), so v1 is one toggle.
+  const [inboundDebitNote, setInboundDebitNote] = useState<{ enabled: boolean; address: string; allowedSenders: string[] }>({ enabled: false, address: '', allowedSenders: [] })
   const [inboundPo, setInboundPo] = useState<{ enabled: boolean; address: string; allowedSenders: string[]; bufferMinutes: number }>({ enabled: false, address: '', allowedSenders: [], bufferMinutes: 60 })
   const [newInboundPoSender, setNewInboundPoSender] = useState('')
   const [savingInboundPo, setSavingInboundPo] = useState(false)
@@ -105,7 +107,7 @@ export default function SystemAdminPage() {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean; activity?: string }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean; activity?: string }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders?: string[] }; inboundPo?: { enabled: boolean; address: string; allowedSenders: string[]; bufferMinutes?: number }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean; activity?: string }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean; activity?: string }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders?: string[] }; inboundPo?: { enabled: boolean; address: string; allowedSenders: string[]; bufferMinutes?: number }; inboundDebitNote?: { enabled: boolean; address: string; allowedSenders: string[] }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
@@ -115,6 +117,7 @@ export default function SystemAdminPage() {
     setIncomeCategories(sc.incomeCategories ?? [])
     setBankAccounts(sc.bankAccounts ?? [])
     setInboundGrn({ enabled: sc.inboundGrn?.enabled ?? false, address: sc.inboundGrn?.address ?? '', allowedSenders: sc.inboundGrn?.allowedSenders ?? [], xlsxSenders: sc.inboundGrn?.xlsxSenders ?? [] })
+    setInboundDebitNote({ enabled: sc.inboundDebitNote?.enabled ?? false, address: sc.inboundDebitNote?.address ?? '', allowedSenders: sc.inboundDebitNote?.allowedSenders ?? [] })
     setInboundPo({ enabled: sc.inboundPo?.enabled ?? false, address: sc.inboundPo?.address ?? '', allowedSenders: sc.inboundPo?.allowedSenders ?? [], bufferMinutes: sc.inboundPo?.bufferMinutes ?? 60 })
     setAtt({ ...ATT_DEFAULTS, ...(sc.attendance ?? {}) })
     setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
@@ -205,6 +208,12 @@ export default function SystemAdminPage() {
     setSavingInbound(true); setInboundErr(null)
     try { await apiPatch('/admin/scheduling-config', { inboundGrn: next }); setInboundGrn(next) }
     catch { setInboundErr("Couldn't save — check the address and senders."); await load() }
+    finally { setSavingInbound(false) }
+  }
+  const saveInboundDebitNote = async (next: { enabled: boolean; address: string; allowedSenders: string[] }) => {
+    setSavingInbound(true); setInboundErr(null)
+    try { await apiPatch('/admin/scheduling-config', { inboundDebitNote: next }); setInboundDebitNote(next) }
+    catch { setInboundErr("Couldn't save the debit-note setting."); await load() }
     finally { setSavingInbound(false) }
   }
   const addInboundSender = () => {
@@ -705,6 +714,14 @@ export default function SystemAdminPage() {
           <button onClick={addInboundSender} disabled={savingInbound}
             className="bg-accent-soft text-accent border border-accent rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
+        <label className="flex items-start gap-2 text-sm mt-4 pt-3 border-t border-line">
+          <input type="checkbox" className="mt-0.5" checked={inboundDebitNote.enabled}
+            disabled={savingInbound || !inboundGrn.enabled}
+            onChange={e => saveInboundDebitNote({ ...inboundDebitNote, enabled: e.target.checked })} />
+          <span>Also read client <b>debit notes</b> arriving at this address
+            <span className="block text-xs text-ink-soft">A mail whose subject is a debit note is queued on the Credit Notes page for confirmation instead of being filed as a GRN. Same allowed senders.</span>
+          </span>
+        </label>
         {inboundErr && <p className="text-xs text-bad mt-2">{inboundErr}</p>}
       </div>
 
