@@ -7,7 +7,7 @@ import { commitGrn } from './grnReceipt'
 import { poDispatchedSkus, grnSkuOverlap } from './dispatchAttribution'
 import { checkGrnSkus } from './grnSkuValidate'
 import ClientSkuMapping from '../models/ClientSkuMapping'
-import { fetchInboundPdfBase64, fetchInboundXlsxBase64, fetchInboundEmailText, senderAllowed, extractEmail } from './resendInbound'
+import { fetchInboundPdfBase64, fetchInboundXlsxBase64, fetchInboundEmailText, senderAllowed, extractEmail, FORWARDING_CONFIRMATION_SENDER, forwardingRequester } from './resendInbound'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 
 // Orchestrates one inbound `email.received` event into a GRN. The webhook route has already verified
@@ -117,6 +117,28 @@ export async function processInboundGrn(
 
   const org = await resolveInboundOrg(evt.to ?? [])
   if (!org) return { status: 'ignored', reason: 'no_matching_org' }
+
+  // Setting up a Gmail auto-forward to this inbox makes Google send a confirmation code HERE, from Google —
+  // never on the allowlist, so it used to be rejected and the forward could never be activated (2026-10-07,
+  // forwarding debit notes from shobhit@). Relay it to the mailbox that asked, but only if that mailbox is
+  // itself allowlisted: forwarding is only useful from a trusted mailbox, and a code is never sent to a
+  // stranger. Never filed as a GRN.
+  if (extractEmail(evt.from) === FORWARDING_CONFIRMATION_SENDER) {
+    const requester = forwardingRequester(evt.subject)
+    const body = await fetchBody(evt.emailId, process.env.RESEND_API_KEY ?? '').catch(() => '')
+    if (requester && senderAllowed(requester, org.inbound.allowedSenders)) {
+      const text = body || '(The confirmation email had no readable body — re-send the confirmation from Gmail settings.)'
+      await sendResendEmail([requester], 'Your Gmail forwarding confirmation for the MFlow inbox',
+        `<div style="font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;max-width:600px;color:#111"><p style="font-size:14px">Gmail sent this to the MFlow inbox to confirm forwarding from <b>${esc(requester)}</b>. Use the link or code below to finish setting up the forward.</p><pre style="white-space:pre-wrap;font-size:13px;background:#f5f5f5;padding:12px;border-radius:6px">${esc(text.slice(0, 4000))}</pre></div>`,
+        `Gmail sent this to the MFlow inbox to confirm forwarding from ${requester}. Use the link or code below to finish setting up the forward.\n\n${text.slice(0, 4000)}`)
+      return { status: 'skipped', reason: 'forwarding_confirmation_relayed' }
+    }
+    await notify(org.settings, 'Gmail forwarding request from a mailbox not on the allowlist', [
+      `Someone tried to set up auto-forwarding to the MFlow GRN inbox from ${requester ?? 'an unknown mailbox'}. Gmail's confirmation code was NOT passed on, because that mailbox is not an allowed sender.`,
+      'If the forward is legitimate, add the mailbox under System Admin → Inbound GRN, then re-send the confirmation from that mailbox\'s Gmail forwarding settings.',
+    ])
+    return { status: 'rejected', reason: 'forwarding_confirmation_not_allowlisted' }
+  }
 
   // Signature proves it's really Resend; the allowlist proves we trust THIS sender.
   if (!senderAllowed(evt.from, org.inbound.allowedSenders)) {
