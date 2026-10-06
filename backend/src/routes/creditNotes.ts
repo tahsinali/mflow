@@ -7,6 +7,7 @@ import { CREDIT_NOTE_ROLES, ingestDebitNote } from '../services/inboundDebitNote
 import { findCandidates, manualCandidates, rankCandidates, checkLines, poShortage } from '../services/creditNoteMatch'
 import { confirmCreditNote } from '../services/creditNoteConfirm'
 import { renderCreditNotePdf } from '../services/creditNotePdf'
+import { buildExportZip, istDayStart } from '../services/creditNoteExport'
 
 // Credit notes against client debit notes (docs/superpowers/specs/2026-10-06-credit-note-automation-design.md).
 // The intake pipeline (services/inboundDebitNote.ts) fills the queue; a human confirms every one (D2).
@@ -36,14 +37,47 @@ router.get('/counts', requireAuth, async (_req, res) => {
   if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
-    const [awaiting, parked] = await Promise.all([
+    const [awaiting, parked, neverExported] = await Promise.all([
       CreditNote.countDocuments({ orgId, status: 'awaiting_confirmation' }),
       CreditNote.countDocuments({ orgId, status: 'parked' }),
+      // D16: the only completeness check MFlow has (D17) — issued but never sent to the CA.
+      CreditNote.countDocuments({ orgId, status: 'confirmed' }),
     ])
-    res.json({ awaiting, parked, toConfirm: awaiting + parked })
+    res.json({ awaiting, parked, toConfirm: awaiting + parked, neverExported })
   } catch (err) {
     console.error('[credit-notes] counts failed', err)
     res.status(500).json({ error: 'credit_notes_counts_failed' })
+  }
+})
+
+// POST /api/credit-notes/export { from, to, ids } — the CA hand-off (D14–D16). `from`/`to` are IST calendar days
+// over the CREDIT NOTE date (the GST period it is reported in); `ids` is the per-row include list and must lie
+// wholly inside that range, so the zip, the schedule and the range the CA is told about are the same set.
+// The FIRST export of a row freezes it (firstExportedAt, status 'exported'); re-export is unlimited.
+router.post('/export', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const from = istDayStart(String(req.body?.from ?? '')), toDay = istDayStart(String(req.body?.to ?? ''))
+  if (!from || !toDay || toDay < from) return res.status(400).json({ error: 'invalid_range' })
+  const to = new Date(toDay.getTime() + 86_400_000)
+  const ids = [...new Set<string>((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String))].filter(s => /^[0-9a-f]{24}$/i.test(s))
+  if (!ids.length || ids.length > 500) return res.status(400).json({ error: 'nothing_selected' })
+  try {
+    const orgId = res.locals.orgId
+    const rows = await CreditNote.find({ orgId, _id: { $in: ids }, status: { $in: ISSUED }, creditNoteDate: { $gte: from, $lt: to } })
+      .sort({ creditNoteNo: 1 }).lean() as any[]
+    if (rows.length !== ids.length) return res.status(409).json({ error: 'selection_out_of_range' })
+    const label = `${req.body.from}_to_${req.body.to}`
+    const zip = await buildExportZip(rows, `credit-note-schedule_${label}.csv`)
+    // Stamp only once the archive exists. First export freezes; every export counts.
+    const now = new Date()
+    await CreditNote.updateMany({ orgId, _id: { $in: ids }, firstExportedAt: null }, { $set: { firstExportedAt: now, firstExportedBy: res.locals.uid, status: 'exported' } })
+    await CreditNote.updateMany({ orgId, _id: { $in: ids } }, { $inc: { exportCount: 1 } })
+    res.setHeader('Content-Type', 'application/zip')
+    res.setHeader('Content-Disposition', `attachment; filename="credit-notes_${label}.zip"`)
+    res.send(zip)
+  } catch (err) {
+    console.error('[credit-notes] export failed', err)
+    res.status(500).json({ error: 'credit_note_export_failed' })
   }
 })
 

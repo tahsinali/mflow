@@ -3,6 +3,7 @@ import ClientTerms from '../models/ClientTerms'
 import CreditNote from '../models/CreditNote'
 import Organization from '../models/Organization'
 import { assignCreditNoteNo } from './challanNumber'
+import { upsertReceivableForCreditNote } from './accountEntries'
 import { checkLines, type Candidate } from './creditNoteMatch'
 import { invoiceNoKeys } from './grnParse'
 import { isPlaceholderInvoiceNo } from './invoiceAttribution'
@@ -128,5 +129,9 @@ export async function confirmCreditNote(
       confirmedBy: actor.uid, confirmedByName: actor.name, confirmedAt: now, confirmingAt: null,
     },
   })
+  // Slice 4: book the AR credit now — cash reality doesn't wait for the CA. Best-effort: the credit note is
+  // already issued and must stay issued; the daily sweep re-runs this idempotently if it fails here.
+  try { await upsertReceivableForCreditNote(orgId, await CreditNote.findById(id).lean()) }
+  catch (err) { console.error('[credit-note] AR booking failed — sweep will retry', { orgId, id }, err) }
   return { ok: true, creditNoteNo }
 }

@@ -218,6 +218,28 @@ export async function apiDownloadFile(path: string, fallbackName: string): Promi
   setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 
+// POST variant of apiDownloadFile, for a download that carries a body (e.g. the credit-note export's selected
+// ids). Throws Error(responseBody) on a non-2xx like the other helpers, so callers can apiErrorCode() it.
+export async function apiPostDownloadFile(path: string, body: unknown, fallbackName: string): Promise<void> {
+  const token = await getToken()
+  const res = await fetch(`${BASE_URL}/api${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(await res.text())
+  const cd = res.headers.get('Content-Disposition') ?? ''
+  const name = /filename="?([^"]+)"?/.exec(cd)?.[1] || fallbackName
+  const url = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+}
+
 // Fetch an authenticated binary endpoint (e.g. a generated PDF) and open it in a new tab.
 export async function apiDownload(path: string): Promise<void> {
   const token = await getToken()

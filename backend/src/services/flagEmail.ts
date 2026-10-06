@@ -20,6 +20,9 @@ export const CRITICAL_ALERT_ROLES: Record<string, string[]> = {
   rush_po:              ['plant_manager', 'ops_manager', 'supervisor'],
   production_shortfall: ['plant_manager', 'ops_manager', 'supervisor'],
   milling_variance:     ['plant_manager', 'ops_manager'],
+  // Credit notes (services/creditNoteSweep.ts) — the D18 roles that can act on them.
+  credit_note_unexported: ['plant_manager', 'ops_manager', 'accountant'],
+  credit_note_deadline:   ['plant_manager', 'ops_manager', 'accountant'],
 }
 
 // Subject-line label per alert (the flag `message` carries the specifics).
@@ -31,6 +34,8 @@ const ALERT_LABEL: Record<string, string> = {
   rush_po:              'Rush PO',
   production_shortfall: 'Production shortfall',
   milling_variance:     'Milling target variance',
+  credit_note_unexported: 'Credit note not sent to the CA',
+  credit_note_deadline:   'Credit note GST deadline',
 }
 
 // Pure: which roles (if any) this flag should page right now. Returns null when the type isn't a

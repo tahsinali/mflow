@@ -1,7 +1,7 @@
 import { test, expect } from 'vitest'
 import { rolesForCriticalAlert, criticalAlertContent, CRITICAL_ALERT_ROLES } from './services/flagEmail'
 
-test('the seven paging alerts route to the agreed roles', () => {
+test('the nine paging alerts route to the agreed roles', () => {
   expect(rolesForCriticalAlert('help_request', 'critical')).toEqual(['supervisor', 'plant_manager', 'ops_manager'])
   expect(rolesForCriticalAlert('compliance_incident', 'critical')).toEqual(['quality_manager', 'plant_manager', 'ops_manager'])
   expect(rolesForCriticalAlert('qc_hold', 'critical')).toEqual(['quality_manager', 'plant_manager', 'ops_manager'])
@@ -9,7 +9,11 @@ test('the seven paging alerts route to the agreed roles', () => {
   expect(rolesForCriticalAlert('rush_po', 'critical')).toEqual(['plant_manager', 'ops_manager', 'supervisor'])
   expect(rolesForCriticalAlert('production_shortfall', 'critical')).toEqual(['plant_manager', 'ops_manager', 'supervisor'])
   expect(rolesForCriticalAlert('milling_variance', 'critical')).toEqual(['plant_manager', 'ops_manager'])
-  expect(Object.keys(CRITICAL_ALERT_ROLES).length).toBe(7)
+  // Credit notes: only once critical (GSTR-1 due date passed / inside 14 days of the 30-Nov deadline).
+  expect(rolesForCriticalAlert('credit_note_unexported', 'critical')).toEqual(['plant_manager', 'ops_manager', 'accountant'])
+  expect(rolesForCriticalAlert('credit_note_deadline', 'critical')).toEqual(['plant_manager', 'ops_manager', 'accountant'])
+  expect(rolesForCriticalAlert('credit_note_unexported', 'warning')).toBeNull()
+  expect(Object.keys(CRITICAL_ALERT_ROLES).length).toBe(9)
 })
 
 test('production_shortfall only pages on the critical (zero-output) variant, not the partial warning', () => {
