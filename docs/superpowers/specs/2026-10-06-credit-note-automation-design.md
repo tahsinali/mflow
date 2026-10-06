@@ -44,6 +44,11 @@ MFlow already computes the shortage per invoice (B2B Billing register) and alrea
 | D20 | **Aging deadline: 30 November following the end of the FY of the supply** (or the annual return, whichever is earlier). After that a credit note is a commercial credit only and cannot reduce tax. |
 
 | D21 | **The debit note's unit rate always equals our invoice's ex-GST unit price** (Shobhit, 2026-10-06). Prices change often and without notice, so the rate is a *fingerprint of which invoice* the debit note is about. Two uses: (a) **ranking** — among the PO's candidate challans, prefer the one whose line `unitSellPrice` matches each credited line's rate; (b) **verification** — on the suggested invoice, a per-line rate mismatch means *wrong invoice*, not a pricing dispute, and is shown loudly beside the variance. Compare within ±0.005/unit (their print truncates: `23.8095` vs `23.80952` on different notes). Still show, don't gate (D8). |
+| D22 | **MFlow is the only credit-note issuer** (Shobhit, 2026-10-06). `CN/<yy-yy>/<nnnn>` (13 chars, under GST's 16) from MFlow's own counter. If a credit-note issuing portal is ever adopted, MFlow's numbering is discontinued rather than run in parallel — never two series at once. |
+| D23 | **A credit note cannot be confirmed without an original invoice**, and that invoice number + date print on it (Shobhit, 2026-10-06). No suggestion ⇒ Confirm stays blocked until a human picks one. |
+| D24 | **Dismissing a debit note (no credit note will be raised) is `plant_manager` only** (Shobhit, 2026-10-06). Everyone in D18 can confirm, change invoice, re-read or upload; only the plant manager can say "no credit note". |
+| D25 | **PDF is plain**: our name/address/GSTIN (Company Profile), recipient from the debit note / `ClientTerms`, original invoice ref, lines, tax split, amount in words, authorised-signatory line. No logo, bank details or declaration. |
+| D26 | **No backfill** of debit notes received before go-live (Shobhit, 2026-10-06). |
 
 ## What exists (verified 2026-10-06)
 
