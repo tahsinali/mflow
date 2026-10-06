@@ -4,6 +4,7 @@ import Organization from '../models/Organization'
 import ClientTerms from '../models/ClientTerms'
 import Vendor from '../models/Vendor'
 import GrnReceipt from '../models/GrnReceipt'
+import CreditNote from '../models/CreditNote'
 import { computePoTotals } from './poTotals'
 import { challanDispatchedValue } from './grnReconcile'
 import { dispatchedForPo } from './poCloseout'
@@ -58,15 +59,49 @@ export async function reconcileReceivableCreditForPo(orgId: string, poNumber: st
   const hasGrn = Array.isArray(gr.grns) && gr.grns.length > 0 && gr.reconciliation != null
   if (!hasGrn || !(await isPoClosed(orgId, poNumber, clientGstin))) { await cancel(); return }
   const d = await dispatchedForPo(orgId, poNumber, clientGstin)
-  const gap = d.receivedValue == null ? 0 : Math.max(0, Math.round((d.value - d.receivedValue) * 100) / 100)
-  if (gap <= 0) { await cancel(); return }
+  const rawGap = d.receivedValue == null ? 0 : Math.max(0, Math.round((d.value - d.receivedValue) * 100) / 100)
+  // Credit notes we have ISSUED against this PO's debit notes are the real, document-backed credit for (part
+  // of) the same gap, and each books its own AR entry (kind 'credit_note'). This estimate keeps only the
+  // remainder, so one shortfall is never credited twice. Sub-₹1 remainders are rounding between our
+  // reconciliation prices and their debit note — not a real gap. (Spec §6 / open item 3.)
+  const issued = await CreditNote.find({ orgId, clientGstin, 'debitNote.poNo': poNumber, status: { $in: ['confirmed', 'exported'] } }).select('totals.total').lean() as any[]
+  const covered = Math.round(issued.reduce((s, c) => s + (c.totals?.total ?? 0), 0) * 100) / 100
+  const gap = Math.max(0, Math.round((rawGap - covered) * 100) / 100)
+  if (gap < 1) { await cancel(); return }
   await AccountEntry.findOneAndUpdate(key, { $set: {
     orgId, type: 'receivable',
     party: { gstin: clientGstin, name: gr.clientName ?? null },
     source: { kind: 'grn_credit', id: gr._id, ref: poNumber },
     amount: -gap, status: 'open', dueDate: null, termsDays: 0,
-    note: `GRN short-receipt: dispatched ₹${Math.round(d.value)}, client acknowledged ₹${Math.round(d.receivedValue as number)} — AR reduced by ₹${Math.round(gap)}.`,
+    note: `GRN short-receipt: dispatched ₹${Math.round(d.value)}, client acknowledged ₹${Math.round(d.receivedValue as number)}`
+      + (covered ? `, ₹${Math.round(covered)} already covered by credit notes` : '') + ` — AR reduced by ₹${Math.round(gap)}.`,
   } }, { upsert: true, setDefaultsOnInsert: true })
+}
+
+// AR for an issued credit note (slice 4): a negative receivable for the credit total, netting against the bill
+// the client's deduction landed on (D7). Like grn_credit: no dueDate — it reduces AR outstanding, stays out of
+// the collection timeline and is never dunned. Idempotent on the credit note, so the daily sweep can re-run it
+// to heal a confirm whose AR write failed. Then re-derives this PO's grn_credit so the two never double up.
+export async function upsertReceivableForCreditNote(orgId: string, cn: any): Promise<void> {
+  if (!cn?._id || !['confirmed', 'exported'].includes(cn.status)) return
+  const bill = (cn.debitNote?.appliedBills ?? [])[0]
+  const appliesTo = bill
+    ? { invoiceNo: bill.invoiceNo, challanId: bill.challanId ?? null }
+    : { invoiceNo: cn.invoiceNo, challanId: cn.challanId ?? null }   // no applied bill printed → the original
+  const others = (cn.debitNote?.appliedBills ?? []).slice(1).map((b: any) => `${b.invoiceNo} ₹${b.amount}`)
+  await AccountEntry.findOneAndUpdate(
+    { orgId, 'source.kind': 'credit_note', 'source.id': cn._id },
+    { $set: {
+        orgId, type: 'receivable',
+        party: { gstin: cn.clientGstin, name: cn.clientName },
+        source: { kind: 'credit_note', id: cn._id, ref: cn.creditNoteNo },
+        appliesTo, amount: -(cn.totals?.total ?? 0), issuedAt: cn.creditNoteDate, termsDays: 0, dueDate: null,
+        note: `Credit note ${cn.creditNoteNo} against invoice ${cn.invoiceNo} (debit note ${cn.debitNote?.number}); their deduction applied to ${appliesTo.invoiceNo}`
+          + (others.length ? ` and ${others.join(', ')}` : '') + '.',
+      },
+      $setOnInsert: { status: 'open' } },   // never reopen one a human has marked applied
+    { upsert: true, setDefaultsOnInsert: true })
+  if (cn.debitNote?.poNo && cn.clientGstin) await reconcileReceivableCreditForPo(orgId, cn.debitNote.poNo, cn.clientGstin)
 }
 
 export async function upsertReceivableForChallan(orgId: string, challan: any): Promise<void> {

@@ -7,10 +7,13 @@ const AccountEntrySchema = new mongoose.Schema({
   type: { type: String, enum: ['receivable', 'payable'], required: true },
   party: { gstin: String, name: String },
   source: {
-    kind: { type: String, enum: ['challan', 'material_po', 'repair', 'reimbursement', 'expense', 'grn_credit'], required: true },
+    kind: { type: String, enum: ['challan', 'material_po', 'repair', 'reimbursement', 'expense', 'grn_credit', 'credit_note'], required: true },
     id: { type: mongoose.Schema.Types.ObjectId, required: true },
     ref: String, // challanNo / poNumber — for drill-back + display
   },
+  // The bill a credit is set off against (credit_note only). For a client debit note this is the bill their
+  // deduction LANDED on — not the invoice the credit note cites for GST (spec D7: MS0750 vs MS0826).
+  appliesTo: { invoiceNo: String, challanId: mongoose.Schema.Types.ObjectId },
   amount: { type: Number, default: 0 },     // ₹ incl GST, snapshot at event time
   issuedAt: { type: Date },                  // dispatch date (AR) / receipt date (AP, once received)
   termsDays: { type: Number, default: 0 },

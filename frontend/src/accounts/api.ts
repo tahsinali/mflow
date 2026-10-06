@@ -23,6 +23,9 @@ export interface AccountEntryRow {
   status: 'committed' | 'open' | 'settled' | 'cancelled'
   // Receivables only: joined-in dispatch context from the source challan (date, qty, customer POs).
   dispatch?: { dispatchedAt: string | null; invoiceNo?: string | null; poNumbers: string[]; units: number; cartons: number; weightKg: number }
+  // credit_note only: the bill the client's deduction landed on (spec D7).
+  appliesTo?: { invoiceNo?: string | null; challanId?: string | null }
+  note?: string
 }
 
 export const fetchCashflow = (weeks = 8) => apiGet<Cashflow>(`/accounts/cashflow?weeks=${weeks}`)

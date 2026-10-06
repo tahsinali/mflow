@@ -2,13 +2,13 @@ import PDFDocument from 'pdfkit'
 import type { Response } from 'express'
 import { sectionBar, D, N } from './pdfPrimitives'
 
-const csvCell = (v: unknown) => {
+export const csvCell = (v: unknown) => {
   const raw = v === null || v === undefined ? '' : String(v)
   // OWASP CSV-injection defense: neutralize leading formula characters before quote/comma/newline escaping
   const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
-const csvRow = (cells: unknown[]) => cells.map(csvCell).join(',')
+export const csvRow = (cells: unknown[]) => cells.map(csvCell).join(',')
 
 export function buildSummaryCsv(agg: any): string {
   const rows: string[] = [`Bank statement summary,${agg.month}`, '', 'Direction,Category,Amount']

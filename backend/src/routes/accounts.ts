@@ -6,6 +6,7 @@ import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import { buildCashflow, type FlowEntry } from '../services/cashflow'
 import { settleEntry, unsettleEntry } from '../services/accountEntries'
 import { financeSweep, financeSweepAllOrgs } from '../services/financeDigest'
+import { creditNoteSweep, creditNoteSweepAllOrgs } from '../services/creditNoteSweep'
 import { expectedDraftOutflows, istMonth } from '../services/recurringExpenses'
 
 // Operational AR/AP read + settle surface. Pure ₹ → money roles (plant_manager or accountant).
@@ -122,13 +123,18 @@ router.patch('/opening-balance', requireAuth, async (req, res) => {
 // nudges were removed — the digest already lists every overdue entry.
 router.post('/sweep', async (req, res) => {
   const cronSecret = process.env.CRON_SECRET
+  // The credit-note aging sweep rides this same daily cron (no separate Scheduler job). Isolated so a failure
+  // there can never cost the cash digest.
+  const cnSweep = (fn: () => Promise<unknown>) => fn().catch(err => { console.error('[accounts/sweep] credit-note sweep failed', err); return { error: 'credit_note_sweep_failed' } })
   if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
-    res.json({ results: await financeSweepAllOrgs() })
+    const results = await financeSweepAllOrgs()
+    res.json({ results, creditNotes: await cnSweep(() => creditNoteSweepAllOrgs()) })
     return
   }
   requireAuth(req, res, async () => {
     if (!money(res)) return res.status(403).json({ error: 'forbidden' })
-    res.json(await financeSweep(res.locals.orgId))
+    const result = await financeSweep(res.locals.orgId)
+    res.json({ ...result, creditNotes: await cnSweep(() => creditNoteSweep(res.locals.orgId)) })
   })
 })
 

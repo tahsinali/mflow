@@ -87,6 +87,10 @@ export function debitNoteParkReason(p: ParsedDebitNote, subject: SubjectClass, c
   if (!p.issuer.gstin || !ctx.knownClientGstins.has(p.issuer.gstin)) return 'unknown_client'
   if (subject.kind === 'debit_note' && p.issuer.name && companyKey(subject.issuerName) !== companyKey(p.issuer.name)) return 'subject_issuer_mismatch'
 
+  // D10: a physical purchase RETURN also needs stock back in and may cite a different invoice — out of scope
+  // for v1. Park it with its own reason so the human raises that credit note by hand. (No return sample seen
+  // yet; Moksh's shortage notes carry 'QDN' or nothing.)
+  if (p.discrepancyType && /return|rtv|\bprn\b/i.test(p.discrepancyType)) return 'purchase_return'
   const errs = debitNoteArithmeticErrors(p)
   if (errs.length) return `arithmetic:${errs.join(',')}`
   if (!p.poNo && !p.claimedInvoiceNo) return 'no_po_or_invoice'   // nothing to find our invoice by
@@ -147,6 +151,7 @@ const PARK_TEXT: Record<string, string> = {
   no_note_number: 'no debit note number could be read',
   no_po_or_invoice: 'it names neither a PO nor an invoice, so there is nothing to find our invoice by',
   exception: 'of an unexpected error while reading it',
+  purchase_return: 'it is a purchase RETURN (goods sent back) — MFlow does not handle returns yet, so raise this credit note by hand and book the stock back in',
 }
 const parkText = (reason: string) => PARK_TEXT[reason]
   ?? (reason.startsWith('arithmetic:') ? 'its figures did not add up on our read (likely a misread digit)'

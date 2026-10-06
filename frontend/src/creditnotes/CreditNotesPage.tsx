@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { apiGet, apiPost, apiDownload, apiDownloadFile, apiErrorCode } from '../api/client'
+import { apiGet, apiPost, apiDownload, apiDownloadFile, apiPostDownloadFile, apiErrorCode } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import Card from '../ui/Card'
 import Badge from '../ui/Badge'
@@ -22,6 +22,7 @@ interface Row {
   creditNoteNo: string | null; creditNoteDate: string | null; invoiceNo: string | null; invoiceDate: string | null
   totals?: { taxable: number; cgst: number; sgst: number; igst: number; total: number }
   confirmedByName: string | null; rejectReason: string | null; rejectedByName: string | null; createdAt: string
+  firstExportedAt: string | null; exportCount: number
 }
 interface CandLine { clientSku: string | null; productLabel: string | null; hsn: string | null; units: number; unitSellPrice: number | null }
 interface Check { dnIndex: number; challanLine: CandLine | null; rateOk: boolean | null; unitsOk: boolean | null }
@@ -49,6 +50,7 @@ const PARK_TEXT: Record<string, string> = {
   no_note_number: 'no debit note number could be read',
   no_po_or_invoice: 'names neither a PO nor an invoice',
   exception: 'an unexpected error while reading it',
+  purchase_return: 'it is a purchase RETURN — raise this credit note by hand and book the stock back in',
 }
 const parkText = (r: string | null) => !r ? '' : PARK_TEXT[r]
   ?? (r.startsWith('arithmetic:') ? 'its figures didn\'t add up on our read — likely a misread digit'
@@ -99,7 +101,7 @@ export default function CreditNotesPage() {
   const todo = useMemo(() => rows.filter(r => r.status === 'awaiting_confirmation' || r.status === 'parked'), [rows])
   const issued = useMemo(() => rows.filter(r => r.status === 'confirmed' || r.status === 'exported'), [rows])
   const dismissed = useMemo(() => rows.filter(r => r.status === 'rejected'), [rows])
-  const issuedTotals = useMemo(() => issued.reduce((s, r) => ({ taxable: s.taxable + (r.totals?.taxable ?? 0), tax: s.tax + (r.totals ? r.totals.cgst + r.totals.sgst + r.totals.igst : 0), total: s.total + (r.totals?.total ?? 0) }), { taxable: 0, tax: 0, total: 0 }), [issued])
+  const neverExported = issued.filter(r => r.status === 'confirmed').length
 
   const onUpload = async (f: File | undefined) => {
     if (!f) return
@@ -136,7 +138,7 @@ export default function CreditNotesPage() {
         value={tab} onChange={v => setTab(v as Tab)}
         options={[
           { value: 'todo', label: `To confirm${todo.length ? ` (${todo.length})` : ''}` },
-          { value: 'issued', label: 'Issued' },
+          { value: 'issued', label: `Issued${neverExported ? ` · ${neverExported} not sent to CA` : ''}` },
           { value: 'dismissed', label: 'Dismissed' },
         ]}
       />
@@ -163,35 +165,7 @@ export default function CreditNotesPage() {
           </div>
         )
       ) : tab === 'issued' ? (
-        <Card className="overflow-x-auto">
-          <div className="flex flex-wrap gap-6 border-b border-line p-3 text-sm">
-            <span><span className="text-ink-soft">Credit notes</span> <b>{issued.length}</b></span>
-            <span><span className="text-ink-soft">Taxable</span> <b>{inr(issuedTotals.taxable)}</b></span>
-            <span><span className="text-ink-soft">GST</span> <b>{inr(issuedTotals.tax)}</b></span>
-            <span><span className="text-ink-soft">Total</span> <b>{inr(issuedTotals.total)}</b></span>
-          </div>
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs text-ink-soft">
-              <tr><th className="p-2">Credit note</th><th className="p-2">Date</th><th className="p-2">Against invoice</th><th className="p-2">Debit note</th><th className="p-2">Customer</th><th className="p-2 text-right">Taxable</th><th className="p-2 text-right">GST</th><th className="p-2 text-right">Total</th><th className="p-2" /></tr>
-            </thead>
-            <tbody>
-              {issued.map(r => (
-                <tr key={r._id} className="border-t border-line">
-                  <td className="p-2 font-semibold">{r.creditNoteNo}</td>
-                  <td className="p-2">{istDay(r.creditNoteDate)}</td>
-                  <td className="p-2">{r.invoiceNo} <span className="text-xs text-ink-faint">{istDay(r.invoiceDate)}</span></td>
-                  <td className="p-2">{r.debitNote.number}</td>
-                  <td className="p-2">{r.clientName}</td>
-                  <td className="p-2 text-right">{inr(r.totals?.taxable)}</td>
-                  <td className="p-2 text-right">{inr(r.totals ? r.totals.cgst + r.totals.sgst + r.totals.igst : null)}</td>
-                  <td className="p-2 text-right">{inr(r.totals?.total)}</td>
-                  <td className="p-2 text-right"><button className="text-accent underline" onClick={() => apiDownloadFile(`/credit-notes/${r._id}/credit-note.pdf`, 'credit-note.pdf')}>PDF</button></td>
-                </tr>
-              ))}
-              {issued.length === 0 && <tr><td colSpan={9} className="p-4 text-ink-faint">No credit notes issued yet.</td></tr>}
-            </tbody>
-          </table>
-        </Card>
+        <IssuedPanel issued={issued} onExported={load} />
       ) : (
         <Card className="divide-y divide-line">
           {dismissed.map(r => (
@@ -334,3 +308,103 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
   )
 }
 
+
+// IST calendar day of an instant as YYYY-MM-DD (en-CA formats that way) — the unit the export range is in.
+const istYmd = (s: string | null) => s ? new Date(s).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : ''
+function monthRange(offset: number): { from: string; to: string } {
+  const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }))
+  const first = new Date(now.getFullYear(), now.getMonth() + offset, 1)
+  const last = new Date(now.getFullYear(), now.getMonth() + offset + 1, 0)
+  const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return { from: ymd(first), to: ymd(last) }
+}
+const EXPORT_ERR: Record<string, string> = {
+  invalid_range: 'Pick a valid date range.',
+  nothing_selected: 'Select at least one credit note.',
+  selection_out_of_range: 'The list changed — reload and try again.',
+}
+
+// Issued credit notes + the CA hand-off (D14–D16). The range is over the CREDIT NOTE date — the GST period it
+// is reported in. Every row in range is included unless unticked; the zip and its schedule cover exactly the
+// ticked set. A row's FIRST export locks it. "Not sent to CA" lists every issued-never-exported note regardless
+// of range: excluding a row must never let it quietly fall out of a filing.
+function IssuedPanel({ issued, onExported }: { issued: Row[]; onExported: () => Promise<void> }) {
+  const [range, setRange] = useState(() => monthRange(-1))
+  const [view, setView] = useState<'range' | 'never'>('range')
+  const [excluded, setExcluded] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+
+  const inRange = useMemo(() => issued.filter(r => { const d = istYmd(r.creditNoteDate); return d >= range.from && d <= range.to }), [issued, range])
+  const never = useMemo(() => issued.filter(r => r.status === 'confirmed'), [issued])
+  const shown = view === 'never' ? never : inRange
+  const selected = inRange.filter(r => !excluded.has(r._id))
+  const firstTime = selected.filter(r => r.status === 'confirmed').length
+  const sum = (rs: Row[]) => rs.reduce((s, r) => ({ taxable: s.taxable + (r.totals?.taxable ?? 0), tax: s.tax + (r.totals ? r.totals.cgst + r.totals.sgst + r.totals.igst : 0), total: s.total + (r.totals?.total ?? 0) }), { taxable: 0, tax: 0, total: 0 })
+  const tot = sum(view === 'never' ? never : selected)
+
+  const toggle = (id: string) => setExcluded(x => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const doExport = async () => {
+    if (!selected.length) return
+    if (firstTime && !window.confirm(`${firstTime} credit note${firstTime === 1 ? '' : 's'} will be sent for the first time and locked — they can't be changed after this. Continue?`)) return
+    setBusy(true); setMsg('')
+    try {
+      await apiPostDownloadFile('/credit-notes/export', { from: range.from, to: range.to, ids: selected.map(r => r._id) }, 'credit-notes.zip')
+      setMsg(`Exported ${selected.length} credit note${selected.length === 1 ? '' : 's'}${excluded.size ? ` (${inRange.length - selected.length} left out — they stay under "Not sent to CA")` : ''}.`)
+      await onExported()
+    } catch (e) { setMsg(EXPORT_ERR[apiErrorCode(e)] ?? 'Export failed — try again.') }
+    finally { setBusy(false) }
+  }
+
+  return (
+    <Card className="overflow-x-auto">
+      <div className="flex flex-wrap items-end gap-3 border-b border-line p-3 text-sm">
+        <SegmentedControl value={view} onChange={v => setView(v)} options={[
+          { value: 'range', label: 'By credit-note date' },
+          { value: 'never', label: `Not sent to CA (${never.length})` },
+        ]} />
+        {view === 'range' && <>
+          <label className="text-xs text-ink-soft">From <input type="date" value={range.from} onChange={e => setRange(r => ({ ...r, from: e.target.value }))} className="ml-1 rounded border border-line px-2 py-1 text-sm" /></label>
+          <label className="text-xs text-ink-soft">To <input type="date" value={range.to} onChange={e => setRange(r => ({ ...r, to: e.target.value }))} className="ml-1 rounded border border-line px-2 py-1 text-sm" /></label>
+          <button className="text-xs text-accent underline" onClick={() => setRange(monthRange(-1))}>Last month</button>
+          <button className="text-xs text-accent underline" onClick={() => setRange(monthRange(0))}>This month</button>
+          <button onClick={doExport} disabled={busy || !selected.length}
+            className="ml-auto rounded-lg bg-accent px-4 py-1.5 font-semibold text-white disabled:opacity-40">
+            {busy ? 'Building…' : `Export ${selected.length} for the CA`}
+          </button>
+        </>}
+      </div>
+      <div className="flex flex-wrap gap-6 border-b border-line p-3 text-sm">
+        <span><span className="text-ink-soft">{view === 'never' ? 'Not sent' : 'Selected'}</span> <b>{view === 'never' ? never.length : selected.length}</b></span>
+        <span><span className="text-ink-soft">Taxable</span> <b>{inr(tot.taxable)}</b></span>
+        <span><span className="text-ink-soft">GST</span> <b>{inr(tot.tax)}</b></span>
+        <span><span className="text-ink-soft">Total</span> <b>{inr(tot.total)}</b></span>
+        {view === 'range' && firstTime > 0 && <span className="text-warn">{firstTime} will lock on export</span>}
+      </div>
+      {msg && <p className="border-b border-line p-3 text-sm text-ink-soft">{msg}</p>}
+      <table className="w-full text-sm">
+        <thead className="text-left text-xs text-ink-soft">
+          <tr>{view === 'range' && <th className="p-2" />}<th className="p-2">Credit note</th><th className="p-2">Date</th><th className="p-2">Against invoice</th><th className="p-2">Debit note</th><th className="p-2">Customer</th><th className="p-2 text-right">Taxable</th><th className="p-2 text-right">GST</th><th className="p-2 text-right">Total</th><th className="p-2">Sent to CA</th><th className="p-2" /></tr>
+        </thead>
+        <tbody>
+          {shown.map(r => (
+            <tr key={r._id} className={`border-t border-line ${view === 'range' && excluded.has(r._id) ? 'opacity-50' : ''}`}>
+              {view === 'range' && <td className="p-2"><input type="checkbox" checked={!excluded.has(r._id)} onChange={() => toggle(r._id)} aria-label={`Include ${r.creditNoteNo}`} /></td>}
+              <td className="p-2 font-semibold">{r.creditNoteNo}</td>
+              <td className="p-2">{istDay(r.creditNoteDate)}</td>
+              <td className="p-2">{r.invoiceNo} <span className="text-xs text-ink-faint">{istDay(r.invoiceDate)}</span></td>
+              <td className="p-2">{r.debitNote.number}</td>
+              <td className="p-2">{r.clientName}</td>
+              <td className="p-2 text-right">{inr(r.totals?.taxable)}</td>
+              <td className="p-2 text-right">{inr(r.totals ? r.totals.cgst + r.totals.sgst + r.totals.igst : null)}</td>
+              <td className="p-2 text-right">{inr(r.totals?.total)}</td>
+              <td className="p-2">{r.firstExportedAt ? <Badge tone="good">{istDay(r.firstExportedAt)}{r.exportCount > 1 ? ` ×${r.exportCount}` : ''}</Badge> : <Badge tone="warn">not yet</Badge>}</td>
+              <td className="p-2 text-right"><button className="text-accent underline" onClick={() => apiDownloadFile(`/credit-notes/${r._id}/credit-note.pdf`, 'credit-note.pdf')}>PDF</button></td>
+            </tr>
+          ))}
+          {shown.length === 0 && <tr><td colSpan={11} className="p-4 text-ink-faint">{view === 'never' ? 'Every issued credit note has been sent to the CA.' : 'No credit notes dated in this range.'}</td></tr>}
+        </tbody>
+      </table>
+    </Card>
+  )
+}

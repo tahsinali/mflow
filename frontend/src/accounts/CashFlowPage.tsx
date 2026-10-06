@@ -58,6 +58,7 @@ interface DisplayRow {
   fullySettled: boolean
   hasCommitted: boolean
   grnCredit: boolean
+  creditNote: boolean
   children: AccountEntryRow[]
 }
 
@@ -98,6 +99,7 @@ function buildRows(entries: AccountEntryRow[], tab: 'receivable' | 'payable', st
       fullySettled,
       hasCommitted: false,
       grnCredit: false,
+      creditNote: false,
       children,
     })
   }
@@ -114,6 +116,7 @@ function singleRow(e: AccountEntryRow, startOfToday: Date, invoiceNo?: string): 
     fullySettled: e.status === 'settled',
     hasCommitted: e.status === 'committed',
     grnCredit: e.source?.kind === 'grn_credit',
+    creditNote: e.source?.kind === 'credit_note',
     children: [e],
   }
 }
@@ -399,7 +402,7 @@ function Row({ r, tab, busy, expanded, onExpand, onToggle }: {
   const dueText = r.hasCommitted ? 'committed (awaiting receipt)'
     : r.dueDate ? `due ${fmtDate(r.dueDate)}` : ''
   const settleLabel = r.fullySettled ? 'Undo'
-    : r.grnCredit ? 'Mark applied'
+    : r.grnCredit || r.creditNote ? 'Mark applied'
     : tab === 'receivable' ? 'Mark received' : 'Mark paid'
 
   return (
@@ -413,6 +416,7 @@ function Row({ r, tab, busy, expanded, onExpand, onToggle }: {
           <p className={`text-sm truncate ${r.overdue ? 'text-bad font-semibold' : 'text-ink'}`}>
             {r.party}
             {r.grnCredit && <span className="ml-1.5 text-[10px] font-medium text-warn bg-warn-soft border border-warn rounded px-1 py-0.5">GRN credit</span>}
+            {r.creditNote && <span className="ml-1.5 text-[10px] font-medium text-warn bg-warn-soft border border-warn rounded px-1 py-0.5">Credit note{r.children[0]?.appliesTo?.invoiceNo ? ` · against ${r.children[0].appliesTo.invoiceNo}` : ''}</span>}
             {r.overdue && <span className="ml-1.5 text-[10px] font-semibold text-bad bg-bad-soft border border-bad rounded px-1 py-0.5">OVERDUE</span>}
           </p>
           <p className="text-[11px] text-ink-faint">

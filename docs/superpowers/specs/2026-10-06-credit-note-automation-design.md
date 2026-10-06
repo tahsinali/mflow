@@ -1,6 +1,6 @@
 # Credit notes from Moksh debit notes
 
-**Status:** DESIGN SETTLED 2026-10-06. Not built.
+**Status:** BUILT 2026-10-07 — all five slices. Slices 1–2 live in prod 2026-10-07; 3–5 merged after. See §Build notes.
 **Raised by:** Shobhit, 2026-10-06 — "when we send an invoice to Noice (Moksh enterprises), if there is a
 piece shortage or piece damage, they simply send back a debit note... if we do not create a credit note
 against it, it will add to our outward GST liability."
@@ -286,7 +286,7 @@ CN-covered shortfalls from the `grn_credit` computation — spreads the rule acr
    is worth knowing whether it ever actually happens before deciding how loudly.
 2. **Can `Credits Applied Bills` list more than one bill?** Six-for-six singletons so far. Fine for GST either way (the reference stays the
    original invoice), but the AR netting has to split — hence the array in §4.
-3. **`grn_credit` supersession** — confirm the provisional-then-cancel approach in §6.
+3. ~~`grn_credit` supersession~~ **Resolved in the build (see §Build notes): remainder, not cancel.**
 4. **Separately tracked, not part of this build:** `Bangalore_<PO>` in the GRN subject is a PO reference nothing
    currently reads — `parenPoRef`'s regex is `/\((\d{5,})\)/` and needs parentheses, so it only ever fires on
    the FirstClub `Po(139015)` shape. A free, more authoritative PO signal. `Bangalore_` is probably also a
@@ -306,3 +306,30 @@ CN-covered shortfalls from the `grn_credit` computation — spreads the rule acr
 5. **Flags + aging**, including the 30-November escalation.
 
 Slice 1 is independently valuable and carries none of the GST risk, so it can ship on its own.
+
+## Build notes (2026-10-07) — choices made while building, beyond D1–D26
+
+- **`grn_credit` keeps the remainder, it isn't cancelled (open item 3).** `reconcileReceivableCreditForPo` now
+  subtracts the totals of credit notes issued against the same PO (`debitNote.poNo`) and keeps only what is left;
+  under ₹1 it cancels (rounding between our reconciliation prices and their figures, not a gap). Cancelling
+  outright would have dropped the uncovered part of a partly-claimed shortfall. The rule lives in ONE place —
+  the grn_credit computation — and confirm re-derives it, so one shortfall is never credited twice.
+- **One AR entry per credit note** (`source.kind: 'credit_note'`, `appliesTo` = the first applied bill; any
+  further bills are named in the entry's note). Every debit note seen so far applies to exactly one bill, and
+  the ledger's unique (kind, id) key allows one entry per source. Split it if a multi-bill note ever appears.
+- **AR is booked best-effort at confirm and self-healed daily** by the sweep — a credit note, once numbered,
+  must stay issued even if the AR write fails.
+- **The aging sweep rides the finance digest's 07:00 cron** (`/accounts/sweep`) — no new Scheduler job. Flags:
+  `debit_note_unconfirmed` (≥ 7 days, warning), `credit_note_unexported` (its month is over → warning; past the
+  11th of the next month, the GSTR-1 due date → critical), `credit_note_deadline` (D20: ≤ 60 days warning,
+  ≤ 14 critical). One open flag per (type, credit note), escalated in place; critical pages the D18 roles.
+- **Deadline supply date:** the original invoice once confirmed; while waiting, the PO's EARLIEST dispatch to
+  that client (the conservative choice — an April debit note for a March supply belongs to the earlier FY).
+- **Export schedule CSV is in GSTR-1 Table 9B column order** (recipient GSTIN, name, note no/date, type C, place
+  of supply, reverse charge N, Regular B2B, value, rate, taxable, IGST/CGST/SGST, cess) plus the original invoice
+  and debit-note trail. Dates DD-MM-YYYY, credit-note dates in IST.
+- **`archiver@5.3.2`**, the copy `exceljs` already installed — declared directly with a one-line lockfile edit
+  and a local type shim, so no package changed.
+- **D10 purchase returns:** a debit note whose Discrepancy Type reads as a return (`return` / `RTV` / `PRN`) is
+  parked with reason `purchase_return` ("raise by hand, book the stock back in"). No return sample has been seen
+  — revisit the pattern when one arrives.
