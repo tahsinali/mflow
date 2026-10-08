@@ -6,6 +6,7 @@ import { parseGrnXlsx, parseGrnCsv } from '../services/grnParseXlsx'
 import { resolveGrnToPo, resolvePoForClient } from '../services/grnMatch'
 import { commitGrn, poDispatchedLines } from '../services/grnReceipt'
 import { checkGrnSkus } from '../services/grnSkuValidate'
+import { fileGrnDocument, normGstin } from '../services/grnDocument'
 import GrnParseCache from '../models/GrnParseCache'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { shortNameMap } from '../services/clientShortNames'
@@ -47,7 +48,7 @@ router.post('/resolve', requireAuth, async (req, res) => {
       }
       await GrnParseCache.updateOne(
         { orgId, fileHash },
-        { $set: { fileUrl: fileUrl ?? null, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedClient: parsed.client, parsedLines: parsed.lines, createdAt: new Date() } },
+        { $set: { fileUrl: fileUrl ?? null, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedClient: parsed.client, parsedLines: parsed.lines, grnNumber: parsed.grnNumber ?? null, grnDate: parsed.grnDate ?? null, createdAt: new Date() } },
         { upsert: true },
       )
       const r = await resolveGrnToPo(orgId, parsed, fileHash, fileUrl)
@@ -84,6 +85,13 @@ router.post('/resolve', requireAuth, async (req, res) => {
   res.json({ results })
 })
 
+// The cached parse in ParsedGrn shape (billing fields included) — never the request body.
+const parsedFromCache = (c: any): ParsedGrn => ({
+  poNumber: c.parsedPoNumber ?? null, invoiceNos: c.parsedInvoiceNos ?? [],
+  client: { name: c.parsedClient?.name ?? null, gstin: c.parsedClient?.gstin ?? null },
+  lines: c.parsedLines ?? [], grnNumber: c.grnNumber ?? null, grnDate: c.grnDate ?? null,
+})
+
 // Phase 2: commit reviewed rows. Parse comes from the cache (NOT the body) → tamper-proof quantities.
 router.post('/commit', requireAuth, async (req, res) => {
   if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
@@ -94,6 +102,25 @@ router.post('/commit', requireAuth, async (req, res) => {
     const fileHash = String(it?.fileHash ?? '')
     const typedPoNumber = String(it?.poNumber ?? '').trim()
     const clientGstin = String(it?.clientGstin ?? '').trim()
+    // Billing-only: the GRN's PO isn't in MFlow (PO ingestion was missed). It still counts on B2B Billing — filed
+    // to GrnDocument only, never to a GrnReceipt (no PO to reconcile against). Spec 2026-10-08 §4.
+    if (it?.billingOnly === true) {
+      if (!fileHash) { results.push({ fileHash, ok: false, error: 'bad_request' }); continue }
+      try {
+        const cached = await GrnParseCache.findOne({ orgId, fileHash }).lean() as any
+        if (!cached) { results.push({ fileHash, ok: false, error: 'parse_expired' }); continue }
+        const r = await fileGrnDocument({
+          orgId, parsed: parsedFromCache(cached), fileHash, fileUrl: cached.fileUrl ?? null, source: 'upload',
+          uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null, fallbackGstin: normGstin(clientGstin),
+        })
+        if (r.ok) await GrnParseCache.deleteOne({ orgId, fileHash })
+        results.push(r.ok ? { fileHash, ok: true, billingOnly: true } : { fileHash, ok: false, error: r.error === 'duplicate' ? 'duplicate_grn' : r.error })
+      } catch (err) {
+        console.error('[grn commit billing-only]', err)
+        results.push({ fileHash, ok: false, error: 'grn_commit_failed' })
+      }
+      continue
+    }
     if (!fileHash || !typedPoNumber || !clientGstin) { results.push({ fileHash, ok: false, error: 'bad_request' }); continue }
     try {
       // Canonicalize the operator-typed PO number against the org's real POs BEFORE committing — an
@@ -110,7 +137,17 @@ router.post('/commit', requireAuth, async (req, res) => {
         parsedInvoiceNos: cached.parsedInvoiceNos ?? [],
         parsedLines: cached.parsedLines ?? [],
       }, it?.confirmDuplicate === true)   // operator ticked "add anyway" past the content-dup warning
-      if (r.ok) await GrnParseCache.deleteOne({ orgId, fileHash })
+      if (r.ok) {
+        // Also file it for B2B Billing. Non-fatal: the PO commit already succeeded; the backfill re-runs it.
+        try {
+          await fileGrnDocument({
+            orgId, parsed: parsedFromCache(cached), fileHash, fileUrl: cached.fileUrl ?? null, source: 'upload',
+            uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
+            poNumber, fallbackGstin: clientGstin,
+          })
+        } catch (e) { console.error('[grn commit billing]', e) }
+        await GrnParseCache.deleteOne({ orgId, fileHash })
+      }
       results.push({ fileHash, ...r })
     } catch (err) {
       console.error('[grn commit]', err)

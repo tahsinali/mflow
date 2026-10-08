@@ -16,7 +16,7 @@ interface Row {
   skuValidation?: { unknown: { clientSku: string; suggestion: string | null }[] }   // parsed SKUs not in the client's master (likely LLM mis-reads)
   // operator edits:
   poNumber: string; clientGstin: string
-  committed?: 'ok' | string    // 'ok' or an error code
+  committed?: 'ok' | 'billing' | string    // 'ok', 'billing' (counted on B2B Billing only — PO not in MFlow), or an error code
   receiptId?: string           // the GrnReceipt this committed into — lets the row offer an inline "Undo"
 }
 
@@ -30,6 +30,8 @@ function friendlyGrnError(code: string): string {
   if (code === 'po_not_found') return "That PO number doesn't match any PO for this client — check the number and GSTIN."
   if (code === 'parse_expired') return 'Parse expired — re-select this file and try again.'
   if (code === 'same_po') return 'That is already the PO this document is filed under.'
+  if (code === 'no_client') return 'No client GSTIN on the document — type the client GSTIN, then try again.'
+  if (code === 'duplicate_grn') return 'This GRN is already counted on B2B Billing.'
   return code
 }
 
@@ -118,7 +120,21 @@ export default function GrnUploadFormPage() {
     } catch (e) { setErr(String((e as Error).message ?? e)) }
   }
 
-  const canCommit = (r: Row) => r.resolution !== 'duplicate' && !!r.poNumber.trim() && !!r.clientGstin.trim() && r.committed !== 'ok'
+  // The GRN's PO was never entered in MFlow (PO ingestion missed). Count it on B2B Billing anyway — the GRN is the
+  // billing source of truth — without attaching it to any PO. Uses the GSTIN printed on the GRN, else the typed one.
+  async function fileBillingOnly(i: number) {
+    const row = rows[i]
+    setBusy(true); setErr('')
+    try {
+      const { results } = await apiPost<{ results: { fileHash: string; ok: boolean; error?: string }[] }>('/grn/commit',
+        { items: [{ fileHash: row.fileHash, billingOnly: true, clientGstin: row.clientGstin.trim() }] })
+      const res = results[0]
+      setRows(rs => rs.map((r, j) => j === i ? { ...r, committed: res?.ok ? 'billing' : (res?.error ?? 'failed') } : r))
+    } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setBusy(false) }
+  }
+
+  const done = (r: Row) => r.committed === 'ok' || r.committed === 'billing'
+  const canCommit = (r: Row) => r.resolution !== 'duplicate' && !!r.poNumber.trim() && !!r.clientGstin.trim() && !done(r)
 
   async function commitAll() {
     setBusy(true); setErr('')
@@ -137,7 +153,7 @@ export default function GrnUploadFormPage() {
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <h1 className="text-lg font-semibold mb-1">Upload GRN</h1>
-      <p className="text-xs text-ink-faint mb-3">Drop one or many client GRNs (PDF, Excel, or CSV). Each is matched to its PO by the PO number on the document. Fix any that can't be matched — or hit "change" to correct one the system matched wrongly — then commit. Reconciliation and PO close-out live on the <a href="/sales-order-dispatcher" className="text-accent hover:underline">Sales Order Dispatcher</a>.</p>
+      <p className="text-xs text-ink-faint mb-3">Drop one or many client GRNs (PDF, Excel, or CSV). Each is matched to its PO by the PO number on the document. Fix any that can't be matched — or hit "change" to correct one the system matched wrongly — then commit. If the PO was never entered in MFlow, "bill only" still counts the GRN on B2B Billing. Reconciliation and PO close-out live on the <a href="/sales-order-dispatcher" className="text-accent hover:underline">Sales Order Dispatcher</a>.</p>
 
       <label className="inline-block px-3 py-2 rounded bg-ink text-canvas text-sm cursor-pointer">
         {busy ? 'Working…' : 'Choose GRN files'}
@@ -222,6 +238,8 @@ export default function GrnUploadFormPage() {
                               <span className="text-good">✓ committed</span>
                               {r.receiptId && <button type="button" className="text-xs text-accent hover:underline" onClick={() => undoRowCommit(i)}>Undo</button>}
                             </>
+                          : r.committed === 'billing'
+                            ? <span className="text-good" title="Not attached to any PO — enter the PO in MFlow to reconcile it">✓ counted on B2B Billing</span>
                           : r.committed === 'duplicate_content'
                             ? <span className="text-warn">looks like a duplicate · <button type="button" className="underline hover:no-underline" disabled={busy} onClick={() => confirmDuplicate(r.fileHash)}>add anyway</button></span>
                           : r.committed ? <span className="text-bad">{friendlyGrnError(r.committed)}</span>
@@ -229,7 +247,12 @@ export default function GrnUploadFormPage() {
                           : r.error === 'debit_note_not_grn' ? <span className="text-bad">this is a debit note, not a GRN — upload it on Credit Notes</span>
                           : r.error ? <span className="text-bad">{r.error}</span>
                           : <span className="text-ink-faint">ready</span>}
-                        {r.committed !== 'ok' && (
+                        {r.resolution === 'no_po' && !done(r) && !r.error && (
+                          <button type="button" className="text-xs text-accent hover:underline whitespace-nowrap" disabled={busy}
+                            title="The PO was never entered in MFlow. Count this GRN on B2B Billing without attaching it to a PO."
+                            onClick={() => fileBillingOnly(i)}>PO not in MFlow — bill only</button>
+                        )}
+                        {!done(r) && (
                           <button type="button" className="text-xs text-ink-faint hover:text-bad" title="Remove this file from the list — wrong file, or you've decided not to file it"
                             onClick={() => removeRow(i)}>✕</button>
                         )}

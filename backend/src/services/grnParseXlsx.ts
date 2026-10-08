@@ -55,7 +55,24 @@ const INVOICE_HEADERS = new Set([
   'supplier invoice', 'supplier invoice no', 'supplier invoice number', 'supplier_invoice_no',
 ])
 
-interface GrnCols { sku: number; qty: number; po?: number; batch?: number; damaged?: number; rejected?: number; invoice?: number }
+// Billing columns (spec 2026-10-08): the GRN is the billing source of truth, so its own rate/GST/dates are read
+// when the sheet carries them. Absent columns leave the fields unset (the line is then unpriced, never guessed).
+const RATE_HEADERS = new Set(['unit rate', 'rate', 'unit price', 'price', 'basic rate', 'unit_price', 'unit_rate', 'landing rate', 'cost price', 'unit cost'])
+const GST_HEADERS = new Set(['gst', 'gst %', 'gst%', 'gst rate', 'gst_rate', 'tax %', 'tax rate', 'tax_rate', 'igst %', 'igst rate'])
+const AMOUNT_HEADERS = new Set(['total grn amount', 'amount', 'total', 'total amount', 'line total', 'total value', 'value', 'amount incl gst', 'total_amount', 'grn value', 'grn amount'])
+// Hyperpure prints a GST-INCLUSIVE "Landing Rate - GRN" plus the per-unit "Tax Amount" inside it (72 = 68.57 + 3.43
+// at 5%), so the ex-GST rate and GST % are derived from the pair.
+const INCL_RATE_HEADERS = new Set(['landing rate - grn'])
+const UNIT_TAX_HEADERS = new Set(['tax amount'])
+const INVOICE_DATE_HEADERS = new Set(['invoice date', 'invoice_date', 'vendor invoice date', 'supplier invoice date', 'inv date'])
+const GRN_NO_HEADERS = new Set(['grn number', 'grn no', 'grn_number', 'grn_no', 'grn id', 'grn_id', 'grn'])
+const GRN_DATE_HEADERS = new Set(['grn date', 'grn_date', 'received date', 'receipt date', 'grn created at', 'received_date'])
+const GSTIN_HEADERS = new Set(['gstin', 'buyer gstin', 'client gstin', 'customer gstin', 'gstin no', 'buyer_gstin'])
+
+interface GrnCols {
+  sku: number; qty: number; po?: number; batch?: number; damaged?: number; rejected?: number; invoice?: number
+  rate?: number; gst?: number; amount?: number; inclRate?: number; unitTax?: number; invoiceDate?: number; grnNo?: number; grnDate?: number; gstin?: number
+}
 
 // Locate the GRN columns in a worksheet's header row (row 1). Returns null when the required columns
 // (SKU + received quantity) aren't both present — i.e. this isn't the GRN sheet. When both the exact
@@ -71,6 +88,15 @@ function findGrnColumns(ws: ExcelJS.Worksheet): GrnCols | null {
     if (DMG_HEADERS.has(h) && col.damaged == null) col.damaged = c
     if (REJ_HEADERS.has(h) && col.rejected == null) col.rejected = c
     if (INVOICE_HEADERS.has(h) && col.invoice == null) col.invoice = c
+    if (RATE_HEADERS.has(h) && col.rate == null) col.rate = c
+    if (GST_HEADERS.has(h) && col.gst == null) col.gst = c
+    if (AMOUNT_HEADERS.has(h) && (col.amount == null || h === 'total grn amount')) col.amount = c
+    if (INCL_RATE_HEADERS.has(h) && col.inclRate == null) col.inclRate = c
+    if (UNIT_TAX_HEADERS.has(h) && col.unitTax == null) col.unitTax = c
+    if (INVOICE_DATE_HEADERS.has(h) && col.invoiceDate == null) col.invoiceDate = c
+    if (GRN_NO_HEADERS.has(h) && col.grnNo == null) col.grnNo = c
+    if (GRN_DATE_HEADERS.has(h) && col.grnDate == null) col.grnDate = c
+    if (GSTIN_HEADERS.has(h) && col.gstin == null) col.gstin = c
   })
   if (col.sku == null || col.qty == null) return null
   return col as GrnCols
@@ -89,8 +115,10 @@ function parseGrnFromWorkbook(wb: ExcelJS.Workbook): ParsedGrn {
   }
   if (!ws || !col) return normalizeParsedGrn({ lines: [] })   // no GRN sheet → routes to review
 
-  const lines: { clientSku: string; batchCode?: string | null; receivedQty: number; damagedQty?: number | null; rejectedQty?: number | null }[] = []
+  const lines: Record<string, unknown>[] = []
   const poSet = new Set<string>()
+  const grnNos = new Set<string>(), grnDates = new Set<string>(), gstins = new Set<string>()
+  const text = (r: ExcelJS.Row, c: number | undefined) => c ? cellText(r.getCell(c).value) : ''
   const invoiceSet = new Map<string, string>()   // normalised → first printed form
   for (let r = 2; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
@@ -102,19 +130,42 @@ function parseGrnFromWorkbook(wb: ExcelJS.Workbook): ParsedGrn {
       if (normInvoiceNo(inv) && !invoiceSet.has(normInvoiceNo(inv))) invoiceSet.set(normInvoiceNo(inv), inv)
     }
     if (!sku || qty == null) continue        // blank / incomplete row → skip (mirrors PDF junk-line drop)
-    lines.push({
+    if (text(row, col.grnNo)) grnNos.add(text(row, col.grnNo))
+    if (text(row, col.grnDate)) grnDates.add(text(row, col.grnDate))
+    if (text(row, col.gstin)) gstins.add(text(row, col.gstin).toUpperCase())
+    const line: Record<string, unknown> = {
       clientSku: sku, receivedQty: qty,
       batchCode: col.batch ? (cellText(row.getCell(col.batch).value) || null) : null,
       damagedQty: col.damaged ? cellNum(row.getCell(col.damaged).value) : null,
       rejectedQty: col.rejected ? cellNum(row.getCell(col.rejected).value) : null,
-    })
+    }
+    // Billing fields go through normalizeParsedGrn's own cleaning (dates day-first, ₹/%/commas stripped).
+    if (col.invoice && text(row, col.invoice)) line.invoiceNo = text(row, col.invoice)
+    if (col.invoiceDate) line.invoiceDate = text(row, col.invoiceDate)
+    if (col.rate) line.unitRate = text(row, col.rate)
+    if (col.gst) line.gstRate = text(row, col.gst)
+    if (col.amount) line.lineAmount = text(row, col.amount)
+    if (col.rate == null && col.inclRate && col.unitTax) {
+      const incl = cellNum(row.getCell(col.inclRate).value), tax = cellNum(row.getCell(col.unitTax).value)
+      if (incl != null && tax != null && incl > tax && tax >= 0) {
+        line.unitRate = Math.round((incl - tax) * 10000) / 10000
+        line.gstRate = Math.round(tax / (incl - tax) * 100 * 100) / 100
+      }
+    }
+    lines.push(line)
   }
 
   // Multi-PO guard: exactly one distinct po_number → use it; zero → null; MORE than one → null, so the
   // orchestrator sends it to a human rather than mis-filing every line under whichever PO appeared first.
   const poNumber = poSet.size === 1 ? [...poSet][0] : null
   // Every distinct invoice number cited — a GRN can receipt several dispatches of the PO.
-  return normalizeParsedGrn({ poNumber, invoiceNos: [...invoiceSet.values()], client: { name: null, gstin: null }, lines })
+  // GRN number/date/GSTIN are document-level; a sheet that mixes several of one is a consolidated export, so the
+  // field is left null rather than picking one (GSTIN null ⇒ the caller falls back to the matched PO's client).
+  const one = (s: Set<string>) => s.size === 1 ? [...s][0] : null
+  return normalizeParsedGrn({
+    poNumber, invoiceNos: [...invoiceSet.values()], client: { name: null, gstin: one(gstins) }, lines,
+    grnNumber: one(grnNos), grnDate: one(grnDates),
+  })
 }
 
 export async function parseGrnXlsx(base64Xlsx: string): Promise<ParsedGrn> {

@@ -37,8 +37,25 @@ test('parseGrnXlsx: maps Item Code / po_number / Quantity-GRN into ParsedGrn lin
   expect(out.poNumber).toBe('41693910005202')
   expect(out.client).toEqual({ name: null, gstin: null })   // not in the sheet
   expect(out.lines).toEqual([
-    { clientSku: '10223805', batchCode: null, receivedQty: 15, damagedQty: null, rejectedQty: null },
-    { clientSku: '10223391', batchCode: null, receivedQty: 13, damagedQty: null, rejectedQty: null },
+    // Billing fields: ex-GST rate + GST % derived from the GST-inclusive landing rate and its per-unit tax; the
+    // printed "Total GRN Amount" is the line value.
+    { clientSku: '10223805', batchCode: null, receivedQty: 15, damagedQty: null, rejectedQty: null, unitRate: 68.57, gstRate: 5, lineAmount: 1080 },
+    { clientSku: '10223391', batchCode: null, receivedQty: 13, damagedQty: null, rejectedQty: null, unitRate: 85, gstRate: 5, lineAmount: 1160.25 },
+  ])
+})
+
+test('parseGrnXlsx: plain billing columns (rate, GST %, invoice no/date, GRN no/date, GSTIN) are read day-first', async () => {
+  const out = await parseGrnXlsx(await xlsxBase64({
+    headers: ['SKU', 'Qty', 'PO Number', 'Invoice No', 'Invoice Date', 'Rate', 'GST %', 'Amount', 'GRN No', 'GRN Date', 'GSTIN'],
+    rows: [
+      ['A1', 4, 'PO9', 'MS/0412', '05/09/2026', '₹100.00', '5%', '420', 'G-77', '06/09/2026', '29aapcm0407k1z7'],
+      ['A2', 1, 'PO9', 'MS/0413', '07/09/2026', 50, 18, 59, 'G-77', '06/09/2026', '29AAPCM0407K1Z7'],
+    ],
+  }))
+  expect(out).toMatchObject({ poNumber: 'PO9', grnNumber: 'G-77', grnDate: '2026-09-06', client: { gstin: '29AAPCM0407K1Z7' }, invoiceNos: ['MS/0412', 'MS/0413'] })
+  expect(out.lines.map(l => [l.invoiceNo, l.invoiceDate, l.unitRate, l.gstRate, l.lineAmount])).toEqual([
+    ['MS/0412', '2026-09-05', 100, 5, 420],
+    ['MS/0413', '2026-09-07', 50, 18, 59],
   ])
 })
 

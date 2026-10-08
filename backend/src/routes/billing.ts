@@ -3,17 +3,20 @@ import mongoose from 'mongoose'
 import { requireAuth, hasRole } from '../middleware/auth'
 import GrnReceipt from '../models/GrnReceipt'
 import Challan from '../models/Challan'
+import GrnDocument from '../models/GrnDocument'
+import { normGrnDate } from '../services/grnParse'
 import { buildBillingRegister } from '../services/billingRegister'
 import { candidateChallans, resolveMismatchFlags, isPlaceholderInvoiceNo } from '../services/invoiceAttribution'
 
-// B2B Billing register (spec 2026-09-15-b2b-billing-register-design.md). plant_manager ONLY — it is all ₹,
+// B2B Billing register (spec 2026-10-08-b2b-billing-grn-source-of-truth.md; GRN-first rows replaced the
+// challan-first rows of 2026-09-15-b2b-billing-register-design.md). plant_manager ONLY — it is all ₹,
 // matching the rupee redaction on /challans/grn-overview and the Channel Sales gate.
 const router = Router()
 const canView = (res: any) => hasRole(res, 'plant_manager')
 const isId = (s: unknown): s is string => typeof s === 'string' && mongoose.Types.ObjectId.isValid(s)
 
-// Invoice rows + unattributed GRN rows for challans dispatched in [from, to). Filtering and totals are
-// client-side — a month is a few hundred rows at most.
+// Invoice rows (GRN and/or dispatch) dated in [from, to) by invoice date → GRN date → dispatch date, plus GRN lines
+// with no readable date at all. Filtering and totals are client-side — a month is a few hundred rows at most.
 router.get('/register', requireAuth, async (req, res) => {
   if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   const from = new Date(String(req.query.from ?? ''))
@@ -24,6 +27,32 @@ router.get('/register', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[billing register]', err)
     res.status(500).json({ error: 'register_failed' })
+  }
+})
+
+// Date a GRN line that carried neither an invoice date nor a GRN date (spec 2026-10-08 §5). Body:
+//   { grnDocId, lineIdx, date: 'YYYY-MM-DD' }. Atomic on the line still being undated — a second click, or a line
+//   dated meanwhile, gets 409 stale instead of a silent overwrite.
+router.post('/grn-line-date', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const b = req.body ?? {}
+  const idx = Number(b.lineIdx)
+  const date = typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? normGrnDate(b.date) : null
+  if (!isId(b.grnDocId) || !Number.isInteger(idx) || idx < 0 || idx > 500 || !date) return res.status(400).json({ error: 'bad_request' })
+  try {
+    // The "still undated" condition is an $expr on the indexed element: a dotted `lines.N.invoiceDate: null` filter
+    // ALSO matches through every array element (none has a field "N" → missing → null), so it would always pass and
+    // turn this into a blind overwrite.
+    const r = await GrnDocument.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(b.grnDocId), orgId: res.locals.orgId,
+        $expr: { $and: [{ $gt: [{ $size: '$lines' }, idx] }, { $eq: [{ $ifNull: [{ $let: { vars: { l: { $arrayElemAt: ['$lines', idx] } }, in: '$$l.invoiceDate' } }, null] }, null] }] } },
+      { $set: { [`lines.${idx}.invoiceDate`]: date, [`lines.${idx}.dateSetBy`]: res.locals.uid, updatedAt: new Date() } },
+    )
+    if (!r.modifiedCount) return res.status(409).json({ error: 'stale' })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[billing grn-line-date]', err)
+    res.status(500).json({ error: 'line_date_failed' })
   }
 })
 

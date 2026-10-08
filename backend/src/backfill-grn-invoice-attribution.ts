@@ -1,10 +1,7 @@
 import 'dotenv/config'
 import mongoose from 'mongoose'
 import GrnReceipt from './models/GrnReceipt'
-import { pdfHash } from './services/poDedup'
-import { parseGrnPdf, type ParsedGrn } from './services/grnParse'
-import { parseGrnXlsx } from './services/grnParseXlsx'
-import { fetchInboundPdfBase64, fetchInboundXlsxBase64 } from './services/resendInbound'
+import { rereadGrnUpload } from './services/grnReread'
 import { attributeReceiptUploads } from './services/invoiceAttribution'
 
 // Backfill per-invoice GRN attribution for GRNs filed before the B2B Billing register existed
@@ -30,26 +27,7 @@ const ORG = (args.find(a => a.startsWith('--org='))?.split('=')[1]) || 'millstor
 const SINCE_RAW = args.find(a => a.startsWith('--since='))?.split('=')[1]
 const SINCE = SINCE_RAW ? new Date(SINCE_RAW + 'T00:00:00.000Z') : null
 
-async function readUpload(g: any): Promise<ParsedGrn | 'no_source' | 'hash_mismatch'> {
-  let base64: string | null = null
-  let isXlsx = false
-  if (g.fileUrl) {
-    const resp = await fetch(g.fileUrl)
-    if (!resp.ok) return 'no_source'
-    base64 = Buffer.from(await resp.arrayBuffer()).toString('base64')
-    isXlsx = /\.(xlsx|xls)(\?|%3F|$)/i.test(g.fileUrl)
-  } else if (g.sourceEmailId && process.env.RESEND_API_KEY) {
-    const x = await fetchInboundXlsxBase64(g.sourceEmailId, process.env.RESEND_API_KEY)
-    if (x && pdfHash(x.base64) === g.fileHash) { base64 = x.base64; isXlsx = true }
-    else {
-      const p = await fetchInboundPdfBase64(g.sourceEmailId, process.env.RESEND_API_KEY)
-      base64 = p?.base64 ?? null
-    }
-  }
-  if (!base64) return 'no_source'
-  if (pdfHash(base64) !== g.fileHash) return 'hash_mismatch'
-  return isXlsx ? parseGrnXlsx(base64) : parseGrnPdf(base64)
-}
+const readUpload = rereadGrnUpload
 
 async function main() {
   const uri = process.env.MONGODB_URI

@@ -8,6 +8,7 @@ import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
+import GrnDocument from './models/GrnDocument'
 import { pdfHash } from './services/poDedup'
 import { resolveInboundOrg, processInboundGrn } from './services/inboundGrn'
 import * as emailModule from './services/email'
@@ -270,4 +271,57 @@ test('a forwarding confirmation for a mailbox NOT on the allowlist is not relaye
   expect(spy.mock.calls[0][0]).toEqual(['ops@millstory.in'])
   expect(spy.mock.calls[0][3]).not.toContain('Confirmation code: 1')   // the code itself never goes out
   spy.mockRestore()
+})
+
+// ---- B2B Billing: every readable GRN is filed to GrnDocument (spec 2026-10-08) ----------------------
+
+const GSTIN = '29AAPCM0407K1Z7'
+const priced = (po: string | null, sku = 'S1'): ParsedGrn => ({
+  poNumber: po, client: { name: 'Acme', gstin: GSTIN }, grnNumber: 'GRN-9', grnDate: '2026-09-04',
+  lines: [{ clientSku: sku, receivedQty: 4, invoiceNo: 'MS/1', invoiceDate: '2026-09-03', unitRate: 100, gstRate: 5 }],
+})
+
+test('a GRN whose PO is not in MFlow is counted on billing with NO email, and no GrnReceipt', async () => {
+  await connectDB(); await seedOrgA(); await seedPoA()
+  await Organization.updateOne({ slug: 'A' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+  const out = await processInboundGrn({ emailId: 'em_b1', from: 'ap@acme.com', to: ['grn@in.millstory.in'] }, { ...deps, parsePdf: async () => priced('PO-MISSED') })
+  expect(out).toEqual({ status: 'billed', reason: 'no_po' })
+  expect(spy).not.toHaveBeenCalled()
+  expect(await GrnReceipt.countDocuments({ orgId: 'A' })).toBe(0)
+  const d = await GrnDocument.findOne({ orgId: 'A' }).lean() as any
+  expect(d).toMatchObject({ clientGstin: GSTIN, poNumber: null, parsedPoNumber: 'PO-MISSED', grnNumber: 'GRN-9', grnDate: '2026-09-04', source: 'inbound_email', sourceEmailId: 'em_b1' })
+  expect(d.lines[0]).toMatchObject({ invoiceNo: 'MS/1', invoiceKey: 'MS1', invoiceDate: '2026-09-03', qty: 4, value: 420, priceSource: 'grn' })
+  // A re-forward (new bytes, same printed GRN number) is not double-counted.
+  const again = await processInboundGrn({ emailId: 'em_b2', from: 'ap@acme.com', to: ['grn@in.millstory.in'] },
+    { ...deps, fetchPdf: async () => ({ filename: 'g.pdf', base64: B64 + 'x' }), parsePdf: async () => priced('PO-MISSED') })
+  expect(again.status).toBe('billed')
+  expect(await GrnDocument.countDocuments({ orgId: 'A' })).toBe(1)
+  spy.mockRestore()
+})
+
+test('a matched GRN is filed to both GrnReceipt and GrnDocument; a SKU-guarded one still emails but is billed', async () => {
+  await connectDB(); await seedOrgA(); await seedPoA()
+  await Organization.updateOne({ slug: 'A' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+  const ok = await processInboundGrn({ emailId: 'em_b3', from: 'ap@acme.com', to: ['grn@in.millstory.in'] }, { ...deps, parsePdf: async () => priced('PO1') })
+  expect(ok.status).toBe('committed')
+  expect(await GrnDocument.findOne({ orgId: 'A', poNumber: 'PO1' })).not.toBeNull()
+
+  spy.mockClear()
+  const guarded = await processInboundGrn({ emailId: 'em_b4', from: 'ap@acme.com', to: ['grn@in.millstory.in'] },
+    { ...deps, fetchPdf: async () => ({ filename: 'g.pdf', base64: B64 + 'y' }), parsePdf: async () => ({ ...priced('PO1', 'WRONG9'), grnNumber: 'GRN-10' }) })
+  expect(guarded).toMatchObject({ status: 'review', reason: 'sku_mismatch' })
+  expect(spy).toHaveBeenCalledOnce()
+  expect(spy.mock.calls[0][3]).toContain('already counted on B2B Billing')
+  expect(await GrnDocument.countDocuments({ orgId: 'A' })).toBe(2)
+  spy.mockRestore()
+})
+
+test('a GRN with no readable GSTIN and no matched PO still goes to a human (not silently dropped)', async () => {
+  await connectDB(); await seedOrgA(); await seedPoA()
+  const out = await processInboundGrn({ emailId: 'em_b5', from: 'ap@acme.com', to: ['grn@in.millstory.in'] },
+    { ...deps, parsePdf: async () => ({ ...priced('PO-MISSED'), client: { name: 'Acme', gstin: null } }) })
+  expect(out).toEqual({ status: 'review', reason: 'no_po' })
+  expect(await GrnDocument.countDocuments({ orgId: 'A' })).toBe(0)
 })
