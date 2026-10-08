@@ -215,3 +215,44 @@ test('a corrected upload supersedes a parked row with the same note number; a di
   expect(await ingestDebitNote(org, { base64: Buffer.from('%PDF third').toString('base64'), source: 'upload', subjectClass: null, quiet: true }, async () => DN))
     .toMatchObject({ status: 'skipped', reason: 'duplicate_number' })
 })
+
+// ---- entering a missing invoice number (the original dispatch has no real number yet) --------------------
+
+test('a placeholder dispatch on the PO takes a typed invoice number, then confirms citing it', async () => {
+  await connectDB(); const id = await seed({ originalInvoiceNo: 'GRNDISP-BLRPO150917' })
+  const before = await request(app).get(`/api/credit-notes/${id}`).set('Authorization', tok(['ops_manager']))
+  expect(before.body.candidates.find((c: any) => c.challanId === ORIGINAL_ID).invoiceNo).toBeNull()
+  const r = await request(app).post(`/api/credit-notes/${id}/invoice-no`).set('Authorization', tok(['ops_manager'])).send({ challanId: ORIGINAL_ID, invoiceNo: ' MS1150 ' })
+  expect(r.body).toEqual({ ok: true })
+  expect(await Challan.findById(ORIGINAL_ID).lean()).toMatchObject({ externalInvoiceNo: 'MS1150', invoiceNoSource: 'credit_note', invoiceNoSetBy: 'u1' })
+  const after = await request(app).get(`/api/credit-notes/${id}`).set('Authorization', tok(['ops_manager']))
+  expect(after.body.candidates.find((c: any) => c.challanId === ORIGINAL_ID).invoiceNo).toBe('MS1150')
+  const ok = await request(app).post(`/api/credit-notes/${id}/confirm`).set('Authorization', tok(['ops_manager'])).send({ challanId: ORIGINAL_ID })
+  expect(ok.body).toEqual({ ok: true, creditNoteNo: 'CN/26-27/0001' })
+  expect(await CreditNote.findById(id).lean()).toMatchObject({ invoiceNo: 'MS1150' })
+})
+
+test('a blank-numbered dispatch is filled too', async () => {
+  await connectDB(); const id = await seed({ originalInvoiceNo: '' })
+  const r = await request(app).post(`/api/credit-notes/${id}/invoice-no`).set('Authorization', tok(['accountant'])).send({ challanId: ORIGINAL_ID, invoiceNo: 'MS1150' })
+  expect(r.status).toBe(200)
+  expect(await Challan.findById(ORIGINAL_ID).lean()).toMatchObject({ externalInvoiceNo: 'MS1150' })
+})
+
+test('entering an invoice number is fill-only, candidate-only, duplicate-proof and role-gated', async () => {
+  await connectDB(); const id = await seed({ originalInvoiceNo: 'GRNDISP-BLRPO150917' })
+  const post = (body: any, roles = ['ops_manager']) => request(app).post(`/api/credit-notes/${id}/invoice-no`).set('Authorization', tok(roles)).send(body)
+  expect((await post({ challanId: ORIGINAL_ID, invoiceNo: 'MS1150' }, ['supervisor'])).status).toBe(403)
+  expect((await post({ challanId: ORIGINAL_ID, invoiceNo: 'GRNDISP-9' })).body).toEqual({ error: 'invalid_invoice_no' })
+  expect((await post({ challanId: ORIGINAL_ID, invoiceNo: 'MSABC' })).body).toEqual({ error: 'invalid_invoice_no' })
+  // MS1165 is on another dispatch (spacing/case don't hide it); APPLIED_ID isn't on this debit note's PO.
+  expect((await post({ challanId: ORIGINAL_ID, invoiceNo: 'ms 1165' })).body).toEqual({ error: 'duplicate_invoice_no' })
+  expect((await post({ challanId: APPLIED_ID, invoiceNo: 'MS1150' })).body).toEqual({ error: 'challan_not_candidate' })
+  expect(await Challan.findById(ORIGINAL_ID).lean()).toMatchObject({ externalInvoiceNo: 'GRNDISP-BLRPO150917' })
+  // A real number is never overwritten.
+  expect((await post({ challanId: ORIGINAL_ID, invoiceNo: 'MS1150' })).status).toBe(200)
+  expect((await post({ challanId: ORIGINAL_ID, invoiceNo: 'MS1151' })).body).toEqual({ error: 'invoice_no_already_set' })
+  // Only while the debit note is awaiting confirmation.
+  await CreditNote.updateOne({ _id: id }, { $set: { status: 'rejected' } })
+  expect((await post({ challanId: ORIGINAL_ID, invoiceNo: 'MS1152' })).body).toEqual({ error: 'not_awaiting' })
+})

@@ -155,17 +155,21 @@ export async function candidateChallans(orgId: string, poNumber: string, clientG
   return docs.map(d => ({ challanId: String(d._id), externalInvoiceNo: d.externalInvoiceNo ?? null, units: byChallan.get(String(d._id))! }))
 }
 
-// Fill a placeholder invoice number from a GRN. Atomic + conditional on the placeholder still being there, and
-// refused when another challan in the org already carries that number (a duplicate would corrupt AR).
+// Fill a placeholder invoice number — from a GRN, or typed on the Credit Notes screen. Atomic + conditional on
+// the placeholder still being there, and refused when another challan in the org already answers to that
+// number (a duplicate would corrupt AR). Compared on normalised keys, so "MS 0750" collides with "MS0750" and
+// with a batch field "MS0749 MS0750".
 export async function writeBackInvoiceNo(
   orgId: string, challanId: string, from: string | null, to: string, setBy: string,
+  source: 'grn' | 'credit_note' = 'grn',
 ): Promise<'ok' | 'duplicate' | 'stale'> {
-  const dup = await Challan.exists({ orgId, _id: { $ne: challanId }, externalInvoiceNo: to })
-  if (dup) return 'duplicate'
+  const want = invoiceNoKeys(to)
+  const others = await Challan.find({ orgId, _id: { $ne: challanId }, externalInvoiceNo: { $nin: [null, ''] } }).select('externalInvoiceNo').lean() as any[]
+  if (others.some(c => !isPlaceholderInvoiceNo(c.externalInvoiceNo) && [...invoiceNoKeys(c.externalInvoiceNo)].some(k => want.has(k)))) return 'duplicate'
   const fromFilter = String(from ?? '').trim() ? from : { $in: [null, ''] }
   const r = await Challan.findOneAndUpdate(
     { _id: challanId, orgId, externalInvoiceNo: fromFilter },
-    { $set: { externalInvoiceNo: to, invoiceNoSource: 'grn', invoiceNoFromGrnAt: new Date(), invoiceNoSetBy: setBy } },
+    { $set: { externalInvoiceNo: to, invoiceNoSource: source, invoiceNoFromGrnAt: new Date(), invoiceNoSetBy: setBy } },
   ).select('_id').lean()
   return r ? 'ok' : 'stale'
 }
