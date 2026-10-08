@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import CreditNote from '../models/CreditNote'
+import Challan from '../models/Challan'
 import ClientTerms from '../models/ClientTerms'
 import Organization from '../models/Organization'
 import { CREDIT_NOTE_ROLES, ingestDebitNote } from '../services/inboundDebitNote'
@@ -8,6 +9,7 @@ import { findCandidates, manualCandidates, rankCandidates, checkLines, poShortag
 import { confirmCreditNote } from '../services/creditNoteConfirm'
 import { renderCreditNotePdf } from '../services/creditNotePdf'
 import { buildExportZip, istDayStart } from '../services/creditNoteExport'
+import { isPlaceholderInvoiceNo, writeBackInvoiceNo } from '../services/invoiceAttribution'
 
 // Credit notes against client debit notes (docs/superpowers/specs/2026-10-06-credit-note-automation-design.md).
 // The intake pipeline (services/inboundDebitNote.ts) fills the queue; a human confirms every one (D2).
@@ -134,6 +136,35 @@ router.get('/:id/invoices', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[credit-notes] invoices failed', err)
     res.status(500).json({ error: 'credit_note_invoices_failed' })
+  }
+})
+
+// POST /api/credit-notes/:id/invoice-no { challanId, invoiceNo } — the original invoice is a dispatch on the PO
+// whose number never reached MFlow (blank, or the GRNDISP-* marker). The confirmer types it in; it is saved on
+// that dispatch (so B2B Billing and later GRNs see it too) and the candidate becomes confirmable. Fill-only:
+// only a dispatch this row offers, only over a placeholder, never a number another dispatch already carries.
+// A separate step from confirm, so the number is on screen before a CN number is burnt against it.
+router.post('/:id/invoice-no', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const challanId = String(req.body?.challanId ?? '')
+  const invoiceNo = String(req.body?.invoiceNo ?? '').trim()
+  if (!/^[0-9a-f]{24}$/i.test(challanId)) return res.status(400).json({ error: 'invoice_required' })
+  if (!invoiceNo || invoiceNo.length > 32 || isPlaceholderInvoiceNo(invoiceNo) || !/\d/.test(invoiceNo)) return res.status(400).json({ error: 'invalid_invoice_no' })
+  try {
+    const orgId = res.locals.orgId
+    const row = await CreditNote.findOne({ _id: req.params.id, orgId }).select('clientGstin status debitNote.poNo debitNote.claimedInvoiceNo').lean() as any
+    if (!row) return res.status(404).json({ error: 'not_found' })
+    if (row.status !== 'awaiting_confirmation' || !row.clientGstin) return res.status(409).json({ error: 'not_awaiting' })
+    const cands = await findCandidates(orgId, row.clientGstin, row.debitNote?.poNo ?? null, row.debitNote?.claimedInvoiceNo ?? null)
+    if (!cands.some(c => c.challanId === challanId)) return res.status(400).json({ error: 'challan_not_candidate' })
+    const ch = await Challan.findOne({ _id: challanId, orgId }).select('externalInvoiceNo').lean() as any
+    if (!isPlaceholderInvoiceNo(ch?.externalInvoiceNo)) return res.status(409).json({ error: 'invoice_no_already_set' })
+    const r = await writeBackInvoiceNo(orgId, challanId, ch?.externalInvoiceNo ?? null, invoiceNo, res.locals.uid, 'credit_note')
+    if (r !== 'ok') return res.status(409).json({ error: r === 'duplicate' ? 'duplicate_invoice_no' : 'stale' })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[credit-notes] invoice-no failed', err)
+    res.status(500).json({ error: 'credit_note_invoice_no_failed' })
   }
 })
 

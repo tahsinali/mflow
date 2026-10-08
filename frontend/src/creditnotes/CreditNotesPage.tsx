@@ -65,6 +65,14 @@ const CONFIRM_ERR: Record<string, string> = {
   not_awaiting: 'Someone else just acted on this — reload.',
   invoice_not_found: 'That invoice could not be found for this client.',
 }
+const INVOICE_NO_ERR: Record<string, string> = {
+  invalid_invoice_no: 'Enter the invoice number as printed on our invoice, e.g. MS0750.',
+  duplicate_invoice_no: 'That invoice number is already on another dispatch — check it.',
+  invoice_no_already_set: 'That dispatch already has an invoice number — reload.',
+  challan_not_candidate: 'That dispatch is not on this debit note\'s PO.',
+  stale: 'That dispatch just changed — reload.',
+  not_awaiting: 'Someone else just acted on this — reload.',
+}
 const viaLabel = (c: Candidate, po: string | null) => c.via.includes('invoice_no') ? 'printed on the debit note' : c.via.includes('po_no') ? `dispatch on ${po ?? 'the PO'}` : 'picked by hand'
 
 type Tab = 'todo' | 'issued' | 'dismissed'
@@ -188,6 +196,7 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
   const [address, setAddress] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [typed, setTyped] = useState<Record<string, string>>({})
 
   useEffect(() => {
     apiGet<Detail>(`/credit-notes/${id}`).then(r => { setD(r); setPick(r.suggestion.challanId); setAddress(r.partyAddress ?? '') })
@@ -222,6 +231,17 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
     if (reason?.trim()) act(() => apiPost(`/credit-notes/${id}/dismiss`, { reason: reason.trim() }))
   }
   const reparse = () => act(() => apiPost(`/credit-notes/${id}/reparse`))
+  // The original dispatch has no invoice number in MFlow yet: save the typed one onto it, then re-read the
+  // candidates so this one carries it (and stays picked). Confirm is still a separate, deliberate click.
+  const saveInvoiceNo = async (challanId: string) => {
+    setBusy(true); setMsg('')
+    try {
+      await apiPost(`/credit-notes/${id}/invoice-no`, { challanId, invoiceNo: (typed[challanId] ?? '').trim() })
+      const r = await apiGet<Detail>(`/credit-notes/${id}`)
+      setD(r); setExtra(null); setPick(challanId)
+    } catch (e) { const c = apiErrorCode(e); setMsg(INVOICE_NO_ERR[c] ?? `Could not save the invoice number (${c || 'error'}).`) }
+    finally { setBusy(false) }
+  }
 
   return (
     <div className="space-y-4 border-t border-line p-3 text-sm">
@@ -254,7 +274,16 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
                   <span className="text-ink-soft">{istDay(c.invoiceDate)}</span>
                   <span className="text-xs text-ink-faint">{viaLabel(c, dn.poNo)}</span>
                   {c.challanId === d.suggestion.challanId && <Badge tone="good">suggested</Badge>}
-                  {!c.invoiceNo && <Badge tone="bad">can't cite — no invoice number</Badge>}
+                  {!c.invoiceNo && (
+                    <span className="flex items-center gap-1">
+                      <input value={typed[c.challanId] ?? ''} onChange={e => setTyped(t => ({ ...t, [c.challanId]: e.target.value }))}
+                        placeholder="Invoice no., e.g. MS0750" maxLength={32} aria-label="Invoice number for this dispatch"
+                        className="w-44 rounded border border-line px-2 py-0.5 text-sm" />
+                      <button type="button" disabled={busy || !(typed[c.challanId] ?? '').trim()} onClick={() => saveInvoiceNo(c.challanId)}
+                        className="rounded border border-accent bg-accent-soft px-2 py-0.5 text-xs text-accent disabled:opacity-40">Save invoice no.</button>
+                      <span className="text-xs text-ink-faint">no invoice number in MFlow yet</span>
+                    </span>
+                  )}
                 </label>
               ))}
               {all.length === 0 && <p className="text-xs text-ink-faint">No dispatch found on PO {dn.poNo ?? '—'}.</p>}
@@ -299,7 +328,7 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
               {busy ? 'Working…' : `Confirm & issue credit note${chosen?.invoiceNo ? ` against ${chosen.invoiceNo}` : ''}`}
             </button>
             {isPm && <button onClick={dismiss} disabled={busy} className="rounded-lg border border-line px-3 py-1.5 text-ink-soft disabled:opacity-40">Dismiss…</button>}
-            {!canConfirm && <span className="text-xs text-ink-faint">{!chosen ? 'Pick an invoice.' : !chosen.invoiceNo ? 'That dispatch has no invoice number.' : 'Every item must be on the chosen invoice.'}</span>}
+            {!canConfirm && <span className="text-xs text-ink-faint">{!chosen ? 'Pick an invoice.' : !chosen.invoiceNo ? 'Enter and save that dispatch\'s invoice number first.' : 'Every item must be on the chosen invoice.'}</span>}
           </div>
         </>
       )}

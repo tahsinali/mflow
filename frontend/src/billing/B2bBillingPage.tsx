@@ -14,7 +14,7 @@ import SegmentedControl from '../ui/SegmentedControl'
 type RowGrnStatus = 'awaiting' | 'received' | 'short' | 'excess'
 interface Row {
   challanId: string; dispatchedAt: string | null
-  invoiceNo: string | null; invoiceNoSource: 'dispatch' | 'grn'
+  invoiceNo: string | null; invoiceNoSource: 'dispatch' | 'grn' | 'credit_note'
   poNumbers: string[]; clientGstin: string; clientName: string | null; customer: string; channel: string | null
   invoiceValue: number; grnValue: number | null; variance: number | null
   grnStatus: RowGrnStatus; grnCount: number; matchedByQty: boolean
@@ -249,6 +249,7 @@ export default function B2bBillingPage() {
                     ? <span className="font-medium">{r.invoiceNo}</span>
                     : <span className="text-ink-faint italic">pending</span>}
                   {r.invoiceNoSource === 'grn' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice number read off the client's GRN copy">from GRN</span>}
+                  {r.invoiceNoSource === 'credit_note' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice number entered on the Credit Notes screen">from credit note</span>}
                 </td>
                 <td className={`${td} whitespace-nowrap`}>{r.poNumbers.join(', ') || '—'}</td>
                 <td className={`${td} whitespace-nowrap ${r.channel ? '' : 'text-warn'}`}>{channelLabel(r.channel)}</td>

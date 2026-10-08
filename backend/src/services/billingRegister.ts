@@ -17,7 +17,7 @@ export interface RegisterRow {
   challanId: string
   dispatchedAt: string | null
   invoiceNo: string | null            // null ⇒ placeholder (dispatched without a real invoice number yet)
-  invoiceNoSource: 'dispatch' | 'grn'
+  invoiceNoSource: 'dispatch' | 'grn' | 'credit_note'
   poNumbers: string[]
   clientGstin: string
   clientName: string | null
@@ -152,7 +152,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       challanId: String(c._id),
       dispatchedAt: iso(c.dispatchedAt),
       invoiceNo: isPlaceholderInvoiceNo(c.externalInvoiceNo) ? null : String(c.externalInvoiceNo).trim(),
-      invoiceNoSource: c.invoiceNoSource === 'grn' ? 'grn' : 'dispatch',
+      invoiceNoSource: c.invoiceNoSource === 'grn' || c.invoiceNoSource === 'credit_note' ? c.invoiceNoSource : 'dispatch',
       poNumbers: posOf(c),
       clientGstin: c.clientGstin,
       clientName: c.clientName ?? null,
