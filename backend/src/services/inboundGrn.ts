@@ -4,6 +4,7 @@ import { parseGrnPdf, type ParsedGrn } from './grnParse'
 import { parseGrnXlsx } from './grnParseXlsx'
 import { resolveGrnToPo, parenPoRef, type GrnResolution } from './grnMatch'
 import { commitGrn } from './grnReceipt'
+import { fileGrnDocument } from './grnDocument'
 import { poDispatchedSkus, grnSkuOverlap } from './dispatchAttribution'
 import { checkGrnSkus } from './grnSkuValidate'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -18,7 +19,9 @@ import { sendResendEmail, resolvePoRecipients, esc } from './email'
 // The event fields we consume (a subset of Resend's data payload).
 export interface InboundEmailEvent { emailId: string; from: string; to: string[]; subject?: string }
 
-export type InboundGrnStatus = 'committed' | 'review' | 'skipped' | 'rejected' | 'ignored' | 'error'
+// 'billed': counted on B2B Billing (GrnDocument) but not attached to any PO — the PO isn't in MFlow. No email (spec
+// 2026-10-08 D6): the missing PO is visible on the billing page as "PO not in system".
+export type InboundGrnStatus = 'committed' | 'billed' | 'review' | 'skipped' | 'rejected' | 'ignored' | 'error'
 export interface InboundGrnOutcome { status: InboundGrnStatus; reason: string; poNumber?: string }
 
 // Strip plus-addressing (`grn+foo@x` → `grn@x`) and lower-case, so a tagged address still maps to
@@ -197,6 +200,20 @@ export async function processInboundGrn(
     const resolution = await resolveGrnToPo(org.orgId, parsed, fileHash)
     const decision = decideInboundGrn(resolution, parsed, !usedXlsx)
 
+    // B2B Billing source of truth: file EVERY readable GRN first, whatever happens to the PO match below (spec
+    // 2026-10-08). Dedup inside makes a re-forward harmless. Never fatal to the PO path.
+    let billed = false
+    try {
+      const b = await fileGrnDocument({
+        orgId: org.orgId, parsed, fileHash, fileUrl: null, source: 'inbound_email', sourceEmailId: evt.emailId,
+        uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
+        poNumber: resolution.resolution === 'matched' ? resolution.matchedPo!.poNumber : null,
+        fallbackGstin: resolution.matchedPo?.clientGstin ?? null, fallbackClientName: resolution.matchedPo?.clientName ?? null,
+      })
+      billed = b.ok || b.error === 'duplicate'
+    } catch (e) { console.error('[inbound-grn] billing file failed', e) }
+    const billedNote = billed ? ['Its value is already counted on B2B Billing; this only attaches it to the PO for reconciliation.'] : []
+
     if (decision.action === 'skip') {
       return { status: 'skipped', reason: decision.reason }   // duplicate — already filed, stay quiet
     }
@@ -211,6 +228,7 @@ export async function processInboundGrn(
         await notify(org.settings, `GRN needs manual filing — SKUs not on ${po.poNumber}`, [
           `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber}, but none of its SKUs (${overlap.unmatched.join(', ')}) were dispatched on that PO.`,
           'That usually means the client cited the wrong PO/SKU, or the parse misread the code — so it was NOT auto-filed. Please review and file it on the GRN page.',
+          ...billedNote,
         ])
         return { status: 'review', reason: 'sku_mismatch', poNumber: po.poNumber }
       }
@@ -226,6 +244,7 @@ export async function processInboundGrn(
           `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber}, but ${skuCheck.unknown.length} of its item codes are not known SKUs for ${po.clientName ?? 'this client'}:`,
           skuCheck.unknown.map(u => `  • "${u.clientSku}"${u.suggestion ? ` — did you mean "${u.suggestion}"?` : ''}`).join('\n'),
           'This usually means the SKU code was mis-read from the document, so it was NOT auto-filed. Please review and file it on the GRN page.',
+          ...billedNote,
         ])
         return { status: 'review', reason: 'sku_unknown', poNumber: po.poNumber }
       }
@@ -241,6 +260,7 @@ export async function processInboundGrn(
         await notify(org.settings, `GRN email could not be auto-filed (${po.poNumber})`, [
           `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber} but could not be filed automatically (${r.error}).`,
           'Please review and upload it on the GRN page.',
+          ...billedNote,
         ])
         return { status: 'review', reason: r.error ?? 'commit_failed', poNumber: po.poNumber }
       }
@@ -252,6 +272,12 @@ export async function processInboundGrn(
       return { status: 'committed', reason: 'matched', poNumber: po.poNumber }
     }
 
+    // The PO simply isn't in MFlow (or the GRN names none): the GRN is already counted on B2B Billing as
+    // "PO not in system", so stay quiet (D6). Without a billing filing it still needs a human, as before.
+    if (billed && (decision.reason === 'no_po' || (decision.reason === 'low_confidence' && !parsed.poNumber && !parsed.priorityPoRef))) {
+      return { status: 'billed', reason: 'no_po' }
+    }
+
     // review — no PO / ambiguous / low-confidence parse.
     const detail = decision.reason === 'no_po' ? 'no matching PO was found'
       : decision.reason === 'ambiguous' ? 'it matched more than one PO'
@@ -261,6 +287,7 @@ export async function processInboundGrn(
       parsed.poNumber ? `Parsed PO: ${parsed.poNumber}.` : 'No PO number was read from the document.',
       parsed.lines?.length ? `Parsed lines: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.` : 'No lines were read.',
       'Please upload it on the GRN page.',
+      ...billedNote,
     ])
     return { status: 'review', reason: decision.reason }
   } catch (err) {

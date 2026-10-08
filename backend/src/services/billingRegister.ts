@@ -1,210 +1,304 @@
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import GrnReceipt from '../models/GrnReceipt'
+import GrnDocument from '../models/GrnDocument'
 import ClientTerms from '../models/ClientTerms'
 import ProductionJob from '../models/ProductionJob'
+import PoDraft from '../models/PoDraft'
 import { lineValue } from './grnReconcile'
-import { allocateReceived, candidateChallans, isPlaceholderInvoiceNo } from './invoiceAttribution'
+import { invoiceNoKeys } from './grnParse'
+import { poNumbersMatch } from './grnMatch'
+import { candidateChallans, isPlaceholderInvoiceNo } from './invoiceAttribution'
 
-// B2B Billing register: one row per dispatched challan (= one invoice) in a dispatch-date window, with the
-// GRN value of the uploads attributed to THAT challan (services/invoiceAttribution.ts; a GRN receipting several
-// dispatches contributes its split share to each), plus one row per GRN
-// upload that couldn't be attributed — so received value never silently vanishes from the totals.
-// Money uses the same GST-inclusive lineValue as GRN reconciliation, so this page and SO Dispatch agree.
+// B2B Billing register — the GRN is the source of truth (spec 2026-10-08-b2b-billing-grn-source-of-truth.md,
+// superseding the challan-first rows of 2026-09-15).
+//
+// One row per invoice (client GSTIN + invoice number). Rows come from two places, merged:
+//   - GrnDocument lines grouped by the invoice they receipt — valued off the GRN itself (qty × rate × GST), dated
+//     by the invoice date on the line, falling back to the GRN date. A missing PO or dispatch never hides one.
+//   - Dispatched challans — the invoice value, and the "awaiting GRN" chasing list when no GRN has arrived.
+// A challan joins a GRN group when its invoice number field answers to the group's invoice key, or when the
+// GRN's GrnReceipt upload was pinned to it (qty-fit / manual pin — how placeholder-numbered dispatches join).
+// Periods are IST calendar days, half-open [from, to). Everything is GST-inclusive.
 
-export type RowGrnStatus = 'awaiting' | 'received' | 'short' | 'excess'
+export type RowStatus = 'received' | 'short' | 'excess' | 'awaiting' | 'no_dispatch' | 'no_po'
 
 export interface RegisterRow {
-  challanId: string
-  dispatchedAt: string | null
-  invoiceNo: string | null            // null ⇒ placeholder (dispatched without a real invoice number yet)
+  rowId: string
+  date: string | null                 // YYYY-MM-DD — the period this row belongs to
+  dateSource: 'invoice' | 'grn' | 'dispatch'   // which date put this row in the period
+  invoiceNo: string | null            // null ⇒ placeholder dispatch with no number yet, or a GRN line naming none
   invoiceNoSource: 'dispatch' | 'grn' | 'credit_note'
   poNumbers: string[]
   clientGstin: string
   clientName: string | null
-  customer: string                    // short name ?? legal name ?? GSTIN
-  channel: string | null
-  invoiceValue: number
-  grnValue: number | null             // null ⇒ no GRN attributed yet
-  variance: number | null
-  grnStatus: RowGrnStatus
-  grnCount: number
-  matchedByQty: boolean               // at least one attributed GRN was pinned by quantities, not invoice number
-}
-
-export interface UnallocatedGrn {
-  grnReceiptId: string
-  fileHash: string
-  fileUrl: string | null
-  uploadedAt: string
-  poNumber: string
-  clientGstin: string
   customer: string
   channel: string | null
-  parsedInvoiceNos: string[]
-  note: 'invoice_mismatch' | 'ambiguous' | 'no_dispatch' | null
-  grnValue: number | null             // null when nothing on the PO is priced (no dispatch to price against)
-  candidates: { challanId: string; invoiceNo: string | null; dispatchedAt: string | null; invoiceValue: number }[]
+  invoiceValue: number | null         // null ⇒ no dispatch recorded
+  grnValue: number | null             // null ⇒ no GRN yet
+  variance: number | null
+  status: RowStatus
+  unpricedLines: number               // GRN lines with no rate on the GRN or the PO (counted as ₹0)
+  amountMismatch: boolean             // a line's computed value disagrees with its printed total (parser misread)
+  challanIds: string[]
+  grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null }[]
+  matchedByQty: boolean
+  // Present on GRN-only rows whose GRN is filed against an MFlow PO: lets a human pin it to a dispatch.
+  pin: { grnReceiptId: string; fileHash: string; parsedInvoiceNos: string[]; candidates: Candidate[] } | null
+}
+export interface Candidate { challanId: string; invoiceNo: string | null; dispatchedAt: string | null; invoiceValue: number }
+
+export interface UndatedLine {
+  grnDocId: string; lineIdx: number; fileUrl: string | null; grnNumber: string | null; uploadedAt: string
+  clientGstin: string; customer: string; channel: string | null
+  invoiceNo: string | null; clientSku: string; qty: number; value: number | null
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100
 const iso = (d: any) => (d ? new Date(d).toISOString() : null)
+const istDay = (d: Date | string | number) => new Date(new Date(d).getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
+const DAY = 24 * 3600 * 1000
 
-interface PricedSku { units: number; price: number; gstRate: number }
-function skuTable(lines: any[]): Map<string, PricedSku> {
-  const m = new Map<string, PricedSku>()
-  for (const l of lines ?? []) {
-    const ex = m.get(l.clientSku)
-    if (ex) ex.units += Number(l.dispatchedUnits) || 0
-    else m.set(l.clientSku, { units: Number(l.dispatchedUnits) || 0, price: Number(l.unitSellPrice) || 0, gstRate: Number(l.gstRate) || 0 })
-  }
-  return m
-}
 const invoiceValueOf = (lines: any[], mode: 'intra' | 'inter') =>
   r2((lines ?? []).reduce((s, l) => s + lineValue(Number(l.dispatchedUnits) || 0, Number(l.unitSellPrice) || 0, Number(l.gstRate) || 0, mode), 0))
 
-// Received value of GRN lines priced at a challan's own per-SKU sell price. SKUs the challan never shipped
-// contribute nothing (they'd have no price) — attribution already refuses a GRN naming such a SKU.
-function receivedValue(grnLines: { clientSku: string; receivedQty: number }[], skus: Map<string, PricedSku>, mode: 'intra' | 'inter'): { value: number; recv: Map<string, number> } {
-  const recv = new Map<string, number>()
-  for (const l of grnLines) recv.set(l.clientSku, (recv.get(l.clientSku) ?? 0) + (Number(l.receivedQty) || 0))
-  let value = 0
-  for (const [sku, qty] of recv) { const p = skus.get(sku); if (p) value += lineValue(qty, p.price, p.gstRate, mode) }
-  return { value: r2(value), recv }
+interface GLine { clientSku: string; qty: number; value: number | null; amountMismatch: boolean; date: string; dateSource: 'invoice' | 'grn' | 'dispatch' }
+interface Group { key: string; gstin: string; invoiceKey: string | null; invoiceNo: string | null; lines: GLine[]; docs: Map<string, any> }
+
+// Tiny union-find over string node ids.
+function unionFind() {
+  const parent = new Map<string, string>()
+  const find = (x: string): string => {
+    if (!parent.has(x)) parent.set(x, x)
+    let r = x
+    while (parent.get(r) !== r) r = parent.get(r)!
+    parent.set(x, r)
+    return r
+  }
+  return { find, union: (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb) } }
 }
 
-export async function buildBillingRegister(orgId: string, from: Date, to: Date): Promise<{ rows: RegisterRow[]; unallocated: UnallocatedGrn[] }> {
-  const [challans, terms] = await Promise.all([
-    Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, dispatchedAt: { $gte: from, $lt: to }, isTest: { $ne: true } })
-      .select('clientGstin clientName poNumbers externalInvoiceNo invoiceNoSource gstMode lines dispatchedAt').sort({ dispatchedAt: -1 }).lean() as Promise<any[]>,
-    ClientTerms.find({ orgId }).select('clientGstin clientName shortName channel').lean() as Promise<any[]>,
-  ])
+export async function buildBillingRegister(orgId: string, from: Date, to: Date): Promise<{ rows: RegisterRow[]; undated: UndatedLine[] }> {
+  const fromDay = istDay(from), toDay = istDay(to)
+  const inWindow = (d: string | null) => d != null && d >= fromDay && d < toDay
+  const notTest = { isTest: { $ne: true } }
+
+  const terms = await ClientTerms.find({ orgId }).select('clientGstin clientName shortName channel').lean() as any[]
   const termsBy = new Map(terms.map(t => [String(t.clientGstin), t]))
   const customerOf = (gstin: string, name?: string | null) => termsBy.get(gstin)?.shortName || name || termsBy.get(gstin)?.clientName || gstin
   const channelOf = (gstin: string) => termsBy.get(gstin)?.channel ?? null
 
+  // ---- 1. Load: window challans; GRN docs dated in the window or citing a window challan's invoice ----------
+  const challanSel = 'clientGstin clientName poNumbers externalInvoiceNo invoiceNoSource gstMode lines dispatchedAt'
+  const windowChallans = await Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, dispatchedAt: { $gte: from, $lt: to } })
+    .select(challanSel).lean() as any[]
+  const challans = new Map<string, any>(windowChallans.map(c => [String(c._id), c]))
+  const keysOf = (c: any): Set<string> => isPlaceholderInvoiceNo(c.externalInvoiceNo) ? new Set() : invoiceNoKeys(c.externalInvoiceNo)
+
+  const windowKeys = [...new Set(windowChallans.flatMap(c => [...keysOf(c)]))]
+  const windowIds = windowChallans.map(c => c._id)
+  const pinnedToWindow = windowIds.length
+    ? await GrnReceipt.find({ orgId, 'grns.challanIds': { $in: windowIds } }).select('grns.fileHash grns.challanIds').lean() as any[]
+    : []
+  const windowIdSet = new Set(windowIds.map(String))
+  const pinnedHashes = pinnedToWindow.flatMap(r => (r.grns ?? []).filter((g: any) => (g.challanIds ?? []).some((id: any) => windowIdSet.has(String(id)))).map((g: any) => g.fileHash))
+
+  const docSel = 'fileHash fileUrl uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber lines'
+  const docs = new Map<string, any>()
+  const addDocs = (xs: any[]) => { for (const d of xs) docs.set(String(d._id), d) }
+  addDocs(await GrnDocument.find({ orgId, ...notTest, $or: [
+    { 'lines.invoiceDate': { $gte: fromDay, $lt: toDay } },
+    { grnDate: { $gte: fromDay, $lt: toDay } },
+  ] }).select(docSel).lean() as any[])
+  if (windowKeys.length || pinnedHashes.length) {
+    addDocs(await GrnDocument.find({ orgId, ...notTest, $or: [
+      { 'lines.invoiceKey': { $in: windowKeys } }, { fileHash: { $in: pinnedHashes } },
+    ] }).select(docSel).lean() as any[])
+  }
+
+  // ---- 2. GrnReceipt pins for these GRNs (qty-fit / manual), and the pinned dispatches -------------------
+  const docHashes = [...docs.values()].map(d => d.fileHash)
+  const receipts = docHashes.length
+    ? await GrnReceipt.find({ orgId, 'grns.fileHash': { $in: docHashes } }).select('poNumber clientGstin grns.fileHash grns.challanIds grns.matchedBy grns.parsedInvoiceNos').lean() as any[]
+    : []
+  const uploadByHash = new Map<string, { receiptId: string; poNumber: string; clientGstin: string; upload: any }>()
+  for (const r of receipts) for (const g of r.grns ?? []) uploadByHash.set(g.fileHash, { receiptId: String(r._id), poNumber: r.poNumber, clientGstin: r.clientGstin, upload: g })
+  const pinnedIds = [...new Set([...uploadByHash.values()].flatMap(u => (u.upload.challanIds ?? []).map(String)))].filter(id => !challans.has(id))
+  if (pinnedIds.length) {
+    for (const c of await Challan.find({ orgId, ...notTest, _id: { $in: pinnedIds } }).select(challanSel).lean() as any[]) challans.set(String(c._id), c)
+  }
+
+  // ---- 3. GRN lines → groups by (client, invoice). Date: invoice date → GRN date → the dispatch the GRN is pinned
+  // to (an invoice is dated the day it ships; Hyperpure's Excel GRN prints neither date). Still undated ⇒ listed
+  // apart and never counted. ----------------------------------------------------------------------------------
+  const pinnedDay = (d: any): string | null => {
+    const days = ((uploadByHash.get(d.fileHash)?.upload.challanIds ?? []) as any[])
+      .map(id => challans.get(String(id))?.dispatchedAt).filter(Boolean).map((t: any) => istDay(t)).sort()
+    return days[0] ?? null
+  }
+  const groups = new Map<string, Group>()
+  for (const d of docs.values()) {
+    ;(d.lines ?? []).forEach((l: any) => {
+      const fallback = l.invoiceDate ? null : d.grnDate ?? pinnedDay(d)
+      const date = l.invoiceDate ?? fallback
+      if (!date) return   // surfaced by the undated query below
+      const key = `${d.clientGstin}|${l.invoiceKey ?? `grn:${d.fileHash}`}`
+      const g: Group = groups.get(key) ?? { key, gstin: d.clientGstin, invoiceKey: l.invoiceKey ?? null, invoiceNo: l.invoiceNo ?? null, lines: [], docs: new Map() }
+      g.lines.push({ clientSku: l.clientSku, qty: Number(l.qty) || 0, value: l.value ?? null, amountMismatch: !!l.amountMismatch, date, dateSource: l.invoiceDate ? 'invoice' : d.grnDate ? 'grn' : 'dispatch' })
+      g.docs.set(String(d._id), d)
+      groups.set(key, g)
+    })
+  }
+
+  // ---- 4. Challans that can join a group by invoice key (any date near the window) -----------------------
+  const groupGstins = [...new Set([...groups.values()].map(g => g.gstin))]
+  if (groupGstins.length) {
+    const near = await Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, clientGstin: { $in: groupGstins },
+      dispatchedAt: { $gte: new Date(from.getTime() - 120 * DAY), $lt: new Date(to.getTime() + 120 * DAY) } }).select(challanSel).lean() as any[]
+    const wanted = new Set([...groups.values()].filter(g => g.invoiceKey).map(g => `${g.gstin}|${g.invoiceKey}`))
+    for (const c of near) if ([...keysOf(c)].some(k => wanted.has(`${c.clientGstin}|${k}`))) challans.set(String(c._id), c)
+  }
+  // ---- 5. Merge ----------------------------------------------------------------------------------------
+  const uf = unionFind()
+  const challansByKey = new Map<string, string[]>()
+  for (const [id, c] of challans) {
+    uf.find(`c:${id}`)
+    for (const k of keysOf(c)) {
+      const kk = `${c.clientGstin}|${k}`
+      challansByKey.set(kk, [...(challansByKey.get(kk) ?? []), id])
+    }
+  }
+  for (const g of groups.values()) {
+    const node = `g:${g.key}`
+    uf.find(node)
+    const byKey = g.invoiceKey ? challansByKey.get(`${g.gstin}|${g.invoiceKey}`) ?? [] : []
+    for (const id of byKey) uf.union(node, `c:${id}`)
+    if (byKey.length) continue
+    // No invoice-number match: fall back to the GrnReceipt pin. Join a pinned placeholder-numbered dispatch, or the
+    // single dispatch the GRN was pinned to (a human resolved a mismatch by picking it).
+    for (const d of g.docs.values()) {
+      const pins = ((uploadByHash.get(d.fileHash)?.upload.challanIds ?? []) as any[]).map(String).filter(id => challans.has(id))
+      const placeholders = pins.filter(id => isPlaceholderInvoiceNo(challans.get(id).externalInvoiceNo))
+      for (const id of placeholders.length ? placeholders : pins.length === 1 ? pins : []) uf.union(node, `c:${id}`)
+    }
+  }
+  const comps = new Map<string, { groups: Group[]; challans: any[] }>()
+  for (const g of groups.values()) {
+    const r = uf.find(`g:${g.key}`); const e = comps.get(r) ?? { groups: [], challans: [] }; e.groups.push(g); comps.set(r, e)
+  }
+  for (const [id, c] of challans) {
+    const r = uf.find(`c:${id}`); const e = comps.get(r) ?? { groups: [], challans: [] }; e.challans.push(c); comps.set(r, e)
+  }
+
+  // "PO in system": the GRN was filed against an MFlow PO, or its printed PO matches one ingested since.
+  const knownPos = (await PoDraft.distinct('sourcePos.poNumber', { orgId })).filter(Boolean).map(String)
+  const poKnown = (po: string | null | undefined) => !!po && knownPos.some(k => poNumbersMatch(k, po))
+
   // Legacy challans carry no poNumbers tag — recover the PO from each line's job (dispatchAttribution's rule).
-  const untaggedJobIds = challans.filter(c => !(c.poNumbers ?? []).length).flatMap(c => (c.lines ?? []).map((l: any) => l.jobId)).filter(Boolean)
+  const untaggedJobIds = [...challans.values()].filter(c => !(c.poNumbers ?? []).length).flatMap(c => (c.lines ?? []).map((l: any) => l.jobId)).filter(Boolean)
   const jobPo = new Map<string, string>()
   if (untaggedJobIds.length) {
-    const jobs = await ProductionJob.find({ orgId, _id: { $in: untaggedJobIds } }).select('poNumber').lean() as any[]
-    for (const j of jobs) if (j.poNumber) jobPo.set(String(j._id), j.poNumber)
+    for (const j of await ProductionJob.find({ orgId, _id: { $in: untaggedJobIds } }).select('poNumber').lean() as any[]) if (j.poNumber) jobPo.set(String(j._id), j.poNumber)
   }
   const posOf = (c: any): string[] => (c.poNumbers ?? []).length
     ? c.poNumbers
     : [...new Set<string>((c.lines ?? []).map((l: any) => jobPo.get(String(l.jobId))).filter(Boolean))]
 
-  const allPos = [...new Set(challans.flatMap(posOf))]
-  const receipts = await GrnReceipt.find({
-    orgId, isTest: { $ne: true },
-    $or: [{ poNumber: { $in: allPos } }, { grns: { $elemMatch: { uploadedAt: { $gte: from, $lt: to } } } }],
-  }).select('poNumber clientGstin grns').lean() as any[]
+  // ---- 6. Rows ----------------------------------------------------------------------------------------
+  const rows: RegisterRow[] = []
+  const pinRows: { row: RegisterRow; up: { receiptId: string; poNumber: string; clientGstin: string; upload: any } }[] = []
+  for (const [root, comp] of comps) {
+    const gLines = comp.groups.flatMap(g => g.lines)
+    const chs = [...comp.challans].sort((a, b) => new Date(a.dispatchedAt ?? 0).getTime() - new Date(b.dispatchedAt ?? 0).getTime())
+    let date: string | null, dateSource: RegisterRow['dateSource']
+    if (gLines.length) {
+      const first = gLines.reduce((m, l) => (l.date < m.date ? l : m))
+      date = first.date; dateSource = first.dateSource
+    } else {
+      date = chs[0]?.dispatchedAt ? istDay(chs[0].dispatchedAt) : null; dateSource = 'dispatch'
+    }
+    if (!inWindow(date)) continue
 
-  // Received qty per challan. An upload pinned to several challans (a GRN receipting several dispatches) is
-  // split across them by allocateReceived, in dispatch order, using each challan's own dispatched units —
-  // so the pinned challans' docs are fetched even when they fall outside the window.
-  const pinnedIds = [...new Set(receipts.flatMap(r => (r.grns ?? []).flatMap((g: any) => (g.challanIds ?? []).map(String))))]
-  const pinnedDocs = new Map<string, any>(challans.map(c => [String(c._id), c]))
-  const missing = pinnedIds.filter(id => !pinnedDocs.has(id))
-  if (missing.length) {
-    for (const d of await Challan.find({ orgId, _id: { $in: missing } }).select('lines dispatchedAt').lean() as any[]) pinnedDocs.set(String(d._id), d)
-  }
-  // Uploads pinned to the SAME set of challans are pooled before splitting, so two partial GRNs for one
-  // multi-dispatch receipt don't each fill the first dispatch.
-  const groups = new Map<string, { ids: string[]; lines: { clientSku: string; receivedQty: number }[]; uploads: any[] }>()
-  for (const r of receipts) for (const g of r.grns ?? []) {
-    const ids = [...new Set(((g.challanIds ?? []) as any[]).map(String))].filter(id => pinnedDocs.has(id)).sort()
-    if (!ids.length) continue
-    const k = ids.join(' ')
-    const e = groups.get(k) ?? { ids, lines: [], uploads: [] }
-    e.lines.push(...(g.parsedLines ?? [])); e.uploads.push(g)
-    groups.set(k, e)
-  }
-  const recvByChallan = new Map<string, { lines: { clientSku: string; receivedQty: number }[]; uploads: any[] }>()
-  for (const grp of groups.values()) {
-    const targets = grp.ids
-      .map(id => ({ challanId: id, at: new Date(pinnedDocs.get(id).dispatchedAt ?? 0).getTime(), units: new Map([...skuTable(pinnedDocs.get(id).lines)].map(([s, p]) => [s, p.units])) }))
-      .sort((a, b) => a.at - b.at)
-    const split = allocateReceived(grp.lines, targets)
-    for (const t of targets) {
-      const e = recvByChallan.get(t.challanId) ?? { lines: [], uploads: [] }
-      if (targets.length === 1) e.lines.push(...grp.lines)   // whole receipt, including SKUs the challan never shipped (priced at 0)
-      else for (const [clientSku, receivedQty] of split.get(t.challanId)!) e.lines.push({ clientSku, receivedQty })
-      e.uploads.push(...grp.uploads)
-      recvByChallan.set(t.challanId, e)
+    const gstin = comp.groups[0]?.gstin ?? chs[0].clientGstin
+    const groupDocs = [...new Map(comp.groups.flatMap(g => [...g.docs])).values()]
+    const invoiceValue = chs.length ? r2(chs.reduce((s, c) => s + invoiceValueOf(c.lines, c.gstMode ?? 'inter'), 0)) : null
+    const grnValue = gLines.length ? r2(gLines.reduce((s, l) => s + (l.value ?? 0), 0)) : null
+
+    let status: RowStatus
+    if (gLines.length && chs.length) {
+      const diff = new Map<string, number>()
+      for (const c of chs) for (const l of c.lines ?? []) diff.set(l.clientSku, (diff.get(l.clientSku) ?? 0) - (Number(l.dispatchedUnits) || 0))
+      for (const l of gLines) diff.set(l.clientSku, (diff.get(l.clientSku) ?? 0) + l.qty)
+      const ds = [...diff.values()]
+      status = ds.some(d => d < 0) ? 'short' : ds.some(d => d > 0) ? 'excess' : 'received'
+    } else if (chs.length) {
+      status = 'awaiting'
+    } else {
+      status = groupDocs.some(d => d.poNumber || poKnown(d.parsedPoNumber)) ? 'no_dispatch' : 'no_po'
     }
+
+    const ch0 = chs[0]
+    const printedNo = comp.groups.find(g => g.invoiceNo)?.invoiceNo ?? null
+    const challanNo = chs.map(c => c.externalInvoiceNo).find(n => !isPlaceholderInvoiceNo(n)) ?? null
+    const pos = new Set<string>(chs.flatMap(posOf))
+    for (const d of groupDocs) { const p = d.poNumber ?? d.parsedPoNumber; if (p) pos.add(p) }
+    const uploads = groupDocs.map(d => uploadByHash.get(d.fileHash)).filter(Boolean) as { receiptId: string; poNumber: string; clientGstin: string; upload: any }[]
+
+    const row: RegisterRow = {
+      rowId: root,
+      date, dateSource,
+      invoiceNo: challanNo ? String(challanNo).trim() : printedNo,
+      invoiceNoSource: ch0 && (ch0.invoiceNoSource === 'grn' || ch0.invoiceNoSource === 'credit_note') ? ch0.invoiceNoSource : 'dispatch',
+      poNumbers: [...pos],
+      clientGstin: gstin,
+      clientName: ch0?.clientName ?? groupDocs[0]?.clientName ?? null,
+      customer: customerOf(gstin, ch0?.clientName ?? groupDocs[0]?.clientName),
+      channel: channelOf(gstin),
+      invoiceValue, grnValue,
+      variance: invoiceValue != null && grnValue != null ? r2(invoiceValue - grnValue) : null,
+      status,
+      unpricedLines: gLines.filter(l => l.value == null).length,
+      amountMismatch: gLines.some(l => l.amountMismatch),
+      challanIds: chs.map(c => String(c._id)),
+      grnDocs: groupDocs.map(d => ({ id: String(d._id), fileUrl: d.fileUrl ?? null, grnNumber: d.grnNumber ?? null })),
+      matchedByQty: uploads.some(u => u.upload.matchedBy === 'qty_fit'),
+      pin: null,
+    }
+    rows.push(row)
+    // A GRN-only row whose single GRN is filed against an MFlow PO can be pinned to one of that PO's dispatches.
+    if (!chs.length && groupDocs.length === 1 && uploads.length === 1) pinRows.push({ row, up: uploads[0] })
   }
 
-  const rows: RegisterRow[] = challans.map(c => {
-    const mode: 'intra' | 'inter' = c.gstMode ?? 'inter'
-    const skus = skuTable(c.lines)
-    const got = recvByChallan.get(String(c._id))
-    const uploads = got?.uploads ?? []
-    const invoiceValue = invoiceValueOf(c.lines, mode)
-    let grnValue: number | null = null
-    let grnStatus: RowGrnStatus = 'awaiting'
-    if (uploads.length) {
-      const { value, recv } = receivedValue(got!.lines, skus, mode)
-      grnValue = value
-      const diffs = [...skus].map(([sku, p]) => (recv.get(sku) ?? 0) - p.units)
-      grnStatus = diffs.some(d => d < 0) ? 'short' : diffs.some(d => d > 0) ? 'excess' : 'received'
+  for (const { row, up } of pinRows) {
+    const cands = await candidateChallans(orgId, up.poNumber, up.clientGstin)
+    if (!cands.length) continue
+    const cdocs = new Map(((await Challan.find({ orgId, _id: { $in: cands.map(c => c.challanId) } }).select('lines gstMode externalInvoiceNo dispatchedAt').lean()) as any[]).map(d => [String(d._id), d]))
+    row.pin = {
+      grnReceiptId: up.receiptId, fileHash: up.upload.fileHash, parsedInvoiceNos: up.upload.parsedInvoiceNos ?? [],
+      candidates: cands.map(c => {
+        const d = cdocs.get(c.challanId)
+        return { challanId: c.challanId, invoiceNo: isPlaceholderInvoiceNo(d?.externalInvoiceNo) ? null : d.externalInvoiceNo,
+                 dispatchedAt: iso(d?.dispatchedAt), invoiceValue: d ? invoiceValueOf(d.lines, d.gstMode ?? 'inter') : 0 }
+      }),
     }
-    return {
-      challanId: String(c._id),
-      dispatchedAt: iso(c.dispatchedAt),
-      invoiceNo: isPlaceholderInvoiceNo(c.externalInvoiceNo) ? null : String(c.externalInvoiceNo).trim(),
-      invoiceNoSource: c.invoiceNoSource === 'grn' || c.invoiceNoSource === 'credit_note' ? c.invoiceNoSource : 'dispatch',
-      poNumbers: posOf(c),
-      clientGstin: c.clientGstin,
-      clientName: c.clientName ?? null,
-      customer: customerOf(c.clientGstin, c.clientName),
-      channel: channelOf(c.clientGstin),
-      invoiceValue,
-      grnValue,
-      variance: grnValue == null ? null : r2(invoiceValue - grnValue),
-      grnStatus,
-      grnCount: uploads.length,
-      matchedByQty: uploads.some(u => u.matchedBy === 'qty_fit'),
-    }
-  })
+  }
+  rows.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || (b.invoiceNo ?? '').localeCompare(a.invoiceNo ?? ''))
 
-  // Unattributed uploads: those landing in the window, or on a PO that has an invoice row in the window.
-  const rowPos = new Set(allPos)
-  const unallocated: UnallocatedGrn[] = []
-  const candCache = new Map<string, { cands: Awaited<ReturnType<typeof candidateChallans>>; docs: Map<string, any> }>()
-  for (const r of receipts) {
-    const loose = (r.grns ?? []).filter((g: any) => !(g.challanIds ?? []).length &&
-      (rowPos.has(r.poNumber) || (new Date(g.uploadedAt) >= from && new Date(g.uploadedAt) < to)))
-    if (!loose.length) continue
-    const key = `${r.poNumber} ${r.clientGstin}`
-    if (!candCache.has(key)) {
-      const cands = await candidateChallans(orgId, r.poNumber, r.clientGstin)
-      const docs = cands.length
-        ? new Map(((await Challan.find({ orgId, _id: { $in: cands.map(c => c.challanId) } }).select('lines gstMode externalInvoiceNo dispatchedAt').lean()) as any[]).map(d => [String(d._id), d]))
-        : new Map<string, any>()
-      candCache.set(key, { cands, docs })
-    }
-    const { cands, docs } = candCache.get(key)!
-    const candidates = cands.map(c => {
-      const d = docs.get(c.challanId)
-      return { challanId: c.challanId, invoiceNo: isPlaceholderInvoiceNo(d?.externalInvoiceNo) ? null : d.externalInvoiceNo,
-               dispatchedAt: iso(d?.dispatchedAt), invoiceValue: d ? invoiceValueOf(d.lines, d.gstMode ?? 'inter') : 0 }
+  // ---- 7. Undated GRN lines (no invoice date, no GRN date) — any period; out of every total until dated ----
+  const undatedDocs = await GrnDocument.find({ orgId, ...notTest, grnDate: null, lines: { $elemMatch: { invoiceDate: null } } })
+    .select('fileHash fileUrl uploadedAt clientGstin clientName grnNumber lines').lean() as any[]
+  const undatedHashes = undatedDocs.map(d => d.fileHash)
+  const pinnedUndated = new Set<string>(undatedHashes.length
+    ? ((await GrnReceipt.find({ orgId, grns: { $elemMatch: { fileHash: { $in: undatedHashes }, 'challanIds.0': { $exists: true } } } }).select('grns.fileHash grns.challanIds').lean()) as any[])
+        .flatMap(r => (r.grns ?? []).filter((g: any) => (g.challanIds ?? []).length).map((g: any) => g.fileHash))
+    : [])
+  const undated: UndatedLine[] = []
+  for (const d of undatedDocs) if (!pinnedUndated.has(d.fileHash)) (d.lines ?? []).forEach((l: any, i: number) => {
+    if (l.invoiceDate) return
+    undated.push({
+      grnDocId: String(d._id), lineIdx: i, fileUrl: d.fileUrl ?? null, grnNumber: d.grnNumber ?? null, uploadedAt: iso(d.uploadedAt)!,
+      clientGstin: d.clientGstin, customer: customerOf(d.clientGstin, d.clientName), channel: channelOf(d.clientGstin),
+      invoiceNo: l.invoiceNo ?? null, clientSku: l.clientSku, qty: Number(l.qty) || 0, value: l.value ?? null,
     })
-    // Price the loose GRN at the PO's dispatched sell prices (first challan naming each SKU).
-    const priceDocs = [...docs.values()]
-    const prices = new Map<string, PricedSku>()
-    for (const d of priceDocs) for (const [sku, p] of skuTable(d.lines)) if (!prices.has(sku)) prices.set(sku, p)
-    const mode: 'intra' | 'inter' = priceDocs[0]?.gstMode ?? 'inter'
-    for (const g of loose) {
-      unallocated.push({
-        grnReceiptId: String(r._id), fileHash: g.fileHash, fileUrl: g.fileUrl ?? null, uploadedAt: iso(g.uploadedAt)!,
-        poNumber: r.poNumber, clientGstin: r.clientGstin,
-        customer: customerOf(r.clientGstin), channel: channelOf(r.clientGstin),
-        parsedInvoiceNos: g.parsedInvoiceNos ?? [], note: g.attributionNote ?? null,
-        grnValue: prices.size ? receivedValue(g.parsedLines ?? [], prices, mode).value : null,
-        candidates,
-      })
-    }
-  }
-  unallocated.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))
-  return { rows, unallocated }
+  })
+  return { rows, undated }
 }

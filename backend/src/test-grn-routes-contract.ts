@@ -7,9 +7,12 @@ import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
 import GrnParseCache from './models/GrnParseCache'
 import { pdfHash } from './services/poDedup'
+import GrnDocument from './models/GrnDocument'
+import * as grnParse from './services/grnParse'
 
 // Parse is the only thing that would hit the network — stub it to canned output.
-vi.mock('./services/grnParse', () => ({
+vi.mock('./services/grnParse', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./services/grnParse')>()),
   parseGrnPdf: vi.fn(async () => ({ poNumber: 'PO1', client: { name: null, gstin: null }, lines: [{ clientSku: 'S1', batchCode: null, receivedQty: 20, damagedQty: null, rejectedQty: null }] })),
   normalizeParsedGrn: (x: any) => x,
 }))
@@ -110,4 +113,24 @@ test('grn-overview recovers dispatch from an UNTAGGED challan via jobId (item 1)
   expect(row).toBeTruthy()
   expect(row.dispatchedValue).toBe(2100)   // 20×100 incl 5% GST, recovered from the untagged challan
   expect(row.dispatched.value).toBe(2100)  // DISPATCHED tile recovers it too
+})
+
+test('billing-only commit: a GRN whose PO is not in MFlow is counted on B2B Billing, with no GrnReceipt', async () => {
+  await connectDB(); await seedPoA(); await GrnDocument.deleteMany({ orgId: 'A' })
+  vi.mocked(grnParse.parseGrnPdf).mockResolvedValueOnce({ poNumber: 'PO-MISSED', client: { name: 'Acme', gstin: '29AAPCM0407K1Z7' }, grnNumber: 'G-5', grnDate: '2026-09-04',
+    lines: [{ clientSku: 'S1', receivedQty: 3, invoiceNo: 'MS/9', invoiceDate: '2026-09-03', unitRate: 100, gstRate: 5 }] })
+  const b64 = 'JVBERi0xLjQK-billing-only'
+  const resolve = await as(OP).post('/api/grn/resolve').send({ files: [{ fileName: 'g.pdf', dataBase64: b64 }] })
+  expect(resolve.body.results[0].resolution).toBe('no_po')
+  const fileHash = pdfHash(b64)
+
+  const commit = await as(OP).post('/api/grn/commit').send({ items: [{ fileHash, billingOnly: true, clientGstin: 'tampered' }] })
+  expect(commit.body.results[0]).toMatchObject({ ok: true, billingOnly: true })
+  expect(await GrnReceipt.countDocuments({ orgId: 'A' })).toBe(0)
+  const d = await GrnDocument.findOne({ orgId: 'A', fileHash }).lean() as any
+  expect(d).toMatchObject({ clientGstin: '29AAPCM0407K1Z7', poNumber: null, parsedPoNumber: 'PO-MISSED', grnNumber: 'G-5', uploadedBy: 'u-ops_manager' })
+  expect(d.lines[0]).toMatchObject({ invoiceNo: 'MS/9', invoiceDate: '2026-09-03', value: 315 })
+  expect(await GrnParseCache.countDocuments({ orgId: 'A', fileHash })).toBe(0)
+  // Second commit of the same file: the cache is gone.
+  expect((await as(OP).post('/api/grn/commit').send({ items: [{ fileHash, billingOnly: true }] })).body.results[0]).toMatchObject({ ok: false, error: 'parse_expired' })
 })
