@@ -8,6 +8,7 @@ import PackTally from '../models/PackTally'
 import ProductConfig from '../models/ProductConfig'
 import PoCloseout from '../models/PoCloseout'
 import { writeCloseoutsForRun, memberPosFromDraft } from './poCloseout'
+import { orderedForPoBySku, dispatchedToPo } from './dispatchOps'
 import { reconcileReceivableCreditForPo } from './accountEntries'
 
 // 00:00 IST (UTC+5:30) for the IST day containing `now`, as a UTC Date.
@@ -77,28 +78,40 @@ export async function reopenPo(
   return po
 }
 
-// When all non-cancelled jobs of a (created) PO are dispatched, flip it to completed + snapshot.
+// A PO closes when every ITEM on it has been delivered in full — ordered units vs dispatched units,
+// per SKU, on every member PO. That is the whole rule; the other way to close one is a manager doing
+// it by hand (closeMemberPo).
+//
+// Jobs are deliberately NOT consulted. This used to close a PO once all its non-cancelled jobs read
+// `status: 'dispatched'`, but a job earns that status from refreshJobDispatchState when it ships what
+// it PACKED (`total >= packed`) — not what was ordered. So a job that packed 24 of 428 and shipped all
+// 24 was "dispatched", and the PO closed itself. That auto-closed 43 live POs short of their ordered
+// quantity (PO-117424: ordered 6900, delivered 5054, a ₹118k gap) with nobody deciding to accept the
+// short. Measuring delivery against the order directly also drops the cancelled/superseded filtering
+// and the makeup bookkeeping — none of which the order cares about.
 export async function maybeCompletePo(orgId: string, jobId: string): Promise<void> {
   const po = await PoDraft.findOne({ orgId, createdJobIds: jobId, status: 'created' })
   if (!po) return
-  const jobs = await ProductionJob.find({ _id: { $in: po.get('createdJobIds') as any[] } }).select('status shortfallUnits remainderJobId')
-  // 'superseded' = a short parent that handed its remainder to a makeup child and finished its own run;
-  // like 'cancelled' it will never be dispatched itself, so it must not block the PO from completing.
-  const active = jobs.filter(j => !['cancelled', 'superseded'].includes(j.get('status') as string))
-  // A short job that hasn't spawned its makeup still owes units — the PO isn't fulfilled even though the
-  // job is dispatched. Keep it open (so "Produce remainder" stays available) until either the makeup is
-  // spawned (remainderJobId set) or the manager closes the PO short by hand.
-  const owesMakeup = (j: any) => (Number(j.get('shortfallUnits')) || 0) > 0 && !j.get('remainderJobId')
-  if (active.length > 0 && active.every(j => j.get('status') === 'dispatched') && !active.some(owesMakeup)) {
-    po.set('status', 'completed')
-    await po.save()
-    try {
-      await writeCloseoutsForRun(orgId, String(po._id), 'all_dispatched')
-      for (const m of memberPosFromDraft(po)) {
-        try { await reconcileReceivableCreditForPo(orgId, m.poNumber, m.clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
-      }
-    } catch (e) { console.error('[closeout snapshot write - complete]', e) }
+
+  for (const m of memberPosFromDraft(po)) {
+    const ordered = orderedForPoBySku(po, m.poNumber)
+    // No ordered lines = nothing to measure fulfilment against (a manual-create draft whose lines
+    // haven't been entered yet). Never auto-close those; they close by hand.
+    if (!ordered.size) return
+    const delivered = await dispatchedToPo(orgId, m.poNumber, m.clientGstin)
+    for (const [sku, qty] of ordered) {
+      if ((delivered.get(sku) ?? 0) < qty) return   // this item still owes units — PO stays open
+    }
   }
+
+  po.set('status', 'completed')
+  await po.save()
+  try {
+    await writeCloseoutsForRun(orgId, String(po._id), 'all_dispatched')
+    for (const m of memberPosFromDraft(po)) {
+      try { await reconcileReceivableCreditForPo(orgId, m.poNumber, m.clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
+    }
+  } catch (e) { console.error('[closeout snapshot write - complete]', e) }
 }
 
 type LeftBehindSummary = {
