@@ -2,6 +2,7 @@ import { test } from 'vitest'
 import assert from 'assert'
 import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
+import PoCloseout from './models/PoCloseout'
 import ProductionJob from './models/ProductionJob'
 import Task from './models/Task'
 import { startOfTodayIST, sweepExpiredPos, reopenPo } from './services/poExpiry'
@@ -13,6 +14,7 @@ async function reset() {
     PoDraft.deleteMany({ orgId: ORG }),
     ProductionJob.deleteMany({ orgId: ORG }),
     Task.deleteMany({ orgId: ORG }),
+    PoCloseout.deleteMany({ orgId: ORG }),
   ])
 }
 
@@ -30,31 +32,30 @@ async function makePo(opts: { expiryDaysFromNow: number; jobStatus: string; poSt
   return { poId: String(po._id), jobId: String(job._id), openTaskId: String(openTask._id) }
 }
 
-// A PO closes on its own expiry date: past that date it is no longer a live order. What expiry does
-// NOT do is reach into production — jobs and tasks are untouched, because lapsing is a statement about
-// the ORDER. (It used to be wholly non-destructive, reporting past-due POs and closing nothing, which
-// left lapsed orders sitting open indefinitely.)
-test('expiry sweep closes past-due POs and leaves production alone', async () => {
+// Expiry REPORTS, it does not close. Closing a lapsed PO writes a close-out snapshot booking the
+// undelivered balance as a gap — that is the business giving up on it, a judgement a person makes.
+// The date it would fire on is usually an LLM's read of the customer's PDF, which nobody confirmed.
+// (Full delivery closes a PO automatically; see test-po-completion. That one is arithmetic.)
+test('expiry sweep reports past-due POs and closes nothing', async () => {
   await connectDB()
   await reset()
   assert.ok(startOfTodayIST().getTime() <= Date.now(), 'start-of-today IST should be <= now')
 
   const a = await makePo({ expiryDaysFromNow: -1, jobStatus: 'in_progress' }) // past due
   const b = await makePo({ expiryDaysFromNow: -1, jobStatus: 'completed' })    // past due, produced
-  const c = await makePo({ expiryDaysFromNow: 5, jobStatus: 'in_progress' })   // still live
+  await makePo({ expiryDaysFromNow: 5, jobStatus: 'in_progress' })             // future — not reported
 
   const r = await sweepExpiredPos(ORG)
-  assert.deepEqual(r.expiredPoIds.sort(), [a.poId, b.poId].sort(), 'closes past-due POs, not future ones')
+  assert.deepEqual(r.expiredPoIds.sort(), [a.poId, b.poId].sort(), 'reports past-due open POs, not future ones')
 
-  assert.equal((await PoDraft.findById(a.poId))!.get('status'), 'expired', 'PO closed')
-  assert.ok((await PoDraft.findById(a.poId))!.get('expiredAt'), 'expiredAt stamped')
-  assert.equal((await PoDraft.findById(c.poId))!.get('status'), 'created', 'a live PO is untouched')
-
-  // Production is not expiry's business.
+  // Nothing is mutated: the PO stays open and workable, and no close-out is written.
+  assert.equal((await PoDraft.findById(a.poId))!.get('status'), 'created', 'PO stays open')
+  assert.ok(!(await PoDraft.findById(a.poId))!.get('expiredAt'), 'no expiredAt stamped')
+  assert.equal(await PoCloseout.countDocuments({ orgId: ORG }), 0, 'no close-out snapshot written')
   assert.equal((await ProductionJob.findById(a.jobId))!.get('status'), 'in_progress', 'job not halted')
   assert.equal((await Task.findById(a.openTaskId))!.get('status'), 'ready', 'task not halted')
 
-  assert.deepEqual((await sweepExpiredPos(ORG)).expiredPoIds, [], 'idempotent — nothing left to close')
+  assert.deepEqual((await sweepExpiredPos(ORG)).expiredPoIds.sort(), [a.poId, b.poId].sort(), 'idempotent — still just reports')
 })
 
 // reopenPo still exists for POs that expired under the OLD destructive sweep (legacy data + the
