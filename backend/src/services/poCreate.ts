@@ -36,7 +36,13 @@ export async function createJobsFromDraft(
   // guessed productionMode/grainVariety would flow straight into a live job. Require every line
   // confirmed first (this is how the mis-classified Sharbati SH-32 got built before the gate existed).
   const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
-  const maps = await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku status')
+  // Scoped to THIS client: SKU codes are not unique across clients (Hyperpure and Blinkit share item
+  // codes; FirstClub's BLR and HYD GSTINs share theirs), and an unscoped lookup let another client's
+  // `pending` mapping shadow this client's `confirmed` one — holding every Hyperpure PO from 17 Sep.
+  // A draft with no GSTIN (manual, not yet filled in) keeps the old org-wide lookup.
+  const gstin = draft.get('clientGstin') as string | undefined
+  const maps = await ClientSkuMapping.find({ orgId, clientSku: { $in: skus }, ...(gstin ? { clientGstin: gstin } : {}) })
+    .select('clientSku status')
   const statusBySku = new Map(maps.map(m => [m.get('clientSku') as string, m.get('status') as string]))
   const unconfirmed = lines
     .filter(l => statusBySku.get(l.clientSku) !== 'confirmed')
@@ -51,7 +57,6 @@ export async function createJobsFromDraft(
   // Refuse once, as an explicit choice — merge via the existing /:id/merge, or opts.skipMergeCheck to
   // proceed standalone (a human may legitimately want two same-day orders kept separate).
   if (!opts.skipMergeCheck) {
-    const gstin = draft.get('clientGstin') as string
     const day = dispatchDayKey(draft.get('dispatchTargetDate') as Date)
     if (gstin) {
       const candidates = await PoDraft.find({

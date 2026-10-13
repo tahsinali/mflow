@@ -43,6 +43,28 @@ describe('PO create — pending-SKU gate', () => {
     expect(await ProductionJob.countDocuments({ orgId: ORG })).toBe(0)
   })
 
+  it("ignores another client's pending mapping for the same SKU code (Hyperpure vs Blinkit)", async () => {
+    await makeOrg(ORG)
+    await mapping('SHARED-1', 'confirmed')   // this client (G1)
+    // A different client that happens to use the same item code, still unreviewed — created AFTER, so
+    // an unscoped lookup's last-write-wins map would read it as G1's status.
+    await ClientSkuMapping.create({
+      orgId: ORG, clientGstin: 'G-OTHER', clientName: 'Other', clientSku: 'SHARED-1',
+      productLabel: 'Other label', grainVariety: 'ragi', packSizeGrams: 1000,
+      packForm: 'pouch', productionMode: 'in_house', status: 'pending',
+    })
+    const draft = await makePoDraft(ORG, {
+      clientGstin: 'G1', poNumber: 'PO-SHARED', dispatchTargetDate: new Date('2026-09-02T07:30:00Z'),
+      lines: [line('SHARED-1')],
+    })
+    const view = await as(pm).get(`/api/po/${draft._id}`)
+    expect(view.body.lines[0].mappingStatus).toBe('confirmed')
+
+    const res = await as(pm).post(`/api/po/${draft._id}/create`)
+    expect(res.status).toBe(200)
+    expect(res.body.created).toBe(1)
+  })
+
   it('creates jobs once every line SKU is confirmed', async () => {
     await makeOrg(ORG)
     await mapping('OK-2', 'confirmed')

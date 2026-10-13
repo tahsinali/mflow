@@ -377,7 +377,11 @@ router.get('/:id', requireAuth, async (req, res) => {
   const lines = (draft.lines as any[]) ?? []
   const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
   const [maps, shortNames] = await Promise.all([
-    ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku shortLabel mrp status'),
+    // Scoped to the draft's client (same reason as the create gate in services/poCreate.ts): another
+    // client sharing a SKU code must not supply this PO's status, MRP or label.
+    ClientSkuMapping.find({
+      orgId: res.locals.orgId, clientSku: { $in: skus }, ...(draft.clientGstin ? { clientGstin: draft.clientGstin } : {}),
+    }).select('clientSku shortLabel mrp status'),
     shortNameMap(res.locals.orgId),
   ])
   const shortBySku = new Map<string, string>()
