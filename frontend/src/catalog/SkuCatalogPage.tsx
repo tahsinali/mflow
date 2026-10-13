@@ -35,6 +35,15 @@ const MODE_LABEL: Record<typeof MODES[number], string> = {
 } as const
 const PRICE_LABEL = { nlc: 'NLC', mrp: 'MRP', sellingPrice: 'Selling' } as const
 
+// A live client PO quoting a different price from the one held here. The PO wins for the order itself
+// — it is the contract, and it is what we invoice — so this is about getting THIS row right, which is
+// why it is settled on the row rather than on a screen of its own.
+interface PriceMismatch {
+  clientGstin: string; clientSku: string
+  masterPrice: number; poPrice: number; difference: number; poNumbers: string[]
+}
+const inr = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
 // Friendly text for the BOM-save guard codes the backend can return.
 const bomErrText = (raw: string): string => {
   let code = ''
@@ -63,20 +72,37 @@ export default function SkuCatalogPage() {
   const nf = (k: string) => (e: { target: { value: string } }) => setNewSku(s => ({ ...s, [k]: e.target.value }))
 
   // BOM editor (one open at a time, keyed by the card's clientSku)
+  // Price disagreements, keyed client+SKU so a card can find its own without a scan.
+  const [mismatches, setMismatches] = useState<Record<string, PriceMismatch>>({})
+  const [priceBusy, setPriceBusy] = useState<string | null>(null)
   const [openBomSku, setOpenBomSku] = useState<string | null>(null)
   const [bomLines, setBomLines] = useState<BomLine[]>([])
   const [bomErr, setBomErr] = useState<string | null>(null)
   const [bomSaving, setBomSaving] = useState(false)
 
+  // Settle a price disagreement from the row it belongs to. "Use the PO price" writes THIS row's NLC;
+  // "keep ours" records that someone looked and decided. Either way the banner goes.
+  async function settlePrice(m: Mapping, action: 'accept_po' | 'keep_master', poPrice: number) {
+    const key = `${m.clientGstin}::${m.clientSku}`
+    setPriceBusy(key)
+    try {
+      await apiPost('/price-discrepancies/resolve', { clientGstin: m.clientGstin, clientSku: m.clientSku, action, poPrice })
+      setMismatches(prev => { const n = { ...prev }; delete n[key]; return n })
+      if (action === 'accept_po') await load()
+    } catch { /* surfaced by the row staying put */ } finally { setPriceBusy(null) }
+  }
+
   const load = async () => {
-    const [cat, mat, boms, cfgs, raws] = await Promise.all([
+    const [cat, mism, mat, boms, cfgs, raws] = await Promise.all([
       apiGet<Mapping[]>('/sku-catalog'),
+      apiGet<{ rows: PriceMismatch[] }>('/price-discrepancies').catch(() => ({ rows: [] as PriceMismatch[] })),
       apiGet<{ items: Material[] }>('/materials'),
       apiGet<{ items: { productSku: string; lineCount: number }[] }>('/materials/boms'),
       apiGet<{ productKey: string }[]>('/product-config'),
       apiGet<{ items: { varietyKey: string; category: string }[] }>('/raw-materials'),
     ])
     setItems(cat)
+    setMismatches(Object.fromEntries(mism.rows.map(r => [`${r.clientGstin}::${r.clientSku}`, r])))
     setMaterials(mat.items)
     setProductKeys(cfgs.map(c => c.productKey))
     // Bulk/intermediate materials = non-grain raw materials; their varietyKey is what a repack SKU's grainVariety must match.
@@ -286,6 +312,26 @@ export default function SkuCatalogPage() {
             {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
           </select>
         </div>
+        {(() => {
+          const mm = mismatches[`${m.clientGstin}::${m.clientSku}`]
+          if (!mm) return null
+          const key = `${m.clientGstin}::${m.clientSku}`
+          return (
+            <div className="mt-3 rounded-lg border border-warn bg-warn-soft px-3 py-2">
+              <p className="text-[11px] text-warn font-medium">
+                A live PO prices this at {inr(mm.poPrice)} — we hold {inr(mm.masterPrice)}.
+                <span className="font-normal"> ({mm.difference > 0 ? '+' : ''}{inr(mm.difference)} · {mm.poNumbers.length === 1 ? mm.poNumbers[0] : `${mm.poNumbers.length} open POs`})</span>
+              </p>
+              <p className="text-[10px] text-ink-soft mt-0.5">The PO price is what we invoice either way — this is about what we hold here.</p>
+              <div className="flex gap-2 mt-1.5">
+                <button disabled={priceBusy === key} onClick={() => settlePrice(m, 'accept_po', mm.poPrice)}
+                  className="text-xs bg-ink text-canvas rounded px-2 py-1 font-medium disabled:opacity-40">Use {inr(mm.poPrice)}</button>
+                <button disabled={priceBusy === key} onClick={() => settlePrice(m, 'keep_master', mm.poPrice)}
+                  className="text-xs border border-line rounded px-2 py-1 bg-surface disabled:opacity-40">Keep ours</button>
+              </div>
+            </div>
+          )
+        })()}
         <p className="text-[10px] uppercase tracking-wide text-ink-faint mt-3">Prices (₹/unit, GST-exclusive)</p>
         <div className="grid grid-cols-4 gap-2 mt-1">
           {(['nlc', 'sellingPrice', 'mrp'] as const).map(k => (

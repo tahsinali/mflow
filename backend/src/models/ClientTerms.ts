@@ -11,6 +11,10 @@ const ClientTermsSchema = new mongoose.Schema({
   clientGstin: { type: String, required: true }, // stable client key (matches ClientSkuMapping/Challan)
   clientName: { type: String },
   shortName: { type: String }, // operator-set display label for dense views (tables/cards) — optional, falls back to clientName
+  // The code this client is filed under on OUR tax invoices (C006 / C010 / C016). Their own reference,
+  // printed on every invoice we issue them — not derivable from anything we hold, so it is typed once
+  // here on Settings > Clients rather than re-entered per invoice.
+  customerCode: { type: String, default: null },
   paymentTermsDays: { type: Number, default: 0 }, // net days from dispatch; 0 = due on dispatch
   billingEmail: { type: String },                 // where outward AR reminders go (optional)
   sendReminders: { type: Boolean, default: false }, // opt-in to emailing THIS client dunning digests

@@ -11,7 +11,7 @@ import FillRing from '../ui/FillRing'
 import SegmentedControl from '../ui/SegmentedControl'
 import { buttonClasses } from '../ui/Button'
 
-// ── Sales Order Dispatcher — every PO, dispatch/GRN state, and close-out in one table ────────
+// ── Dispatcher — every PO, dispatch/GRN state, and close-out in one table ────────────────────
 type GrnStatus = 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled'
 interface Triple { units: number; kg: number; value: number }   // same metric in Units / Kg / ₹
 interface OverviewRow {
@@ -399,7 +399,7 @@ export default function SalesOrderDispatcherPage() {
   return (
     <div className="min-h-screen max-w-[1600px] mx-auto p-4 text-ink">
       <div className="flex items-start justify-between gap-3 flex-wrap mb-1">
-        <h1 className="font-display text-xl font-bold tracking-tight">SO Dispatch</h1>
+        <h1 className="font-display text-xl font-bold tracking-tight">Dispatcher</h1>
         <div className="flex items-center gap-2 text-sm">
           <ThemeToggle />
           <a href="/po" className={buttonClasses('ghost')}>+ Upload a new Sales Order</a>

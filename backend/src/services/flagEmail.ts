@@ -23,6 +23,10 @@ export const CRITICAL_ALERT_ROLES: Record<string, string[]> = {
   // Credit notes (services/creditNoteSweep.ts) — the D18 roles that can act on them.
   credit_note_unexported: ['plant_manager', 'ops_manager', 'accountant'],
   credit_note_deadline:   ['plant_manager', 'ops_manager', 'accountant'],
+  // A client PO quoting a price we don't hold. Critical because it is money leaving on an invoice:
+  // the PO price is what we bill, so a disagreement left unsettled means the SKU master is quietly
+  // wrong for stock valuation and for anyone looking up what we charge.
+  sku_price_mismatch:     ['plant_manager', 'ops_manager'],
 }
 
 // Subject-line label per alert (the flag `message` carries the specifics).
@@ -36,6 +40,7 @@ const ALERT_LABEL: Record<string, string> = {
   milling_variance:     'Milling target variance',
   credit_note_unexported: 'Credit note not sent to the CA',
   credit_note_deadline:   'Credit note GST deadline',
+  sku_price_mismatch:     'PO price differs from the SKU master',
 }
 
 // Pure: which roles (if any) this flag should page right now. Returns null when the type isn't a
@@ -45,7 +50,13 @@ export function rolesForCriticalAlert(type: string, severity?: string): string[]
   return CRITICAL_ALERT_ROLES[type] ?? null
 }
 
-const APP_URL = () => `${(process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')}/flags`
+const BASE = () => (process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')
+// Where the email should land. Most alerts are worked from the Live Alarms board, but one with its own
+// screen should open THAT — a link to a board you then have to navigate out of is a step that gets
+// skipped, which is how an alert stops being acted on.
+const ALERT_PATH: Record<string, string> = { sku_price_mismatch: '/finished-goods/config' }
+const APP_URL = (type?: string) => `${BASE()}${(type && ALERT_PATH[type]) || '/flags'}`
+const APP_LABEL = (type?: string) => (type && ALERT_PATH[type] ? 'Open the SKU Catalogue in MFlow →' : 'Open Live Alarms in MFlow →')
 
 // Pure content builder. The flag's own message is the body; the label frames the subject.
 export function criticalAlertContent(type: string, message: string, orgName: string): { subject: string; html: string; text: string } {
@@ -55,9 +66,9 @@ export function criticalAlertContent(type: string, message: string, orgName: str
     <div style="font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:520px;color:#111">
       <p style="font-size:15px"><b>${esc(label)}</b> — needs attention now.</p>
       <p style="font-size:14px;color:#333">${esc(message)}</p>
-      <p style="font-size:13px;margin-top:16px"><a href="${esc(APP_URL())}" style="color:#2563eb">Open Live Alarms in MFlow →</a></p>
+      <p style="font-size:13px;margin-top:16px"><a href="${esc(APP_URL(type))}" style="color:#2563eb">${esc(APP_LABEL(type))}</a></p>
     </div>`
-  const text = `${label} — needs attention now.\n\n${message}\n\n${APP_URL()}`
+  const text = `${label} — needs attention now.\n\n${message}\n\n${APP_URL(type)}`
   return { subject, html, text }
 }
 

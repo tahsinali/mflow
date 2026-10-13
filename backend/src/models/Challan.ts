@@ -94,7 +94,7 @@ const ChallanSchema = new mongoose.Schema({
 
 ChallanSchema.index({ orgId: 1, status: 1 })
 
-// SO Dispatch windows challans by dispatch date (posDispatchedInWindow) and looks them up per-PO
+// Dispatcher windows challans by dispatch date (posDispatchedInWindow) and looks them up per-PO
 // (the grn-overview route's priced-lines query). Without these both fall back to scanning every
 // dispatched challan in the org — measured at ~330ms and growing with each shipment.
 ChallanSchema.index({ orgId: 1, status: 1, dispatchedAt: -1 })

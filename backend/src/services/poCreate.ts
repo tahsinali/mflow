@@ -5,6 +5,7 @@ import { allocationsForSku } from './poRun'
 import { assignShortId } from './shortId'
 import { createTasksForJob } from './taskEngine'
 import { dispatchDayKey } from './poDates'
+import { flagPoPriceMismatches } from './priceDiscrepancies'
 
 // The ONE place a PoDraft becomes production jobs. Extracted from POST /po/:id/create so BOTH the
 // manual review path AND the inbound-email auto-promotion go through identical logic — no parallel
@@ -109,5 +110,19 @@ export async function createJobsFromDraft(
   draft.set({ status: 'created', createdJobIds: jobIds })
   draft.markModified('lines')
   await draft.save()
+
+  // Loud notice when the client's PO quotes a price we don't hold on the SKU master. The PO price is
+  // what we invoice and report — it is the contract — but a master left wrong keeps mis-valuing stock,
+  // so the disagreement has to be settled by a person on the Price Discrepancies page. Non-fatal: a PO
+  // must never fail to go live because a reference table disagrees with it.
+  try {
+    const members = ((draft.get('sourcePos') as any[]) ?? []).length
+      ? (draft.get('sourcePos') as any[])
+      : [{ poNumber: draft.get('poNumber'), clientGstin: draft.get('clientGstin'), lines: draft.get('lines') ?? [] }]
+    for (const sp of members) {
+      await flagPoPriceMismatches(orgId, sp.poNumber, sp.clientGstin ?? draft.get('clientGstin'), sp.lines ?? [], actorUid)
+    }
+  } catch (e) { console.error('[po price mismatch flag] non-fatal:', e) }
+
   return { ok: true, created: jobIds.length, jobIds }
 }

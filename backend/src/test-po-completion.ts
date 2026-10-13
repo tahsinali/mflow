@@ -5,7 +5,7 @@ import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import Challan from './models/Challan'
-import { maybeCompletePo, reopenPo, startOfTodayIST } from './services/poExpiry'
+import { maybeCompletePo, maybeCompletePoByNumber, reopenPo, startOfTodayIST } from './services/poExpiry'
 
 const ORG = 'qa-po-completion'
 const GST = 'G-QA'
@@ -142,4 +142,48 @@ test('a PO with no ordered lines never auto-closes', async () => {
 
   await maybeCompletePo(ORG, String(j))
   assert.equal(await statusOf(poId), 'created', 'no ordered lines -> never auto-closes')
+})
+
+
+// The trigger, not just the rule. maybeCompletePo finds the PO by jobId (createdJobIds), which a
+// job-free dispatch can never satisfy — and /finalize's old loop ran over line jobIds, so for a
+// job-free challan it ran zero times. Every unit delivered and the PO sat open forever. Caught in the
+// dev environment, not by this suite, because every case above hands it a job.
+test('a fully delivered PO with NO jobs anywhere still closes', async () => {
+  await connectDB()
+  await reset()
+
+  // No ProductionJob, no createdJobIds — the shape the PO-driven dispatch flow actually produces.
+  const poId = (await PoDraft.create({
+    orgId: ORG, poNumber: 'QA-NOJOB', clientGstin: GST, clientName: 'Acme', poExpiryDate: future(),
+    status: 'created', createdBy: 'qa', lines: [{ clientSku: 'S1', qty: 60, unitPrice: 10, gstRate: 5 }],
+  }))._id as Types.ObjectId
+
+  await Challan.create({
+    orgId: ORG, clientGstin: GST, clientName: 'Acme', poNumbers: ['QA-NOJOB'], status: 'dispatched',
+    dispatchedAt: new Date(), createdBy: 'qa',
+    lines: [{ clientSku: 'S1', dispatchedUnits: 25, batchCode: 'B-1', unitSellPrice: 10 }],
+  })
+  await maybeCompletePoByNumber(ORG, 'QA-NOJOB', GST)
+  assert.equal(await statusOf(poId), 'created', 'part delivered -> open')
+
+  await Challan.create({
+    orgId: ORG, clientGstin: GST, clientName: 'Acme', poNumbers: ['QA-NOJOB'], status: 'dispatched',
+    dispatchedAt: new Date(), createdBy: 'qa',
+    lines: [{ clientSku: 'S1', dispatchedUnits: 35, batchCode: 'B-2', unitSellPrice: 10 }],
+  })
+  await maybeCompletePoByNumber(ORG, 'QA-NOJOB', GST)
+  assert.equal(await statusOf(poId), 'completed', 'every unit delivered across two shipments -> closed')
+})
+
+// The job-keyed entry point still works for POs that do have jobs.
+test('the job-keyed entry still closes a PO reached through one of its jobs', async () => {
+  await connectDB()
+  await reset()
+  const j = await mkJob('QA-VIAJOB', 'S1')
+  const poId = (await mkPo('QA-VIAJOB', [{ clientSku: 'S1', qty: 20 }], [j]))._id as Types.ObjectId
+  await ship('QA-VIAJOB', [{ jobId: j, clientSku: 'S1', units: 20 }])
+  await PoDraft.findByIdAndUpdate(poId, { createdJobIds: [j] })
+  await maybeCompletePo(ORG, String(j))
+  assert.equal(await statusOf(poId), 'completed')
 })

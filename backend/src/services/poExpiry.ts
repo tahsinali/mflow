@@ -8,7 +8,7 @@ import PackTally from '../models/PackTally'
 import ProductConfig from '../models/ProductConfig'
 import PoCloseout from '../models/PoCloseout'
 import { writeCloseoutsForRun, memberPosFromDraft } from './poCloseout'
-import { orderedForPoBySku, dispatchedToPo } from './dispatchOps'
+import { orderedForPoBySku, dispatchedToPo, draftForMemberPo } from './dispatchOps'
 import { reconcileReceivableCreditForPo } from './accountEntries'
 
 // 00:00 IST (UTC+5:30) for the IST day containing `now`, as a UTC Date.
@@ -99,6 +99,20 @@ export async function reopenPo(
 export async function maybeCompletePo(orgId: string, jobId: string): Promise<void> {
   const po = await PoDraft.findOne({ orgId, createdJobIds: jobId, status: 'created' })
   if (!po) return
+  return completeIfDelivered(orgId, po)
+}
+
+// Same rule, reached by PO number instead of by job. This is the entry point dispatch uses: a dispatch
+// is recorded against the ORDER and its challan lines usually carry no job at all, so there is no job
+// to look the PO up by. (Found in dev, not by the suite: the job-keyed entry above meant a job-free
+// dispatch delivered every unit and the PO still sat open, because nothing could call it.)
+export async function maybeCompletePoByNumber(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
+  const po = await draftForMemberPo(orgId, poNumber, clientGstin)
+  if (!po || po.get('status') !== 'created') return
+  return completeIfDelivered(orgId, po)
+}
+
+async function completeIfDelivered(orgId: string, po: any): Promise<void> {
 
   for (const m of memberPosFromDraft(po)) {
     const ordered = orderedForPoBySku(po, m.poNumber)

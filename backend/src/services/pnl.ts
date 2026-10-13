@@ -23,6 +23,7 @@ import Expense from '../models/Expense'
 import ReimbursementClaim from '../models/ReimbursementClaim'
 import Organization from '../models/Organization'
 import BankStatement from '../models/BankStatement'
+import AccountEntry from '../models/AccountEntry'
 import { istMonthRange } from './misMonth'
 import { labourByRole } from './payroll'
 import { getOverrides, getUnloggedApplied } from './misOverride'
@@ -130,7 +131,11 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
     if (gstin && !channelNames.has(gstin)) channelNames.set(gstin, c.clientName || gstin)
     for (const l of c.lines || []) {
       const map = nlcBySku.get(`${gstin}::${l.clientSku}`)
-      const price = map?.nlc ?? l.unitSellPrice ?? 0
+      // What we actually invoiced, full stop. No fallback to the SKU master: the challan line is a
+      // snapshot of the real transaction, the master is a reference default that drifts. Preferring the
+      // master meant revenue was reported at a price nobody was ever charged. A line with no price is a
+      // gap to disclose (below), never a number to substitute.
+      const price = Number(l.unitSellPrice) || 0
       const units = l.dispatchedUnits || 0
       const job = jobById.get(String(l.jobId))
       const variety = job?.grainVariety ?? map?.grainVariety
@@ -182,6 +187,34 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
         else costWarnByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, units, reason: 'zero_packing' })
       }
     }
+  }
+
+  // ── GRN adjustment ────────────────────────────────────────────────────────────────────────────
+  // Revenue is recognised on DISPATCH — that is when the invoice is raised and when we know what we
+  // billed — and then adjusted when the client's GRN says they accepted less. Adjusting at dispatch
+  // time instead would leave the current month unreadable, because GRNs lag the lorry by days or
+  // weeks; restating the original month would silently move a figure someone has already read.
+  //
+  // The adjustment is not recomputed here: reconcileReceivableCreditForPo already books it as a
+  // negative `receivable` (kind 'grn_credit') when the PO closes, net of any credit note we issued for
+  // the same shortfall — so it cannot double-count with those, and P&L and AR tell the same story
+  // because they are the same row. Credit notes themselves land the same way (kind 'credit_note').
+  //
+  // Booked into the month the adjustment was raised, not the month of the original dispatch: a closed
+  // month stays closed.
+  const adjustments = await AccountEntry.find({
+    orgId, type: 'receivable', status: { $ne: 'cancelled' },
+    'source.kind': { $in: ['grn_credit', 'credit_note'] },
+    createdAt: { $gte: start, $lt: end },
+  }).select('party.gstin party.name amount').lean() as any[]
+  for (const a of adjustments) {
+    const gstin = a.party?.gstin ?? ''
+    if (!gstin) continue                       // untagged: nothing to attribute it to
+    const amt = Number(a.amount) || 0
+    if (!amt) continue
+    // These amounts are already signed (negative reduces revenue), so they simply add.
+    revByChannel.set(gstin, (revByChannel.get(gstin) ?? 0) + amt)
+    if (!channelNames.has(gstin)) channelNames.set(gstin, a.party?.name || gstin)
   }
 
   const channels: PnlChannel[] = [...channelNames.entries()].map(([key, name]) => ({ key, name }))

@@ -9,11 +9,12 @@ import PoDraft from './models/PoDraft'
 const ROLE = (org: string, role: string) => ({ roles: [role], orgId: org })
 const DAY = 864e5
 
-const mkPo = (org: string, status = 'created', expiry: Date | null = new Date('2026-08-01')) => PoDraft.create({
+type PoStatus = 'review' | 'buffering' | 'created' | 'completed'
+const mkPo = async (org: string, status: PoStatus = 'created', expiry: Date | null = new Date('2026-08-01')) => (await PoDraft.create({
   orgId: org, poNumber: 'PO-E1', clientGstin: 'G1', clientName: 'Acme', createdBy: 'seed', status,
   ...(expiry ? { poExpiryDate: expiry } : {}),
   lines: [{ clientSku: 'S1', qty: 10, unitPrice: 10 }],
-})
+})) as any
 
 const extend = (org: string, role: string, id: string, poExpiryDate: unknown) =>
   as(ROLE(org, role)).post(`/api/po/${id}/extend`).send({ poExpiryDate })

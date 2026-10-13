@@ -44,7 +44,7 @@ export default function PoListPage() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   // Defaults to Completed: this page is a read-only analyzer over the PO archive, and "what already
-  // shipped" is the common question — not the small in-flight "active" set (that lives on SO Dispatch).
+  // shipped" is the common question — not the small in-flight "active" set (that lives on Dispatcher).
   const [status, setStatus] = useState<StatusGroup>('completed')
   const [pos, setPos] = useState<ListPo[]>([])
   const [err, setErr] = useState<string | null>(null)

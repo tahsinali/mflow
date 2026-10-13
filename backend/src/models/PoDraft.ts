@@ -95,7 +95,7 @@ PoDraftSchema.index(
 // only gets slower as the `completed` archive (the analyzer's default view) grows.
 PoDraftSchema.index({ orgId: 1, status: 1, dispatchTargetDate: -1 })
 
-// Member-PO lookups run on every SO Dispatch load — buildDispatchHistory bounds its draft fetch by
+// Member-PO lookups run on every Dispatcher load — buildDispatchHistory bounds its draft fetch by
 // `sourcePos.poNumber $in (POs dispatched in the window)`, and the grn-overview route re-queries the
 // same way for order lines. A multikey index on the nested field keeps both off a collection scan.
 PoDraftSchema.index({ orgId: 1, 'sourcePos.poNumber': 1 })

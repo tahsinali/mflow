@@ -127,7 +127,7 @@ export default function PoDispatchDetailPage() {
     } finally { setDispatching(false) }
   }
 
-  if (!poNumber || !clientGstin) return <div className="p-4 text-sm text-bad">Missing PO or client — go back and open this from SO Dispatch.</div>
+  if (!poNumber || !clientGstin) return <div className="p-4 text-sm text-bad">Missing PO or client — go back and open this from Dispatcher.</div>
   if (loading) return <div className="p-4 text-sm text-ink-soft">Loading…</div>
 
   const td = 'px-3 py-2 text-sm'
@@ -137,7 +137,7 @@ export default function PoDispatchDetailPage() {
     <div className="p-4 max-w-4xl mx-auto space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <button onClick={() => nav('/sales-order-dispatcher')} className="text-xs text-accent hover:underline mb-1">← Back to SO Dispatch</button>
+          <button onClick={() => nav('/sales-order-dispatcher')} className="text-xs text-accent hover:underline mb-1">← Back to Dispatcher</button>
           <h1 className="text-lg font-semibold">{poNumber} <span className="text-ink-faint font-normal">· {header?.clientName ?? clientGstin}</span></h1>
         </div>
         <label className="text-xs text-ink-soft flex items-center gap-2">
@@ -153,7 +153,7 @@ export default function PoDispatchDetailPage() {
       {header?.expired && (
         <p className="text-xs text-ink-soft">
           This order is past its expiry date. It still ships normally — extend the date above, or close
-          the order from SO Dispatch when you're done with it.
+          the order from Dispatcher when you're done with it.
         </p>
       )}
 
@@ -195,7 +195,7 @@ export default function PoDispatchDetailPage() {
                     {over && <div className="text-[10px] mt-0.5 text-bad">{entered - l.remainingUnits} over the order</div>}
                   </td>
                   <td className={td}>
-                    <input value={batch[l.clientSku] ?? ''} placeholder="batch code"
+                    <input value={batch[l.clientSku] ?? ''} placeholder="—"
                       onChange={e => setBatch(prev => ({ ...prev, [l.clientSku]: e.target.value }))}
                       className="w-28 border border-line rounded px-2 py-1 text-sm" />
                   </td>

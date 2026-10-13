@@ -32,6 +32,7 @@ router.get('/', requireAuth, async (_req, res) => {
       return {
         clientGstin, clientName,
         shortName: c?.shortName ?? '',
+        customerCode: c?.customerCode ?? '',
         paymentTermsDays: c?.paymentTermsDays ?? 0,
         billingEmail: c?.billingEmail ?? '',
         sendReminders: c?.sendReminders ?? false,
@@ -50,6 +51,13 @@ router.put('/', requireAuth, async (req, res) => {
   const set: Record<string, unknown> = { createdBy: res.locals.uid }
   if (typeof b.clientName === 'string' && b.clientName.trim()) set.clientName = b.clientName.trim()
   if (b.shortName !== undefined) set.shortName = String(b.shortName ?? '').trim()
+  // Printed on every tax invoice we issue this client, so it is stored verbatim (upper-cased, since
+  // that is how the codes read: C006) and left null when blank rather than becoming an empty string.
+  if (b.customerCode !== undefined) {
+    const code = String(b.customerCode ?? '').trim().toUpperCase()
+    if (code.length > 16) return res.status(400).json({ error: 'invalid_customer_code' })
+    set.customerCode = code || null
+  }
   if (b.paymentTermsDays !== undefined) {
     const d = Number(b.paymentTermsDays)
     if (!Number.isInteger(d) || d < 0 || d > 365) return res.status(400).json({ error: 'invalid_terms' })

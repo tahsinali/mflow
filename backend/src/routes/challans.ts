@@ -10,7 +10,7 @@ import { completeDispatchTask } from '../services/taskEngine'
 import { recordDispatch } from '../services/finishedGoods'
 import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from '../services/accountEntries'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
-import { maybeCompletePo } from '../services/poExpiry'
+import { maybeCompletePoByNumber } from '../services/poExpiry'
 import { buildDispatchHistory } from '../services/dispatchHistory'
 import { reReconcilePoGrn, removeGrnDoc, moveGrnDoc } from '../services/grnReceipt'
 import { lineValue } from '../services/grnReconcile'
@@ -286,7 +286,7 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     discrepancy: rows.filter(r => r.grnStatus === 'discrepancy').length,
     reconciled: rows.filter(r => r.grnStatus === 'reconciled').length,
   }
-  // SO Dispatch is shared with supervisor/ops_manager for the reconciliation workflow, but ₹ figures
+  // Dispatcher is shared with supervisor/ops_manager for the reconciliation workflow, but ₹ figures
   // (and MLOT, which is a pure money concept) stay plant_manager-only — same convention as
   // cashFlowStatement's redactIncome. Units/Kg stay intact so the non-money reconciliation work is unaffected.
   const money = hasRole(res, 'plant_manager')
@@ -533,11 +533,14 @@ router.post('/finalize', requireAuth, async (req, res) => {
   // and worse: voidMakeupChild decrements makeupSpawnedUnits, so re-running it here RESURRECTED a
   // makeup child a manager had deliberately voided. Removed 2026-08-27.
 
-  // Auto-close a PO once ALL its jobs are fully dispatched (reason all_dispatched). Guarded on
-  // status:'created', so it skips POs just closed above / already completed, and never touches an
-  // open-but-not-fully-dispatched PO (which stays open for late records — expiry no longer closes it).
-  for (const jobId of jobIds) {
-    try { await maybeCompletePo(orgId, jobId) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
+  // Auto-close a PO once every ITEM on it is delivered. Keyed by PO, not by job: a dispatch is recorded
+  // against the order and its lines usually carry no job, so the old `for (const jobId of jobIds)` loop
+  // ran zero times (jobIds is .filter(Boolean)) and a fully-delivered PO sat open forever.
+  // maybeCompletePoByNumber self-guards on status:'created', so POs just closed above are skipped.
+  for (const kv of new Set(challans.map(c => `${((c.get('poNumbers') as string[]) ?? [])[0]}|||${c.get('clientGstin')}`))) {
+    const [po, g] = kv.split('|||')
+    if (!po) continue
+    try { await maybeCompletePoByNumber(orgId, po, g) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
   }
   // AR: after any close (explicit or auto), net each touched PO's receivable down to its GRN value.
   // Self-gates on closed+GRN, so calling it for every PO in the batch is safe (no-op otherwise).

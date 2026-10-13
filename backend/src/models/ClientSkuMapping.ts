@@ -28,6 +28,11 @@ const ClientSkuMappingSchema = new mongoose.Schema({
   // NOICE 2-digit per-SKU batch-code (e.g. '01' = Sharbati 400g). Only used when the client's batch
   // format is 'noice'; the growing approved-code table is configured here per SKU, not hardcoded.
   noiceSkuCode: { type: String, default: null },
+  // Price-review trail. A client's PO quoting a different price raises a discrepancy that someone has
+  // to settle (services/priceDiscrepancies); these record that it was looked at and which way it went.
+  priceReviewedBy: { type: String, default: null },
+  priceReviewedAt: { type: Date, default: null },
+  priceReviewKeptMaster: { type: Boolean, default: false },
   status: { type: String, enum: ['pending', 'confirmed'], default: 'pending' }, // pending = LLM-proposed
   confirmedBy: { type: String },
   confirmedAt: { type: Date },

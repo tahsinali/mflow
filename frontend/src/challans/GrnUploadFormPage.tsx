@@ -153,7 +153,7 @@ export default function GrnUploadFormPage() {
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <h1 className="text-lg font-semibold mb-1">Upload GRN</h1>
-      <p className="text-xs text-ink-faint mb-3">Drop one or many client GRNs (PDF, Excel, or CSV). Each is matched to its PO by the PO number on the document. Fix any that can't be matched — or hit "change" to correct one the system matched wrongly — then commit. If the PO was never entered in MFlow, "bill only" still counts the GRN on B2B Billing. Reconciliation and PO close-out live on the <a href="/sales-order-dispatcher" className="text-accent hover:underline">Sales Order Dispatcher</a>.</p>
+      <p className="text-xs text-ink-faint mb-3">Drop one or many client GRNs (PDF, Excel, or CSV). Each is matched to its PO by the PO number on the document. Fix any that can't be matched — or hit "change" to correct one the system matched wrongly — then commit. If the PO was never entered in MFlow, "bill only" still counts the GRN on B2B Billing. Reconciliation and PO close-out live on the <a href="/sales-order-dispatcher" className="text-accent hover:underline">Dispatcher</a>.</p>
 
       <label className="inline-block px-3 py-2 rounded bg-ink text-canvas text-sm cursor-pointer">
         {busy ? 'Working…' : 'Choose GRN files'}
