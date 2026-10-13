@@ -1,215 +1,213 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { connectDB } from './db'
-import { as, makeOrg, makeTask } from './test/http'
+import { as, makeOrg } from './test/http'
 import PoDraft from './models/PoDraft'
-import ProductionJob from './models/ProductionJob'
-import PackTally from './models/PackTally'
 import Challan from './models/Challan'
 
 const op = (org: string) => ({ roles: ['plant_manager'], orgId: org })
 
-// The per-PO dispatch detail page (spec §2): GET po-dispatch-lines surfaces a live-PackTally
-// suggestion per SKU line even before the packing task is marked done, and POST po-draft lets the
-// operator commit their own edited quantities — the thing the old completed-jobs-only /eligible flow
-// couldn't do (a mostly-packed PO was invisible until the terminal task closed).
+// Dispatch is recorded against the PO. The page lists what the PO ordered, the operator types how
+// many are going out now and which batch they came from, and the only ceiling is what the order still
+// owes. No production job is consulted anywhere in this flow — a SKU with no job behind it dispatches
+// exactly like one that has three.
+//
+// This replaces a suite built on production caps (packed-so-far per run, oldest-first allocation
+// across runs). Those caps are why dispatch stopped being recorded on the floor: jobs sat untouched,
+// so their packed count stayed 0, so nothing could ship. Goods left anyway and the books diverged.
+
+const mkPo = (org: string, poNumber: string, lines: { clientSku: string; qty: number; unitPrice?: number }[]) =>
+  PoDraft.create({
+    orgId: org, poNumber, clientGstin: 'G1', clientName: 'Acme', createdBy: 'seed', status: 'created',
+    sourcePos: [{ poNumber, clientGstin: 'G1', lines: lines.map(l => ({ clientSku: l.clientSku, qty: l.qty, unitPrice: l.unitPrice ?? 50, hsn: '1101', gstRate: 5 })) }],
+    lines: lines.map(l => ({ clientSku: l.clientSku, qty: l.qty, productLabel: `Label ${l.clientSku}`, packSizeGrams: 1000 })),
+  })
+
+const getLines = (org: string, poNumber: string) =>
+  as(op(org)).get(`/api/challans/po-dispatch-lines?poNumber=${poNumber}&clientGstin=G1`)
+
 describe('GET /api/challans/po-dispatch-lines', () => {
   beforeAll(async () => { await connectDB() })
 
-  it('suggests the live PackTally sum, capped at remaining, even with the task still open', async () => {
+  it('lists what the PO ordered even though no job exists for any of it', async () => {
     const org = await makeOrg()
-    await PoDraft.create({ orgId: org, poNumber: 'PO-D1', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
-      sourcePos: [{ poNumber: 'PO-D1', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 50, gstRate: 5 }] }] })
-    const job = await ProductionJob.create({ orgId: org, product: 'Ragi Flour', productCategory: 'flour', qty: 100, unit: 'kg',
-      deliveryDeadline: new Date('2026-08-30'), createdBy: 'seed', poNumber: 'PO-D1', clientGstin: 'G1', clientSku: 'S1',
-      status: 'in_progress', packedUnits: 0, unitSellPrice: 50, gstRate: 5, hsn: '1101',
-      sourceAllocations: [{ poNumber: 'PO-D1', clientGstin: 'G1', units: 100 }] })
-    // Terminal task still OPEN — job.packedUnits is 0 (never snapshotted), but real tallies exist.
-    await makeTask(org, { jobId: job._id, taskType: 'packer_box_and_carton', roleRequired: 'packer', status: 'in_progress' })
-    await PackTally.create({ orgId: org, jobId: job._id, taskType: 'packer_box_and_carton', count: 42, loggedByName: 'P', addedBy: 'p' })
-    await PackTally.create({ orgId: org, jobId: job._id, taskType: 'packer_box_and_carton', count: 18, loggedByName: 'P', addedBy: 'p' })
+    await mkPo(org, 'PO-N1', [{ clientSku: 'S1', qty: 100 }, { clientSku: 'S2', qty: 40 }])
 
-    const res = await as(op(org)).get('/api/challans/po-dispatch-lines?poNumber=PO-D1&clientGstin=G1')
+    const res = await getLines(org, 'PO-N1')
     expect(res.status).toBe(200)
-    expect(res.body.header.poNumber).toBe('PO-D1')
-    const line = res.body.lines.find((l: any) => l.clientSku === 'S1')
-    expect(line).toBeTruthy()
-    expect(line.orderedUnits).toBe(100)
-    expect(line.dispatchedUnits).toBe(0)
-    expect(line.remainingUnits).toBe(100)
-    expect(line.packedSoFar).toBe(60)       // 42 + 18, live — job.packedUnits (0) is NOT what's used
-    expect(line.suggestedUnits).toBe(60)    // min(remaining 100, packed 60)
-    expect(line.runs.length).toBe(1)
-    expect(line.runs[0].jobId).toBe(String(job._id))
-    expect(line.runs[0].taskOpen).toBe(true)   // still open — a "loose run" the operator could cancel
+    expect(res.body.lines).toHaveLength(2)
+
+    const s1 = res.body.lines.find((l: any) => l.clientSku === 'S1')
+    expect(s1.orderedUnits).toBe(100)
+    expect(s1.dispatchedUnits).toBe(0)
+    expect(s1.remainingUnits).toBe(100)
+    expect(s1.suggestedUnits).toBe(100)   // pre-fill the whole balance; the operator edits it down
+    expect(s1.productLabel).toBe('Label S1')
+    expect(s1.unitSellPrice).toBe(50)     // price comes off the PO, not a job
+    expect(s1.hsn).toBe('1101')
+    expect(s1.packSizeGrams).toBe(1000)
   })
 
-  it('caps the suggestion at what remains, not the full packed amount', async () => {
+  it('nets what has already gone out', async () => {
     const org = await makeOrg()
-    await PoDraft.create({ orgId: org, poNumber: 'PO-D2', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
-      sourcePos: [{ poNumber: 'PO-D2', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 50, unitPrice: 50, gstRate: 5 }] }] })
-    const job = await ProductionJob.create({ orgId: org, product: 'Ragi Flour', productCategory: 'flour', qty: 50, unit: 'kg',
-      deliveryDeadline: new Date('2026-08-30'), createdBy: 'seed', poNumber: 'PO-D2', clientGstin: 'G1', clientSku: 'S1',
-      status: 'completed', packedUnits: 80, unitSellPrice: 50, gstRate: 5, hsn: '1101',
-      sourceAllocations: [{ poNumber: 'PO-D2', clientGstin: 'G1', units: 50 }] })
-    await makeTask(org, { jobId: job._id, taskType: 'packer_box_and_carton', roleRequired: 'packer', status: 'done' })
-    await PackTally.create({ orgId: org, jobId: job._id, taskType: 'packer_box_and_carton', count: 80, loggedByName: 'P', addedBy: 'p' })
+    await mkPo(org, 'PO-N2', [{ clientSku: 'S1', qty: 100 }])
+    await Challan.create({
+      orgId: org, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-N2'], status: 'dispatched',
+      dispatchedAt: new Date(), createdBy: 'seed',
+      lines: [{ clientSku: 'S1', dispatchedUnits: 30, unitSellPrice: 50 }],
+    })
 
-    const res = await as(op(org)).get('/api/challans/po-dispatch-lines?poNumber=PO-D2&clientGstin=G1')
-    const line = res.body.lines.find((l: any) => l.clientSku === 'S1')
-    expect(line.packedSoFar).toBe(80)
-    expect(line.suggestedUnits).toBe(50)   // capped at the PO's own remaining, not the full 80 packed
-    expect(line.runs[0].taskOpen).toBe(false)
+    const line = (await getLines(org, 'PO-N2')).body.lines[0]
+    expect(line.dispatchedUnits).toBe(30)
+    expect(line.remainingUnits).toBe(70)
+    expect(line.suggestedUnits).toBe(70)
+  })
+
+  it('shows a fully delivered SKU with nothing left to send', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-N3', [{ clientSku: 'S1', qty: 25 }])
+    await Challan.create({
+      orgId: org, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-N3'], status: 'dispatched',
+      dispatchedAt: new Date(), createdBy: 'seed',
+      lines: [{ clientSku: 'S1', dispatchedUnits: 25, unitSellPrice: 50 }],
+    })
+
+    const line = (await getLines(org, 'PO-N3')).body.lines[0]
+    expect(line.remainingUnits).toBe(0)
+    expect(line.suggestedUnits).toBe(0)
   })
 
   it('404s a PO that has no draft', async () => {
     const org = await makeOrg()
-    const res = await as(op(org)).get('/api/challans/po-dispatch-lines?poNumber=PO-NONE&clientGstin=G1')
-    expect(res.status).toBe(404)
+    expect((await getLines(org, 'PO-NONE')).status).toBe(404)
   })
 })
 
 describe('POST /api/challans/po-draft', () => {
   beforeAll(async () => { await connectDB() })
 
-  it('creates a draft challan with the operator-entered quantity, not the full packed amount', async () => {
+  const draft = (org: string, poNumber: string, lines: unknown[]) =>
+    as(op(org)).post('/api/challans/po-draft').send({ poNumber, clientGstin: 'G1', lines })
+
+  it('books a part shipment with the batch code the operator typed', async () => {
     const org = await makeOrg()
-    await PoDraft.create({ orgId: org, poNumber: 'PO-D3', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
-      sourcePos: [{ poNumber: 'PO-D3', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 50, gstRate: 5 }] }] })
-    const job = await ProductionJob.create({ orgId: org, product: 'Ragi Flour', productCategory: 'flour', qty: 100, unit: 'kg',
-      deliveryDeadline: new Date('2026-08-30'), createdBy: 'seed', poNumber: 'PO-D3', clientGstin: 'G1', clientSku: 'S1',
-      status: 'in_progress', packedUnits: 0, unitSellPrice: 50, gstRate: 5, hsn: '1101',
-      sourceAllocations: [{ poNumber: 'PO-D3', clientGstin: 'G1', units: 100 }] })
-    await PackTally.create({ orgId: org, jobId: job._id, taskType: 'packer_box_and_carton', count: 60, loggedByName: 'P', addedBy: 'p' })
+    await mkPo(org, 'PO-N4', [{ clientSku: 'S1', qty: 100 }])
 
-    // Operator ships only 40, not the full 60 suggested.
-    const res = await as(op(org)).post('/api/challans/po-draft').send({
-      poNumber: 'PO-D3', clientGstin: 'G1', lines: [{ clientSku: 'S1', units: 40 }],
-    })
+    const res = await draft(org, 'PO-N4', [{ clientSku: 'S1', units: 40, batchCode: 'SH-0412' }])
     expect(res.status).toBe(200)
-    expect(res.body.status).toBe('draft')
-    expect(res.body.lines[0].dispatchedUnits).toBe(40)
-    expect(res.body.lines[0].unitSellPrice).toBe(50)
-    expect(res.body.lines[0].hsn).toBe('1101')
+    expect(res.body.lines).toHaveLength(1)
 
-    // Immediately finalizable through the existing, untouched commit path.
-    const fin = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(res.body._id)], externalInvoiceNo: 'INV-D3' })
+    const l = res.body.lines[0]
+    expect(l.dispatchedUnits).toBe(40)             // 40 of 100 — partial is ordinary
+    expect(l.batchCode).toBe('SH-0412')            // the recall handle, typed by hand
+    expect(l.jobId ?? null).toBeNull()             // no production job anywhere in this
+    expect(l.unitSellPrice).toBe(50)
+    expect(l.hsn).toBe('1101')
+    expect(l.dispatchedWeightKg).toBe(40)          // 40 x 1000g
+
+    // ...and it commits through the normal path.
+    const fin = await as(op(org)).post('/api/challans/finalize')
+      .send({ challanIds: [String(res.body._id)], externalInvoiceNo: 'INV-N4' })
     expect(fin.status).toBe(200)
     expect((await Challan.findById(res.body._id))!.get('status')).toBe('dispatched')
   })
 
-  it('rejects a quantity beyond what the PO still owes', async () => {
+  it('lets the rest follow in a second shipment', async () => {
     const org = await makeOrg()
-    await PoDraft.create({ orgId: org, poNumber: 'PO-D4', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
-      sourcePos: [{ poNumber: 'PO-D4', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 20, unitPrice: 50, gstRate: 5 }] }] })
-    const job = await ProductionJob.create({ orgId: org, product: 'Ragi Flour', productCategory: 'flour', qty: 20, unit: 'kg',
-      deliveryDeadline: new Date('2026-08-30'), createdBy: 'seed', poNumber: 'PO-D4', clientGstin: 'G1', clientSku: 'S1',
-      status: 'in_progress', packedUnits: 0, unitSellPrice: 50, gstRate: 5, hsn: '1101',
-      sourceAllocations: [{ poNumber: 'PO-D4', clientGstin: 'G1', units: 20 }] })
-    await PackTally.create({ orgId: org, jobId: job._id, taskType: 'packer_box_and_carton', count: 30, loggedByName: 'P', addedBy: 'p' })
+    await mkPo(org, 'PO-N5', [{ clientSku: 'S1', qty: 100 }])
 
-    const res = await as(op(org)).post('/api/challans/po-draft').send({
-      poNumber: 'PO-D4', clientGstin: 'G1', lines: [{ clientSku: 'S1', units: 30 }],   // > 20 ordered
-    })
+    const first = await draft(org, 'PO-N5', [{ clientSku: 'S1', units: 60, batchCode: 'B-1' }])
+    await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(first.body._id)], externalInvoiceNo: 'INV-1' })
+
+    const line = (await getLines(org, 'PO-N5')).body.lines[0]
+    expect(line.remainingUnits).toBe(40)
+
+    const second = await draft(org, 'PO-N5', [{ clientSku: 'S1', units: 40, batchCode: 'B-2' }])
+    expect(second.status).toBe(200)
+    expect(second.body.lines[0].batchCode).toBe('B-2')   // each shipment carries its own batch
+  })
+
+  it('refuses more than the PO still owes', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-N6', [{ clientSku: 'S1', qty: 20 }])
+
+    const res = await draft(org, 'PO-N6', [{ clientSku: 'S1', units: 30 }])
     expect(res.status).toBe(409)
     expect(res.body.error).toBe('exceeds_remaining')
-    expect(await Challan.countDocuments({ orgId: org, poNumbers: 'PO-D4' })).toBe(0)   // nothing written
+    expect(res.body.remainingUnits).toBe(20)
+    expect(await Challan.countDocuments({ orgId: org, poNumbers: 'PO-N6' })).toBe(0)   // nothing written
+  })
+
+  it('accepts a shipment with no batch code rather than blocking it', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-N7', [{ clientSku: 'S1', qty: 10 }])
+
+    const res = await draft(org, 'PO-N7', [{ clientSku: 'S1', units: 10 }])
+    expect(res.status).toBe(200)
+    expect(res.body.lines[0].batchCode ?? null).toBeNull()
+  })
+
+  it('rejects a SKU that is not on the PO', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-N8', [{ clientSku: 'S1', qty: 10 }])
+
+    const res = await draft(org, 'PO-N8', [{ clientSku: 'NOPE', units: 5 }])
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('sku_not_on_po')
   })
 
   it('refuses to draft against an already-closed PO', async () => {
     const org = await makeOrg()
-    await PoDraft.create({ orgId: org, poNumber: 'PO-D5', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
-      sourcePos: [{ poNumber: 'PO-D5', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 10, unitPrice: 50, gstRate: 5 }] }] })
-    const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg',
-      deliveryDeadline: new Date('2026-08-30'), createdBy: 'seed', poNumber: 'PO-D5', clientGstin: 'G1', clientSku: 'S1',
-      status: 'in_progress', unitSellPrice: 50, gstRate: 5, hsn: '1101', sourceAllocations: [{ poNumber: 'PO-D5', clientGstin: 'G1', units: 10 }] })
+    await mkPo(org, 'PO-N9', [{ clientSku: 'S1', qty: 10 }])
     const PoCloseout = (await import('./models/PoCloseout')).default
-    await PoCloseout.create({ orgId: org, poNumber: 'PO-D5', clientGstin: 'G1', clientName: 'Acme', closeReason: 'expired',
+    await PoCloseout.create({ orgId: org, poNumber: 'PO-N9', clientGstin: 'G1', clientName: 'Acme', closeReason: 'expired',
       closedAt: new Date(), orderedUnits: 10, orderedValue: 500, dispatchedUnits: 0, dispatchedValue: 0, receivedValue: null,
       dispatchGap: 500, reconGap: null, mlotTotal: 500, challanIds: [] })
-    const res = await as(op(org)).post('/api/challans/po-draft').send({
-      poNumber: 'PO-D5', clientGstin: 'G1', lines: [{ clientSku: 'S1', units: 5 }],
-    })
+
+    const res = await draft(org, 'PO-N9', [{ clientSku: 'S1', units: 5 }])
     expect(res.status).toBe(409)
     expect(res.body.error).toBe('po_closed')
   })
 })
 
-// The MBFPO162110 shape: one SKU produced by an original run plus the makeup child that covered its
-// shortfall. Both jobs carry the SAME sourceAllocations, so they used to surface as two rows each
-// claiming the full balance — 294 + 294 committed against a 294-unit order.
-describe('one SKU, several production runs', () => {
+// What the client's GRNs acknowledge, alongside what we sent — so the person dispatching can see
+// whether the last shipment landed. Deliberately NOT a driver of what to send next: a GRN that is
+// merely late would otherwise read as goods to re-ship.
+describe('po-dispatch-lines: the Received column', () => {
   beforeAll(async () => { await connectDB() })
 
-  const setup = async (po: string) => {
+  const GrnReceipt = () => import('./models/GrnReceipt').then(m => m.default)
+
+  it('is null before any GRN — not zero, which would read as "they received nothing"', async () => {
     const org = await makeOrg()
-    await PoDraft.create({ orgId: org, poNumber: po, clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
-      sourcePos: [{ poNumber: po, clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 294, unitPrice: 50, gstRate: 5 }] }] })
-    const common = { orgId: org, product: 'Atta 400g', productCategory: 'flour' as const, qty: 100, unit: 'kg',
-      deliveryDeadline: new Date('2026-08-30'), createdBy: 'seed', poNumber: po, clientGstin: 'G1', clientSku: 'S1',
-      status: 'completed' as const, unitSellPrice: 50, gstRate: 5, hsn: '1101',
-      sourceAllocations: [{ poNumber: po, clientGstin: 'G1', units: 294 }] }
-    const parent = await ProductionJob.create({ ...common, packedUnits: 200, batchCode: 'B1' })
-    const child = await ProductionJob.create({ ...common, packedUnits: 150, batchCode: 'B1', parentJobId: parent._id })
-    await PackTally.create({ orgId: org, jobId: parent._id, taskType: 'packer_box_and_carton', count: 200, loggedByName: 'P', addedBy: 'p' })
-    await PackTally.create({ orgId: org, jobId: child._id, taskType: 'packer_box_and_carton', count: 150, loggedByName: 'P', addedBy: 'p' })
-    return { org, parent, child }
-  }
-
-  it('collapses both runs into ONE line whose totals are the SKU\'s, not each run\'s', async () => {
-    const { org, parent, child } = await setup('PO-D6')
-    const res = await as(op(org)).get('/api/challans/po-dispatch-lines?poNumber=PO-D6&clientGstin=G1')
-    expect(res.status).toBe(200)
-    expect(res.body.lines.length).toBe(1)              // ONE row, not one per job
-    const line = res.body.lines[0]
-    expect(line.orderedUnits).toBe(294)
-    expect(line.remainingUnits).toBe(294)
-    expect(line.packedSoFar).toBe(350)                 // 200 + 150 across the two runs
-    expect(line.suggestedUnits).toBe(294)              // capped at the order, NOT 350 and NOT 588
-    expect(line.runs.map((r: any) => r.jobId)).toEqual([String(parent._id), String(child._id)])  // oldest first
-    expect(line.runs[1].isMakeup).toBe(true)
+    await mkPo(org, 'PO-R1', [{ clientSku: 'S1', qty: 50 }])
+    expect((await getLines(org, 'PO-R1')).body.lines[0].receivedUnits).toBeNull()
   })
 
-  it('splits one SKU quantity across the runs, oldest first, and can never double-ship', async () => {
-    const { org, parent, child } = await setup('PO-D7')
-    const res = await as(op(org)).post('/api/challans/po-draft').send({
-      poNumber: 'PO-D7', clientGstin: 'G1', lines: [{ clientSku: 'S1', units: 294 }],
-    })
-    expect(res.status).toBe(200)
-    // 294 drawn as 200 off the original run, then the balance of 94 off the makeup child.
-    expect(res.body.lines.map((l: any) => [l.jobId, l.dispatchedUnits]))
-      .toEqual([[String(parent._id), 200], [String(child._id), 94]])
-    expect(res.body.lines.reduce((s: number, l: any) => s + l.dispatchedUnits, 0)).toBe(294)
-
-    const fin = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(res.body._id)], externalInvoiceNo: 'INV-D7' })
-    expect(fin.status).toBe(200)   // and the per-job packed caps at commit are satisfied by the split
-  })
-
-  it('rejects more than the order even though the runs together packed more', async () => {
-    const { org } = await setup('PO-D8')
-    const res = await as(op(org)).post('/api/challans/po-draft').send({
-      poNumber: 'PO-D8', clientGstin: 'G1', lines: [{ clientSku: 'S1', units: 350 }],   // all packed, > 294 ordered
-    })
-    expect(res.status).toBe(409)
-    expect(res.body.error).toBe('exceeds_remaining')
-    expect(await Challan.countDocuments({ orgId: org, poNumbers: 'PO-D8' })).toBe(0)
-  })
-
-  it('rejects more than the runs have actually packed', async () => {
+  it('shows what the GRNs acknowledge, summed across all of them', async () => {
     const org = await makeOrg()
-    await PoDraft.create({ orgId: org, poNumber: 'PO-D9', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
-      sourcePos: [{ poNumber: 'PO-D9', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 500, unitPrice: 50, gstRate: 5 }] }] })
-    const job = await ProductionJob.create({ orgId: org, product: 'Atta', productCategory: 'flour', qty: 100, unit: 'kg',
-      deliveryDeadline: new Date('2026-08-30'), createdBy: 'seed', poNumber: 'PO-D9', clientGstin: 'G1', clientSku: 'S1',
-      status: 'completed', packedUnits: 60, unitSellPrice: 50, gstRate: 5, hsn: '1101',
-      sourceAllocations: [{ poNumber: 'PO-D9', clientGstin: 'G1', units: 500 }] })
-    await PackTally.create({ orgId: org, jobId: job._id, taskType: 'packer_box_and_carton', count: 60, loggedByName: 'P', addedBy: 'p' })
+    await mkPo(org, 'PO-R2', [{ clientSku: 'S1', qty: 100 }])
+    await Challan.create({ orgId: org, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-R2'],
+      status: 'dispatched', dispatchedAt: new Date(), createdBy: 'seed',
+      lines: [{ clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 50 }] })
+    const GR = await GrnReceipt()
+    await GR.create({ orgId: org, poNumber: 'PO-R2', clientGstin: 'G1', clientName: 'Acme',
+      grns: [], reconciliation: { lines: [{ clientSku: 'S1', dispatchedUnits: 100, receivedUnits: 90, qtyStatus: 'short' }] } })
 
-    const res = await as(op(org)).post('/api/challans/po-draft').send({
-      poNumber: 'PO-D9', clientGstin: 'G1', lines: [{ clientSku: 'S1', units: 200 }],   // within the order, beyond what's packed
-    })
-    expect(res.status).toBe(409)
-    expect(res.body.error).toBe('exceeds_packed')
-    expect(res.body.availableUnits).toBe(60)
-    expect(await Challan.countDocuments({ orgId: org, poNumbers: 'PO-D9' })).toBe(0)
+    const line = (await getLines(org, 'PO-R2')).body.lines[0]
+    expect(line.receivedUnits).toBe(90)
+    expect(line.dispatchedUnits).toBe(100)
+    // The shortfall does NOT reopen the line: the order was filled, 10 units are a discrepancy to
+    // settle commercially, not stock to send again.
+    expect(line.remainingUnits).toBe(0)
+    expect(line.suggestedUnits).toBe(0)
+  })
+
+  it('a zero-receipt GRN reads as 0, distinct from no GRN at all', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-R3', [{ clientSku: 'S1', qty: 10 }])
+    const GR = await GrnReceipt()
+    await GR.create({ orgId: org, poNumber: 'PO-R3', clientGstin: 'G1', clientName: 'Acme',
+      grns: [], reconciliation: { lines: [{ clientSku: 'S1', dispatchedUnits: 10, receivedUnits: 0, qtyStatus: 'not_received' }] } })
+    expect((await getLines(org, 'PO-R3')).body.lines[0].receivedUnits).toBe(0)
   })
 })

@@ -1,50 +1,189 @@
 import { test } from 'vitest'
 import assert from 'assert'
+import { Types } from 'mongoose'
 import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
-import { maybeCompletePo, reopenPo, startOfTodayIST } from './services/poExpiry'
+import Challan from './models/Challan'
+import { maybeCompletePo, maybeCompletePoByNumber, reopenPo, startOfTodayIST } from './services/poExpiry'
 
 const ORG = 'qa-po-completion'
+const GST = 'G-QA'
 
-test('po completes only when all active jobs dispatched', async () => {
+// A PO closes when every ITEM on it has been delivered in full — ordered units vs dispatched units,
+// per SKU. Nothing else. It does NOT close because the jobs behind it finished, and a job finishing
+// short is not the PO's business: the order still owes those units until someone ships them or a
+// manager closes the PO short by hand.
+//
+// This replaces an all-jobs-dispatched test. That rule closed a PO whenever every job had shipped
+// whatever it happened to make, which auto-closed 43 live POs short of their ordered quantity
+// (PO-117424: ordered 6900, delivered 5054). Jobs are no longer consulted at all.
+
+const future = () => new Date(startOfTodayIST().getTime() + 5 * 864e5)
+
+const reset = () => Promise.all([
+  PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }),
+])
+
+const mkJob = async (poNumber: string, clientSku: string, status = 'completed'): Promise<Types.ObjectId> =>
+  (await ProductionJob.create({
+  orgId: ORG, product: 'P', productCategory: 'flour', qty: 1, unit: 'kg', deliveryDeadline: future(),
+  grainVariety: 'ragi', status: status as any, createdBy: 'qa', poNumber, clientGstin: GST, clientSku,
+  sourceAllocations: [{ poNumber, clientGstin: GST, units: 1 }],
+  }))._id as Types.ObjectId
+
+const mkPo = (poNumber: string, lines: { clientSku: string; qty: number }[], jobIds: Types.ObjectId[]) => PoDraft.create({
+  orgId: ORG, poNumber, clientGstin: GST, clientName: 'Acme', poExpiryDate: future(), status: 'created',
+  createdJobIds: jobIds, createdBy: 'qa',
+  lines: lines.map(l => ({ clientSku: l.clientSku, qty: l.qty, unitPrice: 10, gstRate: 5 })),
+})
+
+const ship = (poNumber: string, lines: { jobId: Types.ObjectId; clientSku: string; units: number }[]) => Challan.create({
+  orgId: ORG, clientGstin: GST, clientName: 'Acme', poNumbers: [poNumber], status: 'dispatched',
+  dispatchedAt: new Date(), createdBy: 'qa',
+  lines: lines.map(l => ({ jobId: l.jobId, clientSku: l.clientSku, dispatchedUnits: l.units, unitSellPrice: 10 })),
+})
+
+const statusOf = async (id: Types.ObjectId) => (await PoDraft.findById(id))!.get('status')
+
+test('a PO closes only when every item is delivered in full', async () => {
   await connectDB()
-  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
-  const future = new Date(startOfTodayIST().getTime() + 5 * 864e5)
-  const mk = (status: string) => ProductionJob.create({
-    orgId: ORG, product: 'P', productCategory: 'flour', qty: 1, unit: 'kg',
-    deliveryDeadline: future, grainVariety: 'ragi', status: status as any, createdBy: 'qa',
+  await reset()
+
+  const j1 = await mkJob('QA-1', 'S1')
+  const j2 = await mkJob('QA-1', 'S2')
+  const poId = (await mkPo('QA-1', [{ clientSku: 'S1', qty: 100 }, { clientSku: 'S2', qty: 50 }], [j1, j2]))._id as Types.ObjectId
+
+  // Nothing shipped yet.
+  await maybeCompletePo(ORG, String(j1))
+  assert.equal(await statusOf(poId), 'created', 'nothing delivered -> open')
+
+  // One item delivered in full, the other untouched.
+  await ship('QA-1', [{ jobId: j1, clientSku: 'S1', units: 100 }])
+  await maybeCompletePo(ORG, String(j1))
+  assert.equal(await statusOf(poId), 'created', 'one item still owed -> open')
+
+  // Second item part-delivered.
+  await ship('QA-1', [{ jobId: j2, clientSku: 'S2', units: 30 }])
+  await maybeCompletePo(ORG, String(j2))
+  assert.equal(await statusOf(poId), 'created', 'part-delivered item -> open')
+
+  // Balance of the second item — now every item is whole.
+  await ship('QA-1', [{ jobId: j2, clientSku: 'S2', units: 20 }])
+  await maybeCompletePo(ORG, String(j2))
+  assert.equal(await statusOf(poId), 'completed', 'every item delivered -> closed')
+
+  await reopenPo(ORG, String(poId), future(), 'qa')
+  assert.equal(await statusOf(poId), 'created', 'reopen -> created')
+})
+
+// The regression that motivated this. A job that packs short and ships everything it packed used to
+// read as "dispatched", which closed the PO. The customer is still short; the PO must stay open.
+test('a job that shipped all it packed does NOT close a short PO', async () => {
+  await connectDB()
+  await reset()
+
+  const j = await mkJob('QA-SHORT', 'S1', 'dispatched')
+  await ProductionJob.findByIdAndUpdate(j, { targetUnits: 628, packedUnits: 251, shortfallUnits: 377 })
+  const poId = (await mkPo('QA-SHORT', [{ clientSku: 'S1', qty: 628 }], [j]))._id as Types.ObjectId
+  await ship('QA-SHORT', [{ jobId: j, clientSku: 'S1', units: 251 }])
+
+  await maybeCompletePo(ORG, String(j))
+  assert.equal(await statusOf(poId), 'created', '251 of 628 delivered -> stays open')
+
+  // ...and spawning a makeup child does NOT substitute for delivering. Units in production are not
+  // units received; only shipping the balance closes the order.
+  await ProductionJob.findByIdAndUpdate(j, { remainderJobId: j })
+  await maybeCompletePo(ORG, String(j))
+  assert.equal(await statusOf(poId), 'created', 'makeup spawned is not delivery -> stays open')
+
+  await ship('QA-SHORT', [{ jobId: j, clientSku: 'S1', units: 377 }])
+  await maybeCompletePo(ORG, String(j))
+  assert.equal(await statusOf(poId), 'completed', 'balance delivered -> closed')
+})
+
+// Job status is not an input. A cancelled job behind a fully-delivered item cannot hold the PO open,
+// and a live job behind an already-delivered item cannot either.
+test('job status does not decide closure', async () => {
+  await connectDB()
+  await reset()
+
+  const j = await mkJob('QA-JOBS', 'S1', 'cancelled')
+  const poId = (await mkPo('QA-JOBS', [{ clientSku: 'S1', qty: 40 }], [j]))._id as Types.ObjectId
+  await ship('QA-JOBS', [{ jobId: j, clientSku: 'S1', units: 40 }])
+
+  await maybeCompletePo(ORG, String(j))
+  assert.equal(await statusOf(poId), 'completed', 'delivered in full, job cancelled -> closed')
+})
+
+// Over-delivery on one item never pays for a shortfall on another — the test is per item.
+test('over-delivery on one item does not cover a shortfall on another', async () => {
+  await connectDB()
+  await reset()
+
+  const j1 = await mkJob('QA-OVER', 'S1')
+  const j2 = await mkJob('QA-OVER', 'S2')
+  const poId = (await mkPo('QA-OVER', [{ clientSku: 'S1', qty: 10 }, { clientSku: 'S2', qty: 10 }], [j1, j2]))._id as Types.ObjectId
+  await ship('QA-OVER', [{ jobId: j1, clientSku: 'S1', units: 25 }])
+
+  await maybeCompletePo(ORG, String(j1))
+  assert.equal(await statusOf(poId), 'created', 'S1 over-shipped, S2 unshipped -> open')
+})
+
+// A PO with no priced lines has nothing to measure fulfilment against — never auto-close it. Those
+// close by hand.
+test('a PO with no ordered lines never auto-closes', async () => {
+  await connectDB()
+  await reset()
+
+  const j = await mkJob('QA-NOLINES', 'S1')
+  const poId = (await mkPo('QA-NOLINES', [], [j]))._id as Types.ObjectId
+  await ship('QA-NOLINES', [{ jobId: j, clientSku: 'S1', units: 5 }])
+
+  await maybeCompletePo(ORG, String(j))
+  assert.equal(await statusOf(poId), 'created', 'no ordered lines -> never auto-closes')
+})
+
+
+// The trigger, not just the rule. maybeCompletePo finds the PO by jobId (createdJobIds), which a
+// job-free dispatch can never satisfy — and /finalize's old loop ran over line jobIds, so for a
+// job-free challan it ran zero times. Every unit delivered and the PO sat open forever. Caught in the
+// dev environment, not by this suite, because every case above hands it a job.
+test('a fully delivered PO with NO jobs anywhere still closes', async () => {
+  await connectDB()
+  await reset()
+
+  // No ProductionJob, no createdJobIds — the shape the PO-driven dispatch flow actually produces.
+  const poId = (await PoDraft.create({
+    orgId: ORG, poNumber: 'QA-NOJOB', clientGstin: GST, clientName: 'Acme', poExpiryDate: future(),
+    status: 'created', createdBy: 'qa', lines: [{ clientSku: 'S1', qty: 60, unitPrice: 10, gstRate: 5 }],
+  }))._id as Types.ObjectId
+
+  await Challan.create({
+    orgId: ORG, clientGstin: GST, clientName: 'Acme', poNumbers: ['QA-NOJOB'], status: 'dispatched',
+    dispatchedAt: new Date(), createdBy: 'qa',
+    lines: [{ clientSku: 'S1', dispatchedUnits: 25, batchCode: 'B-1', unitSellPrice: 10 }],
   })
-  const j1 = await mk('dispatched')
-  const j2 = await mk('in_progress')
-  const po = await PoDraft.create({ orgId: ORG, poNumber: 'QA', poExpiryDate: future, status: 'created', createdJobIds: [j1._id, j2._id], createdBy: 'qa' })
+  await maybeCompletePoByNumber(ORG, 'QA-NOJOB', GST)
+  assert.equal(await statusOf(poId), 'created', 'part delivered -> open')
 
-  await maybeCompletePo(ORG, String(j1._id))
-  assert.equal((await PoDraft.findById(po._id))!.get('status'), 'created', 'one in-progress -> not completed')
+  await Challan.create({
+    orgId: ORG, clientGstin: GST, clientName: 'Acme', poNumbers: ['QA-NOJOB'], status: 'dispatched',
+    dispatchedAt: new Date(), createdBy: 'qa',
+    lines: [{ clientSku: 'S1', dispatchedUnits: 35, batchCode: 'B-2', unitSellPrice: 10 }],
+  })
+  await maybeCompletePoByNumber(ORG, 'QA-NOJOB', GST)
+  assert.equal(await statusOf(poId), 'completed', 'every unit delivered across two shipments -> closed')
+})
 
-  await ProductionJob.findByIdAndUpdate(j2._id, { status: 'dispatched' })
-  await maybeCompletePo(ORG, String(j2._id))
-  assert.equal((await PoDraft.findById(po._id))!.get('status'), 'completed', 'all dispatched -> completed')
-
-  await reopenPo(ORG, String(po._id), future, 'qa')
-  assert.equal((await PoDraft.findById(po._id))!.get('status'), 'created', 'reopen completed -> created')
-
-  // All-cancelled jobs -> PO must NOT complete (active.length === 0 guard)
-  const cj = await ProductionJob.create({ orgId: ORG, product: 'P', productCategory: 'flour', qty: 1, unit: 'kg', deliveryDeadline: future, grainVariety: 'ragi', status: 'cancelled' as any, createdBy: 'qa' })
-  const cpo = await PoDraft.create({ orgId: ORG, poNumber: 'QA-C', poExpiryDate: future, status: 'created', createdJobIds: [cj._id], createdBy: 'qa' })
-  await maybeCompletePo(ORG, String(cj._id))
-  assert.equal((await PoDraft.findById(cpo._id))!.get('status'), 'created', 'all-cancelled -> not completed')
-
-  // A dispatched-but-short job that still OWES a makeup (shortfall > 0, no remainder spawned) keeps the
-  // PO open so "Produce remainder" stays available. Only once the makeup is spawned (remainderJobId set)
-  // does the PO complete.
-  const sj = await ProductionJob.create({ orgId: ORG, product: 'P', productCategory: 'flour', qty: 1, unit: 'kg',
-    deliveryDeadline: future, grainVariety: 'ragi', status: 'dispatched' as any, targetUnits: 628, packedUnits: 251, shortfallUnits: 377, createdBy: 'qa' })
-  const spo = await PoDraft.create({ orgId: ORG, poNumber: 'QA-S', poExpiryDate: future, status: 'created', createdJobIds: [sj._id], createdBy: 'qa' })
-  await maybeCompletePo(ORG, String(sj._id))
-  assert.equal((await PoDraft.findById(spo._id))!.get('status'), 'created', 'short job owing a makeup -> not completed')
-
-  await ProductionJob.findByIdAndUpdate(sj._id, { remainderJobId: j1._id })
-  await maybeCompletePo(ORG, String(sj._id))
-  assert.equal((await PoDraft.findById(spo._id))!.get('status'), 'completed', 'makeup spawned -> PO completes')
+// The job-keyed entry point still works for POs that do have jobs.
+test('the job-keyed entry still closes a PO reached through one of its jobs', async () => {
+  await connectDB()
+  await reset()
+  const j = await mkJob('QA-VIAJOB', 'S1')
+  const poId = (await mkPo('QA-VIAJOB', [{ clientSku: 'S1', qty: 20 }], [j]))._id as Types.ObjectId
+  await ship('QA-VIAJOB', [{ jobId: j, clientSku: 'S1', units: 20 }])
+  await PoDraft.findByIdAndUpdate(poId, { createdJobIds: [j] })
+  await maybeCompletePo(ORG, String(j))
+  assert.equal(await statusOf(poId), 'completed')
 })

@@ -5,12 +5,14 @@ interface CompanyProfile {
   legalName: string; gstin: string; pan: string
   billingAddress: string; shippingAddress: string; shippingSameAsBilling: boolean
   contactPhone: string; contactEmail: string
+  website: string; cin: string; stateName: string; cityName: string
   logoDataUrl: string | null
 }
 
 const EMPTY: CompanyProfile = {
   legalName: '', gstin: '', pan: '', billingAddress: '', shippingAddress: '',
-  shippingSameAsBilling: true, contactPhone: '', contactEmail: '', logoDataUrl: null,
+  shippingSameAsBilling: true, contactPhone: '', contactEmail: '',
+  website: '', cin: '', stateName: '', cityName: '', logoDataUrl: null,
 }
 
 // Plant-manager Company Profile: the buyer-side identity printed on procurement PO documents.
@@ -50,6 +52,7 @@ export default function CompanyProfilePage() {
         shippingAddress: form.shippingSameAsBilling ? form.billingAddress : form.shippingAddress,
         shippingSameAsBilling: form.shippingSameAsBilling,
         contactPhone: form.contactPhone, contactEmail: form.contactEmail,
+        website: form.website, cin: form.cin, stateName: form.stateName, cityName: form.cityName,
       }
       if (logoChanged) body.logoDataUrl = form.logoDataUrl   // null clears, data URL sets
       const updated = await apiPatch<CompanyProfile>('/org/company', body)
@@ -94,6 +97,25 @@ export default function CompanyProfilePage() {
             <input className={field} value={form.contactEmail} onChange={e => set('contactEmail', e.target.value)} />
           </label>
         </div>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-xs font-medium text-ink-soft">Website
+            <input className={field} value={form.website} onChange={e => set('website', e.target.value)} placeholder="millstory.in" />
+          </label>
+          <label className="block text-xs font-medium text-ink-soft">CIN
+            <input className={field} value={form.cin} onChange={e => set('cin', e.target.value)} placeholder="U10619KA2024PTC190706" />
+          </label>
+        </div>
+        {/* Entered deliberately rather than parsed out of the address block: a tax invoice naming the
+            wrong state is a filing problem, and the address is free text people format as they like. */}
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-xs font-medium text-ink-soft">State
+            <input className={field} value={form.stateName} onChange={e => set('stateName', e.target.value)} placeholder="Karnataka" />
+          </label>
+          <label className="block text-xs font-medium text-ink-soft">City
+            <input className={field} value={form.cityName} onChange={e => set('cityName', e.target.value)} placeholder="Bangalore" />
+          </label>
+        </div>
+        <p className="text-[11px] text-ink-faint">Website, CIN, State and City print on the tax invoices we issue.</p>
       </div>
 
       <div className="bg-surface rounded-lg p-4 shadow-sm space-y-3">

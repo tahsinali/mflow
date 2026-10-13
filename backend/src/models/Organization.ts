@@ -20,6 +20,13 @@ const OrgSchema = new mongoose.Schema({
     shippingSameAsBilling: { type: Boolean, default: true },
     contactPhone: String,
     contactEmail: String,
+    website: String,
+    cin: String,                       // Companies Act registration number — printed on tax invoices
+    // Our own state/city, printed on the invoice header. Not parsed out of billingAddress: that is a
+    // free-text block people format however they like, and a tax invoice naming the wrong state is a
+    // filing problem, so these are entered deliberately.
+    stateName: String,
+    cityName: String,
     logo: { data: String, contentType: String },   // base64 + mime; embedded in PO PDF
   },
   productCategories: [{ type: String, enum: ['flour', 'spice', 'mix'] }],

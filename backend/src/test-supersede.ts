@@ -2,6 +2,7 @@ import { describe, it, beforeAll, expect } from 'vitest'
 import { connectDB } from './db'
 import ProductionJob from './models/ProductionJob'
 import PoDraft from './models/PoDraft'
+import Challan from './models/Challan'
 import { maybeSupersedeParent } from './services/makeup'
 import { maybeCompletePo } from './services/poExpiry'
 import { makeJob, makeTask, makePoDraft } from './test/http'
@@ -34,15 +35,41 @@ describe('maybeSupersedeParent', () => {
   })
 })
 
-describe('maybeCompletePo excludes superseded jobs', () => {
-  it('completes a PO whose only non-dispatched job is superseded', async () => {
-    const parent = await makeJob(ORG, { status: 'superseded', poNumber: 'PO-SUP' })
-    const child = await makeJob(ORG, { status: 'dispatched', parentJobId: parent._id, poNumber: 'PO-SUP', shortfallUnits: 0 })
+// A superseded parent can't block its PO — but that's now true by construction rather than by a
+// filter: maybeCompletePo measures delivered units against ordered units and never looks at a job's
+// status at all. What matters is that the child actually SHIPPED the order.
+describe('a superseded parent does not block PO completion', () => {
+  it('closes the PO when the makeup child delivered the full ordered quantity', async () => {
+    const parent = await makeJob(ORG, { status: 'superseded', poNumber: 'PO-SUP', clientGstin: 'G-SUP', clientSku: 'S1' })
+    const child = await makeJob(ORG, { status: 'dispatched', parentJobId: parent._id, poNumber: 'PO-SUP',
+      clientGstin: 'G-SUP', clientSku: 'S1', shortfallUnits: 0 })
     const po = await makePoDraft(ORG, {
-      poNumber: 'PO-SUP', status: 'created',
-      createdJobIds: [parent._id, child._id], lines: [], sourcePos: [],
+      poNumber: 'PO-SUP', clientGstin: 'G-SUP', status: 'created', createdJobIds: [parent._id, child._id],
+      lines: [{ clientSku: 'S1', qty: 60, unitPrice: 10, gstRate: 5 }],
+    })
+    await Challan.create({
+      orgId: ORG, clientGstin: 'G-SUP', clientName: 'Acme', poNumbers: ['PO-SUP'], status: 'dispatched',
+      dispatchedAt: new Date(), createdBy: 'seed',
+      lines: [{ jobId: child._id, clientSku: 'S1', dispatchedUnits: 60, unitSellPrice: 10 }],
     })
     await maybeCompletePo(ORG, String(child._id))
     expect((await PoDraft.findById(po._id).lean())!.status).toBe('completed')
+  })
+
+  it('leaves the PO open when the child shipped less than was ordered', async () => {
+    const parent = await makeJob(ORG, { status: 'superseded', poNumber: 'PO-SUP2', clientGstin: 'G-SUP', clientSku: 'S1' })
+    const child = await makeJob(ORG, { status: 'dispatched', parentJobId: parent._id, poNumber: 'PO-SUP2',
+      clientGstin: 'G-SUP', clientSku: 'S1', shortfallUnits: 0 })
+    const po = await makePoDraft(ORG, {
+      poNumber: 'PO-SUP2', clientGstin: 'G-SUP', status: 'created', createdJobIds: [parent._id, child._id],
+      lines: [{ clientSku: 'S1', qty: 60, unitPrice: 10, gstRate: 5 }],
+    })
+    await Challan.create({
+      orgId: ORG, clientGstin: 'G-SUP', clientName: 'Acme', poNumbers: ['PO-SUP2'], status: 'dispatched',
+      dispatchedAt: new Date(), createdBy: 'seed',
+      lines: [{ jobId: child._id, clientSku: 'S1', dispatchedUnits: 40, unitSellPrice: 10 }],
+    })
+    await maybeCompletePo(ORG, String(child._id))
+    expect((await PoDraft.findById(po._id).lean())!.status).toBe('created')
   })
 })

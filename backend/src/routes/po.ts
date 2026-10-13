@@ -27,6 +27,9 @@ import { resolveRange, istDay } from './demand'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
+// Who may move a Sales Order's expiry date — the dispatch desk, matching challans.ts CHALLAN_ROLES.
+// A supervisor who can record a shipment can also say the customer's deadline moved.
+const EXTEND_ROLES = ['supervisor', 'ops_manager', 'plant_manager']
 const VIEW_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
 const MODES = ['in_house', 'outsourced', 'repack']
 const FORMS = ['pouch', 'jar', 'carton']
@@ -254,7 +257,6 @@ router.get('/clients', requireAuth, async (_req, res) => {
 // client can aggregate the two pie charts (units & revenue) by raw clientSku.
 const STATUS_GROUPS: Record<string, string[]> = {
   active: ['buffering', 'review', 'created'],
-  expired: ['expired'],
   completed: ['completed'],
   all: ['buffering', 'review', 'created', 'expired', 'completed'],
 }
@@ -262,10 +264,16 @@ router.get('/list', requireAuth, async (req, res) => {
   if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const q: any = { orgId: res.locals.orgId }
   const statusKey = String(req.query.status ?? 'active')
-  if (statusKey === 'pastdue') {
-    // Past due = still open but past its expiry date (expiry no longer closes POs — they stay workable).
-    q.status = { $in: ['review', 'created'] }
-    q.poExpiryDate = { $lt: startOfTodayIST() }
+  if (statusKey === 'expired' || statusKey === 'pastdue') {
+    // Expired = past its own expiry date and still open. It is DERIVED from the date, not read from a
+    // status: expiry doesn't close a PO (services/poExpiry), it only says the date has gone by — the PO
+    // stays fully workable and a manager can extend the date or close it by hand. `status: 'expired'` is
+    // matched too, for the handful of POs closed by the old destructive sweep.
+    // 'pastdue' is the old key for the same filter, still accepted so a bookmarked URL keeps working.
+    q.$or = [
+      { status: { $in: ['review', 'created'] }, poExpiryDate: { $lt: startOfTodayIST() } },
+      { status: 'expired' },
+    ]
   } else {
     q.status = { $in: STATUS_GROUPS[statusKey] ?? STATUS_GROUPS.active }
   }
@@ -709,6 +717,29 @@ router.delete('/:id', requireAuth, async (req, res) => {
     console.error('[po delete]', err)
     res.status(400).json({ error: 'po_delete_failed' })
   }
+})
+
+// Extend (or correct) a Sales Order's expiry date. Deliberately NARROWER than PATCH /:id: that one
+// also moves dispatchTargetDate, which reschedules every job on the order, and can rename the PO while
+// it is in review — and poNumber is the key GRNs match on. Moving the customer's deadline is a
+// dispatch-desk act, so supervisors may do it; rescheduling production and renaming orders stay with
+// managers. Reachable from the dispatch screen itself, so an expired order can be extended and shipped
+// without leaving the page.
+//
+// Any valid date is accepted, not only a later one — the date is usually an unconfirmed parse of the
+// customer's PDF, so correcting it backwards is as legitimate as extending it forwards.
+router.post('/:id/extend', requireAuth, async (req, res) => {
+  if (!EXTEND_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const raw = req.body?.poExpiryDate
+  const d = raw ? new Date(String(raw)) : new Date(NaN)
+  if (isNaN(d.getTime())) return res.status(400).json({ error: 'invalid_expiry_date' })
+  const draft = await PoDraft.findOneAndUpdate(
+    { _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering', 'created'] } },
+    { $set: { poExpiryDate: d } },
+    { returnDocument: 'after' },
+  )
+  if (!draft) return res.status(404).json({ error: 'not_found' })
+  res.json({ ok: true, poExpiryDate: draft.get('poExpiryDate') })
 })
 
 router.post('/:id/reopen', requireAuth, async (req, res) => {

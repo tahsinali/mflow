@@ -34,3 +34,21 @@ export async function assignCreditNoteNo(orgId: string, now: Date = new Date()):
   const fy = financialYear(now)
   return `CN/${fy.slice(2)}/${String(await nextSeq(orgId, 'credit_note', fy)).padStart(4, '0')}`
 }
+
+// ── Tax invoice: the MS series ────────────────────────────────────────────────────────────────────
+// One continuous run, NOT reset per financial year and not scoped to a series-per-FY like the others:
+// the mill's invoices have run as a single MS#### sequence across years, and the GST return reads them
+// that way. Six-digit zero pad per Tahsin (2026-10-13) — the older documents printed four (MS1223), the
+// new ones print six (MS001233); same counter, wider pad.
+const MS_INVOICE_START = 1233   // the next number after MS1223, the last issued outside MFlow
+export const MS_INVOICE_PAD = 6
+
+// $max first, then $inc. $max is idempotent, so this floors a brand-new (or never-used) counter to the
+// agreed starting point instead of handing out MS000001 — without needing anyone to remember to run a
+// seed script. Once the counter is past the floor the $max is a no-op forever.
+export async function assignMsInvoiceNo(orgId: string): Promise<string> {
+  const key = `ms_invoice:${orgId}`
+  await Counter.updateOne({ key }, { $max: { seq: MS_INVOICE_START - 1 } }, { upsert: true })
+  const c = await Counter.findOneAndUpdate({ key }, { $inc: { seq: 1 } }, { upsert: true, new: true })
+  return `MS${String(c.get('seq')).padStart(MS_INVOICE_PAD, '0')}`
+}

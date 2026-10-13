@@ -37,7 +37,7 @@ test('dispatchedToPo attributes each line to its job PO — a consolidated (mult
   expect((await dispatchedToPo(ORG, 'PO-B', 'G1')).get('S1')).toBe(50)
 })
 
-test('dispatchedToPo tolerates a GRN-recognized job-less line (jobId: null) instead of crashing on ObjectId cast', async () => {
+test('dispatchedToPo COUNTS a job-less line on a single-PO challan (and never crashes on the ObjectId cast)', async () => {
   await connectDB()
   await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
   const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-A', clientSku: 'S1', clientGstin: 'G1', status: 'completed', packedUnits: 100 })
@@ -52,7 +52,24 @@ test('dispatchedToPo tolerates a GRN-recognized job-less line (jobId: null) inst
     ],
   } as any)
   const toPo = await dispatchedToPo(ORG, 'PO-A', 'G1')
-  expect(toPo.get('S1')).toBe(30)   // job-attributed line counts; the job-less line is skipped, no throw
+  // Both count: 30 attributed via its job, 20 via the challan's own PO tag. The job-less line used to
+  // be dropped, which was never right for a GRN-recognized line — those are goods the customer
+  // actually received — and is now load-bearing: dispatchedToPo decides when a PO is fulfilled, and
+  // most lines carry no job at all, so skipping them would leave every PO looking undelivered.
+  expect(toPo.get('S1')).toBe(50)
+})
+
+test('dispatchedToPo will not credit a job-less line from a MULTI-PO challan to each PO it names', async () => {
+  await connectDB()
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  // Legacy debris: one challan tagged with two POs. Its job-less line can't be attributed to either,
+  // so it is counted for neither — crediting the full units to both is the one unsafe answer.
+  await Challan.collection.insertOne({
+    orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-A', 'PO-B'], status: 'dispatched', createdBy: 'seed',
+    lines: [{ jobId: null, clientSku: 'S1', dispatchedUnits: 40 }],
+  } as any)
+  expect((await dispatchedToPo(ORG, 'PO-A', 'G1')).get('S1') ?? 0).toBe(0)
+  expect((await dispatchedToPo(ORG, 'PO-B', 'G1')).get('S1') ?? 0).toBe(0)
 })
 
 test('refreshJobDispatchState: partial until cumulative reaches packed, then dispatched', async () => {

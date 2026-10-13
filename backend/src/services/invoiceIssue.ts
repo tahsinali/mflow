@@ -1,0 +1,118 @@
+import { Types } from 'mongoose'
+import Organization from '../models/Organization'
+import ClientTerms from '../models/ClientTerms'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import Invoice from '../models/Invoice'
+import { assignMsInvoiceNo } from './challanNumber'
+import { gstMode } from './gst'
+import { invoiceTotals, InvoiceLine, InvoiceSnapshot } from './invoicePdf'
+
+// Issue the tax invoice for one dispatch. Everything the document will ever show is captured HERE, at
+// the moment of issue, and stored — the PDF is a pure render of that snapshot. Nothing downstream
+// reads a live master, so correcting a client address or a SKU price tomorrow cannot rewrite an
+// invoice already sent and filed.
+//
+// The number is drawn LAST, after every lookup that could fail: an MS number consumed by an attempt
+// that then errored would leave a gap in a GST-filed series.
+
+// Clients whose invoice prints a UPC column. The code is the one piece of per-client variation left in
+// the layout; everything else is identical for everyone (Tahsin 2026-10-13).
+const UPC_CLIENT_NAMES = [/moksh/i, /noice/i]
+
+export interface IssueInput {
+  orgId: string
+  challanId: Types.ObjectId
+  poNumber: string
+  clientGstin: string
+  clientName?: string | null
+  gstMode?: 'intra' | 'inter'
+  issuedBy: string
+  issuedAt?: Date
+  isTest?: boolean
+  // The dispatched lines, as written on the challan.
+  lines: { clientSku: string; productLabel?: string | null; dispatchedUnits: number; unitSellPrice?: number | null; hsn?: string | null; gstRate?: number | null }[]
+}
+
+export async function buildInvoiceSnapshot(input: IssueInput): Promise<Omit<InvoiceSnapshot, 'invoiceNo'>> {
+  const [org, terms, maps] = await Promise.all([
+    Organization.findOne({ slug: input.orgId }).select('name company').lean() as any,
+    ClientTerms.findOne({ orgId: input.orgId, clientGstin: input.clientGstin }).lean() as any,
+    ClientSkuMapping.find({ orgId: input.orgId, clientGstin: input.clientGstin, clientSku: { $in: input.lines.map(l => l.clientSku) } })
+      .select('clientSku mrp productLabel').lean() as any,
+  ])
+  const co = org?.company ?? {}
+  const mapBySku = new Map((maps as any[]).map(m => [m.clientSku, m]))
+  const clientName = input.clientName ?? terms?.clientName ?? null
+  const showUpc = UPC_CLIENT_NAMES.some(re => re.test(String(clientName ?? '')))
+
+  const lines: InvoiceLine[] = input.lines
+    .filter(l => (Number(l.dispatchedUnits) || 0) > 0)
+    .map(l => {
+      const qty = Number(l.dispatchedUnits) || 0
+      // Per-unit taxable value is the price we actually billed — the PO's line price, snapshotted onto
+      // the challan at dispatch. Never the SKU master, which is a reference default that drifts.
+      const unit = Number(l.unitSellPrice) || 0
+      const m = mapBySku.get(l.clientSku)
+      return {
+        itemName: l.productLabel ?? m?.productLabel ?? l.clientSku,
+        quantity: qty,
+        hsn: l.hsn ?? null,
+        // The UPC is the client's own code for the item, which IS the clientSku for the clients that
+        // print one.
+        upc: showUpc ? l.clientSku : null,
+        taxableValue: unit,
+        mrp: m?.mrp ?? null,
+        totalTaxableValue: Math.round(qty * unit * 100) / 100,
+        gstRate: Number(l.gstRate ?? m?.gstRate ?? 0) || 0,
+      }
+    })
+
+  return {
+    invoiceDate: input.issuedAt ?? new Date(),
+    seller: {
+      legalName: co.legalName ?? org?.name ?? null,
+      address: co.billingAddress ?? null,
+      gstin: co.gstin ?? null, pan: co.pan ?? null, cin: co.cin ?? null,
+      phone: co.contactPhone ?? null, email: co.contactEmail ?? null, website: co.website ?? null,
+    },
+    buyer: {
+      customerCode: terms?.customerCode ?? null,
+      name: clientName, address: terms?.address ?? null, gstin: input.clientGstin,
+      stateName: terms?.stateName ?? null, country: 'India', pin: terms?.pin ?? null,
+    },
+    stateName: co.stateName ?? null,
+    cityName: co.cityName ?? null,
+    placeOfSupply: terms?.placeOfSupply ?? null,
+    poNumber: input.poNumber,
+    showUpc,
+    gstMode: input.gstMode ?? gstMode(input.clientGstin, co.gstin),
+    lines,
+  } as Omit<InvoiceSnapshot, 'invoiceNo'>
+}
+
+// Issue and persist. Returns the stored document; the PDF is rendered on demand from it.
+export async function issueInvoice(input: IssueInput) {
+  const snap = await buildInvoiceSnapshot(input)
+  const t = invoiceTotals(snap.lines, snap.gstMode)
+  const invoiceNo = await assignMsInvoiceNo(input.orgId)   // last, so a failed build never burns one
+  return Invoice.create({
+    orgId: input.orgId, invoiceNo, invoiceDate: snap.invoiceDate,
+    challanId: input.challanId, poNumber: input.poNumber, clientGstin: input.clientGstin,
+    seller: snap.seller, buyer: snap.buyer,
+    stateName: snap.stateName, cityName: snap.cityName, placeOfSupply: snap.placeOfSupply,
+    showUpc: snap.showUpc, gstMode: snap.gstMode, lines: snap.lines,
+    taxableTotal: t.taxableTotal, taxTotal: t.taxTotal, invoiceTotal: t.invoiceTotal,
+    issuedBy: input.issuedBy, isTest: !!input.isTest,
+  })
+}
+
+// The stored document, in the shape the renderer wants.
+export function snapshotOf(inv: any): InvoiceSnapshot {
+  return {
+    invoiceNo: inv.invoiceNo, invoiceDate: inv.invoiceDate,
+    seller: inv.seller ?? {}, buyer: inv.buyer ?? {},
+    stateName: inv.stateName, cityName: inv.cityName, placeOfSupply: inv.placeOfSupply,
+    poNumber: inv.poNumber, showUpc: !!inv.showUpc, gstMode: inv.gstMode ?? 'intra',
+    lines: (inv.lines ?? []) as InvoiceLine[],
+  }
+}

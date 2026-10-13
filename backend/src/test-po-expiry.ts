@@ -2,6 +2,7 @@ import { test } from 'vitest'
 import assert from 'assert'
 import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
+import PoCloseout from './models/PoCloseout'
 import ProductionJob from './models/ProductionJob'
 import Task from './models/Task'
 import { startOfTodayIST, sweepExpiredPos, reopenPo } from './services/poExpiry'
@@ -13,6 +14,7 @@ async function reset() {
     PoDraft.deleteMany({ orgId: ORG }),
     ProductionJob.deleteMany({ orgId: ORG }),
     Task.deleteMany({ orgId: ORG }),
+    PoCloseout.deleteMany({ orgId: ORG }),
   ])
 }
 
@@ -30,9 +32,11 @@ async function makePo(opts: { expiryDaysFromNow: number; jobStatus: string; poSt
   return { poId: String(po._id), jobId: String(job._id), openTaskId: String(openTask._id) }
 }
 
-// Expiry is now non-destructive: a past-due PO stays fully open (status unchanged, jobs + tasks
-// untouched) so records can be logged late for bookkeeping. The sweep only REPORTS past-due open POs.
-test('expiry sweep is non-destructive: past-due POs stay open + workable', async () => {
+// Expiry REPORTS, it does not close. Closing a lapsed PO writes a close-out snapshot booking the
+// undelivered balance as a gap — that is the business giving up on it, a judgement a person makes.
+// The date it would fire on is usually an LLM's read of the customer's PDF, which nobody confirmed.
+// (Full delivery closes a PO automatically; see test-po-completion. That one is arithmetic.)
+test('expiry sweep reports past-due POs and closes nothing', async () => {
   await connectDB()
   await reset()
   assert.ok(startOfTodayIST().getTime() <= Date.now(), 'start-of-today IST should be <= now')
@@ -44,9 +48,10 @@ test('expiry sweep is non-destructive: past-due POs stay open + workable', async
   const r = await sweepExpiredPos(ORG)
   assert.deepEqual(r.expiredPoIds.sort(), [a.poId, b.poId].sort(), 'reports past-due open POs, not future ones')
 
-  // Nothing is mutated: POs stay open, jobs + tasks untouched.
+  // Nothing is mutated: the PO stays open and workable, and no close-out is written.
   assert.equal((await PoDraft.findById(a.poId))!.get('status'), 'created', 'PO stays open')
   assert.ok(!(await PoDraft.findById(a.poId))!.get('expiredAt'), 'no expiredAt stamped')
+  assert.equal(await PoCloseout.countDocuments({ orgId: ORG }), 0, 'no close-out snapshot written')
   assert.equal((await ProductionJob.findById(a.jobId))!.get('status'), 'in_progress', 'job not halted')
   assert.equal((await Task.findById(a.openTaskId))!.get('status'), 'ready', 'task not halted')
 

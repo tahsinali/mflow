@@ -492,7 +492,7 @@ export default function PoReviewPage() {
               : d.lines.length === 0
                 ? <p className="text-[10px] text-warn text-center">Add at least one line before creating jobs.</p>
                 : !canCreate && <p className="text-[10px] text-warn text-center">Set the dispatch target date above before creating jobs.</p>}
-            {canCreate && !d.poExpiryDate && <p className="text-[10px] text-ink-faint text-center">Tip: set a Sales Order expiry too (optional) so the auto-expiry sweep can track it.</p>}
+            {canCreate && !d.poExpiryDate && <p className="text-[10px] text-ink-faint text-center">Tip: set a Sales Order expiry too (optional) — it marks the order EXPIRED once the date passes. It never closes it.</p>}
           </>
         )}
         {!readOnly && (

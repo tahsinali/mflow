@@ -179,7 +179,7 @@ export const NAV: NavSectionDef[] = [
       // Every PO's dispatch/GRN/close-out state, PLUS the entry points to upload a new Sales Order
       // and to upload a GRN for an existing one (links on the page itself, not separate nav items).
       // ₹ figures + MLOT are redacted server-side for non-plant_manager (routes/challans.ts /grn-overview).
-      { label: 'SO Dispatch', path: '/sales-order-dispatcher', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      { label: 'Dispatcher', path: '/sales-order-dispatcher', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },

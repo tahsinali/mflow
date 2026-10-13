@@ -1,34 +1,34 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPost, apiGetBlob } from '../api/client'
 
-// Per-PO dispatch detail (spec §2): one line per SKU for one PO, ship-now pre-filled from live
-// PackTally (decision #10 — not job.packedUnits, which is only real once the terminal task is
-// marked done), inline loose-job cancel (decision #11), and one consolidated dispatch action
-// (decision #9) that commits everything entered at once. Reached from SO Dispatch's "Dispatch" button.
+// Record a shipment against one PO. One row per SKU — what was ordered, what has already gone out,
+// what is still owed — and the operator types how many are leaving now and the batch they came from.
+// Shipping part of a line is ordinary: the rest follows on a later challan, and the PO stays open
+// until every line is whole.
 //
-// Rows are per SKU, NOT per production job. A SKU can be produced by several runs (an original plus
-// the makeup child that covered its shortfall), but ordered/dispatched/remaining are all properties of
-// the PO+SKU — showing a row per run repeated those same totals on each one and read as if each row
-// had its own balance to ship. The runs still exist in the payload: the challan books per job, and an
-// unfinished run is the thing an operator cancels. They surface as notes on the SKU's row, not as rows.
+// Nothing here knows about production. The page used to be built from the PO's jobs and capped each
+// line at what some job had packed, which is what stopped dispatch being recorded at all: jobs went
+// untouched, their packed count stayed 0, so nothing could ship. The batch code is typed by hand and
+// is the only link from a shipment back to what was made — it is what a recall reads.
 
-interface Run {
-  jobId: string; batchCode: string | null
-  packedSoFar: number; availableUnits: number
-  taskOpen: boolean; jobStatus: string; isMakeup: boolean
-}
 interface Line {
   clientSku: string; productLabel: string
   orderedUnits: number; dispatchedUnits: number; remainingUnits: number
-  suggestedUnits: number; packedSoFar: number
-  runs: Run[]
+  suggestedUnits: number
+  // What the client's GRNs acknowledge. Shown, never acted on: a late GRN is not goods to re-ship.
+  // null = no GRN on this PO yet, which is a different thing from a GRN reporting zero.
+  receivedUnits: number | null
   unitSellPrice: number | null; hsn: string | null; gstRate: number | null
+  packSizeGrams: number | null
 }
-interface Header { poNumber: string; clientGstin: string; clientName: string | null; draftId: string }
+interface Header {
+  poNumber: string; clientGstin: string; clientName: string | null; draftId: string
+  poExpiryDate: string | null; expired: boolean
+}
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
-const availableOn = (l: Line) => l.runs.reduce((s, r) => s + r.availableUnits, 0)
+const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '')
 const suggestShipNow = (lines: Line[]): Record<string, string> =>
   Object.fromEntries(lines.map(l => [l.clientSku, l.suggestedUnits > 0 ? String(l.suggestedUnits) : '']))
 
@@ -40,16 +40,14 @@ export default function PoDispatchDetailPage() {
 
   const [header, setHeader] = useState<Header | null>(null)
   const [lines, setLines] = useState<Line[]>([])
-  const [shipNow, setShipNow] = useState<Record<string, string>>({})   // clientSku -> entered qty (string, editable)
+  const [shipNow, setShipNow] = useState<Record<string, string>>({})   // clientSku -> entered qty
+  const [batch, setBatch] = useState<Record<string, string>>({})       // clientSku -> batch code
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
-  const [invoiceNo, setInvoiceNo] = useState('')
   const [ewayBillNo, setEwayBillNo] = useState('')
   const [dispatching, setDispatching] = useState(false)
-  const [done, setDone] = useState<{ closed: boolean } | null>(null)
-  const [cancelling, setCancelling] = useState<string | null>(null)
-  const [cancelReason, setCancelReason] = useState<Record<string, string>>({})
-  const [cancelOpenFor, setCancelOpenFor] = useState<string | null>(null)
+  const [done, setDone] = useState<{ invoiceId: string; invoiceNo: string; invoiceTotal: number; units: number } | null>(null)
+  const [savingExpiry, setSavingExpiry] = useState(false)
 
   const load = async () => {
     setLoading(true); setErr('')
@@ -58,8 +56,8 @@ export default function PoDispatchDetailPage() {
         `/challans/po-dispatch-lines?poNumber=${encodeURIComponent(poNumber)}&clientGstin=${encodeURIComponent(clientGstin)}`)
       setHeader(res.header)
       setLines(res.lines)
-      // Pre-fill every line with its live suggestion (decision #10) — most SKUs are fully packed and
-      // should need zero manual entry; a run genuinely in progress just suggests less than remaining.
+      // Pre-fill the whole outstanding balance — the common case is "send what's left". Editing a
+      // number down is quicker than typing every one from scratch.
       setShipNow(suggestShipNow(res.lines))
     } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setLoading(false) }
   }
@@ -67,67 +65,81 @@ export default function PoDispatchDetailPage() {
 
   const resetToSuggested = () => setShipNow(suggestShipNow(lines))
 
+  // An expired order is still fully workable — the date passing doesn't close anything. Extending it
+  // here means the dispatcher never has to leave the screen they're shipping from.
+  async function saveExpiry(value: string) {
+    if (!value || !header) return
+    setSavingExpiry(true); setErr('')
+    try {
+      await apiPost(`/po/${header.draftId}/extend`, { poExpiryDate: value })
+      // Patch the header in place rather than reloading — a reload would reset every Ship-now and
+      // Batch box the operator had already filled in, which is exactly when they'd reach for this.
+      setHeader(h => h ? { ...h, poExpiryDate: value, expired: value < new Date().toISOString().slice(0, 10) } : h)
+    } catch (e) {
+      let msg = 'Could not change the expiry date.'
+      try {
+        const j = JSON.parse((e as Error).message)
+        if (j.error === 'invalid_expiry_date') msg = 'That date could not be read.'
+        else if (j.error === 'forbidden') msg = 'You do not have permission to change this date.'
+        else if (j.error === 'not_found') msg = 'This order is closed — reopen it instead of extending it.'
+      } catch { /* raw */ }
+      setErr(msg)
+    } finally { setSavingExpiry(false) }
+  }
+
   const totals = useMemo(() => {
-    let units = 0, value = 0
+    let units = 0, value = 0, over = 0
     for (const l of lines) {
       const n = Number(shipNow[l.clientSku]) || 0
       units += n
       value += n * (l.unitSellPrice ?? 0)
+      if (n > l.remainingUnits) over++
     }
-    return { units, value }
+    return { units, value, over }
   }, [lines, shipNow])
 
-  async function dispatch() {
+  // Raising the invoice IS recording the dispatch — one action, one document, no second number to
+  // key in and no chance of the two disagreeing.
+  async function createInvoice() {
     setErr('')
     const entries = lines
-      .map(l => ({ clientSku: l.clientSku, units: Number(shipNow[l.clientSku]) || 0 }))
+      .map(l => ({ clientSku: l.clientSku, units: Number(shipNow[l.clientSku]) || 0, batchCode: (batch[l.clientSku] ?? '').trim() }))
       .filter(l => l.units > 0)
     if (!entries.length) { setErr('Enter at least one ship-now quantity.'); return }
-    if (!invoiceNo.trim()) { setErr('Invoice number is required.'); return }
     setDispatching(true)
     try {
-      const draft = await apiPost<{ _id: string }>('/challans/po-draft', { poNumber, clientGstin, lines: entries })
-      const fin = await apiPost<{ ok: boolean; closed: number }>('/challans/finalize', {
-        challanIds: [draft._id], externalInvoiceNo: invoiceNo.trim(), ewayBillNo: ewayBillNo.trim() || undefined,
-      })
-      setDone({ closed: fin.closed > 0 })
+      const r = await apiPost<{ invoiceId: string; invoiceNo: string; invoiceTotal: number; units: number }>(
+        '/challans/po-invoice', { poNumber, clientGstin, lines: entries, ewayBillNo: ewayBillNo.trim() || undefined })
+      setDone(r)
       await load()
-      setInvoiceNo(''); setEwayBillNo('')
+      setBatch({}); setEwayBillNo('')
     } catch (e) {
-      let msg = 'Could not dispatch — check the entries and try again.'
+      let msg = 'Could not raise the invoice — check the entries and try again.'
       try {
         const j = JSON.parse((e as Error).message)
         if (j.error === 'exceeds_remaining') msg = `${j.clientSku}: only ${j.remainingUnits} left to ship, entered ${j.entered}.`
-        else if (j.error === 'exceeds_packed') msg = `${j.clientSku}: only ${j.availableUnits} packed and not yet shipped, entered ${j.entered}.`
         else if (j.error === 'sku_not_on_po') msg = `${j.clientSku} isn't on this PO — refresh and try again.`
         else if (j.error === 'po_closed') msg = 'This PO is already closed.'
-        else if (j.error === 'validation') msg = 'One or more lines exceed what was actually packed or ordered — refresh and re-check the amounts.'
-        else if (j.error === 'pricing_missing') msg = `Missing price/HSN/GST for: ${(j.skus ?? []).join(', ')} — set pricing on the PO first.`
-        else if (j.error === 'invoice_required') msg = 'Invoice number is required.'
+        else if (j.error === 'pricing_missing') msg = `No price, HSN or GST rate for ${(j.skus ?? []).join(', ')} — a tax invoice can't be raised without them. Set them on the PO first.`
         else if (j.error) msg = j.error
       } catch { /* raw */ }
       setErr(msg)
     } finally { setDispatching(false) }
   }
 
-  async function cancelJob(jobId: string) {
-    const reason = (cancelReason[jobId] ?? '').trim()
-    if (!reason) return
-    setCancelling(jobId); setErr('')
+  async function openInvoicePdf() {
+    if (!done) return
+    setErr('')
     try {
-      await apiPost(`/jobs/${jobId}/cancel`, { reason })
-      setCancelOpenFor(null)
-      await load()
-    } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setCancelling(null) }
+      const url = URL.createObjectURL(await apiGetBlob(`/challans/invoice/${done.invoiceId}/pdf`))
+      window.open(url, '_blank', 'noopener')
+      // Freed on the next tick, not immediately — revoking before the new tab has read it shows a
+      // blank viewer.
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch { setErr('Could not open the invoice PDF.') }
   }
 
-  async function reopenJob(jobId: string) {
-    setCancelling(jobId); setErr('')
-    try { await apiPost(`/jobs/${jobId}/reopen`); await load() }
-    catch (e) { setErr(String((e as Error).message ?? e)) } finally { setCancelling(null) }
-  }
-
-  if (!poNumber || !clientGstin) return <div className="p-4 text-sm text-bad">Missing PO or client — go back and open this from SO Dispatch.</div>
+  if (!poNumber || !clientGstin) return <div className="p-4 text-sm text-bad">Missing PO or client — go back and open this from Dispatcher.</div>
   if (loading) return <div className="p-4 text-sm text-ink-soft">Loading…</div>
 
   const td = 'px-3 py-2 text-sm'
@@ -137,16 +149,37 @@ export default function PoDispatchDetailPage() {
     <div className="p-4 max-w-4xl mx-auto space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <button onClick={() => nav('/sales-order-dispatcher')} className="text-xs text-accent hover:underline mb-1">← Back to SO Dispatch</button>
+          <button onClick={() => nav('/sales-order-dispatcher')} className="text-xs text-accent hover:underline mb-1">← Back to Dispatcher</button>
           <h1 className="text-lg font-semibold">{poNumber} <span className="text-ink-faint font-normal">· {header?.clientName ?? clientGstin}</span></h1>
         </div>
+        <label className="text-xs text-ink-soft flex items-center gap-2">
+          {header?.expired
+            ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-warn-soft text-warn">EXPIRED</span>
+            : <span>Expires</span>}
+          <input type="date" disabled={savingExpiry} defaultValue={dateVal(header?.poExpiryDate)}
+            key={header?.poExpiryDate ?? 'none'}
+            onChange={e => saveExpiry(e.target.value)}
+            className="border border-line rounded px-2 py-1 text-sm disabled:opacity-40" />
+        </label>
       </div>
+      {header?.expired && (
+        <p className="text-xs text-ink-soft">
+          This order is past its expiry date. It still ships normally — extend the date above, or close
+          the order from Dispatcher when you're done with it.
+        </p>
+      )}
 
       {err && <p className="text-sm text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2">{err}</p>}
       {done && (
-        <p className="text-sm text-good bg-good-soft border border-good rounded-lg px-3 py-2">
-          ✓ Dispatched.{done.closed ? ' This PO is now fully dispatched and has been closed automatically.' : ''}
-        </p>
+        <div className="text-sm text-good bg-good-soft border border-good rounded-lg px-3 py-2">
+          <p>
+            ✓ Invoice <b>{done.invoiceNo}</b> raised for {done.units.toLocaleString('en-IN')} units
+            {done.invoiceTotal ? <> · <b>{inr(done.invoiceTotal)}</b></> : null}. The dispatch is recorded.
+          </p>
+          {/* Fetched with the auth header and opened as a blob: a plain <a href> to the API carries no
+              Firebase token, so the request is rejected before it reaches the route. */}
+          <button type="button" onClick={openInvoicePdf} className="underline font-medium">Open the invoice PDF →</button>
+        </div>
       )}
 
       <div className="overflow-x-auto border border-line-soft rounded">
@@ -155,70 +188,53 @@ export default function PoDispatchDetailPage() {
             <th className={th}>SKU</th>
             <th className={`${th} text-right`}>Ordered</th>
             <th className={`${th} text-right`}>Dispatched</th>
+            <th className={`${th} text-right`} title="What the client's GRNs acknowledge receiving, across every GRN on this PO">Received</th>
             <th className={`${th} text-right`}>Remaining</th>
             <th className={`${th} text-right`}>Ship now</th>
+            <th className={th}>Batch</th>
           </tr></thead>
           <tbody>
             {lines.map(l => {
               const entered = Number(shipNow[l.clientSku]) || 0
-              const available = availableOn(l)
-              const overRemaining = entered > l.remainingUnits
-              const overPacked = entered > available
-              // Batch codes are per run, so a SKU made across two runs can carry two. Distinct only —
-              // a makeup child usually reuses its parent's code, which would otherwise print twice.
-              const batches = [...new Set(l.runs.map(r => r.batchCode).filter(Boolean))]
-              // Only runs that still need a decision get a note. When everything is packed and done —
-              // the normal case — the row stays a single clean line.
-              const openRuns = l.runs.filter(r => r.taskOpen)
-              const cancelledRuns = l.runs.filter(r => r.jobStatus === 'cancelled')
+              const over = entered > l.remainingUnits
+              const settled = l.remainingUnits === 0
+              // A gap between what left and what was acknowledged. Flagged, never fed into Ship now:
+              // the fix for a short GRN is a credit note or a conversation, not another lorry.
+              const shortByGrn = l.receivedUnits != null && l.receivedUnits < l.dispatchedUnits
               return (
                 <tr key={l.clientSku} className="border-t border-line-soft align-top">
                   <td className={td}>
                     <div className="font-medium">{l.productLabel}</div>
-                    <div className="text-[11px] text-ink-faint">
-                      {l.clientSku}{batches.length ? ` · ${batches.join(', ')}` : ''}
-                    </div>
-                    {openRuns.map(r => (
-                      <div key={r.jobId} className="mt-1 text-[11px] text-warn bg-warn-soft border border-warn rounded px-1.5 py-1 inline-block">
-                        {r.isMakeup ? 'Makeup run' : 'Run'} not marked done — {r.packedSoFar} logged so far.
-                        {cancelOpenFor === r.jobId ? (
-                          <span className="ml-1 inline-flex items-center gap-1">
-                            <input value={cancelReason[r.jobId] ?? ''} placeholder="reason"
-                              onChange={e => setCancelReason(prev => ({ ...prev, [r.jobId]: e.target.value }))}
-                              className="border border-warn rounded px-1 py-0.5 text-[11px] w-24" />
-                            <button disabled={cancelling === r.jobId || !(cancelReason[r.jobId] ?? '').trim()}
-                              onClick={() => cancelJob(r.jobId)} className="underline font-medium disabled:opacity-40">Confirm</button>
-                            <button onClick={() => setCancelOpenFor(null)} className="underline">×</button>
-                          </span>
-                        ) : (
-                          <button onClick={() => setCancelOpenFor(r.jobId)} className="ml-1 underline font-medium">Cancel run</button>
-                        )}
-                      </div>
-                    ))}
-                    {cancelledRuns.map(r => (
-                      <div key={r.jobId} className="mt-1 text-[11px] text-ink-soft">
-                        {r.isMakeup ? 'Makeup run' : 'Run'} cancelled.{' '}
-                        <button disabled={cancelling === r.jobId} onClick={() => reopenJob(r.jobId)} className="underline font-medium disabled:opacity-40">Reopen</button>
-                      </div>
-                    ))}
+                    <div className="text-[11px] text-ink-faint">{l.clientSku}</div>
                   </td>
                   <td className={`${td} text-right text-ink-soft`}>{l.orderedUnits}</td>
                   <td className={`${td} text-right text-ink-soft`}>{l.dispatchedUnits}</td>
-                  <td className={`${td} text-right text-ink-soft`}>{l.remainingUnits}</td>
                   <td className={`${td} text-right`}>
-                    <input type="number" min={0} value={shipNow[l.clientSku] ?? ''}
+                    {l.receivedUnits == null
+                      // No GRN yet is the normal state for a fresh dispatch — a dash, not a zero, which
+                      // would read as "they received nothing".
+                      ? <span className="text-ink-faint">—</span>
+                      : <span className={shortByGrn ? 'text-warn font-medium' : 'text-ink-soft'}>
+                          {l.receivedUnits}
+                          {shortByGrn ? <span className="block text-[10px]">{l.dispatchedUnits - l.receivedUnits} not acknowledged</span> : null}
+                        </span>}
+                  </td>
+                  <td className={`${td} text-right ${settled ? 'text-good' : 'text-ink-soft'}`}>{settled ? '✓' : l.remainingUnits}</td>
+                  <td className={`${td} text-right`}>
+                    <input type="number" min={0} max={l.remainingUnits} value={shipNow[l.clientSku] ?? ''}
                       onChange={e => setShipNow(prev => ({ ...prev, [l.clientSku]: e.target.value }))}
-                      className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${overRemaining || overPacked ? 'border-bad bg-bad-soft' : 'border-line'}`} />
-                    <div className={`text-[10px] mt-0.5 ${overRemaining || overPacked ? 'text-bad' : 'text-ink-faint'}`}>
-                      {overRemaining ? `${entered - l.remainingUnits} over the order`
-                        : overPacked ? `only ${available} packed`
-                        : `${available} packed, unshipped`}
-                    </div>
+                      className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${over ? 'border-bad bg-bad-soft' : 'border-line'}`} />
+                    {over && <div className="text-[10px] mt-0.5 text-bad">{entered - l.remainingUnits} over the order</div>}
+                  </td>
+                  <td className={td}>
+                    <input value={batch[l.clientSku] ?? ''} placeholder="—"
+                      onChange={e => setBatch(prev => ({ ...prev, [l.clientSku]: e.target.value }))}
+                      className="w-28 border border-line rounded px-2 py-1 text-sm" />
                   </td>
                 </tr>
               )
             })}
-            {lines.length === 0 && <tr><td colSpan={5} className="px-3 py-3 text-sm text-ink-faint">No SKU lines found for this PO.</td></tr>}
+            {lines.length === 0 && <tr><td colSpan={7} className="px-3 py-3 text-sm text-ink-faint">This PO has no lines.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -229,23 +245,26 @@ export default function PoDispatchDetailPage() {
             Shipping <b className="tabular-nums">{totals.units.toLocaleString('en-IN')}</b> units
             {totals.value > 0 && <> · <b className="tabular-nums">{inr(totals.value)}</b></>}
           </div>
-          <button type="button" onClick={resetToSuggested} className="text-xs text-accent hover:underline">Reset to suggested</button>
+          <button type="button" onClick={resetToSuggested} className="text-xs text-accent hover:underline">Reset to remaining</button>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <label className="text-xs text-ink-soft">
-            Invoice number
-            <input value={invoiceNo} onChange={e => setInvoiceNo(e.target.value)}
-              className="mt-1 w-full border border-line rounded px-2 py-2 text-sm" />
-          </label>
           <label className="text-xs text-ink-soft">
             E-way bill (optional)
             <input value={ewayBillNo} onChange={e => setEwayBillNo(e.target.value)}
               className="mt-1 w-full border border-line rounded px-2 py-2 text-sm" />
           </label>
+          <p className="text-[11px] text-ink-faint self-end pb-2">
+            The invoice number is issued by MFlow when you raise it — nothing to type.
+          </p>
         </div>
-        <button type="button" onClick={dispatch} disabled={dispatching || totals.units <= 0}
+        {totals.over > 0 && (
+          <p className="text-xs text-bad">
+            {totals.over === 1 ? 'One line is' : `${totals.over} lines are`} above what the order still owes — fix the amounts in red.
+          </p>
+        )}
+        <button type="button" onClick={createInvoice} disabled={dispatching || totals.units <= 0 || totals.over > 0}
           className="w-full bg-ink text-canvas rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
-          {dispatching ? 'Dispatching…' : `Dispatch ${totals.units.toLocaleString('en-IN')} units`}
+          {dispatching ? 'Raising the invoice…' : `Create invoice & dispatch ${totals.units.toLocaleString('en-IN')} units`}
         </button>
       </div>
     </div>

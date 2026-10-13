@@ -33,6 +33,7 @@ import labOrdersRouter from './routes/labOrders'
 import cartonConfigRouter from './routes/cartonConfig'
 import clientBatchFormatRouter from './routes/clientBatchFormat'
 import clientTermsRouter from './routes/clientTerms'
+import priceDiscrepanciesRouter from './routes/priceDiscrepancies'
 import accountsRouter from './routes/accounts'
 import reimbursementsRouter from './routes/reimbursements'
 import expensesRouter from './routes/expenses'
@@ -122,6 +123,7 @@ export function createApp() {
   app.use('/api/carton-config', cartonConfigRouter)
   app.use('/api/client-batch-format', clientBatchFormatRouter)
   app.use('/api/client-terms', clientTermsRouter)
+  app.use('/api/price-discrepancies', priceDiscrepanciesRouter)
   app.use('/api/accounts', accountsRouter)
   app.use('/api/reimbursements', reimbursementsRouter)
   app.use('/api/expenses', expensesRouter)

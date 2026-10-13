@@ -10,9 +10,9 @@ interface ListPo {
   lineCount: number; totalUnits: number; totalRevenue: number; lines: ListLine[]
 }
 
-type StatusGroup = 'active' | 'pastdue' | 'completed' | 'all'
+type StatusGroup = 'active' | 'expired' | 'completed' | 'all'
 const STATUS_OPTS: { v: StatusGroup; label: string }[] = [
-  { v: 'active', label: 'Active' }, { v: 'pastdue', label: 'Past due' },
+  { v: 'active', label: 'Active' }, { v: 'expired', label: 'Expired' },
   { v: 'completed', label: 'Completed' }, { v: 'all', label: 'All' },
 ]
 const STATUS_CLS: Record<string, string> = {
@@ -22,9 +22,9 @@ const STATUS_CLS: Record<string, string> = {
 }
 const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
 const todayISO = () => new Date().toISOString().slice(0, 10)
-// Past due = still open (review/created) but past its expiry date. Expiry no longer closes a PO, so this
-// is a soft, derived flag for visibility — the PO stays fully workable.
-const isPastDue = (po: { status: string; poExpiryDate?: string | null }) =>
+// Expired = still open (review/created) but past its expiry date. Derived from the date, not a status:
+// expiry doesn't close a PO, so it stays fully workable — extend the date or close it by hand.
+const isExpired = (po: { status: string; poExpiryDate?: string | null }) =>
   (po.status === 'created' || po.status === 'review') && !!po.poExpiryDate && po.poExpiryDate.slice(0, 10) < todayISO()
 // Created stamp in IST, e.g. "26 Jun 2026, 1:20 pm" — when the PO entered the system.
 const createdVal = (d?: string | null) => {
@@ -44,7 +44,7 @@ export default function PoListPage() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   // Defaults to Completed: this page is a read-only analyzer over the PO archive, and "what already
-  // shipped" is the common question — not the small in-flight "active" set (that lives on SO Dispatch).
+  // shipped" is the common question — not the small in-flight "active" set (that lives on Dispatcher).
   const [status, setStatus] = useState<StatusGroup>('completed')
   const [pos, setPos] = useState<ListPo[]>([])
   const [err, setErr] = useState<string | null>(null)
@@ -149,7 +149,7 @@ export default function PoListPage() {
             <div className="flex justify-between items-baseline gap-2">
               <span className="text-sm font-medium text-ink truncate">{po.poNumber || '(no PO#)'}</span>
               <span className="shrink-0 flex items-center gap-1">
-                {isPastDue(po) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-warn-soft text-warn">PAST DUE</span>}
+                {isExpired(po) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-warn-soft text-warn">EXPIRED</span>}
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-surface-alt text-ink-soft'}`}>{po.status.toUpperCase()}</span>
               </span>
             </div>

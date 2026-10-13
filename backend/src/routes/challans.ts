@@ -3,15 +3,17 @@ import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import PackTally from '../models/PackTally'
 import Organization from '../models/Organization'
-import { requireAuth, hasRole } from '../middleware/auth'
+import { requireAuth, hasRole, hasWorkflowMoneyAccess } from '../middleware/auth'
 import { assignChallanNo } from '../services/challanNumber'
 import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
 import { recordDispatch } from '../services/finishedGoods'
 import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from '../services/accountEntries'
-import { spawnRemainderJob } from '../services/makeup'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
-import { maybeCompletePo } from '../services/poExpiry'
+import { maybeCompletePoByNumber } from '../services/poExpiry'
+import Invoice from '../models/Invoice'
+import { issueInvoice, snapshotOf } from '../services/invoiceIssue'
+import { renderInvoicePdf } from '../services/invoicePdf'
 import { buildDispatchHistory } from '../services/dispatchHistory'
 import { reReconcilePoGrn, removeGrnDoc, moveGrnDoc } from '../services/grnReceipt'
 import { lineValue } from '../services/grnReconcile'
@@ -21,7 +23,7 @@ import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { shortNameMap } from '../services/clientShortNames'
-import { getPoDispatchLines, allocateAcrossRuns } from '../services/poDispatchDetail'
+import { getPoDispatchLines } from '../services/poDispatchDetail'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -287,10 +289,9 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     discrepancy: rows.filter(r => r.grnStatus === 'discrepancy').length,
     reconciled: rows.filter(r => r.grnStatus === 'reconciled').length,
   }
-  // SO Dispatch is shared with supervisor/ops_manager for the reconciliation workflow, but ₹ figures
-  // (and MLOT, which is a pure money concept) stay plant_manager-only — same convention as
-  // cashFlowStatement's redactIncome. Units/Kg stay intact so the non-money reconciliation work is unaffected.
-  const money = hasRole(res, 'plant_manager')
+  // Dispatcher is a WORKFLOW screen: the people working it raise the invoices and reconcile the GRNs,
+  // so they see what they are shipping and what came back. Analytics ₹ stays restricted separately.
+  const money = hasWorkflowMoneyAccess(res)
   const zeroTrip = (t: { units: number; kg: number; value: number }) => ({ ...t, value: 0 })
   const outRows = money ? rows : rows.map(r => ({
     ...r, dispatchedValue: 0, receivedValue: r.receivedValue == null ? null : 0, variance: 0,
@@ -456,8 +457,15 @@ router.post('/finalize', requireAuth, async (req, res) => {
     for (const l of (c.get('lines') as any[])) {
       const entered = Number(l.dispatchedUnits) || 0
       const remainingOrdered = (ordered.get(l.clientSku) ?? Infinity) - (dispToPo.get(l.clientSku) ?? 0)
-      const remainingPacked = (packedByJob.get(String(l.jobId)) ?? Infinity) - (alreadyByJob.get(String(l.jobId)) ?? 0)
-      entries.push({ jobId: String(l.jobId), poNumber: po, clientSku: l.clientSku, entered, remainingOrdered, remainingPacked })
+      // The production cap only means something for a line that names a job. A job-free line — the
+      // normal case now — is capped by the ORDER alone. Infinity here, not 0: an absent production
+      // record is "unknown", and treating unknown as nothing packed is exactly what blocked dispatch.
+      // Each job-free line is keyed separately so they can't be summed against one shared cap.
+      const jobKey = l.jobId ? String(l.jobId) : `nojob:${c._id}:${l.clientSku}`
+      const remainingPacked = l.jobId
+        ? (packedByJob.get(String(l.jobId)) ?? Infinity) - (alreadyByJob.get(String(l.jobId)) ?? 0)
+        : Infinity
+      entries.push({ jobId: jobKey, poNumber: po, clientSku: l.clientSku, entered, remainingOrdered, remainingPacked })
     }
   }
   const v = validateDispatchLines(entries)
@@ -487,6 +495,10 @@ router.post('/finalize', requireAuth, async (req, res) => {
     // AR: a dispatched challan becomes an open receivable (due = dispatch date + client terms).
     try { await upsertReceivableForChallan(orgId, c.toObject()) } catch (e) { console.error('[ar gen] non-fatal:', e) }
     for (const l of (c.get('lines') as any[])) {
+      // Job-side effects only exist where a job does. A job-free line ships units nobody booked into
+      // FG, so there is no lot to debit, no job state to refresh and no floor task to close — the
+      // challan itself is the whole record of the shipment.
+      if (!l.jobId) continue
       try { await recordDispatch(orgId, l.jobId, Number(l.dispatchedUnits) || 0, c._id, res.locals.uid, dispatchedAt) } catch (e) { console.error('[recordDispatch] non-fatal:', e) }
       await refreshJobDispatchState(orgId, String(l.jobId))
       try { await completeDispatchTask(orgId, String(l.jobId), res.locals.uid) } catch (e) { console.error('[completeDispatchTask] non-fatal:', e) }
@@ -515,31 +527,22 @@ router.post('/finalize', requireAuth, async (req, res) => {
       if (draft) { await closeMemberPo(orgId, String(draft._id), po, g, res.locals.uid); closedCount++ }
     }
   }
-  // Auto-spawn makeup CHILD jobs for the un-produced remainder of any dispatched job whose PO was
-  // NOT closed in this finalize. Checking "close" (whole batch or per-PO) means "accept the short",
-  // so those are skipped. spawnRemainderJob no-ops when there's no shortfall or a makeup already
-  // exists, so calling it for every dispatched job is safe. Runs BEFORE maybeCompletePo so the new
-  // pending child keeps the PO open (an un-fulfilled order must not auto-close).
-  const closedPoSet: Set<string> = close
-    ? new Set(challans.map(c => ((c.get('poNumbers') as string[]) ?? [])[0]).filter(Boolean))
-    : (closeSet as Set<string> | null) ?? new Set<string>()
-  const makeupSeen = new Set<string>()
-  for (const c of challans) {
-    const po = ((c.get('poNumbers') as string[]) ?? [])[0]
-    if (po && closedPoSet.has(po)) continue // PO is being closed short — no makeup
-    for (const l of (c.get('lines') as any[])) {
-      const jid = String(l.jobId)
-      if (makeupSeen.has(jid)) continue
-      makeupSeen.add(jid)
-      try { await spawnRemainderJob(orgId, jid, res.locals.uid) } catch (e) { console.error('[auto makeup] non-fatal:', e) }
-    }
-  }
+  // NO makeup spawning here. Dispatch records the state of what was produced; it does not produce.
+  // Every quantity-bearing stage already spawns its own balance child eagerly (taskEngine's
+  // maybeSpawnStageMakeup), and the terminal packer_box_and_carton stage — which can never be part of
+  // a consolidated run — feeds the cumulative core the identical survivedUnits this call used to
+  // (targetUnits - shortfallUnits IS packedUnits). So this was a guaranteed no-op on every live path,
+  // and worse: voidMakeupChild decrements makeupSpawnedUnits, so re-running it here RESURRECTED a
+  // makeup child a manager had deliberately voided. Removed 2026-08-27.
 
-  // Auto-close a PO once ALL its jobs are fully dispatched (reason all_dispatched). Guarded on
-  // status:'created', so it skips POs just closed above / already completed, and never touches an
-  // open-but-not-fully-dispatched PO (which stays open for late records — expiry no longer closes it).
-  for (const jobId of jobIds) {
-    try { await maybeCompletePo(orgId, jobId) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
+  // Auto-close a PO once every ITEM on it is delivered. Keyed by PO, not by job: a dispatch is recorded
+  // against the order and its lines usually carry no job, so the old `for (const jobId of jobIds)` loop
+  // ran zero times (jobIds is .filter(Boolean)) and a fully-delivered PO sat open forever.
+  // maybeCompletePoByNumber self-guards on status:'created', so POs just closed above are skipped.
+  for (const kv of new Set(challans.map(c => `${((c.get('poNumbers') as string[]) ?? [])[0]}|||${c.get('clientGstin')}`))) {
+    const [po, g] = kv.split('|||')
+    if (!po) continue
+    try { await maybeCompletePoByNumber(orgId, po, g) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
   }
   // AR: after any close (explicit or auto), net each touched PO's receivable down to its GRN value.
   // Self-gates on closed+GRN, so calling it for every PO in the batch is safe (no-op otherwise).
@@ -586,43 +589,35 @@ router.post('/po-draft', requireAuth, async (req, res) => {
     if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed' })
     const { header, lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
     const bySku = new Map(lines.map(l => [l.clientSku, l]))
-    // The operator dispatches per SKU — one number per line, the way the PO is written. Which
-    // production runs those units come off is decided HERE, not by the client: a SKU can be served by
-    // several jobs (an original plus the makeup child that covered its shortfall), and letting the
-    // caller name the job is what allowed the same units to be spent twice.
-    const wanted = new Map<string, number>()
+    // One entry per SKU: how many are going out now, and the batch they came from. A part shipment is
+    // ordinary — the only ceiling is what the PO still owes.
+    const wanted = new Map<string, { units: number; batchCode: string }>()
     for (const l of inLines) {
       const sku = String(l?.clientSku ?? '')
       const units = Number(l?.units) || 0
-      if (units > 0) wanted.set(sku, (wanted.get(sku) ?? 0) + units)
+      if (!sku || units <= 0) continue
+      const prev = wanted.get(sku)
+      wanted.set(sku, {
+        units: (prev?.units ?? 0) + units,
+        batchCode: (typeof l?.batchCode === 'string' ? l.batchCode.trim() : '') || prev?.batchCode || '',
+      })
     }
     if (!wanted.size) return res.status(400).json({ error: 'nothing_to_dispatch' })
     const challanLines: any[] = []
-    for (const [sku, units] of wanted) {
+    for (const [sku, w] of wanted) {
       const line = bySku.get(sku)
       if (!line) return res.status(400).json({ error: 'sku_not_on_po', clientSku: sku })
-      // The operator's upper bound is what's actually owed — never let a typo ship more than the PO
-      // ordered (the SAME cap /finalize re-checks at commit; enforced here too so the draft itself is
-      // never created wrong).
-      if (units > line.remainingUnits + 1e-6) {
-        return res.status(409).json({ error: 'exceeds_remaining', clientSku: sku, remainingUnits: line.remainingUnits, entered: units })
+      // Never ship more than the PO ordered. /finalize re-checks the same cap at commit.
+      if (w.units > line.remainingUnits + 1e-6) {
+        return res.status(409).json({ error: 'exceeds_remaining', clientSku: sku, remainingUnits: line.remainingUnits, entered: w.units })
       }
-      // Second, independent ceiling: you cannot ship units nobody has packed yet. allocateAcrossRuns
-      // draws oldest-run-first and returns nothing if the runs can't cover the ask.
-      const alloc = allocateAcrossRuns(line.runs, units)
-      if (!alloc.length) {
-        const available = line.runs.reduce((s, r) => s + r.availableUnits, 0)
-        return res.status(409).json({ error: 'exceeds_packed', clientSku: sku, availableUnits: available, entered: units })
-      }
-      for (const a of alloc) {
-        challanLines.push({
-          jobId: a.jobId, clientSku: sku, productLabel: line.productLabel,
-          batchCode: line.runs.find(r => r.jobId === a.jobId)?.batchCode ?? null,
-          packSizeGrams: line.packSizeGrams, dispatchedUnits: a.units,
-          dispatchedWeightKg: line.packSizeGrams ? (a.units * line.packSizeGrams) / 1000 : undefined,
-          unitSellPrice: line.unitSellPrice, hsn: line.hsn, gstRate: line.gstRate, coo: line.coo,
-        })
-      }
+      challanLines.push({
+        clientSku: sku, productLabel: line.productLabel,
+        batchCode: w.batchCode || null,
+        packSizeGrams: line.packSizeGrams, dispatchedUnits: w.units,
+        dispatchedWeightKg: line.packSizeGrams ? (w.units * line.packSizeGrams) / 1000 : undefined,
+        unitSellPrice: line.unitSellPrice, hsn: line.hsn, gstRate: line.gstRate, coo: line.coo,
+      })
     }
     const challan = await Challan.create({
       orgId, clientGstin, clientName: header.clientName, poNumbers: [poNumber],
@@ -635,6 +630,108 @@ router.post('/po-draft', requireAuth, async (req, res) => {
     console.error('[po-draft]', err)
     res.status(400).json({ error: 'po_draft_failed' })
   }
+})
+
+// Create Invoice -> Dispatch. ONE action: the operator enters what is going out, and the act of
+// raising the tax invoice IS the record of the dispatch. Replaces the old "record the dispatch, then
+// type in the invoice number you made elsewhere" flow, where the two could disagree and often did.
+//
+// Order matters. Everything that can fail — the caps, the pricing gate, writing the challan, booking
+// the receivable — happens BEFORE the invoice number is drawn, because a consumed MS number is a gap
+// in a GST-filed series and cannot be quietly reused.
+router.post('/po-invoice', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const poNumber = typeof req.body?.poNumber === 'string' ? req.body.poNumber.trim() : ''
+  const clientGstin = typeof req.body?.clientGstin === 'string' ? req.body.clientGstin.trim() : ''
+  const inLines = Array.isArray(req.body?.lines) ? req.body.lines : []
+  const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : ''
+  if (!poNumber || !clientGstin || !inLines.length) return res.status(400).json({ error: 'invalid_value' })
+
+  try {
+    if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed' })
+    const { header, lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
+    const bySku = new Map(lines.map(l => [l.clientSku, l]))
+
+    const wanted = new Map<string, { units: number; batchCode: string }>()
+    for (const l of inLines) {
+      const sku = String(l?.clientSku ?? '')
+      const units = Number(l?.units) || 0
+      if (!sku || units <= 0) continue
+      const prev = wanted.get(sku)
+      wanted.set(sku, { units: (prev?.units ?? 0) + units, batchCode: (typeof l?.batchCode === 'string' ? l.batchCode.trim() : '') || prev?.batchCode || '' })
+    }
+    if (!wanted.size) return res.status(400).json({ error: 'nothing_to_dispatch' })
+
+    const challanLines: any[] = []
+    for (const [sku, w] of wanted) {
+      const line = bySku.get(sku)
+      if (!line) return res.status(400).json({ error: 'sku_not_on_po', clientSku: sku })
+      if (w.units > line.remainingUnits + 1e-6) {
+        return res.status(409).json({ error: 'exceeds_remaining', clientSku: sku, remainingUnits: line.remainingUnits, entered: w.units })
+      }
+      // A tax invoice cannot be raised without a taxable value or a rate. This is the same gate the old
+      // flow applied at commit, pulled forward so nothing is written when it trips.
+      if (line.unitSellPrice == null || line.gstRate == null || !line.hsn) {
+        return res.status(400).json({ error: 'pricing_missing', skus: [sku] })
+      }
+      challanLines.push({
+        clientSku: sku, productLabel: line.productLabel, batchCode: w.batchCode || null,
+        packSizeGrams: line.packSizeGrams, dispatchedUnits: w.units,
+        dispatchedWeightKg: line.packSizeGrams ? (w.units * line.packSizeGrams) / 1000 : undefined,
+        unitSellPrice: line.unitSellPrice, hsn: line.hsn, gstRate: line.gstRate, coo: line.coo,
+      })
+    }
+
+    const org = await Organization.findOne({ slug: orgId }).select('company.gstin').lean() as any
+    const mode = gstMode(clientGstin, org?.company?.gstin)
+    const dispatchedAt = new Date()
+
+    const challan = await Challan.create({
+      orgId, clientGstin, clientName: header.clientName, poNumbers: [poNumber],
+      challanNo: await assignChallanNo(orgId), lines: challanLines, createdBy: res.locals.uid,
+      gstMode: mode, status: 'dispatched', dispatchedBy: res.locals.uid, dispatchedAt,
+    })
+
+    // The number is drawn here, once everything that could reject the dispatch has passed.
+    const invoice = await issueInvoice({
+      orgId, challanId: challan._id, poNumber, clientGstin, clientName: header.clientName,
+      gstMode: mode, issuedBy: res.locals.uid, issuedAt: dispatchedAt, lines: challanLines,
+    })
+    // The invoice number IS this consignment's accounting reference — it is what reconciles the
+    // receivable and what the client's GRN cites back at us.
+    challan.set({ invoiceNo: invoice.get('invoiceNo'), externalInvoiceNo: invoice.get('invoiceNo'),
+                  invoiceNoSource: 'dispatch', invoiceNoSetBy: res.locals.uid, ...(ewayBillNo ? { ewayBillNo } : {}) })
+    await challan.save()
+
+    try { await upsertReceivableForChallan(orgId, challan.toObject()) } catch (e) { console.error('[ar gen] non-fatal:', e) }
+    try { await reReconcilePoGrn(orgId, poNumber, clientGstin) } catch (e) { console.error('[grn re-reconcile] non-fatal:', e) }
+    try { await maybeCompletePoByNumber(orgId, poNumber, clientGstin) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
+    try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
+
+    res.json({
+      ok: true, invoiceId: String(invoice._id), invoiceNo: invoice.get('invoiceNo'),
+      challanId: String(challan._id), challanNo: challan.get('challanNo'),
+      invoiceTotal: invoice.get('invoiceTotal'), units: challanLines.reduce((s, l) => s + l.dispatchedUnits, 0),
+    })
+  } catch (err) {
+    const code = err instanceof Error ? err.message : ''
+    if (code === 'po_not_found') return res.status(404).json({ error: 'po_not_found' })
+    console.error('[po-invoice]', err)
+    res.status(400).json({ error: 'invoice_failed' })
+  }
+})
+
+// The issued document, re-rendered from its stored snapshot — never from live masters.
+router.get('/invoice/:id/pdf', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const inv = await Invoice.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
+  if (!inv) return res.status(404).json({ error: 'not_found' })
+  const orgDoc = await Organization.findOne({ slug: res.locals.orgId }).select('company.logo').lean() as any
+  const pdf = await renderInvoicePdf({ ...snapshotOf(inv), logo: orgDoc?.company?.logo ?? null })
+  res.setHeader('Content-Type', 'application/pdf')
+  res.setHeader('Content-Disposition', `inline; filename="${inv.invoiceNo}.pdf"`)
+  res.send(pdf)
 })
 
 // Per-PO dispatch events for History expansion.

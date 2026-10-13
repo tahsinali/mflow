@@ -30,16 +30,18 @@ test('maybeCompletePo writes a snapshot when the last job dispatches', async () 
   expect(snap!.dispatchGap).toBe(0)
 })
 
-test('sweepExpiredPos is non-destructive: a past-due PO is reported but stays open + workable', async () => {
+// Expiry reports; it does not close. Booking a lapsed PO's undelivered balance as a gap is a
+// judgement, and the date would usually come from an unconfirmed parse of the customer's PDF.
+test('sweepExpiredPos reports a past-due PO but writes no close-out and leaves it open', async () => {
   await connectDB()
   await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG })])
   const job = await ProductionJob.create({ orgId: ORG, product: 'Ragi', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-06-01'), status: 'pending', createdBy: 'seed' })
   const draft = await PoDraft.create({ orgId: ORG, poNumber: 'PO-X', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created', createdJobIds: [job._id],
     poExpiryDate: new Date('2026-06-15'), sourcePos: [{ poNumber: 'PO-X', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] }] })
   const res = await sweepExpiredPos(ORG, new Date('2026-06-20'))
-  expect(res.expiredPoIds).toContain(String(draft._id))              // reported as past due
-  expect(await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-X' })).toBeNull() // no close-out written
-  expect((await PoDraft.findById(draft._id))!.get('status')).toBe('created')    // PO stays open
+  expect(res.expiredPoIds).toContain(String(draft._id))                          // reported as past due
+  expect(await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-X' })).toBeNull()  // no close-out written
+  expect((await PoDraft.findById(draft._id))!.get('status')).toBe('created')     // PO stays open
   expect((await ProductionJob.findById(job._id))!.get('status')).toBe('pending') // job not halted
 })
 
