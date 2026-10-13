@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPost, BASE_URL } from '../api/client'
 
 // Record a shipment against one PO. One row per SKU — what was ordered, what has already gone out,
 // what is still owed — and the operator types how many are leaving now and the batch they came from.
@@ -41,10 +41,9 @@ export default function PoDispatchDetailPage() {
   const [batch, setBatch] = useState<Record<string, string>>({})       // clientSku -> batch code
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
-  const [invoiceNo, setInvoiceNo] = useState('')
   const [ewayBillNo, setEwayBillNo] = useState('')
   const [dispatching, setDispatching] = useState(false)
-  const [done, setDone] = useState<{ closed: boolean } | null>(null)
+  const [done, setDone] = useState<{ invoiceId: string; invoiceNo: string; invoiceTotal: number; units: number } | null>(null)
   const [savingExpiry, setSavingExpiry] = useState(false)
 
   const load = async () => {
@@ -96,31 +95,29 @@ export default function PoDispatchDetailPage() {
     return { units, value, over }
   }, [lines, shipNow])
 
-  async function dispatch() {
+  // Raising the invoice IS recording the dispatch — one action, one document, no second number to
+  // key in and no chance of the two disagreeing.
+  async function createInvoice() {
     setErr('')
     const entries = lines
       .map(l => ({ clientSku: l.clientSku, units: Number(shipNow[l.clientSku]) || 0, batchCode: (batch[l.clientSku] ?? '').trim() }))
       .filter(l => l.units > 0)
     if (!entries.length) { setErr('Enter at least one ship-now quantity.'); return }
-    if (!invoiceNo.trim()) { setErr('Invoice number is required.'); return }
     setDispatching(true)
     try {
-      const draft = await apiPost<{ _id: string }>('/challans/po-draft', { poNumber, clientGstin, lines: entries })
-      const fin = await apiPost<{ ok: boolean; closed: number }>('/challans/finalize', {
-        challanIds: [draft._id], externalInvoiceNo: invoiceNo.trim(), ewayBillNo: ewayBillNo.trim() || undefined,
-      })
-      setDone({ closed: fin.closed > 0 })
+      const r = await apiPost<{ invoiceId: string; invoiceNo: string; invoiceTotal: number; units: number }>(
+        '/challans/po-invoice', { poNumber, clientGstin, lines: entries, ewayBillNo: ewayBillNo.trim() || undefined })
+      setDone(r)
       await load()
-      setBatch({}); setInvoiceNo(''); setEwayBillNo('')
+      setBatch({}); setEwayBillNo('')
     } catch (e) {
-      let msg = 'Could not record this dispatch — check the entries and try again.'
+      let msg = 'Could not raise the invoice — check the entries and try again.'
       try {
         const j = JSON.parse((e as Error).message)
         if (j.error === 'exceeds_remaining') msg = `${j.clientSku}: only ${j.remainingUnits} left to ship, entered ${j.entered}.`
         else if (j.error === 'sku_not_on_po') msg = `${j.clientSku} isn't on this PO — refresh and try again.`
         else if (j.error === 'po_closed') msg = 'This PO is already closed.'
-        else if (j.error === 'pricing_missing') msg = `Missing price/HSN/GST for: ${(j.skus ?? []).join(', ')} — set pricing on the PO first.`
-        else if (j.error === 'invoice_required') msg = 'Invoice number is required.'
+        else if (j.error === 'pricing_missing') msg = `No price, HSN or GST rate for ${(j.skus ?? []).join(', ')} — a tax invoice can't be raised without them. Set them on the PO first.`
         else if (j.error) msg = j.error
       } catch { /* raw */ }
       setErr(msg)
@@ -159,9 +156,15 @@ export default function PoDispatchDetailPage() {
 
       {err && <p className="text-sm text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2">{err}</p>}
       {done && (
-        <p className="text-sm text-good bg-good-soft border border-good rounded-lg px-3 py-2">
-          ✓ Dispatch recorded.{done.closed ? ' Every line on this PO is now delivered, so it has been closed.' : ''}
-        </p>
+        <div className="text-sm text-good bg-good-soft border border-good rounded-lg px-3 py-2">
+          <p>
+            ✓ Invoice <b>{done.invoiceNo}</b> raised for {done.units.toLocaleString('en-IN')} units
+            {done.invoiceTotal ? <> · <b>{inr(done.invoiceTotal)}</b></> : null}. The dispatch is recorded.
+          </p>
+          {/* Opened rather than downloaded: the usual next move is to look at it before sending. */}
+          <a href={`${BASE_URL}/api/challans/invoice/${done.invoiceId}/pdf`} target="_blank" rel="noreferrer"
+            className="underline font-medium">Open the invoice PDF →</a>
+        </div>
       )}
 
       <div className="overflow-x-auto border border-line-soft rounded">
@@ -217,24 +220,22 @@ export default function PoDispatchDetailPage() {
         </div>
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs text-ink-soft">
-            Invoice number
-            <input value={invoiceNo} onChange={e => setInvoiceNo(e.target.value)}
-              className="mt-1 w-full border border-line rounded px-2 py-2 text-sm" />
-          </label>
-          <label className="text-xs text-ink-soft">
             E-way bill (optional)
             <input value={ewayBillNo} onChange={e => setEwayBillNo(e.target.value)}
               className="mt-1 w-full border border-line rounded px-2 py-2 text-sm" />
           </label>
+          <p className="text-[11px] text-ink-faint self-end pb-2">
+            The invoice number is issued by MFlow when you raise it — nothing to type.
+          </p>
         </div>
         {totals.over > 0 && (
           <p className="text-xs text-bad">
             {totals.over === 1 ? 'One line is' : `${totals.over} lines are`} above what the order still owes — fix the amounts in red.
           </p>
         )}
-        <button type="button" onClick={dispatch} disabled={dispatching || totals.units <= 0 || totals.over > 0}
+        <button type="button" onClick={createInvoice} disabled={dispatching || totals.units <= 0 || totals.over > 0}
           className="w-full bg-ink text-canvas rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
-          {dispatching ? 'Recording…' : `Record dispatch of ${totals.units.toLocaleString('en-IN')} units`}
+          {dispatching ? 'Raising the invoice…' : `Create invoice & dispatch ${totals.units.toLocaleString('en-IN')} units`}
         </button>
       </div>
     </div>

@@ -11,6 +11,9 @@ import { recordDispatch } from '../services/finishedGoods'
 import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from '../services/accountEntries'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 import { maybeCompletePoByNumber } from '../services/poExpiry'
+import Invoice from '../models/Invoice'
+import { issueInvoice, snapshotOf } from '../services/invoiceIssue'
+import { renderInvoicePdf } from '../services/invoicePdf'
 import { buildDispatchHistory } from '../services/dispatchHistory'
 import { reReconcilePoGrn, removeGrnDoc, moveGrnDoc } from '../services/grnReceipt'
 import { lineValue } from '../services/grnReconcile'
@@ -628,6 +631,107 @@ router.post('/po-draft', requireAuth, async (req, res) => {
     console.error('[po-draft]', err)
     res.status(400).json({ error: 'po_draft_failed' })
   }
+})
+
+// Create Invoice -> Dispatch. ONE action: the operator enters what is going out, and the act of
+// raising the tax invoice IS the record of the dispatch. Replaces the old "record the dispatch, then
+// type in the invoice number you made elsewhere" flow, where the two could disagree and often did.
+//
+// Order matters. Everything that can fail — the caps, the pricing gate, writing the challan, booking
+// the receivable — happens BEFORE the invoice number is drawn, because a consumed MS number is a gap
+// in a GST-filed series and cannot be quietly reused.
+router.post('/po-invoice', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const poNumber = typeof req.body?.poNumber === 'string' ? req.body.poNumber.trim() : ''
+  const clientGstin = typeof req.body?.clientGstin === 'string' ? req.body.clientGstin.trim() : ''
+  const inLines = Array.isArray(req.body?.lines) ? req.body.lines : []
+  const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : ''
+  if (!poNumber || !clientGstin || !inLines.length) return res.status(400).json({ error: 'invalid_value' })
+
+  try {
+    if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed' })
+    const { header, lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
+    const bySku = new Map(lines.map(l => [l.clientSku, l]))
+
+    const wanted = new Map<string, { units: number; batchCode: string }>()
+    for (const l of inLines) {
+      const sku = String(l?.clientSku ?? '')
+      const units = Number(l?.units) || 0
+      if (!sku || units <= 0) continue
+      const prev = wanted.get(sku)
+      wanted.set(sku, { units: (prev?.units ?? 0) + units, batchCode: (typeof l?.batchCode === 'string' ? l.batchCode.trim() : '') || prev?.batchCode || '' })
+    }
+    if (!wanted.size) return res.status(400).json({ error: 'nothing_to_dispatch' })
+
+    const challanLines: any[] = []
+    for (const [sku, w] of wanted) {
+      const line = bySku.get(sku)
+      if (!line) return res.status(400).json({ error: 'sku_not_on_po', clientSku: sku })
+      if (w.units > line.remainingUnits + 1e-6) {
+        return res.status(409).json({ error: 'exceeds_remaining', clientSku: sku, remainingUnits: line.remainingUnits, entered: w.units })
+      }
+      // A tax invoice cannot be raised without a taxable value or a rate. This is the same gate the old
+      // flow applied at commit, pulled forward so nothing is written when it trips.
+      if (line.unitSellPrice == null || line.gstRate == null || !line.hsn) {
+        return res.status(400).json({ error: 'pricing_missing', skus: [sku] })
+      }
+      challanLines.push({
+        clientSku: sku, productLabel: line.productLabel, batchCode: w.batchCode || null,
+        packSizeGrams: line.packSizeGrams, dispatchedUnits: w.units,
+        dispatchedWeightKg: line.packSizeGrams ? (w.units * line.packSizeGrams) / 1000 : undefined,
+        unitSellPrice: line.unitSellPrice, hsn: line.hsn, gstRate: line.gstRate, coo: line.coo,
+      })
+    }
+
+    const org = await Organization.findOne({ slug: orgId }).select('company.gstin').lean() as any
+    const mode = gstMode(clientGstin, org?.company?.gstin)
+    const dispatchedAt = new Date()
+
+    const challan = await Challan.create({
+      orgId, clientGstin, clientName: header.clientName, poNumbers: [poNumber],
+      challanNo: await assignChallanNo(orgId), lines: challanLines, createdBy: res.locals.uid,
+      gstMode: mode, status: 'dispatched', dispatchedBy: res.locals.uid, dispatchedAt,
+    })
+
+    // The number is drawn here, once everything that could reject the dispatch has passed.
+    const invoice = await issueInvoice({
+      orgId, challanId: challan._id, poNumber, clientGstin, clientName: header.clientName,
+      gstMode: mode, issuedBy: res.locals.uid, issuedAt: dispatchedAt, lines: challanLines,
+    })
+    // The invoice number IS this consignment's accounting reference — it is what reconciles the
+    // receivable and what the client's GRN cites back at us.
+    challan.set({ invoiceNo: invoice.get('invoiceNo'), externalInvoiceNo: invoice.get('invoiceNo'),
+                  invoiceNoSource: 'dispatch', invoiceNoSetBy: res.locals.uid, ...(ewayBillNo ? { ewayBillNo } : {}) })
+    await challan.save()
+
+    try { await upsertReceivableForChallan(orgId, challan.toObject()) } catch (e) { console.error('[ar gen] non-fatal:', e) }
+    try { await reReconcilePoGrn(orgId, poNumber, clientGstin) } catch (e) { console.error('[grn re-reconcile] non-fatal:', e) }
+    try { await maybeCompletePoByNumber(orgId, poNumber, clientGstin) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
+    try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
+
+    res.json({
+      ok: true, invoiceId: String(invoice._id), invoiceNo: invoice.get('invoiceNo'),
+      challanId: String(challan._id), challanNo: challan.get('challanNo'),
+      invoiceTotal: invoice.get('invoiceTotal'), units: challanLines.reduce((s, l) => s + l.dispatchedUnits, 0),
+    })
+  } catch (err) {
+    const code = err instanceof Error ? err.message : ''
+    if (code === 'po_not_found') return res.status(404).json({ error: 'po_not_found' })
+    console.error('[po-invoice]', err)
+    res.status(400).json({ error: 'invoice_failed' })
+  }
+})
+
+// The issued document, re-rendered from its stored snapshot — never from live masters.
+router.get('/invoice/:id/pdf', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const inv = await Invoice.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
+  if (!inv) return res.status(404).json({ error: 'not_found' })
+  const pdf = await renderInvoicePdf(snapshotOf(inv))
+  res.setHeader('Content-Type', 'application/pdf')
+  res.setHeader('Content-Disposition', `inline; filename="${inv.invoiceNo}.pdf"`)
+  res.send(pdf)
 })
 
 // Per-PO dispatch events for History expansion.
