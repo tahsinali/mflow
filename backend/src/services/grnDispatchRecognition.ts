@@ -7,20 +7,21 @@ import { gstMode } from './gst'
 import { upsertReceivableForChallan } from './accountEntries'
 import { reReconcilePoGrn } from './grnReceipt'
 import { attributedDispatchLines } from './dispatchAttribution'
-import { draftForMemberPo, closeMemberPo, isPoClosed } from './dispatchOps'
+import { draftForMemberPo, isPoClosed } from './dispatchOps'
 
 // "Recognise a forgotten dispatch from its GRN." When a client's GRN comes back but our team never keyed
 // in the matching dispatch, the PO's reconciliation shows received ₹0 (reconcile() has no dispatched line
 // to credit against). A GRN back is PROOF the goods shipped — so this records the missing dispatch from
 // the PO's OWN order lines, books the receivable, re-reconciles the (already-filed) GRN, and closes the PO.
 //
-// Why close: the recognised challan is job-less (no production job behind a late-recorded shipment), and a
-// job-less line is invisible to the dispatch over-ordered/packed caps (they key off jobId). Closing the PO
-// makes isPoClosed true, so a later normal dispatch can't double-count these units. A GRN back means the
-// shipment is complete, so closing is the correct terminal state.
+// It does NOT close the PO. One PO is commonly delivered over several GRNs, so a GRN coming back says
+// a delivery happened, not that the order is finished. Closure is the fulfilment rule's job
+// (maybeCompletePo): every item delivered, or a manager closing it by hand.
 //
 // Dispatched qty = the PO's ORDERED qty (our best record of what shipped); reconcile then still surfaces a
 // genuine short/over delivery against the GRN as a discrepancy rather than silently forcing a match.
+// CAVEAT for multi-GRN: booking the full ordered qty off the FIRST GRN overstates what has shipped and
+// leaves nothing for the later ones to add. See the note on the `already_dispatched` guard below.
 export type RecognizeError = 'no_grn' | 'already_dispatched' | 'po_closed' | 'no_order' | 'already_recognised' | 'has_production_job'
 export interface RecognizeResult {
   ok: boolean
@@ -110,9 +111,15 @@ export async function recognizeDispatchFromGrn(
 
   try { await upsertReceivableForChallan(orgId, { ...doc, _id: challanId }) } catch (e) { console.error('[grn-dispatch ar]', e) }
   await reReconcilePoGrn(orgId, poNumber, clientGstin)              // flips the filed GRN from ₹0 to real received value
-  if (!(await isPoClosed(orgId, poNumber, clientGstin))) {
-    await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin, uid)   // seals against a late double-dispatch
-  }
+  // Deliberately does NOT close the PO. A GRN coming back is not evidence the order is finished — we
+  // ship against one PO over several deliveries and 23 of our POs are receipted by more than one GRN
+  // (one by six). Closing here sealed the PO on the FIRST of them, cancelling its remaining open jobs.
+  // Closure belongs to the fulfilment rule (maybeCompletePo): every item delivered, or a manager
+  // closing it by hand.
+  //
+  // The close was also doing duty as a double-dispatch seal, because a job-less line used to be
+  // invisible to the dispatch caps. It no longer is — dispatchedToPo attributes a job-less line by the
+  // challan's own PO tag — so the ordinary remaining-units cap already prevents double-counting.
 
   const after = await GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('status reconciliation.totalReceivedValue').lean() as any
   return {

@@ -30,27 +30,31 @@ async function makePo(opts: { expiryDaysFromNow: number; jobStatus: string; poSt
   return { poId: String(po._id), jobId: String(job._id), openTaskId: String(openTask._id) }
 }
 
-// Expiry is now non-destructive: a past-due PO stays fully open (status unchanged, jobs + tasks
-// untouched) so records can be logged late for bookkeeping. The sweep only REPORTS past-due open POs.
-test('expiry sweep is non-destructive: past-due POs stay open + workable', async () => {
+// A PO closes on its own expiry date: past that date it is no longer a live order. What expiry does
+// NOT do is reach into production — jobs and tasks are untouched, because lapsing is a statement about
+// the ORDER. (It used to be wholly non-destructive, reporting past-due POs and closing nothing, which
+// left lapsed orders sitting open indefinitely.)
+test('expiry sweep closes past-due POs and leaves production alone', async () => {
   await connectDB()
   await reset()
   assert.ok(startOfTodayIST().getTime() <= Date.now(), 'start-of-today IST should be <= now')
 
   const a = await makePo({ expiryDaysFromNow: -1, jobStatus: 'in_progress' }) // past due
   const b = await makePo({ expiryDaysFromNow: -1, jobStatus: 'completed' })    // past due, produced
-  await makePo({ expiryDaysFromNow: 5, jobStatus: 'in_progress' })             // future — not reported
+  const c = await makePo({ expiryDaysFromNow: 5, jobStatus: 'in_progress' })   // still live
 
   const r = await sweepExpiredPos(ORG)
-  assert.deepEqual(r.expiredPoIds.sort(), [a.poId, b.poId].sort(), 'reports past-due open POs, not future ones')
+  assert.deepEqual(r.expiredPoIds.sort(), [a.poId, b.poId].sort(), 'closes past-due POs, not future ones')
 
-  // Nothing is mutated: POs stay open, jobs + tasks untouched.
-  assert.equal((await PoDraft.findById(a.poId))!.get('status'), 'created', 'PO stays open')
-  assert.ok(!(await PoDraft.findById(a.poId))!.get('expiredAt'), 'no expiredAt stamped')
+  assert.equal((await PoDraft.findById(a.poId))!.get('status'), 'expired', 'PO closed')
+  assert.ok((await PoDraft.findById(a.poId))!.get('expiredAt'), 'expiredAt stamped')
+  assert.equal((await PoDraft.findById(c.poId))!.get('status'), 'created', 'a live PO is untouched')
+
+  // Production is not expiry's business.
   assert.equal((await ProductionJob.findById(a.jobId))!.get('status'), 'in_progress', 'job not halted')
   assert.equal((await Task.findById(a.openTaskId))!.get('status'), 'ready', 'task not halted')
 
-  assert.deepEqual((await sweepExpiredPos(ORG)).expiredPoIds.sort(), [a.poId, b.poId].sort(), 'idempotent — still just reports')
+  assert.deepEqual((await sweepExpiredPos(ORG)).expiredPoIds, [], 'idempotent — nothing left to close')
 })
 
 // reopenPo still exists for POs that expired under the OLD destructive sweep (legacy data + the

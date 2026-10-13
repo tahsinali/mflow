@@ -30,16 +30,21 @@ test('maybeCompletePo writes a snapshot when the last job dispatches', async () 
   expect(snap!.dispatchGap).toBe(0)
 })
 
-test('sweepExpiredPos is non-destructive: a past-due PO is reported but stays open + workable', async () => {
+// A lapsed PO closes with a snapshot of what it was owed. Production is untouched — expiry is about
+// the order, not the floor.
+test('sweepExpiredPos closes a past-due PO and snapshots it, leaving its job alone', async () => {
   await connectDB()
   await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG })])
   const job = await ProductionJob.create({ orgId: ORG, product: 'Ragi', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-06-01'), status: 'pending', createdBy: 'seed' })
   const draft = await PoDraft.create({ orgId: ORG, poNumber: 'PO-X', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created', createdJobIds: [job._id],
     poExpiryDate: new Date('2026-06-15'), sourcePos: [{ poNumber: 'PO-X', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] }] })
   const res = await sweepExpiredPos(ORG, new Date('2026-06-20'))
-  expect(res.expiredPoIds).toContain(String(draft._id))              // reported as past due
-  expect(await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-X' })).toBeNull() // no close-out written
-  expect((await PoDraft.findById(draft._id))!.get('status')).toBe('created')    // PO stays open
+  expect(res.expiredPoIds).toContain(String(draft._id))
+  expect((await PoDraft.findById(draft._id))!.get('status')).toBe('expired')
+  const co = await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-X' }).lean() as any
+  expect(co.closeReason).toBe('expired')
+  expect(co.orderedUnits).toBe(100)
+  expect(co.dispatchedUnits).toBe(0)                                             // never shipped; the gap is on record
   expect((await ProductionJob.findById(job._id))!.get('status')).toBe('pending') // job not halted
 })
 

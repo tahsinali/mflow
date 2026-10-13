@@ -30,7 +30,7 @@ async function seedForgottenDispatch(org: string, po: string, gstin = 'G1') {
 describe('POST /api/challans/grn-overview/record-dispatch', () => {
   beforeAll(async () => { await connectDB() })
 
-  it('records the missing dispatch from order lines, reconciles the GRN, and closes the PO', async () => {
+  it('records the missing dispatch from order lines and reconciles the GRN, leaving the PO open', async () => {
     const org = await makeOrg()
     await seedForgottenDispatch(org, 'PO-A')
     const res = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-A', clientGstin: 'G1' })
@@ -48,9 +48,12 @@ describe('POST /api/challans/grn-overview/record-dispatch', () => {
     expect(gr.reconciliation.totalReceivedValue).toBeGreaterThan(0)  // was ₹0, now real
     expect(gr.reconciliation.hasDiscrepancy).toBe(false)
 
-    const co = await PoCloseout.findOne({ orgId: org, poNumber: 'PO-A', clientGstin: 'G1' }).lean() as any
-    expect(co).not.toBeNull()
-    expect(co.dispatchedUnits).toBe(14)
+    // The PO is NOT closed. One PO is commonly delivered over several GRNs, so a GRN coming back says
+    // a delivery happened, not that the order is finished — closing here sealed the PO on the first of
+    // them. Closure is the fulfilment rule's job (maybeCompletePo), or a manager's.
+    const co = await PoCloseout.findOne({ orgId: org, poNumber: 'PO-A', clientGstin: 'G1' }).lean()
+    expect(co).toBeNull()
+    expect((await PoDraft.findOne({ orgId: org, poNumber: 'PO-A' }).lean() as any).status).toBe('created')
   })
 
   it('is idempotent — a second call is refused (409)', async () => {

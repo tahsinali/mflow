@@ -33,19 +33,38 @@ export function startOfWeekIST(now: Date = new Date()): Date {
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - ist.getUTCDay()) - OFF)
 }
 
-// Expiry is now NON-destructive: a PO past its expiry date stays fully open (status unchanged, jobs and
-// tasks untouched) so records can still be logged late for bookkeeping. This just reports which open POs
-// are past due — the UI shows a soft "past due" badge from the same date. Closing a PO is manual, or
-// automatic once it's fully dispatched (maybeCompletePo). Kept as the scheduled sweep's handler; it no
-// longer mutates any state.
+// A PO closes on its own expiry date. Past that date it is no longer a live order: it moves to
+// `expired` and gets its close-out snapshot, which freezes what was ordered against what actually
+// shipped (the snapshot records the gap rather than pretending the order was met). The /po/expired
+// board is where those get reopened with a new date or written off.
+//
+// A PO with NO expiry date is never touched — nothing says when it lapsed, so it stays open until
+// someone closes it by hand. (MongoDB brackets comparisons by type, so `$lt: <Date>` matches only real
+// dates; a null or missing poExpiryDate cannot satisfy it.)
+//
+// Jobs and tasks are deliberately left alone. Expiry is a statement about the ORDER, and closing one
+// is not a reason to go reach into production.
 export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): Promise<{ expiredPoIds: string[] }> {
   const filter: Record<string, unknown> = {
     status: { $in: ['review', 'created'] },
     poExpiryDate: { $lt: startOfTodayIST(now) },
   }
   if (orgId) filter.orgId = orgId
-  const pastDue = await PoDraft.find(filter).select('_id').lean()
-  return { expiredPoIds: pastDue.map(p => String(p._id)) }
+  const pastDue = await PoDraft.find(filter).select('_id orgId')
+
+  const expired: string[] = []
+  for (const po of pastDue) {
+    const org = String(po.get('orgId'))
+    try {
+      // Snapshot first: if this throws, the PO stays open rather than closing with no record of what
+      // it was owed.
+      await writeCloseoutsForRun(org, String(po._id), 'expired', now)
+      po.set({ status: 'expired', expiredAt: now })
+      await po.save()
+      expired.push(String(po._id))
+    } catch (e) { console.error('[po expiry close]', String(po._id), e) }
+  }
+  return { expiredPoIds: expired }
 }
 
 export async function reopenPo(
