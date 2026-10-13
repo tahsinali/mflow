@@ -13,7 +13,7 @@ const DISPATCHED = ['dispatched', 'reconciled', 'discrepancy'] as const
 // (Summing every line of any challan that merely CONTAINS this PO over-credited it with the other POs'
 // units — a consolidated 5-PO challan made a makeup job look fully dispatched and vanish from dispatch.)
 export async function dispatchedToPo(orgId: string, poNumber: string, clientGstin: string): Promise<Map<string, number>> {
-  const challans = await Challan.find({ orgId, clientGstin, poNumbers: poNumber, status: { $in: DISPATCHED } }).select('lines').lean()
+  const challans = await Challan.find({ orgId, clientGstin, poNumbers: poNumber, status: { $in: DISPATCHED } }).select('lines poNumbers').lean()
   // Drop job-LESS lines (jobId: null) — GRN-recognized late shipments book a line with no production job
   // (see grnDispatchRecognition). Leaving them in would feed "null" into the ObjectId `$in` below and throw
   // a CastError (500). They carry no job, so they attribute to no PO and are correctly excluded here.
@@ -27,7 +27,13 @@ export async function dispatchedToPo(orgId: string, poNumber: string, clientGsti
   }
   const m = new Map<string, number>()
   for (const c of challans) for (const l of (c.lines as any[])) {
-    if (!servesPo.has(String(l.jobId))) continue
+    // A line with no job is attributed by the CHALLAN's own PO tag. Dispatch is recorded against the
+    // order now, so most lines carry no job at all, and walking job -> PO would drop every one of
+    // them — the PO would read as never delivered no matter how much shipped. Only trust the tag when
+    // the challan names this PO alone; a legacy multi-PO challan must not credit its units to each.
+    if (!l.jobId) {
+      if (((c.poNumbers as string[]) ?? []).length !== 1) continue
+    } else if (!servesPo.has(String(l.jobId))) continue
     m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.dispatchedUnits) || 0))
   }
   return m

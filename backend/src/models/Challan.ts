@@ -3,9 +3,15 @@ import mongoose from 'mongoose'
 // A shipment to one client: anchors the delivery-challan PDF, the tax-invoice PDF, and GRN
 // reconciliation. Price/tax are snapshotted onto lines at dispatch so issued invoices are immutable.
 const ChallanLineSchema = new mongoose.Schema({
-  jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob', required: true },
+  // Optional. Dispatch is recorded against the PO, not a production job: a line says what left the
+  // building, and most do so with no job behind them. Still set on lines written by legacy flows and
+  // by anything that did track production, which is why cost/trace readers keep reading it — they
+  // simply have nothing to read on a job-free line.
+  jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
   clientSku: String,
   productLabel: String,
+  // Typed by whoever records the dispatch. This is the recall handle: it is the only link from a
+  // shipment back to what was made, now that a dispatch carries no production record of its own.
   batchCode: String,
   packSizeGrams: Number,
   dispatchedUnits: { type: Number, required: true },

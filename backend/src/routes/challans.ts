@@ -20,7 +20,7 @@ import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { shortNameMap } from '../services/clientShortNames'
-import { getPoDispatchLines, allocateAcrossRuns } from '../services/poDispatchDetail'
+import { getPoDispatchLines } from '../services/poDispatchDetail'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -455,8 +455,15 @@ router.post('/finalize', requireAuth, async (req, res) => {
     for (const l of (c.get('lines') as any[])) {
       const entered = Number(l.dispatchedUnits) || 0
       const remainingOrdered = (ordered.get(l.clientSku) ?? Infinity) - (dispToPo.get(l.clientSku) ?? 0)
-      const remainingPacked = (packedByJob.get(String(l.jobId)) ?? Infinity) - (alreadyByJob.get(String(l.jobId)) ?? 0)
-      entries.push({ jobId: String(l.jobId), poNumber: po, clientSku: l.clientSku, entered, remainingOrdered, remainingPacked })
+      // The production cap only means something for a line that names a job. A job-free line — the
+      // normal case now — is capped by the ORDER alone. Infinity here, not 0: an absent production
+      // record is "unknown", and treating unknown as nothing packed is exactly what blocked dispatch.
+      // Each job-free line is keyed separately so they can't be summed against one shared cap.
+      const jobKey = l.jobId ? String(l.jobId) : `nojob:${c._id}:${l.clientSku}`
+      const remainingPacked = l.jobId
+        ? (packedByJob.get(String(l.jobId)) ?? Infinity) - (alreadyByJob.get(String(l.jobId)) ?? 0)
+        : Infinity
+      entries.push({ jobId: jobKey, poNumber: po, clientSku: l.clientSku, entered, remainingOrdered, remainingPacked })
     }
   }
   const v = validateDispatchLines(entries)
@@ -486,6 +493,10 @@ router.post('/finalize', requireAuth, async (req, res) => {
     // AR: a dispatched challan becomes an open receivable (due = dispatch date + client terms).
     try { await upsertReceivableForChallan(orgId, c.toObject()) } catch (e) { console.error('[ar gen] non-fatal:', e) }
     for (const l of (c.get('lines') as any[])) {
+      // Job-side effects only exist where a job does. A job-free line ships units nobody booked into
+      // FG, so there is no lot to debit, no job state to refresh and no floor task to close — the
+      // challan itself is the whole record of the shipment.
+      if (!l.jobId) continue
       try { await recordDispatch(orgId, l.jobId, Number(l.dispatchedUnits) || 0, c._id, res.locals.uid, dispatchedAt) } catch (e) { console.error('[recordDispatch] non-fatal:', e) }
       await refreshJobDispatchState(orgId, String(l.jobId))
       try { await completeDispatchTask(orgId, String(l.jobId), res.locals.uid) } catch (e) { console.error('[completeDispatchTask] non-fatal:', e) }
@@ -573,43 +584,35 @@ router.post('/po-draft', requireAuth, async (req, res) => {
     if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed' })
     const { header, lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
     const bySku = new Map(lines.map(l => [l.clientSku, l]))
-    // The operator dispatches per SKU — one number per line, the way the PO is written. Which
-    // production runs those units come off is decided HERE, not by the client: a SKU can be served by
-    // several jobs (an original plus the makeup child that covered its shortfall), and letting the
-    // caller name the job is what allowed the same units to be spent twice.
-    const wanted = new Map<string, number>()
+    // One entry per SKU: how many are going out now, and the batch they came from. A part shipment is
+    // ordinary — the only ceiling is what the PO still owes.
+    const wanted = new Map<string, { units: number; batchCode: string }>()
     for (const l of inLines) {
       const sku = String(l?.clientSku ?? '')
       const units = Number(l?.units) || 0
-      if (units > 0) wanted.set(sku, (wanted.get(sku) ?? 0) + units)
+      if (!sku || units <= 0) continue
+      const prev = wanted.get(sku)
+      wanted.set(sku, {
+        units: (prev?.units ?? 0) + units,
+        batchCode: (typeof l?.batchCode === 'string' ? l.batchCode.trim() : '') || prev?.batchCode || '',
+      })
     }
     if (!wanted.size) return res.status(400).json({ error: 'nothing_to_dispatch' })
     const challanLines: any[] = []
-    for (const [sku, units] of wanted) {
+    for (const [sku, w] of wanted) {
       const line = bySku.get(sku)
       if (!line) return res.status(400).json({ error: 'sku_not_on_po', clientSku: sku })
-      // The operator's upper bound is what's actually owed — never let a typo ship more than the PO
-      // ordered (the SAME cap /finalize re-checks at commit; enforced here too so the draft itself is
-      // never created wrong).
-      if (units > line.remainingUnits + 1e-6) {
-        return res.status(409).json({ error: 'exceeds_remaining', clientSku: sku, remainingUnits: line.remainingUnits, entered: units })
+      // Never ship more than the PO ordered. /finalize re-checks the same cap at commit.
+      if (w.units > line.remainingUnits + 1e-6) {
+        return res.status(409).json({ error: 'exceeds_remaining', clientSku: sku, remainingUnits: line.remainingUnits, entered: w.units })
       }
-      // Second, independent ceiling: you cannot ship units nobody has packed yet. allocateAcrossRuns
-      // draws oldest-run-first and returns nothing if the runs can't cover the ask.
-      const alloc = allocateAcrossRuns(line.runs, units)
-      if (!alloc.length) {
-        const available = line.runs.reduce((s, r) => s + r.availableUnits, 0)
-        return res.status(409).json({ error: 'exceeds_packed', clientSku: sku, availableUnits: available, entered: units })
-      }
-      for (const a of alloc) {
-        challanLines.push({
-          jobId: a.jobId, clientSku: sku, productLabel: line.productLabel,
-          batchCode: line.runs.find(r => r.jobId === a.jobId)?.batchCode ?? null,
-          packSizeGrams: line.packSizeGrams, dispatchedUnits: a.units,
-          dispatchedWeightKg: line.packSizeGrams ? (a.units * line.packSizeGrams) / 1000 : undefined,
-          unitSellPrice: line.unitSellPrice, hsn: line.hsn, gstRate: line.gstRate, coo: line.coo,
-        })
-      }
+      challanLines.push({
+        clientSku: sku, productLabel: line.productLabel,
+        batchCode: w.batchCode || null,
+        packSizeGrams: line.packSizeGrams, dispatchedUnits: w.units,
+        dispatchedWeightKg: line.packSizeGrams ? (w.units * line.packSizeGrams) / 1000 : undefined,
+        unitSellPrice: line.unitSellPrice, hsn: line.hsn, gstRate: line.gstRate, coo: line.coo,
+      })
     }
     const challan = await Challan.create({
       orgId, clientGstin, clientName: header.clientName, poNumbers: [poNumber],
