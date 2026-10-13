@@ -34,6 +34,11 @@ export interface InvoiceSnapshot {
   showUpc: boolean            // MOKSH/NOICE only
   gstMode: 'intra' | 'inter'  // intra -> CGST+SGST, inter -> IGST
   lines: InvoiceLine[]
+  // Brand mark, read LIVE at render rather than stored on each invoice. Everything else here is
+  // snapshotted because changing it would alter what the document says was charged; a logo says
+  // nothing about the charge, and copying tens of KB of base64 onto every invoice to freeze a mark
+  // that changes once in years is a poor trade. A re-rendered old invoice carries today's logo.
+  logo?: { data?: string | null; contentType?: string | null } | null
 }
 
 const ddmmmyyyy = (d: Date | string) => {
@@ -94,6 +99,13 @@ export function renderInvoicePdf(inv: InvoiceSnapshot): Promise<Buffer> {
   const t = invoiceTotals(inv.lines, inv.gstMode)
 
   // ── Seller letterhead ──────────────────────────────────────────────────────────────────────────
+  // A broken/oversized image must never cost us the invoice — fall through to the text header.
+  if (inv.logo?.data) {
+    try {
+      doc.image(Buffer.from(inv.logo.data, 'base64'), L, doc.y, { fit: [110, 40] })
+      doc.y += 44
+    } catch { /* unreadable logo — the letterhead below still identifies us */ }
+  }
   doc.fontSize(12).font('Helvetica-Bold').text(D(inv.seller.legalName), L, doc.y, { width: W })
   doc.fontSize(7.5).font('Helvetica')
   for (const line of String(inv.seller.address ?? '').split('\n').filter(Boolean)) doc.text(line, L, doc.y, { width: W * 0.65 })

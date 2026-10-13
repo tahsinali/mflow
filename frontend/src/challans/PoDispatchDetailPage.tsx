@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { apiGet, apiPost, BASE_URL } from '../api/client'
+import { apiGet, apiPost, apiGetBlob } from '../api/client'
 
 // Record a shipment against one PO. One row per SKU — what was ordered, what has already gone out,
 // what is still owed — and the operator types how many are leaving now and the batch they came from.
@@ -124,6 +124,18 @@ export default function PoDispatchDetailPage() {
     } finally { setDispatching(false) }
   }
 
+  async function openInvoicePdf() {
+    if (!done) return
+    setErr('')
+    try {
+      const url = URL.createObjectURL(await apiGetBlob(`/challans/invoice/${done.invoiceId}/pdf`))
+      window.open(url, '_blank', 'noopener')
+      // Freed on the next tick, not immediately — revoking before the new tab has read it shows a
+      // blank viewer.
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch { setErr('Could not open the invoice PDF.') }
+  }
+
   if (!poNumber || !clientGstin) return <div className="p-4 text-sm text-bad">Missing PO or client — go back and open this from Dispatcher.</div>
   if (loading) return <div className="p-4 text-sm text-ink-soft">Loading…</div>
 
@@ -161,9 +173,9 @@ export default function PoDispatchDetailPage() {
             ✓ Invoice <b>{done.invoiceNo}</b> raised for {done.units.toLocaleString('en-IN')} units
             {done.invoiceTotal ? <> · <b>{inr(done.invoiceTotal)}</b></> : null}. The dispatch is recorded.
           </p>
-          {/* Opened rather than downloaded: the usual next move is to look at it before sending. */}
-          <a href={`${BASE_URL}/api/challans/invoice/${done.invoiceId}/pdf`} target="_blank" rel="noreferrer"
-            className="underline font-medium">Open the invoice PDF →</a>
+          {/* Fetched with the auth header and opened as a blob: a plain <a href> to the API carries no
+              Firebase token, so the request is rejected before it reaches the route. */}
+          <button type="button" onClick={openInvoicePdf} className="underline font-medium">Open the invoice PDF →</button>
         </div>
       )}
 

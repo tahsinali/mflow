@@ -728,7 +728,8 @@ router.get('/invoice/:id/pdf', requireAuth, async (req, res) => {
   if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const inv = await Invoice.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
   if (!inv) return res.status(404).json({ error: 'not_found' })
-  const pdf = await renderInvoicePdf(snapshotOf(inv))
+  const orgDoc = await Organization.findOne({ slug: res.locals.orgId }).select('company.logo').lean() as any
+  const pdf = await renderInvoicePdf({ ...snapshotOf(inv), logo: orgDoc?.company?.logo ?? null })
   res.setHeader('Content-Type', 'application/pdf')
   res.setHeader('Content-Disposition', `inline; filename="${inv.invoiceNo}.pdf"`)
   res.send(pdf)
