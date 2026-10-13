@@ -33,13 +33,14 @@ export function startOfWeekIST(now: Date = new Date()): Date {
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - ist.getUTCDay()) - OFF)
 }
 
-// Expiry does NOT close a PO. It reports which open POs are past their date — the UI shows a soft
-// "past due" badge from the same date — and a person decides what to do about each one.
+// Expiry does NOT close a PO. It reports which open POs are past their date — they show as EXPIRED
+// in the Sales Order list from the same date — and a person decides what to do about each one:
+// extend the date, or close it by hand.
 //
 // Closing a lapsed PO is a commercial judgement, not a deduction: it freezes a close-out snapshot
 // recording the undelivered balance as a gap, which is the business giving up on that balance. The
 // date it would fire on is not trustworthy enough to make that call unattended — 98 of the 102
-// past-due POs here arrived by inbound email, where poExpiryDate is auto-set from an LLM's read of
+// expired POs here arrived by inbound email, where poExpiryDate is auto-set from an LLM's read of
 // the PDF with nobody confirming it (the model calls the parsed value "untrusted" for that reason).
 //
 // Contrast maybeCompletePo, which DOES close automatically: "every ordered unit was delivered" is

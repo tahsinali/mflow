@@ -1,4 +1,5 @@
 import { draftForMemberPo, dispatchedToPo } from './dispatchOps'
+import { startOfTodayIST } from './poExpiry'
 
 // Dispatch reads the ORDER, not production. One line per SKU on the PO: what was ordered, what has
 // already gone out, what is still owed. The operator types how many are going out now (a part
@@ -20,6 +21,10 @@ export interface PoDispatchLine {
 
 export interface PoDispatchHeader {
   poNumber: string; clientGstin: string; clientName: string | null; draftId: string
+  // The order's own expiry date, and whether it has gone by. Surfaced here so the dispatcher can see
+  // (and a manager can extend) it without leaving the screen they are shipping from — an expired PO is
+  // still fully workable, the date just needs moving or the order closing by hand.
+  poExpiryDate: string | null; expired: boolean
 }
 
 // The PO's own lines for ONE member PO. Money and tax come from that member PO's raw parsed lines —
@@ -76,8 +81,13 @@ export async function getPoDispatchLines(orgId: string, poNumber: string, client
       packSizeGrams: o.packSizeGrams, coo: 'India',
     })
   }
+  const expiry = draft.get('poExpiryDate') as Date | null | undefined
   return {
-    header: { poNumber, clientGstin, clientName: (draft.get('clientName') as string) ?? null, draftId: String(draft._id) },
+    header: {
+      poNumber, clientGstin, clientName: (draft.get('clientName') as string) ?? null, draftId: String(draft._id),
+      poExpiryDate: expiry ? new Date(expiry).toISOString() : null,
+      expired: !!expiry && new Date(expiry) < startOfTodayIST(),
+    },
     lines,
   }
 }

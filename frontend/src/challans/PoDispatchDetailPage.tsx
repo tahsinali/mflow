@@ -19,9 +19,13 @@ interface Line {
   unitSellPrice: number | null; hsn: string | null; gstRate: number | null
   packSizeGrams: number | null
 }
-interface Header { poNumber: string; clientGstin: string; clientName: string | null; draftId: string }
+interface Header {
+  poNumber: string; clientGstin: string; clientName: string | null; draftId: string
+  poExpiryDate: string | null; expired: boolean
+}
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
+const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '')
 const suggestShipNow = (lines: Line[]): Record<string, string> =>
   Object.fromEntries(lines.map(l => [l.clientSku, l.suggestedUnits > 0 ? String(l.suggestedUnits) : '']))
 
@@ -41,6 +45,7 @@ export default function PoDispatchDetailPage() {
   const [ewayBillNo, setEwayBillNo] = useState('')
   const [dispatching, setDispatching] = useState(false)
   const [done, setDone] = useState<{ closed: boolean } | null>(null)
+  const [savingExpiry, setSavingExpiry] = useState(false)
 
   const load = async () => {
     setLoading(true); setErr('')
@@ -57,6 +62,28 @@ export default function PoDispatchDetailPage() {
   useEffect(() => { if (poNumber && clientGstin) load() }, [poNumber, clientGstin]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const resetToSuggested = () => setShipNow(suggestShipNow(lines))
+
+  // An expired order is still fully workable — the date passing doesn't close anything. Extending it
+  // here means the dispatcher never has to leave the screen they're shipping from.
+  async function saveExpiry(value: string) {
+    if (!value || !header) return
+    setSavingExpiry(true); setErr('')
+    try {
+      await apiPost(`/po/${header.draftId}/extend`, { poExpiryDate: value })
+      // Patch the header in place rather than reloading — a reload would reset every Ship-now and
+      // Batch box the operator had already filled in, which is exactly when they'd reach for this.
+      setHeader(h => h ? { ...h, poExpiryDate: value, expired: value < new Date().toISOString().slice(0, 10) } : h)
+    } catch (e) {
+      let msg = 'Could not change the expiry date.'
+      try {
+        const j = JSON.parse((e as Error).message)
+        if (j.error === 'invalid_expiry_date') msg = 'That date could not be read.'
+        else if (j.error === 'forbidden') msg = 'You do not have permission to change this date.'
+        else if (j.error === 'not_found') msg = 'This order is closed — reopen it instead of extending it.'
+      } catch { /* raw */ }
+      setErr(msg)
+    } finally { setSavingExpiry(false) }
+  }
 
   const totals = useMemo(() => {
     let units = 0, value = 0, over = 0
@@ -113,7 +140,22 @@ export default function PoDispatchDetailPage() {
           <button onClick={() => nav('/sales-order-dispatcher')} className="text-xs text-accent hover:underline mb-1">← Back to SO Dispatch</button>
           <h1 className="text-lg font-semibold">{poNumber} <span className="text-ink-faint font-normal">· {header?.clientName ?? clientGstin}</span></h1>
         </div>
+        <label className="text-xs text-ink-soft flex items-center gap-2">
+          {header?.expired
+            ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-warn-soft text-warn">EXPIRED</span>
+            : <span>Expires</span>}
+          <input type="date" disabled={savingExpiry} defaultValue={dateVal(header?.poExpiryDate)}
+            key={header?.poExpiryDate ?? 'none'}
+            onChange={e => saveExpiry(e.target.value)}
+            className="border border-line rounded px-2 py-1 text-sm disabled:opacity-40" />
+        </label>
       </div>
+      {header?.expired && (
+        <p className="text-xs text-ink-soft">
+          This order is past its expiry date. It still ships normally — extend the date above, or close
+          the order from SO Dispatch when you're done with it.
+        </p>
+      )}
 
       {err && <p className="text-sm text-bad bg-bad-soft border border-bad rounded-lg px-3 py-2">{err}</p>}
       {done && (
