@@ -3,7 +3,7 @@ import { apiGet, apiPut } from '../api/client'
 
 type ClientFmt = { clientGstin: string; clientName: string; format: 'millstory' | 'noice' }
 type ClientChannel = 'firstclub' | 'noice' | 'blinkit'
-type ClientTerm = { clientGstin: string; clientName: string; shortName: string; customerCode: string; paymentTermsDays: number; billingEmail: string; sendReminders: boolean; channel: ClientChannel | null }
+type ClientTerm = { clientGstin: string; clientName: string; shortName: string; customerCode: string; address: string; placeOfSupply: string; stateName: string; pin: string; paymentTermsDays: number; billingEmail: string; sendReminders: boolean; channel: ClientChannel | null }
 
 // Client master — the sell-side counterpart to Vendors. Pulled out of Company Admin so client
 // payment terms (AR) and per-client batch-code format live in one place. Managers only
@@ -28,7 +28,7 @@ export default function ClientSetupPage() {
   const saveClientTerm = async (c: ClientTerm) => {
     setSavingClient(c.clientGstin)
     try {
-      await apiPut('/client-terms', { clientGstin: c.clientGstin, clientName: c.clientName, shortName: c.shortName, customerCode: c.customerCode, paymentTermsDays: c.paymentTermsDays, billingEmail: c.billingEmail, sendReminders: c.sendReminders, channel: c.channel })
+      await apiPut('/client-terms', { clientGstin: c.clientGstin, clientName: c.clientName, shortName: c.shortName, customerCode: c.customerCode, address: c.address, placeOfSupply: c.placeOfSupply, stateName: c.stateName, pin: c.pin, paymentTermsDays: c.paymentTermsDays, billingEmail: c.billingEmail, sendReminders: c.sendReminders, channel: c.channel })
       setDirtyClients(prev => { const n = new Set(prev); n.delete(c.clientGstin); return n })
     } catch { await load() }
     finally { setSavingClient(null) }
@@ -94,6 +94,33 @@ export default function ClientSetupPage() {
                 <button onClick={() => saveClientTerm(c)} disabled={savingClient === c.clientGstin || !dirtyClients.has(c.clientGstin)}
                   className="ml-auto bg-ink text-canvas rounded px-3 py-1 text-xs font-semibold disabled:opacity-40">
                   {savingClient === c.clientGstin ? 'Saving…' : dirtyClients.has(c.clientGstin) ? 'Save' : 'Saved'}</button>
+              </div>
+              {/* Second row: what prints in the buyer block of the tax invoices we issue them. Place of
+                  supply is a GST field — it decides CGST+SGST vs IGST — so it is typed, not inferred
+                  from the address, which is free text. */}
+              <div className="flex flex-wrap items-start gap-2 mt-2 pt-2 border-t border-line-soft">
+                <span className="text-[10px] uppercase tracking-wide text-ink-faint pt-1.5 w-full sm:w-auto">On our invoices</span>
+                <textarea value={c.address} placeholder="registered address" rows={2}
+                  onChange={e => updateClientTerm(c.clientGstin, { address: e.target.value })}
+                  className="flex-1 min-w-[14rem] border border-line rounded px-2 py-1 text-sm" />
+                <label className="text-[11px] text-ink-soft flex items-center gap-1" title="GST place of supply — decides whether the invoice is CGST+SGST or IGST">
+                  Place of supply
+                  <input type="text" value={c.placeOfSupply} placeholder="Bangalore, Karnataka" maxLength={60}
+                    onChange={e => updateClientTerm(c.clientGstin, { placeOfSupply: e.target.value })}
+                    className="w-40 border border-line rounded px-2 py-1 text-sm" />
+                </label>
+                <label className="text-[11px] text-ink-soft flex items-center gap-1">
+                  State
+                  <input type="text" value={c.stateName} placeholder="Karnataka" maxLength={40}
+                    onChange={e => updateClientTerm(c.clientGstin, { stateName: e.target.value })}
+                    className="w-28 border border-line rounded px-2 py-1 text-sm" />
+                </label>
+                <label className="text-[11px] text-ink-soft flex items-center gap-1">
+                  Pin
+                  <input type="text" value={c.pin} placeholder="560067" maxLength={10}
+                    onChange={e => updateClientTerm(c.clientGstin, { pin: e.target.value })}
+                    className="w-20 border border-line rounded px-2 py-1 text-sm" />
+                </label>
               </div>
             </div>
           ))}

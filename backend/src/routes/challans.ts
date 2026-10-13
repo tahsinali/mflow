@@ -3,7 +3,7 @@ import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import PackTally from '../models/PackTally'
 import Organization from '../models/Organization'
-import { requireAuth, hasRole } from '../middleware/auth'
+import { requireAuth, hasRole, hasWorkflowMoneyAccess } from '../middleware/auth'
 import { assignChallanNo } from '../services/challanNumber'
 import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
@@ -289,10 +289,9 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     discrepancy: rows.filter(r => r.grnStatus === 'discrepancy').length,
     reconciled: rows.filter(r => r.grnStatus === 'reconciled').length,
   }
-  // Dispatcher is shared with supervisor/ops_manager for the reconciliation workflow, but ₹ figures
-  // (and MLOT, which is a pure money concept) stay plant_manager-only — same convention as
-  // cashFlowStatement's redactIncome. Units/Kg stay intact so the non-money reconciliation work is unaffected.
-  const money = hasRole(res, 'plant_manager')
+  // Dispatcher is a WORKFLOW screen: the people working it raise the invoices and reconcile the GRNs,
+  // so they see what they are shipping and what came back. Analytics ₹ stays restricted separately.
+  const money = hasWorkflowMoneyAccess(res)
   const zeroTrip = (t: { units: number; kg: number; value: number }) => ({ ...t, value: 0 })
   const outRows = money ? rows : rows.map(r => ({
     ...r, dispatchedValue: 0, receivedValue: r.receivedValue == null ? null : 0, variance: 0,

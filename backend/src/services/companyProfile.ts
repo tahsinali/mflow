@@ -3,6 +3,7 @@
 export const COMPANY_FIELDS = [
   'legalName', 'gstin', 'pan', 'billingAddress', 'shippingAddress',
   'shippingSameAsBilling', 'contactPhone', 'contactEmail',
+  'website', 'cin', 'stateName', 'cityName',
 ] as const
 
 const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg']

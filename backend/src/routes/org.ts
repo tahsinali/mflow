@@ -14,6 +14,8 @@ function toResponse(company: any) {
     billingAddress: c.billingAddress ?? '', shippingAddress: c.shippingAddress ?? '',
     shippingSameAsBilling: c.shippingSameAsBilling ?? true,
     contactPhone: c.contactPhone ?? '', contactEmail: c.contactEmail ?? '',
+    website: c.website ?? '', cin: c.cin ?? '',
+    stateName: c.stateName ?? '', cityName: c.cityName ?? '',
     logoDataUrl,
   }
 }

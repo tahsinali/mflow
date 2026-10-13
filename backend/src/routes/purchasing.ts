@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { requireAuth, hasRole } from '../middleware/auth'
+import { requireAuth, hasRole, hasWorkflowMoneyAccess } from '../middleware/auth'
 import { computePurchasingReport, computePendingActions } from '../services/purchasingReport'
 
 const router = Router()
@@ -21,7 +21,7 @@ router.get('/pos', requireAuth, async (req, res) => {
       from: req.query.from as string | undefined,
       to: req.query.to as string | undefined,
       vendorId: req.query.vendorId as string | undefined,
-      money: hasRole(res, 'plant_manager'), // ₹ figures are plant-manager-only
+      money: hasWorkflowMoneyAccess(res), // raising/approving a PO is workflow ₹ — see middleware/auth
     })
     res.json(report)
   } catch (err) {

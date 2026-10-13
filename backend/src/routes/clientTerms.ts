@@ -33,6 +33,10 @@ router.get('/', requireAuth, async (_req, res) => {
         clientGstin, clientName,
         shortName: c?.shortName ?? '',
         customerCode: c?.customerCode ?? '',
+        address: c?.address ?? '',
+        placeOfSupply: c?.placeOfSupply ?? '',
+        stateName: c?.stateName ?? '',
+        pin: c?.pin ?? '',
         paymentTermsDays: c?.paymentTermsDays ?? 0,
         billingEmail: c?.billingEmail ?? '',
         sendReminders: c?.sendReminders ?? false,
@@ -53,6 +57,15 @@ router.put('/', requireAuth, async (req, res) => {
   if (b.shortName !== undefined) set.shortName = String(b.shortName ?? '').trim()
   // Printed on every tax invoice we issue this client, so it is stored verbatim (upper-cased, since
   // that is how the codes read: C006) and left null when blank rather than becoming an empty string.
+  // Free text, stored verbatim and nulled when blank — these print on a tax invoice, so an empty
+  // string masquerading as a value would show as a blank line rather than an obvious gap.
+  for (const k of ['address', 'placeOfSupply', 'stateName', 'pin'] as const) {
+    if (b[k] !== undefined) {
+      const v = String(b[k] ?? '').trim()
+      if (v.length > 200) return res.status(400).json({ error: 'invalid_value', field: k })
+      set[k] = v || null
+    }
+  }
   if (b.customerCode !== undefined) {
     const code = String(b.customerCode ?? '').trim().toUpperCase()
     if (code.length > 16) return res.status(400).json({ error: 'invalid_customer_code' })

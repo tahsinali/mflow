@@ -177,21 +177,25 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     expect(byPo['PO-DISC'].draftId).toBeTruthy()
     expect(res.body.moneyAccess).toBe(true)
 
-    // Same data, viewed by a supervisor (no money access): ₹ figures + MLOT are redacted to 0/null,
-    // but non-money reconciliation data (status, units, draftId) is untouched.
+    // Same data, viewed by a supervisor. Dispatcher is a WORKFLOW screen — supervisors raise its
+    // invoices and reconcile its GRNs — so ₹ is theirs here (Tahsin, 2026-10-13). Analytics ₹ stays
+    // restricted separately, via hasMoneyAccess rather than hasWorkflowMoneyAccess.
     const sup = { roles: ['supervisor'], orgId: ORG, uid: 'sup-ov' }
     const supRes = await as(sup).get('/api/challans/grn-overview')
     expect(supRes.status).toBe(200)
-    expect(supRes.body.moneyAccess).toBe(false)
+    expect(supRes.body.moneyAccess).toBe(true)
     const supByPo = Object.fromEntries((supRes.body.rows as any[]).map(r => [r.poNumber, r]))
     expect(supByPo['PO-DISC'].grnStatus).toBe('discrepancy')
-    expect(supByPo['PO-DISC'].accepted.units).toBe(90)      // units untouched
-    expect(supByPo['PO-DISC'].accepted.value).toBe(0)       // ₹ redacted
-    expect(supByPo['PO-DISC'].demand.value).toBe(0)
-    expect(supByPo['PO-ZERO'].receivedValue).toBe(0)        // was already 0, stays 0 (not null — a real GRN was in)
-    expect(supByPo['PO-MISS'].receivedValue).toBeNull()     // stays null (no GRN), not coerced to 0
-    expect(supByPo['PO-ZERO'].mlotTotal).toBeNull()
+    expect(supByPo['PO-DISC'].accepted.units).toBe(90)
+    expect(supByPo['PO-DISC'].accepted.value).toBe(byPo['PO-DISC'].accepted.value)   // same figure a manager sees
+    expect(supByPo['PO-DISC'].demand.value).toBe(byPo['PO-DISC'].demand.value)
+    expect(supByPo['PO-MISS'].receivedValue).toBeNull()     // still null (no GRN), not coerced to 0
     expect(supByPo['PO-DISC'].draftId).toBeTruthy()
+
+    // A packer has no business on this screen at all — the workflow widening is for the roles that
+    // work it, not an opening of ₹ to everyone.
+    const packer = await as({ roles: ['packer'], orgId: ORG, uid: 'pk-ov' }).get('/api/challans/grn-overview')
+    expect(packer.status).toBe(403)
   })
 
   it('GST-inclusive values are computed per LINE, not a blended PO-level rate', async () => {

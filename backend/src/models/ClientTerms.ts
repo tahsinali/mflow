@@ -24,6 +24,12 @@ const ClientTermsSchema = new mongoose.Schema({
   // Registered address, printed on credit notes we issue to this client (D19). Captured from their first debit
   // note at confirmation; a human may correct it. Optional — nothing else reads it.
   address: { type: String },
+  // Printed on the tax invoices we issue this client. Place of supply is a GST field — it decides
+  // whether the invoice is CGST+SGST or IGST — so it is entered deliberately rather than guessed from
+  // the address, which is free text people format however they like.
+  placeOfSupply: { type: String },
+  stateName: { type: String },
+  pin: { type: String },
   createdBy: { type: String },
 }, { timestamps: true })
 
