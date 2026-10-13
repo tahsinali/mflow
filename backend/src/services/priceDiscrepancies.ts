@@ -1,5 +1,6 @@
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
+import PriceChange from '../models/PriceChange'
 import { emitFlag } from './flags'
 
 // A client's PO quotes a price that disagrees with what we have on the SKU master. The PO wins for the
@@ -74,9 +75,27 @@ export async function listPriceDiscrepancies(orgId: string): Promise<PriceDiscre
 
 // Take the PO's price onto the master. The SKU keeps its confirmed status for everything else about
 // the mapping; only the price moves.
-export async function acceptPoPrice(orgId: string, clientGstin: string, clientSku: string, poPrice: number, uid: string): Promise<boolean> {
-  const r = await ClientSkuMapping.updateOne({ orgId, clientGstin, clientSku }, { $set: { nlc: r2(poPrice), priceReviewedBy: uid, priceReviewedAt: new Date() } })
-  return r.matchedCount > 0
+export async function acceptPoPrice(orgId: string, clientGstin: string, clientSku: string, poPrice: number, uid: string, poNumber?: string | null): Promise<boolean> {
+  // Read the old value first: once the update lands there is nothing left to record it from, and a
+  // price history whose "before" is missing answers none of the questions it exists for.
+  const before = await ClientSkuMapping.findOne({ orgId, clientGstin, clientSku }).select('nlc productLabel').lean() as any
+  if (!before) return false
+  const next = r2(poPrice)
+  await ClientSkuMapping.updateOne({ orgId, clientGstin, clientSku }, { $set: { nlc: next, priceReviewedBy: uid, priceReviewedAt: new Date() } })
+  // Non-fatal: losing the audit row must never undo a price the operator has already been told landed.
+  try {
+    await PriceChange.create({
+      orgId, clientGstin, clientSku, productLabel: before.productLabel ?? null,
+      field: 'nlc', oldPrice: before.nlc ?? null, newPrice: next,
+      reason: 'po_discrepancy', poNumber: poNumber ?? null, changedBy: uid,
+    })
+  } catch (e) { console.error('[price change log] non-fatal:', e) }
+  return true
+}
+
+// One SKU's price trail, newest first.
+export async function listPriceChanges(orgId: string, clientGstin: string, clientSku: string) {
+  return PriceChange.find({ orgId, clientGstin, clientSku }).sort({ createdAt: -1 }).limit(50).lean()
 }
 
 // Keep the master and record that a person looked. The row disappears from the list only once the POs

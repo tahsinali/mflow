@@ -44,6 +44,16 @@ interface PriceMismatch {
 }
 const inr = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
+// One move of a master price. An audit trail, not effective dating — see models/PriceChange.
+interface PriceChange {
+  _id: string; field: 'nlc' | 'sellingPrice' | 'mrp'
+  oldPrice: number | null; newPrice: number | null
+  reason: 'po_discrepancy' | 'manual'; poNumber: string | null
+  changedBy: string; createdAt: string
+}
+const priceVal = (n: number | null) => (n == null ? '—' : inr(n))
+const when = (d: string) => new Date(d).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: '2-digit' })
+
 // Friendly text for the BOM-save guard codes the backend can return.
 const bomErrText = (raw: string): string => {
   let code = ''
@@ -75,6 +85,10 @@ export default function SkuCatalogPage() {
   // Price disagreements, keyed client+SKU so a card can find its own without a scan.
   const [mismatches, setMismatches] = useState<Record<string, PriceMismatch>>({})
   const [priceBusy, setPriceBusy] = useState<string | null>(null)
+  // Price history, fetched per SKU on demand — most cards are never opened, so loading every trail up
+  // front would be a lot of rows nobody reads.
+  const [historyFor, setHistoryFor] = useState<string | null>(null)
+  const [history, setHistory] = useState<PriceChange[]>([])
   const [openBomSku, setOpenBomSku] = useState<string | null>(null)
   const [bomLines, setBomLines] = useState<BomLine[]>([])
   const [bomErr, setBomErr] = useState<string | null>(null)
@@ -86,10 +100,24 @@ export default function SkuCatalogPage() {
     const key = `${m.clientGstin}::${m.clientSku}`
     setPriceBusy(key)
     try {
-      await apiPost('/price-discrepancies/resolve', { clientGstin: m.clientGstin, clientSku: m.clientSku, action, poPrice })
+      await apiPost('/price-discrepancies/resolve', {
+        clientGstin: m.clientGstin, clientSku: m.clientSku, action, poPrice,
+        poNumber: mismatches[key]?.poNumbers?.[0] ?? null,
+      })
       setMismatches(prev => { const n = { ...prev }; delete n[key]; return n })
       if (action === 'accept_po') await load()
     } catch { /* surfaced by the row staying put */ } finally { setPriceBusy(null) }
+  }
+
+  async function toggleHistory(m: Mapping) {
+    const key = `${m.clientGstin}::${m.clientSku}`
+    if (historyFor === key) { setHistoryFor(null); return }
+    setHistoryFor(key); setHistory([])
+    try {
+      const r = await apiGet<{ rows: PriceChange[] }>(
+        `/price-discrepancies/history?clientGstin=${encodeURIComponent(m.clientGstin)}&clientSku=${encodeURIComponent(m.clientSku)}`)
+      setHistory(r.rows)
+    } catch { setHistory([]) }
   }
 
   const load = async () => {
@@ -332,7 +360,25 @@ export default function SkuCatalogPage() {
             </div>
           )
         })()}
-        <p className="text-[10px] uppercase tracking-wide text-ink-faint mt-3">Prices (₹/unit, GST-exclusive)</p>
+        <div className="flex items-baseline justify-between mt-3">
+          <p className="text-[10px] uppercase tracking-wide text-ink-faint">Prices (₹/unit, GST-exclusive)</p>
+          <button type="button" onClick={() => toggleHistory(m)} className="text-[10px] text-accent hover:underline">
+            {historyFor === `${m.clientGstin}::${m.clientSku}` ? 'hide history' : 'price history'}
+          </button>
+        </div>
+        {historyFor === `${m.clientGstin}::${m.clientSku}` && (
+          <div className="mt-1 rounded border border-line-soft bg-surface-alt px-2 py-1.5">
+            {history.length === 0
+              ? <p className="text-[11px] text-ink-faint">No recorded price changes.</p>
+              : history.map(h => (
+                <p key={h._id} className="text-[11px] text-ink-soft">
+                  <span className="text-ink-faint">{when(h.createdAt)}</span>{' '}
+                  <b>{PRICE_LABEL[h.field]}</b> {priceVal(h.oldPrice)} → <b>{priceVal(h.newPrice)}</b>
+                  {h.reason === 'po_discrepancy' ? <> · from PO{h.poNumber ? ` ${h.poNumber}` : ''}</> : null}
+                </p>
+              ))}
+          </div>
+        )}
         <div className="grid grid-cols-4 gap-2 mt-1">
           {(['nlc', 'sellingPrice', 'mrp'] as const).map(k => (
             <label key={k} className="flex flex-col">

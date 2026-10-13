@@ -98,10 +98,15 @@ export default function SalesOrderDispatcherPage() {
   const [listErr, setListErr] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null)   // draftId of the PO being deleted
   const [status, setStatus] = useStickyState('grn.status', 'all') as [StatusFilter, (v: StatusFilter) => void]
-  // Defaults to FirstClub (the dominant client) per Tahsin's request — a fresh tab's first load lands
-  // narrowed instead of "All clients". usePruneStaleFilter below still clears it if that name ever stops
-  // matching (empty options list, or client renamed) rather than leaving a silently-empty board.
-  const [clientFilter, setClientFilter] = useStickyState('grn.client', 'Firstclub Technology PVT. LTD')
+  // Defaults to ALL clients. It used to default to FirstClub, who were the dominant client when that
+  // was decided — but the book moved and the constant didn't: of 134 open POs, Zomato Hyperpure has 53
+  // and MOKSH 52, against FirstClub's 23. So four of every five open orders sat outside the default,
+  // and anyone opening this page landed on the smallest of the three real books with no hint that the
+  // rest existed. A default that hides most of the work is worse than one extra click to narrow.
+  //
+  // The cost of not narrowing is small: the window filter (default "today") already bounds the query,
+  // so the client filter was never carrying the weight on a first load.
+  const [clientFilter, setClientFilter] = useStickyState('grn.client', '')
   const [q, setQ] = useStickyState('grn.q')
   // Sort defaults to Dispatch Target ASCENDING — soonest-due first, which is what this board is for
   // (what ships next), not the largest reconciliation gap. Sticky like every other control here so

@@ -168,3 +168,46 @@ describe('POST /api/challans/po-draft', () => {
     expect(res.body.error).toBe('po_closed')
   })
 })
+
+// What the client's GRNs acknowledge, alongside what we sent — so the person dispatching can see
+// whether the last shipment landed. Deliberately NOT a driver of what to send next: a GRN that is
+// merely late would otherwise read as goods to re-ship.
+describe('po-dispatch-lines: the Received column', () => {
+  beforeAll(async () => { await connectDB() })
+
+  const GrnReceipt = () => import('./models/GrnReceipt').then(m => m.default)
+
+  it('is null before any GRN — not zero, which would read as "they received nothing"', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-R1', [{ clientSku: 'S1', qty: 50 }])
+    expect((await getLines(org, 'PO-R1')).body.lines[0].receivedUnits).toBeNull()
+  })
+
+  it('shows what the GRNs acknowledge, summed across all of them', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-R2', [{ clientSku: 'S1', qty: 100 }])
+    await Challan.create({ orgId: org, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-R2'],
+      status: 'dispatched', dispatchedAt: new Date(), createdBy: 'seed',
+      lines: [{ clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 50 }] })
+    const GR = await GrnReceipt()
+    await GR.create({ orgId: org, poNumber: 'PO-R2', clientGstin: 'G1', clientName: 'Acme',
+      grns: [], reconciliation: { lines: [{ clientSku: 'S1', dispatchedUnits: 100, receivedUnits: 90, qtyStatus: 'short' }] } })
+
+    const line = (await getLines(org, 'PO-R2')).body.lines[0]
+    expect(line.receivedUnits).toBe(90)
+    expect(line.dispatchedUnits).toBe(100)
+    // The shortfall does NOT reopen the line: the order was filled, 10 units are a discrepancy to
+    // settle commercially, not stock to send again.
+    expect(line.remainingUnits).toBe(0)
+    expect(line.suggestedUnits).toBe(0)
+  })
+
+  it('a zero-receipt GRN reads as 0, distinct from no GRN at all', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-R3', [{ clientSku: 'S1', qty: 10 }])
+    const GR = await GrnReceipt()
+    await GR.create({ orgId: org, poNumber: 'PO-R3', clientGstin: 'G1', clientName: 'Acme',
+      grns: [], reconciliation: { lines: [{ clientSku: 'S1', dispatchedUnits: 10, receivedUnits: 0, qtyStatus: 'not_received' }] } })
+    expect((await getLines(org, 'PO-R3')).body.lines[0].receivedUnits).toBe(0)
+  })
+})

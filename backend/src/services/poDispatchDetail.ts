@@ -1,3 +1,4 @@
+import GrnReceipt from '../models/GrnReceipt'
 import { draftForMemberPo, dispatchedToPo } from './dispatchOps'
 import { startOfTodayIST } from './poExpiry'
 
@@ -15,6 +16,11 @@ export interface PoDispatchLine {
   orderedUnits: number; dispatchedUnits: number; remainingUnits: number
   // What to pre-fill: the whole outstanding balance. The operator edits it down for a part shipment.
   suggestedUnits: number
+  // What the client's GRNs say they actually took in, summed across every GRN on this PO. Shown so the
+  // person dispatching can see whether what went out was acknowledged — NOT a driver of what to send:
+  // a GRN that is merely late would otherwise read as goods to re-ship. null = no GRN yet, which is
+  // different from a GRN that reported zero.
+  receivedUnits: number | null
   unitSellPrice: number | null; hsn: string | null; gstRate: number | null
   packSizeGrams: number | null; coo: string
 }
@@ -67,7 +73,18 @@ export async function getPoDispatchLines(orgId: string, poNumber: string, client
   const draft = await draftForMemberPo(orgId, poNumber, clientGstin)
   if (!draft) throw new Error('po_not_found')
   const ordered = orderedLinesForPo(draft, poNumber)
-  const dispatched = await dispatchedToPo(orgId, poNumber, clientGstin)
+  const [dispatched, receipt] = await Promise.all([
+    dispatchedToPo(orgId, poNumber, clientGstin),
+    // Already summed across every GRN on this PO and recomputed on each commit (services/grnReceipt),
+    // so there is nothing to recalculate here.
+    GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('reconciliation.lines').lean() as any,
+  ])
+  const receivedBySku = new Map<string, number>()
+  for (const l of ((receipt?.reconciliation?.lines as any[]) ?? [])) {
+    if (!l?.clientSku) continue
+    receivedBySku.set(l.clientSku, (receivedBySku.get(l.clientSku) ?? 0) + (Number(l.receivedUnits) || 0))
+  }
+  const anyGrn = ((receipt?.reconciliation?.lines as any[]) ?? []).length > 0
 
   const lines: PoDispatchLine[] = []
   for (const [sku, o] of ordered) {
@@ -77,6 +94,7 @@ export async function getPoDispatchLines(orgId: string, poNumber: string, client
       clientSku: sku, productLabel: o.productLabel ?? sku,
       orderedUnits: o.qty, dispatchedUnits, remainingUnits,
       suggestedUnits: remainingUnits,
+      receivedUnits: anyGrn ? (receivedBySku.get(sku) ?? 0) : null,
       unitSellPrice: o.unitPrice, hsn: o.hsn, gstRate: o.gstRate,
       packSizeGrams: o.packSizeGrams, coo: 'India',
     })

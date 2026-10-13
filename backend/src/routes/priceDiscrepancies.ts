@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { listPriceDiscrepancies, acceptPoPrice, keepMasterPrice } from '../services/priceDiscrepancies'
+import { listPriceDiscrepancies, acceptPoPrice, keepMasterPrice, listPriceChanges } from '../services/priceDiscrepancies'
 
 const router = Router()
 // Settling a price writes the rate the business sells at — a manager's call, same gate as the rest of
@@ -23,7 +23,8 @@ router.post('/resolve', requireAuth, async (req, res) => {
   if (action === 'accept_po') {
     const poPrice = Number(req.body?.poPrice)
     if (!Number.isFinite(poPrice) || poPrice < 0) return res.status(400).json({ error: 'invalid_price' })
-    if (!(await acceptPoPrice(res.locals.orgId, clientGstin, clientSku, poPrice, res.locals.uid))) {
+    const poNumber = typeof req.body?.poNumber === 'string' ? req.body.poNumber.trim() : null
+    if (!(await acceptPoPrice(res.locals.orgId, clientGstin, clientSku, poPrice, res.locals.uid, poNumber))) {
       return res.status(404).json({ error: 'sku_not_found' })
     }
     return res.json({ ok: true, masterPrice: poPrice })
@@ -35,6 +36,15 @@ router.post('/resolve', requireAuth, async (req, res) => {
     return res.json({ ok: true })
   }
   return res.status(400).json({ error: 'invalid_action' })
+})
+
+// One SKU's price history — what it was, what it became, who moved it and why.
+router.get('/history', requireAuth, async (req, res) => {
+  if (!gate(res)) return res.status(403).json({ error: 'forbidden' })
+  const clientGstin = String(req.query.clientGstin ?? '').trim()
+  const clientSku = String(req.query.clientSku ?? '').trim()
+  if (!clientGstin || !clientSku) return res.status(400).json({ error: 'invalid_value' })
+  res.json({ rows: await listPriceChanges(res.locals.orgId, clientGstin, clientSku) })
 })
 
 export default router

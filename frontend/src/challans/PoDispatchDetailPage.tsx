@@ -16,6 +16,9 @@ interface Line {
   clientSku: string; productLabel: string
   orderedUnits: number; dispatchedUnits: number; remainingUnits: number
   suggestedUnits: number
+  // What the client's GRNs acknowledge. Shown, never acted on: a late GRN is not goods to re-ship.
+  // null = no GRN on this PO yet, which is a different thing from a GRN reporting zero.
+  receivedUnits: number | null
   unitSellPrice: number | null; hsn: string | null; gstRate: number | null
   packSizeGrams: number | null
 }
@@ -185,6 +188,7 @@ export default function PoDispatchDetailPage() {
             <th className={th}>SKU</th>
             <th className={`${th} text-right`}>Ordered</th>
             <th className={`${th} text-right`}>Dispatched</th>
+            <th className={`${th} text-right`} title="What the client's GRNs acknowledge receiving, across every GRN on this PO">Received</th>
             <th className={`${th} text-right`}>Remaining</th>
             <th className={`${th} text-right`}>Ship now</th>
             <th className={th}>Batch</th>
@@ -194,6 +198,9 @@ export default function PoDispatchDetailPage() {
               const entered = Number(shipNow[l.clientSku]) || 0
               const over = entered > l.remainingUnits
               const settled = l.remainingUnits === 0
+              // A gap between what left and what was acknowledged. Flagged, never fed into Ship now:
+              // the fix for a short GRN is a credit note or a conversation, not another lorry.
+              const shortByGrn = l.receivedUnits != null && l.receivedUnits < l.dispatchedUnits
               return (
                 <tr key={l.clientSku} className="border-t border-line-soft align-top">
                   <td className={td}>
@@ -202,6 +209,16 @@ export default function PoDispatchDetailPage() {
                   </td>
                   <td className={`${td} text-right text-ink-soft`}>{l.orderedUnits}</td>
                   <td className={`${td} text-right text-ink-soft`}>{l.dispatchedUnits}</td>
+                  <td className={`${td} text-right`}>
+                    {l.receivedUnits == null
+                      // No GRN yet is the normal state for a fresh dispatch — a dash, not a zero, which
+                      // would read as "they received nothing".
+                      ? <span className="text-ink-faint">—</span>
+                      : <span className={shortByGrn ? 'text-warn font-medium' : 'text-ink-soft'}>
+                          {l.receivedUnits}
+                          {shortByGrn ? <span className="block text-[10px]">{l.dispatchedUnits - l.receivedUnits} not acknowledged</span> : null}
+                        </span>}
+                  </td>
                   <td className={`${td} text-right ${settled ? 'text-good' : 'text-ink-soft'}`}>{settled ? '✓' : l.remainingUnits}</td>
                   <td className={`${td} text-right`}>
                     <input type="number" min={0} max={l.remainingUnits} value={shipNow[l.clientSku] ?? ''}
@@ -217,7 +234,7 @@ export default function PoDispatchDetailPage() {
                 </tr>
               )
             })}
-            {lines.length === 0 && <tr><td colSpan={6} className="px-3 py-3 text-sm text-ink-faint">This PO has no lines.</td></tr>}
+            {lines.length === 0 && <tr><td colSpan={7} className="px-3 py-3 text-sm text-ink-faint">This PO has no lines.</td></tr>}
           </tbody>
         </table>
       </div>

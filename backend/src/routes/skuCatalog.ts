@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import ClientSkuMapping from '../models/ClientSkuMapping'
+import PriceChange from '../models/PriceChange'
 import ProductionJob from '../models/ProductionJob'
 import PoDraft from '../models/PoDraft'
 import { ensureProductConfig } from '../services/skuDetermination'
@@ -120,8 +121,28 @@ router.patch('/:id', requireAuth, async (req, res) => {
   else if (typeof b.noiceSkuCode === 'string') set.noiceSkuCode = b.noiceSkuCode.trim()
   if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
   try {
+    // Read the prices before the write so a change can be recorded with what it replaced. Logging the
+    // discrepancy path alone would leave a hole in the trail exactly where someone edits by hand.
+    const prev = await ClientSkuMapping.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+      .select('nlc mrp sellingPrice clientGstin clientSku productLabel').lean() as any
     const m = await ClientSkuMapping.findOneAndUpdate({ _id: req.params.id, orgId: res.locals.orgId }, { $set: set }, { new: true })
     if (!m) return res.status(404).json({ error: 'not_found' })
+    if (prev) {
+      for (const k of ['nlc', 'mrp', 'sellingPrice'] as const) {
+        if (!(k in set)) continue
+        const before = prev[k] ?? null
+        const after = (set[k] as number | null) ?? null
+        if (before === after) continue
+        // Non-fatal: an audit row that fails to write must not undo a save the user has been shown.
+        try {
+          await PriceChange.create({
+            orgId: res.locals.orgId, clientGstin: prev.clientGstin, clientSku: prev.clientSku,
+            productLabel: prev.productLabel ?? null, field: k, oldPrice: before, newPrice: after,
+            reason: 'manual', changedBy: res.locals.uid,
+          })
+        } catch (e) { console.error('[price change log] non-fatal:', e) }
+      }
+    }
     res.json(m)
   } catch (err) {
     console.error('[sku patch]', err)
