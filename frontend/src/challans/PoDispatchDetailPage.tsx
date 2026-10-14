@@ -27,21 +27,75 @@ interface Line {
   unitSellPrice: number | null; hsn: string | null; gstRate: number | null
   packSizeGrams: number | null
 }
+// The most recent dispatch on this PO. `blockedBy` is null while it can still be corrected in
+// place; otherwise it names the guard that stops it, resolved server-side so the page can't disagree
+// with the route about what is allowed.
+interface LastDispatch {
+  challanId: string; challanNo: string | null
+  invoiceId: string | null; invoiceNo: string | null
+  dispatchedAt: string | null
+  units: number
+  lines: { clientSku: string; units: number; batchCode: string | null }[]
+  blockedBy: string | null
+}
 interface Header {
   poNumber: string; clientGstin: string; clientName: string | null; draftId: string
+  lastDispatch: LastDispatch | null
   poExpiryDate: string | null; expired: boolean
 }
 interface Po { header: Header; lines: Line[] }
 interface IssuedInvoice { poNumber: string; invoiceId: string; invoiceNo: string; invoiceTotal: number; units: number }
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
+// Local calendar day, not toISOString() — east of UTC that returns yesterday for most of the morning.
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const todayIso = isoDay(new Date())
+const fmtDay = (s: string) => new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
 const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '')
 // Ship-now and Batch are keyed by PO *and* SKU: the same SKU routinely appears on two POs of the
 // same client, and keying on the SKU alone would make one box drive both.
 const cellKey = (poNumber: string, clientSku: string) => `${poNumber}|${clientSku}`
+// Why MFlow won't rewrite an already-issued invoice. Each of these means someone outside this
+// screen could already be holding the old figures, so the honest fix is a credit note, not a quiet
+// overwrite of a document that has left the building.
+const AMEND_BLOCK: Record<string, string> = {
+  amend_grn_received: "the client has sent a GRN against this PO — correcting the invoice now would disagree with what they've already booked.",
+  amend_ar_settled: 'the receivable has already been settled or cancelled in accounts.',
+  amend_not_latest: 'a later dispatch has been recorded on this PO. Only the most recent one can be corrected.',
+  amend_not_single_po: 'this challan covers more than one PO.',
+  amend_no_invoice: 'no tax invoice was issued against it.',
+}
+const blockReason = (code: string) => AMEND_BLOCK[code] ?? 'it can no longer be changed.'
+
 const suggestShipNow = (pos: Po[]): Record<string, string> =>
   Object.fromEntries(pos.flatMap(p => p.lines.map(l =>
     [cellKey(p.header.poNumber, l.clientSku), l.suggestedUnits > 0 ? String(l.suggestedUnits) : ''])))
+
+// Server error codes -> what the operator should do about it. Shared by the raise and the correct
+// paths; both routes answer with the same code vocabulary.
+function dispatchErrorText(e: unknown): string {
+  try {
+    const j = JSON.parse((e as Error).message)
+    const on = j.poNumber ? ` on ${j.poNumber}` : ''
+    if (j.error === 'exceeds_remaining') return `${j.clientSku}${on}: only ${j.remainingUnits} can be recorded, entered ${j.entered}.`
+    if (j.error === 'sku_not_on_po') return `${j.clientSku} isn't on ${j.poNumber ?? 'this PO'} — refresh and try again.`
+    if (j.error === 'po_closed') return `${j.poNumber ?? 'This PO'} is already closed — remove it from the selection.`
+    if (j.error === 'po_not_found') return 'One of these POs does not belong to this client — go back and reselect.'
+    if (j.error === 'pricing_missing') return `No price, HSN or GST rate for ${(j.skus ?? []).join(', ')}${on} — a tax invoice can't be raised without them. Set them on the PO first.`
+    if (j.error === 'future_dispatch_date') return 'A dispatch date in the future is not allowed — pick today or a past date.'
+    if (j.error === 'bad_dispatch_date') return 'That dispatch date could not be read.'
+    if (j.error === 'challan_not_found') return 'That dispatch no longer exists — reload the page.'
+    if (j.error === 'nothing_to_dispatch') return 'Enter at least one quantity.'
+    // The correction guards. These can trip between the page loading and the button being pressed —
+    // a GRN landing in that gap is exactly the case they exist for.
+    if (AMEND_BLOCK[j.error]) return `This dispatch can no longer be corrected: ${blockReason(j.error)} Reload to see where it stands.`
+    // Nothing is written until every PO validates, so this only fires if a commit failed partway
+    // — the invoice numbers already issued cannot be taken back, so name them.
+    if (j.error === 'partial_dispatch') return `Dispatched ${(j.committed ?? []).map((c: { invoiceNo: string }) => c.invoiceNo).join(', ') || 'nothing'}, then ${j.failedPo} failed. Reload before trying again.`
+    if (j.error) return String(j.error)
+  } catch { /* not JSON — fall through */ }
+  return 'Could not complete that — check the entries and try again.'
+}
 
 export default function PoDispatchDetailPage() {
   const [params] = useSearchParams()
@@ -59,9 +113,18 @@ export default function PoDispatchDetailPage() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
   const [ewayBillNo, setEwayBillNo] = useState('')
+  // When the goods actually left. Defaults to today and is capped there: a dispatch is a record of
+  // something that has happened, so a future date is always a typo. Back-dating is the real case —
+  // the lorry went on Friday and the record is being keyed in on Monday.
+  const [dispatchedAt, setDispatchedAt] = useState(todayIso)
   const [dispatching, setDispatching] = useState(false)
-  const [done, setDone] = useState<{ invoices: IssuedInvoice[]; units: number; invoiceTotal: number } | null>(null)
+  const [done, setDone] = useState<{ invoices: IssuedInvoice[]; units: number; invoiceTotal: number; corrected?: boolean } | null>(null)
   const [savingExpiry, setSavingExpiry] = useState('')   // poNumber whose date is being saved
+  // Correcting a dispatch already recorded: the PO whose last dispatch is being re-keyed, or '' for
+  // the ordinary "ship more" mode. Only one at a time — a correction is a focused, single-document
+  // act, and mixing it with a fresh multi-PO dispatch in one submit would be two different things
+  // under one button.
+  const [amendPo, setAmendPo] = useState('')
 
   const multi = poNumbers.length > 1
   const clientName = pos[0]?.header.clientName ?? clientGstin
@@ -80,7 +143,64 @@ export default function PoDispatchDetailPage() {
   }
   useEffect(() => { if (poNumbers.length && clientGstin) load() }, [poNumbers.join(','), clientGstin]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const resetToSuggested = () => setShipNow(suggestShipNow(pos))
+  const resetToSuggested = () =>
+    setShipNow(amendPo ? prefillFromDispatch(amendPo) : suggestShipNow(pos))
+
+  // In correction mode the boxes start at what WAS recorded, not at what is still owed — the
+  // operator is re-keying one number they got wrong, not deciding a fresh shipment.
+  function prefillFromDispatch(poNumber: string): Record<string, string> {
+    const p = pos.find(x => x.header.poNumber === poNumber)
+    const last = p?.header.lastDispatch
+    if (!p || !last) return {}
+    const was = new Map(last.lines.map(l => [l.clientSku, l]))
+    return Object.fromEntries(p.lines.map(l => {
+      const w = was.get(l.clientSku)
+      return [cellKey(poNumber, l.clientSku), w ? String(w.units) : '']
+    }))
+  }
+
+  function startAmend(p: Po) {
+    const last = p.header.lastDispatch
+    if (!last || last.blockedBy) return
+    setAmendPo(p.header.poNumber)
+    setDone(null); setErr('')
+    setShipNow(prefillFromDispatch(p.header.poNumber))
+    setBatch(Object.fromEntries(last.lines.map(l => [cellKey(p.header.poNumber, l.clientSku), l.batchCode ?? ''])))
+    setDispatchedAt(last.dispatchedAt ? last.dispatchedAt.slice(0, 10) : todayIso)
+  }
+
+  function cancelAmend() {
+    setAmendPo(''); setErr('')
+    setShipNow(suggestShipNow(pos)); setBatch({}); setDispatchedAt(todayIso)
+  }
+
+  // Correct a dispatch already recorded, in place: same invoice number, corrected figures. The
+  // server re-checks every guard, so a dispatch that became un-correctable while this page sat open
+  // is refused there rather than silently rewritten.
+  async function submitAmend() {
+    const p = pos.find(x => x.header.poNumber === amendPo)
+    const last = p?.header.lastDispatch
+    if (!p || !last) return
+    setErr('')
+    const lines = p.lines
+      .map(l => ({
+        clientSku: l.clientSku,
+        units: Number(shipNow[cellKey(p.header.poNumber, l.clientSku)]) || 0,
+        batchCode: (batch[cellKey(p.header.poNumber, l.clientSku)] ?? '').trim(),
+      }))
+      .filter(l => l.units > 0)
+    if (!lines.length) { setErr('A dispatch cannot be corrected to nothing — to undo it entirely, close the PO instead.'); return }
+    setDispatching(true)
+    try {
+      const r = await apiPost<IssuedInvoice>(`/challans/po-dispatch/${last.challanId}/amend`, {
+        lines, dispatchedAt: dispatchedAt || undefined, ewayBillNo: ewayBillNo.trim() || undefined,
+      })
+      setDone({ invoices: [r], units: r.units, invoiceTotal: r.invoiceTotal, corrected: true })
+      setAmendPo('')
+      await load()
+      setBatch({}); setEwayBillNo(''); setDispatchedAt(todayIso)
+    } catch (e) { setErr(dispatchErrorText(e)) } finally { setDispatching(false) }
+  }
 
   // An expired order is still fully workable — the date passing doesn't close anything. Extending it
   // here means the dispatcher never has to leave the screen they're shipping from.
@@ -148,27 +268,17 @@ export default function PoDispatchDetailPage() {
     setDispatching(true)
     try {
       const r = await apiPost<{ invoices: IssuedInvoice[]; units: number; invoiceTotal: number }>(
-        '/challans/po-invoice-bulk', { clientGstin, pos: payload, ewayBillNo: ewayBillNo.trim() || undefined })
+        '/challans/po-invoice-bulk', {
+          clientGstin, pos: payload,
+          ewayBillNo: ewayBillNo.trim() || undefined,
+          // Omitted when it's today, so the stamp keeps the time of day rather than snapping to
+          // midnight — "dispatched at 14:20" is more use than "dispatched on the 14th".
+          dispatchedAt: dispatchedAt && dispatchedAt !== todayIso ? dispatchedAt : undefined,
+        })
       setDone(r)
       await load()
       setBatch({}); setEwayBillNo('')
-    } catch (e) {
-      let msg = 'Could not raise the invoice — check the entries and try again.'
-      try {
-        const j = JSON.parse((e as Error).message)
-        const on = j.poNumber ? ` on ${j.poNumber}` : ''
-        if (j.error === 'exceeds_remaining') msg = `${j.clientSku}${on}: only ${j.remainingUnits} left to ship, entered ${j.entered}.`
-        else if (j.error === 'sku_not_on_po') msg = `${j.clientSku} isn't on ${j.poNumber ?? 'this PO'} — refresh and try again.`
-        else if (j.error === 'po_closed') msg = `${j.poNumber ?? 'This PO'} is already closed — remove it from the selection.`
-        else if (j.error === 'po_not_found') msg = 'One of these POs does not belong to this client — go back and reselect.'
-        else if (j.error === 'pricing_missing') msg = `No price, HSN or GST rate for ${(j.skus ?? []).join(', ')}${on} — a tax invoice can't be raised without them. Set them on the PO first.`
-        // Nothing is written until every PO validates, so this only fires if a commit failed partway
-        // — the invoice numbers already issued cannot be taken back, so name them.
-        else if (j.error === 'partial_dispatch') msg = `Dispatched ${(j.committed ?? []).map((c: IssuedInvoice) => c.invoiceNo).join(', ') || 'nothing'}, then ${j.failedPo} failed. Reload before trying again.`
-        else if (j.error) msg = j.error
-      } catch { /* raw */ }
-      setErr(msg)
-    } finally { setDispatching(false) }
+    } catch (e) { setErr(dispatchErrorText(e)) } finally { setDispatching(false) }
   }
 
   // Fetched with the auth header and opened as a blob: a plain <a href> to the API carries no
@@ -233,7 +343,7 @@ export default function PoDispatchDetailPage() {
         <div className="text-sm text-good bg-good-soft border border-good rounded-lg px-3 py-2 space-y-1">
           <p>
             ✓ {done.invoices.length === 1
-              ? <>Invoice <b>{done.invoices[0].invoiceNo}</b> raised</>
+              ? <>Invoice <b>{done.invoices[0].invoiceNo}</b> {done.corrected ? 'corrected' : 'raised'}</>
               : <><b>{done.invoices.length} invoices</b> raised</>} for {done.units.toLocaleString('en-IN')} units
             {done.invoiceTotal ? <> · <b>{inr(done.invoiceTotal)}</b></> : null}. The dispatch is recorded.
           </p>
@@ -250,11 +360,39 @@ export default function PoDispatchDetailPage() {
         </div>
       )}
 
-      {pos.map(p => {
+      {(amendPo ? pos.filter(p => p.header.poNumber === amendPo) : pos).map(p => {
         const t = totals.perPo.get(p.header.poNumber) ?? { units: 0, value: 0, over: 0 }
+        const last = p.header.lastDispatch
+        const correcting = amendPo === p.header.poNumber
         return (
         <div key={p.header.poNumber} className="space-y-1">
-          {multi && (
+          {/* What last went out on this PO, and the way back into it. The correction exists for the
+              typing error — 120 units where 12 were meant — so it is offered where the mistake is
+              visible, next to the figures themselves. */}
+          {last && !correcting && (
+            <div className="flex items-start justify-between flex-wrap gap-2 text-xs rounded-lg border border-line-soft bg-surface-alt px-3 py-2">
+              <span className="text-ink-soft">
+                Last dispatch{multi ? ` on ${p.header.poNumber}` : ''}: <b>{last.units.toLocaleString('en-IN')}</b> units
+                {last.invoiceNo ? <> · invoice <b>{last.invoiceNo}</b></> : null}
+                {last.dispatchedAt ? ` · ${fmtDay(last.dispatchedAt)}` : ''}
+              </span>
+              {last.blockedBy
+                ? <span className="text-ink-faint max-w-[26rem] text-right">Can't be corrected — {blockReason(last.blockedBy)}</span>
+                : <button type="button" onClick={() => startAmend(p)} className="font-semibold text-accent hover:underline whitespace-nowrap">
+                    ✎ Correct these quantities
+                  </button>}
+            </div>
+          )}
+          {correcting && last && (
+            <div className="flex items-start justify-between flex-wrap gap-2 text-xs rounded-lg border border-warn bg-warn-soft px-3 py-2">
+              <span>
+                Correcting invoice <b>{last.invoiceNo}</b> — it keeps its number, and the figures below replace
+                what was recorded. Everything downstream (the PO balance, the receivable) follows.
+              </span>
+              <button type="button" onClick={cancelAmend} className="font-semibold underline whitespace-nowrap">Cancel</button>
+            </div>
+          )}
+          {multi && !correcting && (
             <div className="flex items-end justify-between flex-wrap gap-2 pt-1">
               <div>
                 <h2 className="text-sm font-display font-bold">{p.header.poNumber}</h2>
@@ -330,11 +468,22 @@ export default function PoDispatchDetailPage() {
           <div className="text-sm">
             Shipping <b className="tabular-nums">{totals.units.toLocaleString('en-IN')}</b> units
             {totals.value > 0 && <> · <b className="tabular-nums">{inr(totals.value)}</b></>}
-            {multi && <> across <b>{totals.posWithQty}</b> of {pos.length} POs</>}
+            {multi && !amendPo && <> across <b>{totals.posWithQty}</b> of {pos.length} POs</>}
           </div>
-          <button type="button" onClick={resetToSuggested} className="text-xs text-accent hover:underline">Reset to remaining</button>
+          <button type="button" onClick={resetToSuggested} className="text-xs text-accent hover:underline">
+            {amendPo ? 'Reset to what was recorded' : 'Reset to remaining'}
+          </button>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-3 gap-3">
+          <label className="text-xs text-ink-soft">
+            Dispatch date
+            <input type="date" value={dispatchedAt} max={todayIso}
+              onChange={e => setDispatchedAt(e.target.value)}
+              className="mt-1 w-full border border-line rounded px-2 py-2 text-sm" />
+            {dispatchedAt !== todayIso && (
+              <span className="block mt-0.5 text-[11px] text-warn">Back-dated — the invoice will carry this date too.</span>
+            )}
+          </label>
           <label className="text-xs text-ink-soft">
             E-way bill (optional)
             <input value={ewayBillNo} onChange={e => setEwayBillNo(e.target.value)}
@@ -351,11 +500,14 @@ export default function PoDispatchDetailPage() {
             {totals.over === 1 ? 'One line is' : `${totals.over} lines are`} above what the order still owes — fix the amounts in red.
           </p>
         )}
-        <button type="button" onClick={createInvoices} disabled={dispatching || totals.units <= 0 || totals.over > 0}
+        <button type="button" onClick={amendPo ? submitAmend : createInvoices}
+          disabled={dispatching || totals.units <= 0 || totals.over > 0}
           className="w-full bg-ink text-canvas rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
-          {dispatching
-            ? (totals.posWithQty > 1 ? 'Raising the invoices…' : 'Raising the invoice…')
-            : `Create ${totals.posWithQty > 1 ? `${totals.posWithQty} invoices` : 'invoice'} & dispatch ${totals.units.toLocaleString('en-IN')} units`}
+          {amendPo
+            ? (dispatching ? 'Correcting…' : `Correct to ${totals.units.toLocaleString('en-IN')} units`)
+            : dispatching
+              ? (totals.posWithQty > 1 ? 'Raising the invoices…' : 'Raising the invoice…')
+              : `Create ${totals.posWithQty > 1 ? `${totals.posWithQty} invoices` : 'invoice'} & dispatch ${totals.units.toLocaleString('en-IN')} units`}
         </button>
       </div>
     </div>

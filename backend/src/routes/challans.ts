@@ -14,7 +14,7 @@ import { maybeCompletePoByNumber } from '../services/poExpiry'
 import Invoice from '../models/Invoice'
 import { issueInvoice, snapshotOf } from '../services/invoiceIssue'
 import { renderInvoicePdf, renderInvoicesPdf } from '../services/invoicePdf'
-import { preparePoDispatch, commitPoDispatch, DispatchError, orgGstinOf } from '../services/poInvoiceDispatch'
+import { preparePoDispatch, commitPoDispatch, prepareAmend, commitAmend, DispatchError, orgGstinOf, parseDispatchedAt } from '../services/poInvoiceDispatch'
 import { buildDispatchHistory } from '../services/dispatchHistory'
 import { reReconcilePoGrn, removeGrnDoc, moveGrnDoc } from '../services/grnReceipt'
 import { lineValue } from '../services/grnReconcile'
@@ -652,7 +652,8 @@ router.post('/po-invoice', requireAuth, async (req, res) => {
   try {
     const prepared = await preparePoDispatch(orgId, poNumber, clientGstin, inLines)
     const out = await commitPoDispatch(orgId, prepared, {
-      uid: res.locals.uid, orgGstin: await orgGstinOf(orgId), dispatchedAt: new Date(),
+      uid: res.locals.uid, orgGstin: await orgGstinOf(orgId),
+      dispatchedAt: parseDispatchedAt(req.body?.dispatchedAt),
       ewayBillNo: ewayBillNo || undefined,
     })
     res.json({ ok: true, ...out })
@@ -703,7 +704,8 @@ router.post('/po-invoice-bulk', requireAuth, async (req, res) => {
     for (const [poNumber, lines] of byPo) prepared.push(await preparePoDispatch(orgId, poNumber, clientGstin, lines))
 
     const orgGstin = await orgGstinOf(orgId)
-    const dispatchedAt = new Date()
+    // One stamp for the whole batch: these invoices left on the same lorry on the same day.
+    const dispatchedAt = parseDispatchedAt(req.body?.dispatchedAt)
     const results = []
     for (const p of prepared) {
       try {
@@ -724,10 +726,42 @@ router.post('/po-invoice-bulk', requireAuth, async (req, res) => {
   }
 })
 
+// Correct a dispatch that was keyed in wrong — the typo case: 120 units where 12 were meant.
+// Rewrites the challan lines and the invoice snapshot IN PLACE, keeping the same MS number, and
+// lets every downstream figure recompute off the corrected challan.
+//
+// Permitted only while the invoice provably cannot have been acted on by anyone else: no GRN on the
+// PO, the receivable still 'open', and this is the latest dispatch on that PO. Those guards are what
+// buy the exception to snapshot immutability — see services/poInvoiceDispatch.ts. Once any of them
+// is false the honest fix is a credit note through the CA, and the route says so rather than
+// quietly producing a second document under one number.
+router.post('/po-dispatch/:challanId/amend', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const inLines = Array.isArray(req.body?.lines) ? req.body.lines : []
+  const challanId = String(req.params.challanId ?? '')
+  if (!/^[a-f0-9]{24}$/i.test(challanId)) return res.status(400).json({ error: 'invalid_value' })
+  if (!inLines.length) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const prepared = await prepareAmend(orgId, challanId, inLines)
+    const out = await commitAmend(orgId, prepared, {
+      uid: res.locals.uid,
+      dispatchedAt: req.body?.dispatchedAt != null ? parseDispatchedAt(req.body.dispatchedAt) : undefined,
+      ewayBillNo: typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : undefined,
+    })
+    res.json({ ok: true, ...out })
+  } catch (err) {
+    return dispatchErrorResponse(res, err, '[po-dispatch-amend]', 'amend_failed')
+  }
+})
+
 // Shared error mapping for both dispatch routes — the frontend reads these codes by name.
 function dispatchErrorResponse(res: any, err: unknown, tag: string, fallback: string) {
   if (err instanceof DispatchError) {
-    const status = err.code === 'po_closed' || err.code === 'exceeds_remaining' ? 409 : 400
+    // 404 = it isn't there; 409 = it's there but its current state forbids this; 400 = bad input.
+    const NOT_FOUND = ['challan_not_found', 'amend_no_invoice']
+    const CONFLICT = ['po_closed', 'exceeds_remaining', 'amend_grn_received', 'amend_ar_settled', 'amend_not_latest', 'amend_not_single_po']
+    const status = NOT_FOUND.includes(err.code) ? 404 : CONFLICT.includes(err.code) ? 409 : 400
     return res.status(status).json({ error: err.code, ...err.detail })
   }
   if (err instanceof Error && err.message === 'po_not_found') return res.status(404).json({ error: 'po_not_found' })

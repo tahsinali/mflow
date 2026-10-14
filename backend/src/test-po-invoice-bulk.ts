@@ -153,6 +153,32 @@ describe('POST /api/challans/po-invoice-bulk', () => {
     expect((await PoDraft.findOne({ orgId: org, poNumber: 'CLOSE-PART' }))!.get('status')).toBe('created')
   })
 
+  it('back-dates the dispatch and the invoice with it, and refuses a future date', async () => {
+    const org = await seedOrg()
+    await seedPo(org, 'DATE-A')
+    const past = '2026-09-30'
+    const ok = await as(op(org)).post('/api/challans/po-invoice-bulk').send({
+      clientGstin: GST, dispatchedAt: past,
+      pos: [{ poNumber: 'DATE-A', lines: [{ clientSku: '783207', units: 5 }] }],
+    })
+    expect(ok.status).toBe(200)
+    const ch = await Challan.findOne({ orgId: org, poNumbers: 'DATE-A' }).lean() as any
+    expect(new Date(ch.dispatchedAt).toISOString().slice(0, 10)).toBe(past)
+    // The invoice carries the same date — the document must say when the goods actually went.
+    const inv = await Invoice.findOne({ orgId: org, poNumber: 'DATE-A' }).lean() as any
+    expect(new Date(inv.invoiceDate).toISOString().slice(0, 10)).toBe(past)
+
+    await seedPo(org, 'DATE-B')
+    const future = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)
+    const bad = await as(op(org)).post('/api/challans/po-invoice-bulk').send({
+      clientGstin: GST, dispatchedAt: future,
+      pos: [{ poNumber: 'DATE-B', lines: [{ clientSku: '783207', units: 5 }] }],
+    })
+    expect(bad.status).toBe(400)
+    expect(bad.body.error).toBe('future_dispatch_date')
+    expect(await Invoice.countDocuments({ orgId: org, poNumber: 'DATE-B' })).toBe(0)
+  })
+
   it('rejects a junk or foreign invoice id on the combined pdf', async () => {
     const org = await seedOrg()
     await seedPo(org, 'PDFSEC-A')
