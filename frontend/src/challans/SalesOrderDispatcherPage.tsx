@@ -54,27 +54,34 @@ const tripOf = (t: Triple, b: Basis) => b === 'value' ? t.value : b === 'kg' ? t
 const pct = (r: number | null) => r == null ? '—' : `${(r * 100).toFixed(2)}%`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'
 // [from, to] in ms for a window preset; null bound = open-ended. Custom is handled by the caller.
-// Narrow, CLOSED (both ends bounded) presets on purpose — `to` must never be left null/open-ended here.
-// An open upper bound doesn't just widen the display: GRN Reconciliation's "what's due" fallback (server
-// side, includeUndispatchedInWindow) counts an undispatched PO as in-window whenever its target date is
-// after `from` with no upper cap — so "Today" with to:null silently swept in every future-dated open PO
-// too, which is most of them, and defeated the whole point of a narrow window. Bounding `to` at "now" is
-// what actually lets the server skip work for POs outside the window instead of just hiding them client-side.
+// Narrow, CLOSED (both ends bounded) presets on purpose — see the note inside on why.
 // 'all' is the one deliberate exception — no bound on either end sends buildDispatchHistory unwindowed,
 // which is the only way to see every PO regardless of dispatch/target date (an org-wide fetch, not a scan
 // avoided by a window — it's already scoped to relevant POs either way).
 function windowRange(w: Win, now: number): { from: number | null; to: number | null } {
   if (w === 'custom' || w === 'all') return { from: null, to: null }
   const d = new Date(now)
-  const todayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const dayStart = (offset: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset).getTime()
+  const dayEnd = (offset: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset, 23, 59, 59, 999).getTime()
+  // Every window ends at END OF DAY, never at `now`. A PO's dispatchTargetDate is not a date-only
+  // value — services/poDates.ts deliberately stamps a bare YYYY-MM-DD at 1:00 PM IST so downstream
+  // signals don't read it as midnight. With `to` pinned at the current time, a PO due TODAY sat
+  // after the upper bound until 1 PM, so "Today" was empty every morning and the day's orders only
+  // appeared after lunch. End-of-day keeps the window closed and narrow (the reason `to` must never
+  // be left null — see below); it just stops the clock from cutting the current day in half.
+  //
+  // `to` must stay BOUNDED. An open upper bound doesn't only widen the display: GRN Reconciliation's
+  // "what's due" fallback (server side, includeUndispatchedInWindow) counts an undispatched PO as
+  // in-window whenever its target date is after `from` with no upper cap — so "Today" with to:null
+  // silently swept in every future-dated open PO, which is most of them, and defeated the whole
+  // point of a narrow window. A closed `to` is what lets the server skip POs outside the window
+  // instead of just hiding them client-side.
+  //
   // Last/Next 7 days both include today — 7 calendar days total, so the other 6 days run
   // backward/forward from today's own date, not from "today" as a 7th day tacked on.
-  if (w === 'd7') return { from: new Date(d.getFullYear(), d.getMonth(), d.getDate() - 6).getTime(), to: now }
-  if (w === 'next7') {
-    const endDay = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6)
-    return { from: todayStart, to: new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate(), 23, 59, 59, 999).getTime() }
-  }
-  return { from: todayStart, to: now }
+  if (w === 'd7') return { from: dayStart(-6), to: dayEnd(0) }
+  if (w === 'next7') return { from: dayStart(0), to: dayEnd(6) }
+  return { from: dayStart(0), to: dayEnd(0) }
 }
 const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 // Translate a commit/move error code into operator-facing text. Anything unrecognised falls back to the raw code.
