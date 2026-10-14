@@ -35,7 +35,8 @@ const revisedPo = (lines: RawPoLine[], overrides: Partial<RevisedPo> = {}): Revi
 })
 
 // A run holding ONE member PO. `lines` are the determined production lines (what Create built jobs from).
-async function seedRun(status: string, opts: {
+type RunStatus = 'buffering' | 'review' | 'created' | 'completed'
+async function seedRun(status: RunStatus, opts: {
   memberLines?: RawPoLine[]; lines?: any[]; poNumber?: string
 } = {}) {
   const memberLines = opts.memberLines ?? [line('ATTA-1KG', 216)]
@@ -55,7 +56,7 @@ async function seedRun(status: string, opts: {
 
 const confirmSku = (clientSku: string, label = 'Sharbati Atta 1kg') => ClientSkuMapping.create({
   orgId: ORG, clientGstin: GST, clientSku, productLabel: label, grainVariety: 'sharbati',
-  packSizeGrams: 1000, packForm: 'pouch', productionMode: 'in_house', status: 'confirmed', createdBy: 'seed',
+  packSizeGrams: 1000, packForm: 'pouch', productionMode: 'in_house', status: 'confirmed',
 })
 
 beforeEach(async () => {
@@ -250,7 +251,7 @@ describe('applyPoRevision — live run', () => {
     await confirmSku('ATTA-1KG')
     await ClientSkuMapping.create({
       orgId: ORG, clientGstin: GST, clientSku: 'ATTA-5KG', productLabel: 'Sharbati Atta 5kg',
-      grainVariety: 'sharbati', packSizeGrams: 5000, status: 'pending', createdBy: 'seed',
+      grainVariety: 'sharbati', packSizeGrams: 5000, status: 'pending',
     })
     const { draft } = await seedCreatedRun()
     const r = await applyPoRevision(ORG, draft, revisedPo([line('ATTA-1KG', 216), line('ATTA-5KG', 40, 240, 'Sharbati Atta 5kg')]), 'inbound-email')
