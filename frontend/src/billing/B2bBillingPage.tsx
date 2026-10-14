@@ -83,6 +83,8 @@ function periodRange(p: Period, customFrom: string, customTo: string): { from: s
 export default function B2bBillingPage() {
   const [rows, setRows] = useState<Row[]>([])
   const [undated, setUndated] = useState<Undated[]>([])
+  // Period-independent per-PO totals (keyed by canonical MFlow PO number) for the group headers.
+  const [poTotals, setPoTotals] = useState<Record<string, { ordered: number; grnToDate: number }>>({})
   const [loaded, setLoaded] = useState(false)
   const [err, setErr] = useState('')
   const [period, setPeriod] = useStickyState('billing.period', 'this_month') as [Period, (v: Period) => void]
@@ -101,8 +103,8 @@ export default function B2bBillingPage() {
     if (!range) return
     setErr('')
     try {
-      const r = await apiGet<{ rows: Row[]; undated: Undated[] }>(`/billing/register?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`)
-      setRows(r.rows); setUndated(r.undated)
+      const r = await apiGet<{ rows: Row[]; undated: Undated[]; poTotals?: Record<string, { ordered: number; grnToDate: number }> }>(`/billing/register?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`)
+      setRows(r.rows); setUndated(r.undated); setPoTotals(r.poTotals ?? {})
     } catch { setErr('Could not load the billing register.') }
     finally { setLoaded(true) }
   }, [range])
@@ -143,6 +145,35 @@ export default function B2bBillingPage() {
       check: filtered.filter(r => r.amountMismatch || r.unpricedLines > 0).length,
     }
   }, [filtered])
+  // Invoice rows grouped by PO, so a PO's invoices read together. Key = the canonical MFlow PO number(s) when the PO is
+  // in MFlow, else the printed PO number(s), else "no PO". Groups newest-first by their latest invoice; rows oldest-first
+  // inside, so a PO reads in the order it shipped. The header's "GRNed to date" is lifetime (all GRNs filed against the
+  // PO, any period), because a PO's invoices often straddle the period picked here.
+  const groups = useMemo(() => {
+    const m = new Map<string, { key: string; pos: string[]; canon: string[]; rows: Row[] }>()
+    for (const r of filtered) {
+      const canon = r.orderedPos.map(p => p.poNumber).sort()
+      const pos = canon.length ? canon : [...r.poNumbers].sort()
+      const key = pos.length ? pos.join('|') : '__none__'
+      const g = m.get(key) ?? { key, pos, canon, rows: [] }
+      g.rows.push(r); m.set(key, g)
+    }
+    const sum = (xs: (number | null)[]) => xs.reduce<number>((s, x) => s + (x ?? 0), 0)
+    return [...m.values()].map(g => {
+      const rowsAsc = [...g.rows].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || (a.invoiceNo ?? '').localeCompare(b.invoiceNo ?? ''))
+      const known = g.canon.filter(p => poTotals[p])
+      const ordered = known.length ? sum(known.map(p => poTotals[p].ordered)) : null
+      const grnToDate = known.length ? sum(known.map(p => poTotals[p].grnToDate)) : null
+      return {
+        ...g, rows: rowsAsc, latest: rowsAsc[rowsAsc.length - 1]?.date ?? '',
+        ordered, grnToDate,
+        invoiced: sum(g.rows.map(r => r.invoiceValue)), grn: sum(g.rows.map(r => r.grnValue)), variance: sum(g.rows.map(r => r.variance)),
+        anyInvoice: g.rows.some(r => r.invoiceValue != null), anyGrn: g.rows.some(r => r.grnValue != null), anyVar: g.rows.some(r => r.variance != null),
+        channel: g.rows[0].channel, customer: g.rows[0].customer, clientName: g.rows[0].clientName, clientGstin: g.rows[0].clientGstin,
+      }
+    }).sort((a, b) => b.latest.localeCompare(a.latest) || a.key.localeCompare(b.key))
+  }, [filtered, poTotals])
+
   // Per-channel GRN split ignores the channel filter on purpose: the whole picture stays one glance away.
   const byChannel = useMemo(() => {
     const m = new Map<string, number>()
@@ -256,10 +287,31 @@ export default function B2bBillingPage() {
           <thead><tr>
             <th className={th}>Invoice date</th><th className={th}>Invoice no.</th><th className={th}>PO no.</th>
             <th className={th}>Channel</th><th className={th}>Customer</th>
-            <th className={thNum} title="Full ordered value of the PO(s) behind this invoice, incl GST — repeats on every invoice of the same PO">Ordered ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>GRN ₹</th><th className={thNum}>Var ₹</th><th className={th}>Status</th>
+            <th className={thNum} title="Full ordered value of the PO, incl GST — shown once, on the PO's header row">Ordered ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>GRN ₹</th><th className={thNum}>Var ₹</th><th className={th}>Status</th>
           </tr></thead>
           <tbody>
-            {filtered.map(r => (
+            {groups.map(g => (
+              <Fragment key={g.key}>
+              <tr className="bg-surface-alt">
+                <td className={`${td} whitespace-nowrap`} colSpan={3}>
+                  {g.pos.length
+                    ? <span className="font-semibold">{g.pos.join(', ')}</span>
+                    : <span className="font-semibold text-ink-soft">No PO on the GRN or dispatch</span>}
+                  <span className="ml-2 text-[11px] text-ink-faint">{g.rows.length} invoice{g.rows.length === 1 ? '' : 's'} in period</span>
+                </td>
+                <td className={`${td} whitespace-nowrap ${g.channel ? '' : 'text-warn'}`}>{channelLabel(g.channel)}</td>
+                <td className={`${td} max-w-[14rem] truncate`} title={g.clientName ?? g.clientGstin}>{g.customer}</td>
+                <td className={`${tdNum} font-semibold`}>{inr(g.ordered)}</td>
+                <td className={`${tdNum} font-semibold`}>{g.anyInvoice ? inr(g.invoiced) : '—'}</td>
+                <td className={`${tdNum} font-semibold`}>{g.anyGrn ? inr(g.grn) : '—'}</td>
+                <td className={`${tdNum} font-semibold ${g.variance ? 'text-bad' : ''}`}>{g.anyVar ? inr(g.variance) : '—'}</td>
+                <td className={`${td} whitespace-nowrap text-xs`}>
+                  {g.grnToDate != null && g.ordered
+                    ? <span title="Every GRN filed against this PO, in any period">GRNed to date <b>{inr(g.grnToDate)}</b> · {Math.round((g.grnToDate / g.ordered) * 100)}%</span>
+                    : null}
+                </td>
+              </tr>
+              {g.rows.map(r => (
               <Fragment key={r.rowId}>
               <tr>
                 <td className={`${td} whitespace-nowrap`} title={dateHint[r.dateSource]}>
@@ -273,10 +325,9 @@ export default function B2bBillingPage() {
                   {r.invoiceNoSource === 'grn' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice number read off the client's GRN copy">from GRN</span>}
                   {r.invoiceNoSource === 'credit_note' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice number entered on the Credit Notes screen">from credit note</span>}
                 </td>
-                <td className={`${td} whitespace-nowrap`}>{r.poNumbers.join(', ') || '—'}</td>
-                <td className={`${td} whitespace-nowrap ${r.channel ? '' : 'text-warn'}`}>{channelLabel(r.channel)}</td>
-                <td className={`${td} max-w-[14rem] truncate`} title={r.clientName ?? r.clientGstin}>{r.customer}</td>
-                <td className={`${tdNum} text-ink-soft`}>{r.orderedValue == null ? '—' : inr(r.orderedValue)}</td>
+                {/* PO, channel, customer and Ordered live on the group header above. */}
+                <td className={td} colSpan={3}></td>
+                <td className={td}></td>
                 <td className={tdNum}>{inr(r.invoiceValue)}</td>
                 <td className={`${tdNum} font-semibold`}>
                   {inr(r.grnValue)}
@@ -299,6 +350,8 @@ export default function B2bBillingPage() {
                 </td></tr>
               )}
               </Fragment>
+              ))}
+              </Fragment>
             ))}
             {loaded && !filtered.length && (
               <tr><td colSpan={10} className={`${td} text-center text-ink-faint py-6`}>No invoices match.</td></tr>
@@ -306,7 +359,7 @@ export default function B2bBillingPage() {
           </tbody>
           {filtered.length > 0 && (
             <tfoot><tr className="font-bold">
-              <td className={td} colSpan={5}>Total ({filtered.length})</td>
+              <td className={td} colSpan={5}>Total ({groups.length} PO{groups.length === 1 ? '' : 's'}, {filtered.length} invoice{filtered.length === 1 ? '' : 's'})</td>
               <td className={tdNum} title="Each PO counted once">{inr(totals.ordered)}</td>
               <td className={tdNum}>{inr(totals.invoiced)}</td>
               <td className={tdNum}>{inr(totals.grn)}</td>

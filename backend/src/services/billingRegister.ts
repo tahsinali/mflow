@@ -82,7 +82,11 @@ function unionFind() {
   return { find, union: (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb) } }
 }
 
-export async function buildBillingRegister(orgId: string, from: Date, to: Date): Promise<{ rows: RegisterRow[]; undated: UndatedLine[] }> {
+// Per-PO, period-INDEPENDENT totals for the page's PO group headers: "how much of this PO has been GRNed" can't be
+// read off the window's rows when a PO's invoices span periods.
+export interface PoTotals { ordered: number; grnToDate: number }
+
+export async function buildBillingRegister(orgId: string, from: Date, to: Date): Promise<{ rows: RegisterRow[]; undated: UndatedLine[]; poTotals: Record<string, PoTotals> }> {
   const fromDay = istDay(from), toDay = istDay(to)
   const inWindow = (d: string | null) => d != null && d >= fromDay && d < toDay
   const notTest = { isTest: { $ne: true } }
@@ -315,7 +319,10 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       invoiceNo: l.invoiceNo ?? null, clientSku: l.clientSku, qty: Number(l.qty) || 0, value: l.value ?? null,
     })
   })
-  return { rows, undated }
+  const poTotals: Record<string, PoTotals> = {}
+  const grnByPo = await grnToDateByPo(orgId, [...orderedByPo.value.keys()])
+  for (const [po, ordered] of orderedByPo.value) poTotals[po] = { ordered, grnToDate: grnByPo.get(po) ?? 0 }
+  return { rows, undated, poTotals }
 }
 
 // GST-inclusive ordered value per client PO number, read from the live PO (sourcePos is rewritten in place by PO
@@ -339,4 +346,19 @@ async function orderedValueByPo(orgId: string, poNumbers: string[], knownPos: st
     }
   }
   return { value, resolve: (p: string) => { const c = resolved.get(p) ?? p; return value.has(c) ? c : null } }
+}
+
+// Lifetime GRN value per MFlow PO: every non-test GRN filed against it (GrnDocument.poNumber), or — when filing found
+// no PO — whose printed PO number is that PO. Same per-line value the register rows use; unpriced lines count ₹0.
+async function grnToDateByPo(orgId: string, poNumbers: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  if (!poNumbers.length) return out
+  const docs = await GrnDocument.find({ orgId, isTest: { $ne: true }, $or: [
+    { poNumber: { $in: poNumbers } }, { poNumber: null, parsedPoNumber: { $in: poNumbers } },
+  ] }).select('poNumber parsedPoNumber lines.value').lean() as any[]
+  for (const d of docs) {
+    const po = d.poNumber ?? d.parsedPoNumber
+    out.set(po, r2((out.get(po) ?? 0) + (d.lines ?? []).reduce((s: number, l: any) => s + (l.value ?? 0), 0)))
+  }
+  return out
 }

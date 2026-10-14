@@ -228,4 +228,16 @@ describe('register: a GRN receipting two dispatches (Noice shape)', () => {
     expect(by('MS/0412')).toMatchObject({ orderedValue: 2100 })
     expect(by('MS/0413')).toMatchObject({ orderedValue: null, orderedPos: [] })
   })
+
+  // poTotals.grnToDate is LIFETIME: a GRN filed against the PO counts even when its invoice is outside the period.
+  test('poTotals: ordered + lifetime GRN-to-date per PO, independent of the period', async () => {
+    const o = await makeOrg()
+    await PoDraft.create({ orgId: o, clientName: 'Firstclub', status: 'created', createdBy: 's', poNumber: 'PO1', lines: [],
+      sourcePos: [{ poNumber: 'PO1', lines: [{ clientSku: 'S1', qty: 20, unitPrice: 100, gstRate: 5 }] }] })
+    await challan(o, 'PO1', 'MS/0411', 10, '2026-09-02T10:00:00+05:30')
+    await doc(o, 'h1', { poNumber: 'PO1', lines: [line('MS0411', '02/09/2026', 10)] })   // Sep
+    await doc(o, 'h2', { poNumber: 'PO1', lines: [line('MS/0499', '03/10/2026', 4)] })   // Oct — outside the Sep window
+    const res = await as(pm(o)).get(`/api/billing/register?${RANGE}`)
+    expect(res.body.poTotals).toEqual({ PO1: { ordered: 2100, grnToDate: 1470 } })
+  })
 })
