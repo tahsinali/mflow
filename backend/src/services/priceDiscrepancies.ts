@@ -24,7 +24,7 @@ export interface PriceDiscrepancy {
   masterPrice: number
   poPrice: number            // the most recent PO's price for this SKU
   difference: number         // poPrice - masterPrice
-  poNumbers: string[]        // every open PO quoting the differing price, newest first
+  poNumbers: string[]        // every open PO quoting the latest price, newest first
 }
 
 // One row per client+SKU, not per PO line: the same SKU repeats across many POs with the same gap, and
@@ -36,7 +36,11 @@ export async function listPriceDiscrepancies(orgId: string): Promise<PriceDiscre
       .select('poNumber clientName clientGstin sourcePos lines createdAt').sort({ createdAt: -1 }).lean(),
   ])
   const masterByKey = new Map((maps as any[]).map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
-  const byKey = new Map<string, PriceDiscrepancy>()
+  // Only the LATEST quote per SKU is compared with the master. Open POs can quote different prices
+  // (a price moved between orders); comparing every one of them made the row circular — adopt the new
+  // price and an older PO at the old price was flagged, adopt that and the newer one was. Older POs
+  // still invoice at their own price; the master only has to agree with the current one.
+  const latest = new Map<string, { price: number; d: any; poNumbers: string[] }>()
 
   for (const d of drafts as any[]) {
     const members = (d.sourcePos ?? []).length
@@ -46,31 +50,35 @@ export async function listPriceDiscrepancies(orgId: string): Promise<PriceDiscre
       const gstin = sp.clientGstin ?? d.clientGstin
       for (const l of (sp.lines ?? [])) {
         if (l?.unitPrice == null || !l.clientSku) continue
-        const master: any = masterByKey.get(`${gstin}::${l.clientSku}`)
-        // No master price is a different problem (nothing to disagree with) and belongs to SKU setup.
-        if (!master || master.nlc == null) continue
-        const poPrice = r2(Number(l.unitPrice))
-        const masterPrice = r2(Number(master.nlc))
-        if (Math.abs(poPrice - masterPrice) < PRICE_MATCH_TOLERANCE) continue
-
         const key = `${gstin}::${l.clientSku}`
-        const existing = byKey.get(key)
-        if (existing) {
-          // Drafts are newest-first, so the first price seen is the latest quote; later POs only add
-          // their number to the trail.
-          if (!existing.poNumbers.includes(sp.poNumber)) existing.poNumbers.push(sp.poNumber)
-          continue
+        const poPrice = r2(Number(l.unitPrice))
+        const seen = latest.get(key)
+        // Drafts are newest-first, so the first price seen is the latest quote; later POs at that same
+        // price only add their number to the trail.
+        if (!seen) latest.set(key, { price: poPrice, d, poNumbers: [sp.poNumber] })
+        else if (Math.abs(seen.price - poPrice) < PRICE_MATCH_TOLERANCE && !seen.poNumbers.includes(sp.poNumber)) {
+          seen.poNumbers.push(sp.poNumber)
         }
-        byKey.set(key, {
-          clientGstin: gstin, clientName: d.clientName ?? null, clientSku: l.clientSku,
-          productLabel: master.productLabel ?? null,
-          masterPrice, poPrice, difference: r2(poPrice - masterPrice), poNumbers: [sp.poNumber],
-        })
       }
     }
   }
+
+  const out: PriceDiscrepancy[] = []
+  for (const [key, q] of latest) {
+    const master: any = masterByKey.get(key)
+    // No master price is a different problem (nothing to disagree with) and belongs to SKU setup.
+    if (!master || master.nlc == null) continue
+    const masterPrice = r2(Number(master.nlc))
+    if (Math.abs(q.price - masterPrice) < PRICE_MATCH_TOLERANCE) continue
+    const [clientGstin, clientSku] = key.split('::')
+    out.push({
+      clientGstin, clientName: q.d.clientName ?? null, clientSku,
+      productLabel: master.productLabel ?? null,
+      masterPrice, poPrice: q.price, difference: r2(q.price - masterPrice), poNumbers: q.poNumbers,
+    })
+  }
   // Biggest gaps first — that is the order someone wants to work through them in.
-  return [...byKey.values()].sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference))
+  return out.sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference))
 }
 
 // Take the PO's price onto the master. The SKU keeps its confirmed status for everything else about
