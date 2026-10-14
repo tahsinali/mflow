@@ -314,7 +314,8 @@ export default function B2bBillingPage() {
               {g.rows.map(r => (
               <Fragment key={r.rowId}>
               <tr>
-                <td className={`${td} whitespace-nowrap`} title={dateHint[r.dateSource]}>
+                {/* Indented under its PO header: own padding (not `td`'s px-3) so the indent can't lose a class-order fight. */}
+                <td className="pl-8 pr-3 py-2 text-sm border-t border-line whitespace-nowrap" title={dateHint[r.dateSource]}>
                   {fmtDay(r.date)}
                   {r.dateSource !== 'invoice' && <span className="ml-1 text-[10px] text-ink-faint">{r.dateSource === 'grn' ? 'GRN date' : 'dispatch'}</span>}
                 </td>
