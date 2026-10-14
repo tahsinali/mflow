@@ -3,7 +3,7 @@ import { connectDB } from './db'
 import ClientSkuMapping from './models/ClientSkuMapping'
 import { as, makeOrg, makePoDraft } from './test/http'
 
-// GET /po/list backs the SO Analyzer (frontend/src/po/PoListPage.tsx). Locks in: (a) the lean +
+// GET /po/list backs the Sales Orders page (frontend/src/po/PoListPage.tsx). Locks in: (a) the lean +
 // projected query returns the same shape the client expects, (b) status grouping still resolves
 // 'completed' correctly (the analyzer's new default filter), and (c) the shortLabel join still works.
 
@@ -33,5 +33,22 @@ describe('GET /po/list', () => {
     const active = await as(pm).get('/api/po/list?status=active')
     expect(active.status).toBe(200)
     expect(active.body.map((d: any) => d.poNumber)).toEqual(['PO-OPEN'])
+  })
+
+  // ₹ is plant_manager-only: other viewers get units + weight, with prices nulled server-side.
+  it('redacts unitPrice and totalRevenue for non-plant_manager viewers', async () => {
+    const org = 'org-po-list-redact'
+    await makeOrg(org)
+    await makePoDraft(org, { poNumber: 'PO-R', status: 'review', lines: [{ clientSku: 'X', qty: 4, unitPrice: 25 }] })
+    for (const role of ['supervisor', 'ops_manager']) {
+      const r = await as({ roles: [role], orgId: org, uid: `uid-${role}` }).get('/api/po/list?status=active')
+      expect(r.status).toBe(200)
+      expect(r.body[0]).toMatchObject({ poNumber: 'PO-R', totalUnits: 4, totalRevenue: null })
+      expect(r.body[0].lines[0].unitPrice).toBeNull()
+    }
+    const pmView = await as({ roles: ['plant_manager'], orgId: org, uid: 'uid-pm2' }).get('/api/po/list?status=active')
+    expect(pmView.body[0]).toMatchObject({ totalRevenue: 100 })
+    const floor = await as({ roles: ['packer'], orgId: org, uid: 'uid-pk' }).get('/api/po/list')
+    expect(floor.status).toBe(403)
   })
 })

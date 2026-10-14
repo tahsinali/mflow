@@ -243,10 +243,9 @@ router.post('/promote-buffered', async (req, res) => {
 })
 
 // Distinct client names for the browse-page filter dropdown.
-// SO Analyzer (frontend Money page) — revenue/₹ breakdown, plant_manager-only regardless of who
-// else can view/upload POs elsewhere in the app.
+// Sales Orders page (frontend My Work) — open to VIEW_ROLES; only plant_manager sees ₹ (see /list).
 router.get('/clients', requireAuth, async (_req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const names = (await PoDraft.distinct('clientName', { orgId: res.locals.orgId, status: { $ne: 'discarded' } }))
     .filter((n): n is string => !!n && n.trim().length > 0)
     .sort((a, b) => a.localeCompare(b))
@@ -262,7 +261,10 @@ const STATUS_GROUPS: Record<string, string[]> = {
   all: ['buffering', 'review', 'created', 'expired', 'completed'],
 }
 router.get('/list', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  // ₹ is analytics money here (selling value across the order book) → plant_manager only. Everyone
+  // else gets units + weight: unitPrice and totalRevenue go out as null, never computed client-side.
+  const showMoney = hasRole(res, 'plant_manager')
   const q: any = { orgId: res.locals.orgId }
   const statusKey = String(req.query.status ?? 'active')
   if (statusKey === 'expired' || statusKey === 'pastdue') {
@@ -287,7 +289,7 @@ router.get('/list', requireAuth, async (req, res) => {
     if (to && !isNaN(to.getTime())) { to.setHours(23, 59, 59, 999); q.dispatchTargetDate.$lte = to }
   }
   // .lean() + a field projection: this route only ever reads/formats (no draft.get(...) mutation path
-  // needed), and the analyzer's default view (status=completed) is the org's whole closed-out PO
+  // needed), and the Completed view (status=completed) is the org's whole closed-out PO
   // archive — the heaviest, ever-growing group. Skipping Mongoose document hydration + the unused
   // sourcePos/recommendation/demandSummary fields is what keeps this page fast as that archive grows.
   const drafts = await PoDraft.find(q).sort({ dispatchTargetDate: -1, createdAt: -1 }).limit(200)
@@ -302,10 +304,10 @@ router.get('/list', requireAuth, async (req, res) => {
   res.json(drafts.map((d: any) => {
     const lines = (d.lines as any[]).map(l => ({
       clientSku: l.clientSku, productLabel: l.productLabel, shortLabel: shortBySku.get(l.clientSku) ?? null,
-      grainVariety: l.grainVariety, qty: l.qty, unitPrice: l.unitPrice ?? null, packSizeGrams: l.packSizeGrams ?? null,
+      grainVariety: l.grainVariety, qty: l.qty, unitPrice: showMoney ? (l.unitPrice ?? null) : null, packSizeGrams: l.packSizeGrams ?? null,
     }))
     const totalUnits = lines.reduce((s, l) => s + (l.qty || 0), 0)
-    const totalRevenue = lines.reduce((s, l) => s + (l.qty || 0) * (l.unitPrice || 0), 0)
+    const totalRevenue = showMoney ? lines.reduce((s, l) => s + (l.qty || 0) * (l.unitPrice || 0), 0) : null
     return {
       _id: String(d._id), poNumber: d.poNumber, clientName: d.clientName,
       status: d.status, dispatchTargetDate: d.dispatchTargetDate, poExpiryDate: d.poExpiryDate,

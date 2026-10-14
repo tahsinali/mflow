@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiGet } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
 import { ChartCard } from './poCharts'
 
 interface ListLine { clientSku: string; productLabel?: string; shortLabel?: string | null; grainVariety?: string | null; qty: number; unitPrice?: number | null; packSizeGrams?: number | null }
 interface ListPo {
   _id: string; poNumber?: string; clientName?: string; status: string
   dispatchTargetDate?: string | null; poExpiryDate?: string | null; createdAt?: string
-  lineCount: number; totalUnits: number; totalRevenue: number; lines: ListLine[]
+  lineCount: number; totalUnits: number; totalRevenue: number | null; lines: ListLine[]
 }
 
 type StatusGroup = 'active' | 'expired' | 'completed' | 'all'
@@ -21,7 +22,13 @@ const STATUS_CLS: Record<string, string> = {
   expired: 'bg-bad-soft text-bad', completed: 'bg-line text-ink-soft',
 }
 const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
-const todayISO = () => new Date().toISOString().slice(0, 10)
+// IST calendar date (YYYY-MM-DD), `days` from today — the mill's day, not UTC's.
+const istISO = (days = 0) => new Date(Date.now() + days * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+const todayISO = () => istISO()
+// Default view: what is due out the door this coming week, across every client.
+const DEFAULT_STATUS: StatusGroup = 'active'
+const defaultFrom = () => istISO()
+const defaultTo = () => istISO(7)
 // Expired = still open (review/created) but past its expiry date. Derived from the date, not a status:
 // expiry doesn't close a PO, so it stays fully workable — extend the date or close it by hand.
 const isExpired = (po: { status: string; poExpiryDate?: string | null }) =>
@@ -39,13 +46,17 @@ const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
 
 export default function PoListPage() {
   const nav = useNavigate()
+  const { user } = useAuth()
+  // ₹ is plant_manager-only; the backend already sends prices as null for everyone else, this just
+  // drops the ₹ tile/chart/row text instead of showing ₹0.
+  const showMoney = !!user?.roles.includes('plant_manager')
+  // The drill-down (GET /po/:id) is manager-only, so a supervisor's rows are not links.
+  const canOpen = !!user && (['plant_manager', 'ops_manager'] as const).some(r => user.roles.includes(r))
   const [clients, setClients] = useState<string[]>([])
   const [client, setClient] = useState('')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  // Defaults to Completed: this page is a read-only analyzer over the PO archive, and "what already
-  // shipped" is the common question — not the small in-flight "active" set (that lives on Dispatcher).
-  const [status, setStatus] = useState<StatusGroup>('completed')
+  const [from, setFrom] = useState(defaultFrom)
+  const [to, setTo] = useState(defaultTo)
+  const [status, setStatus] = useState<StatusGroup>(DEFAULT_STATUS)
   const [pos, setPos] = useState<ListPo[]>([])
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -112,9 +123,9 @@ export default function PoListPage() {
           <input type="date" className={`${sel} w-full mt-0.5`} value={from} onChange={e => setFrom(e.target.value)} /></label>
         <label className="text-xs font-medium text-ink-soft">Dispatch to
           <input type="date" className={`${sel} w-full mt-0.5`} value={to} onChange={e => setTo(e.target.value)} /></label>
-        {(client || from || to || status !== 'completed') && (
-          <button onClick={() => { setClient(''); setFrom(''); setTo(''); setStatus('completed') }}
-            className="col-span-2 sm:col-span-4 text-xs text-ink-soft text-left">Clear filters</button>
+        {(client || from !== defaultFrom() || to !== defaultTo() || status !== DEFAULT_STATUS) && (
+          <button onClick={() => { setClient(''); setFrom(defaultFrom()); setTo(defaultTo()); setStatus(DEFAULT_STATUS) }}
+            className="col-span-2 sm:col-span-4 text-xs text-ink-soft text-left">Reset filters</button>
         )}
       </div>
 
@@ -125,15 +136,15 @@ export default function PoListPage() {
         <div><p className="text-lg font-semibold text-ink">{pos.length}</p><p className="text-[11px] text-ink-faint">Sales Orders</p></div>
         <div><p className="text-lg font-semibold text-ink">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-ink-faint">units</p></div>
         <div><p className="text-lg font-semibold text-ink">{Math.round(totalWeightKg).toLocaleString('en-IN')}</p><p className="text-[11px] text-ink-faint">kg</p></div>
-        <div><p className="text-lg font-semibold text-ink">{inr(totalRevenue)}</p><p className="text-[11px] text-ink-faint">value</p></div>
+        {showMoney && <div><p className="text-lg font-semibold text-ink">{inr(totalRevenue)}</p><p className="text-[11px] text-ink-faint">value</p></div>}
       </div>
 
       {/* Charts */}
       {pos.length > 0 && (
         <div className="grid grid-cols-1 gap-3 [&>*]:min-w-0">
           <ChartCard title="By units (SKU mix)" data={unitsData} fmt={v => `${v.toLocaleString('en-IN')} units`} />
-          <ChartCard title="By selling value" data={revenueData} fmt={v => inr(v)}
-            footer={unpricedUnits > 0 ? `${unpricedUnits.toLocaleString('en-IN')} units have no price — excluded` : undefined} />
+          {showMoney && <ChartCard title="By selling value" data={revenueData} fmt={v => inr(v)}
+            footer={unpricedUnits > 0 ? `${unpricedUnits.toLocaleString('en-IN')} units have no price — excluded` : undefined} />}
           <ChartCard title="By weight (kg)" data={weightData} fmt={v => `${v.toLocaleString('en-IN')} kg`}
             footer={unweighedUnits > 0 ? `${unweighedUnits.toLocaleString('en-IN')} units have no pack size — excluded` : undefined} />
         </div>
@@ -144,8 +155,9 @@ export default function PoListPage() {
       {!loading && pos.length === 0 && <p className="text-sm text-ink-faint">No Sales Orders match these filters.</p>}
       <div className="space-y-2">
         {pos.map(po => (
-          <button key={po._id} onClick={() => nav(`/po/review/${po._id}?from=analyzer`)}
-            className="w-full bg-surface rounded-lg shadow-sm p-3 text-left hover:bg-surface-alt">
+          <button key={po._id} onClick={canOpen ? () => nav(`/po/review/${po._id}?from=analyzer`) : undefined}
+            disabled={!canOpen}
+            className={`w-full bg-surface rounded-lg shadow-sm p-3 text-left ${canOpen ? 'hover:bg-surface-alt' : 'cursor-default'}`}>
             <div className="flex justify-between items-baseline gap-2">
               <span className="text-sm font-medium text-ink truncate">{po.poNumber || '(no PO#)'}</span>
               <span className="shrink-0 flex items-center gap-1">
@@ -154,7 +166,7 @@ export default function PoListPage() {
               </span>
             </div>
             <p className="text-xs text-ink-faint">{po.clientName} · dispatch {dateVal(po.dispatchTargetDate)}</p>
-            <p className="text-[11px] text-ink-faint mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
+            <p className="text-[11px] text-ink-faint mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units{showMoney && po.totalRevenue != null ? ` · ${inr(po.totalRevenue)}` : ''}</p>
             {createdVal(po.createdAt) && <p className="text-[11px] text-ink-faint mt-0.5">created {createdVal(po.createdAt)}</p>}
           </button>
         ))}

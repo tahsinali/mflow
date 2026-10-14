@@ -149,6 +149,9 @@ export const NAV: NavSectionDef[] = [
       // and to upload a GRN for an existing one (links on the page itself, not separate nav items).
       // ₹ figures + MLOT are redacted server-side for non-plant_manager (routes/challans.ts /grn-overview).
       { label: 'Dispatcher', path: '/sales-order-dispatcher', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      // The order book: units / weight / SKU mix across Sales Orders, defaulting to active orders due
+      // this week. ₹ (selling value) is plant_manager-only — redacted server-side in GET /po/list.
+      { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
@@ -292,9 +295,6 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Money',
     entries: [
-      // Revenue/₹ breakdown by SKU across Sales Orders — plant_manager-only (backend enforces on
-      // GET /po/list and /po/clients too, not just this nav hide).
-      { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['plant_manager'] },
       // What the sales channel actually SOLD, from its own periodic export (FirstClub's MTD report).
       // Channel-side sell-through only — it joins nothing from our POs/jobs, so it answers "what is
       // moving out there", not "what did we ship".
