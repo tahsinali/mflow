@@ -7,9 +7,9 @@ import ProductionJob from './models/ProductionJob'
 import { promoteBufferedPos, promoteBufferedPosAllOrgs } from './services/inboundPoPromote'
 import * as emailModule from './services/email'
 
-// L2 tests for the buffering→create promotion sweep. A run whose window has closed either creates jobs
-// (all SKUs confirmed + a delivery date) or is HELD in `review` with an actionable email — never left
-// buffering, never silently created from an unconfirmed SKU.
+// L2 tests for the buffering → review sweep. A run whose window has closed always settles in `review`
+// with an email saying what arrived (and what to fix, if anything) — and NEVER creates production jobs
+// (turned off 2026-10-15; jobs are no longer used). Never left buffering.
 
 const ORG = 'org-promote'
 const PAST = new Date('2026-08-10T05:00:00.000Z')
@@ -48,15 +48,17 @@ function bufferingDraft(overrides: Record<string, unknown> = {}) {
   })
 }
 
-test('all SKUs confirmed + a date → jobs created, draft → created, "created" email sent', async () => {
+test('all SKUs confirmed + a date → NO jobs, draft → review, "PO received" email', async () => {
   await mapping('OK-1', 'confirmed')
   const draft = await bufferingDraft()
   const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
   const r = await promoteBufferedPos(ORG, NOW)
-  expect(r.outcomes).toEqual([expect.objectContaining({ result: 'created', created: 1 })])
-  expect((await PoDraft.findById(draft._id))!.get('status')).toBe('created')
-  expect(await ProductionJob.countDocuments({ orgId: ORG })).toBe(1)
-  expect(spy.mock.calls[0][1]).toMatch(/created/i)
+  expect(r.outcomes).toEqual([expect.objectContaining({ result: 'received' })])
+  const saved = (await PoDraft.findById(draft._id))!
+  expect(saved.get('status')).toBe('review')
+  expect(saved.get('bufferUntil') ?? null).toBeNull()
+  expect(await ProductionJob.countDocuments({ orgId: ORG })).toBe(0)
+  expect(spy.mock.calls[0][1]).toMatch(/PO received/i)
   spy.mockRestore()
 })
 
@@ -100,6 +102,6 @@ test('promoteBufferedPosAllOrgs promotes past-window runs across enabled orgs', 
   const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
   const out = await promoteBufferedPosAllOrgs(NOW)
   expect(out[ORG]).toEqual({ promoted: 1 })
-  expect(await ProductionJob.countDocuments({ orgId: ORG })).toBe(1)
+  expect(await ProductionJob.countDocuments({ orgId: ORG })).toBe(0)
   spy.mockRestore()
 })

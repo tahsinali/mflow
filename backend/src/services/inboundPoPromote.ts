@@ -1,21 +1,21 @@
 import Organization from '../models/Organization'
 import PoDraft from '../models/PoDraft'
-import { createJobsFromDraft } from './poCreate'
+import { unconfirmedSkusFor } from './poCreate'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 
-// Promotes buffered inbound-email PO runs whose grouping window (bufferUntil) has closed. For each run
-// it attempts the SAME job-creation path a manager's "Create" uses (createJobsFromDraft), so behaviour
-// is identical. The outcome is ALWAYS reported by email — the whole point of the feature is that a run
-// never silently succeeds or fails:
-//   • all SKUs confirmed + a delivery date  → jobs created            → "created" email
-//   • a line rides an unconfirmed (LLM) SKU → held in `review`        → "confirm these SKUs" email
-//   • no delivery date could be read        → held in `review`        → "set a delivery date" email
-//   • anything unexpected                   → held in `review`        → "review manually" email
-// Held runs move to `review` (not left `buffering`) so a human owns them and the sweep won't re-touch
-// them. Each email says WHAT was received and HOW to unblock, deep-linked to the editable draft.
+// Settles buffered inbound-email PO runs whose grouping window (bufferUntil) has closed. Jobs are NOT
+// created any more (decided 2026-10-15: production jobs are no longer used — dispatch, invoicing, demand
+// reports and the Task Planner all read `review` Sales Orders directly). A manager can still Create jobs by
+// hand from the draft. The window itself stays: it still groups same-client, same-day POs into ONE run.
+// The outcome is ALWAYS reported by email, so a PO never arrives silently:
+//   • all SKUs confirmed + a delivery date  → `review` → "PO received" email (check the date)
+//   • a line rides an unconfirmed (LLM) SKU → `review` → "confirm these SKUs" email
+//   • no delivery date could be read        → `review` → "set a delivery date" email
+//   • anything unexpected                   → `review` → "review manually" email
+// Every run leaves `buffering` so the sweep never re-touches it.
 
-export type PromoteResult = 'created' | 'held_unconfirmed' | 'held_no_date' | 'held_mergeable_sibling' | 'error'
-export interface PromoteOutcome { draftId: string; poNumber?: string; result: PromoteResult; created?: number }
+export type PromoteResult = 'received' | 'held_unconfirmed' | 'held_no_date' | 'error'
+export interface PromoteOutcome { draftId: string; poNumber?: string; result: PromoteResult }
 
 const appBase = () => (process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')
 
@@ -53,54 +53,41 @@ export async function promoteBufferedPos(orgId: string, now: Date = new Date()):
     const received = `Received ${pos.length} PO${pos.length === 1 ? '' : 's'} from ${clientName} for delivery ${fmtDate(draft.get('dispatchTargetDate') as Date)}${pos.length ? `: ${pos.join(', ')}` : ''}.`
 
     try {
-      const r = await createJobsFromDraft(orgId, draft, 'inbound-email')
-      if (r.ok) {
-        const target = fmtDate(draft.get('dispatchTargetDate') as Date)
-        await notify(settings, `PO run created — ${clientName} (${r.created} job${r.created === 1 ? '' : 's'})`, [
-          received,
-          `Created ${r.created} production job${r.created === 1 ? '' : 's'}, scheduled for delivery on ${target}.`,
-          `Please verify the delivery date (${target}) is correct — it was read automatically from the PDF and the whole production schedule is built backward from it. If it is wrong, open the PO and edit the date.`,
-        ], draftId)
-        outcomes.push({ draftId, poNumber, result: 'created', created: r.created })
-        continue
-      }
-      // Hold for a human. Move out of buffering so the sweep won't re-touch it.
       draft.set({ status: 'review', bufferUntil: null })
       await draft.save()
-      if (r.reason === 'unconfirmed_skus') {
-        const list = r.skus.map(s => `• ${s.productLabel} (${s.clientSku})`).join('\n')
-        await notify(settings, `PO run needs attention — unmapped SKUs (${clientName})`, [
+      const unconfirmed = await unconfirmedSkusFor(orgId, draft.get('clientGstin') as string | undefined, (draft.get('lines') as any[]) ?? [])
+      const target = draft.get('dispatchTargetDate') as Date | undefined
+      if (unconfirmed.length) {
+        const list = unconfirmed.map(s => `• ${s.productLabel} (${s.clientSku})`).join('\n')
+        await notify(settings, `PO needs attention — unmapped SKUs (${clientName})`, [
           received,
-          'Jobs were NOT created because these SKUs are not confirmed yet (MFlow will not guess a new SKU into a live job):',
+          'These SKUs are new and need confirming (product, material, pack size) before they can be planned:',
           list,
-          'To unblock: open the draft, confirm each SKU’s product mapping (variety / mode / pack), then Create.',
+          'To fix: open the Sales Order and confirm each SKU in the SKU Catalog.',
         ], draftId)
         outcomes.push({ draftId, poNumber, result: 'held_unconfirmed' })
-      } else if (r.reason === 'mergeable_sibling') {
-        const list = r.siblings.map(s => `• ${s.poNumber || '(no PO#)'} (${s.status})`).join('\n')
-        await notify(settings, `PO run needs attention — another open PO, same client + day (${clientName})`, [
+      } else if (!target) {
+        await notify(settings, `PO needs attention — no delivery date (${clientName})`, [
           received,
-          'Jobs were NOT created because another open Sales Order from the same client has the same delivery day — likely meant to be produced together:',
-          list,
-          'To unblock: open the draft and either "Merge existing Sales Orders…" to combine them into one run, or Create anyway to keep them separate.',
-        ], draftId)
-        outcomes.push({ draftId, poNumber, result: 'held_mergeable_sibling' })
-      } else {
-        await notify(settings, `PO run needs attention — no delivery date (${clientName})`, [
-          received,
-          'Jobs were NOT created because no delivery/dispatch date is set (the whole schedule is built backward from it).',
-          'To unblock: open the draft, set the delivery date, then Create.',
+          'No delivery/dispatch date could be read from the PO, so it has no dispatch target.',
+          'To fix: open the Sales Order and set the delivery date.',
         ], draftId)
         outcomes.push({ draftId, poNumber, result: 'held_no_date' })
+      } else {
+        await notify(settings, `PO received — ${clientName} (due ${fmtDate(target)})`, [
+          received,
+          `Please verify the delivery date (${fmtDate(target)}) is correct — it was read automatically from the PDF and is the dispatch target everywhere. If it is wrong, open the Sales Order and edit the date.`,
+        ], draftId)
+        outcomes.push({ draftId, poNumber, result: 'received' })
       }
     } catch (err) {
       console.error('[inbound-po promote] draft failed', { orgId, draftId }, err)
       // Don't leave it stuck buffering — hand it to a human.
       try { draft.set({ status: 'review', bufferUntil: null }); await draft.save() } catch { /* best-effort */ }
-      await notify(settings, `PO run needs attention — could not create jobs (${clientName})`, [
+      await notify(settings, `PO needs attention — could not be processed (${clientName})`, [
         received,
-        'Jobs could not be created automatically because of an unexpected error.',
-        'To unblock: open the draft, check the lines and dates, and Create — or contact support if it keeps failing.',
+        'This PO could not be settled automatically because of an unexpected error.',
+        'To fix: open the Sales Order and check its lines and dates — or contact support if it keeps failing.',
       ], draftId).catch(e => console.error('[inbound-po promote] notify failed', e))
       outcomes.push({ draftId, poNumber, result: 'error' })
     }
