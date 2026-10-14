@@ -161,7 +161,7 @@ export default function B2bBillingPage() {
   [undated, channel, customer])
 
   const exportCsv = () => downloadCsv(`b2b-billing-${csvStamp()}.csv`, toCsv(filtered, [
-    { header: 'Date', value: r => r.date ?? '' },
+    { header: 'Invoice date', value: r => r.date ?? '' },
     { header: 'Dated by', value: r => r.dateSource },
     { header: 'Invoice no', value: r => r.invoiceNo ?? 'PENDING' },
     { header: 'PO no', value: r => r.poNumbers.join(' / ') },
@@ -254,7 +254,7 @@ export default function B2bBillingPage() {
       <Card className="overflow-x-auto">
         <table className="w-full">
           <thead><tr>
-            <th className={th}>Date</th><th className={th}>Invoice no.</th><th className={th}>PO no.</th>
+            <th className={th}>Invoice date</th><th className={th}>Invoice no.</th><th className={th}>PO no.</th>
             <th className={th}>Channel</th><th className={th}>Customer</th>
             <th className={thNum} title="Full ordered value of the PO(s) behind this invoice, incl GST — repeats on every invoice of the same PO">Ordered ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>GRN ₹</th><th className={thNum}>Var ₹</th><th className={th}>Status</th>
           </tr></thead>
