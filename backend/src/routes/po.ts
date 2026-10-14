@@ -89,7 +89,7 @@ router.post('/upload', requireAuth, async (req, res) => {
       if (parsed.poNumber && sourcePos.some(s => s.poNumber === parsed.poNumber)) return res.status(409).json({ error: 'duplicate_po' })
       sourcePos.push({
         poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-        parsedDispatchDate: newDate, parsedExpiryDate: newExpiry, deliveryAddress: parsed.deliveryAddress,
+        parsedDispatchDate: newDate, parsedExpiryDate: newExpiry, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
         lines: parsed.lines.map(rawLine),
       })
       const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
@@ -141,7 +141,7 @@ router.post('/upload', requireAuth, async (req, res) => {
       poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
       parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : null,
       parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null,
-      deliveryAddress: parsed.deliveryAddress,
+      deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
       lines: parsed.lines.map(rawLine),
     }]
     const lines = await determineLines(orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines(sourcePos.map(s => ({ lines: s.lines }))))

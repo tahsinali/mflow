@@ -22,7 +22,8 @@ const ClientTermsSchema = new mongoose.Schema({
   // Zomato Hyperpure → blinkit. null = untagged, shown as "Untagged" so it can't silently drop out of a total.
   channel: { type: String, enum: [...CLIENT_CHANNELS, null], default: null },
   // Registered address, printed on credit notes we issue to this client (D19). Captured from their first debit
-  // note at confirmation; a human may correct it. Optional — nothing else reads it.
+  // note at confirmation; a human may correct it. Also the FALLBACK buyer address on our tax invoices — the
+  // billing address printed on the PO itself wins (sourcePos.billingAddress, services/invoiceIssue.ts).
   address: { type: String },
   // Printed on the tax invoices we issue this client. Place of supply is a GST field — it decides
   // whether the invoice is CGST+SGST or IGST — so it is entered deliberately rather than guessed from

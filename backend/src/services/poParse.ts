@@ -52,6 +52,10 @@ export interface ParsedPo {
   // multi-line, or null when the PO prints none. NOT the buyer's billing/registered address. Printed as
   // the ship-to on the invoice raised against this PO; a NOICE run's member POs each carry their own.
   deliveryAddress?: string | null
+  // The buyer's billing / registered address — the "Bill To" / "Billing Address" / buyer block printed beside
+  // their GSTIN, multi-line, or null when the PO prints none. NOT the ship-to and NOT the vendor's (our)
+  // address. Printed as the buyer address on the invoice raised against this PO.
+  billingAddress?: string | null
   lines: ParsedPoLine[]
 }
 
@@ -69,6 +73,7 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
  "dispatchDate": string|null, // the delivery / dispatch / "deliver by" date as ISO 'YYYY-MM-DD'; null if no such date is present
  "expiryDate": string|null,   // the PO's own "PO Expiry Date" / "Valid Until" / "PO Validity" date as ISO 'YYYY-MM-DD' — a date the PO document prints for itself, separate from the delivery date; null if no such date is shown
  "deliveryAddress": string|null, // the "Ship To" / "Deliver To" / "Delivery Address" / warehouse address the goods must be delivered to, verbatim, with line breaks as \\n; NOT the buyer's billing/registered address and NOT the vendor's address; null if no delivery address is shown
+ "billingAddress": string|null,  // the BUYER's "Bill To" / "Billing Address" / registered address printed with the buyer's name and GSTIN, verbatim, with line breaks as \\n — the company name line itself is NOT part of it; NOT the ship-to/delivery address and NOT the vendor's (supplier's) address; null if the PO shows no buyer billing address
  "lines": [{"clientSku": string,      // the "SKU Code" or "Item Code" column
             "description": string,    // item description, verbatim
             "qty": number,            // integer order quantity (units)
@@ -99,6 +104,8 @@ Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ig
     ? parsed.expiryDate : null
   parsed.deliveryAddress = typeof parsed.deliveryAddress === 'string' && parsed.deliveryAddress.trim()
     ? parsed.deliveryAddress.trim() : null
+  parsed.billingAddress = typeof parsed.billingAddress === 'string' && parsed.billingAddress.trim()
+    ? parsed.billingAddress.trim() : null
   parsed.lines = flagUnverifiedPrices((parsed.lines ?? [])
     .filter(l => l && l.clientSku && Number.isFinite(l.qty))
     .map(l => ({ ...l,

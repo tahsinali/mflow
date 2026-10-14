@@ -176,6 +176,9 @@ export interface RevisedPo {
   lines: RawPoLine[]
   dispatchDate: Date | null      // already parsed by the caller (poDates.parseDispatchTarget)
   expiryDate: Date | null
+  // The revised PDF's addresses. Absent/null = it printed none, so the member keeps what it had.
+  deliveryAddress?: string | null
+  billingAddress?: string | null
 }
 
 export type HeldReason = 'unconfirmed_sku' | 'job_missing' | 'job_dispatched' | 'job_not_cancellable'
@@ -312,6 +315,9 @@ export async function applyPoRevision(
     clientGstin: (idx >= 0 ? members[idx].clientGstin : null) ?? revised.clientGstin ?? draft.get('clientGstin'),
     parsedDispatchDate: revised.dispatchDate ?? (idx >= 0 ? members[idx].parsedDispatchDate : null) ?? null,
     parsedExpiryDate: revised.expiryDate ?? (idx >= 0 ? members[idx].parsedExpiryDate : null) ?? null,
+    // Rebuilding the member must not drop its addresses — the invoice reads both from here.
+    deliveryAddress: revised.deliveryAddress ?? (idx >= 0 ? members[idx].deliveryAddress : null) ?? null,
+    billingAddress: revised.billingAddress ?? (idx >= 0 ? members[idx].billingAddress : null) ?? null,
     lines: incoming,
   }
   if (idx >= 0) members[idx] = member

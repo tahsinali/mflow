@@ -83,7 +83,9 @@ export async function buildInvoiceSnapshot(input: IssueInput): Promise<Omit<Invo
     },
     buyer: {
       customerCode: terms?.customerCode ?? null,
-      name: clientName, address: terms?.address ?? null, gstin: input.clientGstin,
+      // The billing address printed on THIS PO wins; Client Setup is the fallback for POs that print none
+      // (and for every PO ingested before the parser read it).
+      name: clientName, address: member?.billingAddress ?? terms?.address ?? null, gstin: input.clientGstin,
       stateName: terms?.stateName ?? null, country: 'India', pin: terms?.pin ?? null,
     },
     shipTo: { address: member?.deliveryAddress ?? null },

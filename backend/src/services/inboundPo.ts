@@ -163,7 +163,7 @@ export async function processInboundPo(
         parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : undefined,
         sourcePos: [{ poNumber: parsed.poNumber || undefined, clientGstin: parsed.clientGstin,
           parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : null,
-          parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null, deliveryAddress: parsed.deliveryAddress,
+          parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
           lines: (parsed.lines ?? []).map(rawLine) }],
         lines: parsed.lines?.length ? await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines([{ lines: parsed.lines.map(rawLine) }])) : [],
         ...(fixedDate ? { dispatchTargetDate: fixedDate, poExpiryDate: fixedDate, rush: isRush(fixedDate, now) } : {}),
@@ -211,7 +211,7 @@ export async function processInboundPo(
         const sourcePos = (run.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
         sourcePos.push({
           poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-          parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, deliveryAddress: parsed.deliveryAddress,
+          parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
           lines: parsed.lines.map(rawLine),
         })
         const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
@@ -232,7 +232,7 @@ export async function processInboundPo(
     // human to set the date anyway, so it goes straight to review.
     const sourcePos = [{
       poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-      parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, deliveryAddress: parsed.deliveryAddress,
+      parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
       lines: parsed.lines.map(rawLine),
     }]
     const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines(sourcePos.map(s => ({ lines: s.lines }))))
@@ -304,6 +304,7 @@ async function handleRepeatPoNumber(
     lines: (parsed.lines ?? []).map(rawLine),
     dispatchDate: parsed.dispatchDate ? parseDispatchTarget(parsed.dispatchDate) : null,
     expiryDate: parsed.expiryDate ? parseDispatchTarget(parsed.expiryDate) : null,
+    deliveryAddress: parsed.deliveryAddress ?? null, billingAddress: parsed.billingAddress ?? null,
   }
 
   // SUBSTANCE first — it is pure and free, so an ordinary re-forward never pays for the body fetch.
