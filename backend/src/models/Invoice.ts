@@ -29,6 +29,12 @@ const InvoiceSchema = new mongoose.Schema({
 
   seller: { legalName: String, address: String, gstin: String, pan: String, cin: String, phone: String, email: String, website: String },
   buyer: { customerCode: String, name: String, address: String, gstin: String, stateName: String, country: String, pin: String },
+  // Where the goods went: the delivery address printed on the PO this invoice bills (its member PO's
+  // sourcePos.deliveryAddress), snapshotted like everything else. Absent when the PO printed none.
+  shipTo: { address: String },
+  // Free text the dispatcher typed when raising the invoice — a delivery address the PO didn't carry,
+  // a vehicle number, an instruction — printed as-is under Ship To.
+  notes: String,
   stateName: String,
   cityName: String,
   placeOfSupply: String,

@@ -4,6 +4,7 @@ import ClientTerms from '../models/ClientTerms'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import Invoice from '../models/Invoice'
 import { assignMsInvoiceNo } from './challanNumber'
+import { draftForMemberPo } from './dispatchOps'
 import { gstMode } from './gst'
 import { invoiceTotals, InvoiceLine, InvoiceSnapshot } from './invoicePdf'
 
@@ -29,17 +30,22 @@ export interface IssueInput {
   issuedBy: string
   issuedAt?: Date
   isTest?: boolean
+  notes?: string | null
   // The dispatched lines, as written on the challan.
   lines: { clientSku: string; productLabel?: string | null; dispatchedUnits: number; unitSellPrice?: number | null; hsn?: string | null; gstRate?: number | null }[]
 }
 
 export async function buildInvoiceSnapshot(input: IssueInput): Promise<Omit<InvoiceSnapshot, 'invoiceNo'>> {
-  const [org, terms, maps] = await Promise.all([
+  const [org, terms, maps, draft] = await Promise.all([
     Organization.findOne({ slug: input.orgId }).select('name company').lean() as any,
     ClientTerms.findOne({ orgId: input.orgId, clientGstin: input.clientGstin }).lean() as any,
     ClientSkuMapping.find({ orgId: input.orgId, clientGstin: input.clientGstin, clientSku: { $in: input.lines.map(l => l.clientSku) } })
       .select('clientSku mrp productLabel').lean() as any,
+    draftForMemberPo(input.orgId, input.poNumber, input.clientGstin),
   ])
+  // The ship-to is THIS member PO's delivery address, not the run's: a merged NOICE run holds POs for
+  // two warehouses, and each invoice goes to its own.
+  const member = ((draft?.get('sourcePos') as any[]) ?? []).find(s => s.poNumber === input.poNumber && s.clientGstin === input.clientGstin)
   const co = org?.company ?? {}
   const mapBySku = new Map((maps as any[]).map(m => [m.clientSku, m]))
   const clientName = input.clientName ?? terms?.clientName ?? null
@@ -80,6 +86,8 @@ export async function buildInvoiceSnapshot(input: IssueInput): Promise<Omit<Invo
       name: clientName, address: terms?.address ?? null, gstin: input.clientGstin,
       stateName: terms?.stateName ?? null, country: 'India', pin: terms?.pin ?? null,
     },
+    shipTo: { address: member?.deliveryAddress ?? null },
+    notes: input.notes?.trim() || null,
     stateName: co.stateName ?? null,
     cityName: co.cityName ?? null,
     placeOfSupply: terms?.placeOfSupply ?? null,
@@ -98,7 +106,7 @@ export async function issueInvoice(input: IssueInput) {
   return Invoice.create({
     orgId: input.orgId, invoiceNo, invoiceDate: snap.invoiceDate,
     challanId: input.challanId, poNumber: input.poNumber, clientGstin: input.clientGstin,
-    seller: snap.seller, buyer: snap.buyer,
+    seller: snap.seller, buyer: snap.buyer, shipTo: snap.shipTo, notes: snap.notes,
     stateName: snap.stateName, cityName: snap.cityName, placeOfSupply: snap.placeOfSupply,
     showUpc: snap.showUpc, gstMode: snap.gstMode, lines: snap.lines,
     taxableTotal: t.taxableTotal, taxTotal: t.taxTotal, invoiceTotal: t.invoiceTotal,
@@ -110,7 +118,7 @@ export async function issueInvoice(input: IssueInput) {
 export function snapshotOf(inv: any): InvoiceSnapshot {
   return {
     invoiceNo: inv.invoiceNo, invoiceDate: inv.invoiceDate,
-    seller: inv.seller ?? {}, buyer: inv.buyer ?? {},
+    seller: inv.seller ?? {}, buyer: inv.buyer ?? {}, shipTo: inv.shipTo ?? null, notes: inv.notes ?? null,
     stateName: inv.stateName, cityName: inv.cityName, placeOfSupply: inv.placeOfSupply,
     poNumber: inv.poNumber, showUpc: !!inv.showUpc, gstMode: inv.gstMode ?? 'intra',
     lines: (inv.lines ?? []) as InvoiceLine[],

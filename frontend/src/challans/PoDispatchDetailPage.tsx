@@ -37,6 +37,7 @@ interface LastDispatch {
   units: number
   lines: { clientSku: string; units: number; batchCode: string | null }[]
   blockedBy: string | null
+  notes: string | null
 }
 interface Header {
   poNumber: string; clientGstin: string; clientName: string | null; draftId: string
@@ -113,6 +114,8 @@ export default function PoDispatchDetailPage() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
   const [ewayBillNo, setEwayBillNo] = useState('')
+  // Printed on the invoice under Ship To — a delivery address the PO didn't carry, or anything else.
+  const [notes, setNotes] = useState('')
   // When the goods actually left. Defaults to today and is capped there: a dispatch is a record of
   // something that has happened, so a future date is always a typo. Back-dating is the real case —
   // the lorry went on Friday and the record is being keyed in on Monday.
@@ -167,11 +170,12 @@ export default function PoDispatchDetailPage() {
     setShipNow(prefillFromDispatch(p.header.poNumber))
     setBatch(Object.fromEntries(last.lines.map(l => [cellKey(p.header.poNumber, l.clientSku), l.batchCode ?? ''])))
     setDispatchedAt(last.dispatchedAt ? last.dispatchedAt.slice(0, 10) : todayIso)
+    setNotes(last.notes ?? '')
   }
 
   function cancelAmend() {
     setAmendPo(''); setErr('')
-    setShipNow(suggestShipNow(pos)); setBatch({}); setDispatchedAt(todayIso)
+    setShipNow(suggestShipNow(pos)); setBatch({}); setDispatchedAt(todayIso); setNotes('')
   }
 
   // Correct a dispatch already recorded, in place: same invoice number, corrected figures. The
@@ -194,11 +198,13 @@ export default function PoDispatchDetailPage() {
     try {
       const r = await apiPost<IssuedInvoice>(`/challans/po-dispatch/${last.challanId}/amend`, {
         lines, dispatchedAt: dispatchedAt || undefined, ewayBillNo: ewayBillNo.trim() || undefined,
+        // Always sent on a correction, even blank: clearing the box is how a note is removed.
+        notes: notes.trim(),
       })
       setDone({ invoices: [r], units: r.units, invoiceTotal: r.invoiceTotal, corrected: true })
       setAmendPo('')
       await load()
-      setBatch({}); setEwayBillNo(''); setDispatchedAt(todayIso)
+      setBatch({}); setEwayBillNo(''); setDispatchedAt(todayIso); setNotes('')
     } catch (e) { setErr(dispatchErrorText(e)) } finally { setDispatching(false) }
   }
 
@@ -271,13 +277,14 @@ export default function PoDispatchDetailPage() {
         '/challans/po-invoice-bulk', {
           clientGstin, pos: payload,
           ewayBillNo: ewayBillNo.trim() || undefined,
+          notes: notes.trim() || undefined,
           // Omitted when it's today, so the stamp keeps the time of day rather than snapping to
           // midnight — "dispatched at 14:20" is more use than "dispatched on the 14th".
           dispatchedAt: dispatchedAt && dispatchedAt !== todayIso ? dispatchedAt : undefined,
         })
       setDone(r)
       await load()
-      setBatch({}); setEwayBillNo('')
+      setBatch({}); setEwayBillNo(''); setNotes('')
     } catch (e) { setErr(dispatchErrorText(e)) } finally { setDispatching(false) }
   }
 
@@ -495,6 +502,12 @@ export default function PoDispatchDetailPage() {
               : 'The invoice number is issued by MFlow when you raise it — nothing to type.'}
           </p>
         </div>
+        <label className="block text-xs text-ink-soft">
+          Notes (optional) — printed on the invoice{multi && !amendPo ? ', on every invoice in this dispatch' : ''}
+          <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3} maxLength={500}
+            placeholder="Delivery address, vehicle number, or anything else the invoice should say"
+            className="mt-1 w-full border border-line rounded px-2 py-2 text-sm" />
+        </label>
         {totals.over > 0 && (
           <p className="text-xs text-bad">
             {totals.over === 1 ? 'One line is' : `${totals.over} lines are`} above what the order still owes — fix the amounts in red.

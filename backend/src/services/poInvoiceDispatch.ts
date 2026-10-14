@@ -107,7 +107,7 @@ export interface CommittedDispatch {
 // Writes. Only call with a PreparedDispatch that validate() already returned.
 export async function commitPoDispatch(
   orgId: string, prepared: PreparedDispatch,
-  opts: { uid: string; orgGstin: string | null; dispatchedAt: Date; ewayBillNo?: string },
+  opts: { uid: string; orgGstin: string | null; dispatchedAt: Date; ewayBillNo?: string; notes?: string },
 ): Promise<CommittedDispatch> {
   const mode = gstMode(prepared.clientGstin, opts.orgGstin ?? undefined)
   const challan = await Challan.create({
@@ -121,7 +121,7 @@ export async function commitPoDispatch(
   const invoice = await issueInvoice({
     orgId, challanId: challan._id as Types.ObjectId, poNumber: prepared.poNumber,
     clientGstin: prepared.clientGstin, clientName: prepared.clientName,
-    gstMode: mode, issuedBy: opts.uid, issuedAt: opts.dispatchedAt,
+    gstMode: mode, issuedBy: opts.uid, issuedAt: opts.dispatchedAt, notes: opts.notes,
     lines: prepared.challanLines as any,
   })
   // The invoice number IS this consignment's accounting reference — it is what reconciles the
@@ -246,7 +246,8 @@ export async function prepareAmend(orgId: string, challanId: string, inLines: un
 
 export async function commitAmend(
   orgId: string, prepared: { ctx: AmendableContext; challanLines: Record<string, unknown>[]; units: number },
-  opts: { uid: string; dispatchedAt?: Date; ewayBillNo?: string },
+  // notes: undefined keeps what the invoice already says; a string (even '') replaces it.
+  opts: { uid: string; dispatchedAt?: Date; ewayBillNo?: string; notes?: string },
 ): Promise<CommittedDispatch> {
   const { ctx, challanLines, units } = prepared
   const { challan, invoice, poNumber, clientGstin } = ctx
@@ -265,10 +266,11 @@ export async function commitAmend(
     orgId, challanId: challan._id, poNumber, clientGstin,
     clientName: challan.get('clientName') ?? null, gstMode: challan.get('gstMode'),
     issuedBy: opts.uid, issuedAt: dispatchedAt, lines: challanLines as any,
+    notes: opts.notes !== undefined ? opts.notes : (invoice.get('notes') as string | null),
   })
   const t = invoiceTotals(snap.lines, snap.gstMode)
   invoice.set({
-    invoiceDate: snap.invoiceDate, seller: snap.seller, buyer: snap.buyer,
+    invoiceDate: snap.invoiceDate, seller: snap.seller, buyer: snap.buyer, shipTo: snap.shipTo, notes: snap.notes ?? undefined,
     stateName: snap.stateName, cityName: snap.cityName, placeOfSupply: snap.placeOfSupply,
     showUpc: snap.showUpc, gstMode: snap.gstMode, lines: snap.lines,
     taxableTotal: t.taxableTotal, taxTotal: t.taxTotal, invoiceTotal: t.invoiceTotal,

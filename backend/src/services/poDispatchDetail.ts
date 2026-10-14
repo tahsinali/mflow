@@ -39,6 +39,7 @@ export interface LastDispatch {
   lines: { clientSku: string; units: number; batchCode: string | null }[]
   /** null = correctable. Otherwise the guard that blocks it, for the operator-facing reason. */
   blockedBy: string | null
+  notes: string | null   // what the invoice's Notes say — prefilled when the dispatch is corrected
 }
 
 export interface PoDispatchHeader {
@@ -128,7 +129,7 @@ async function lastDispatchFor(orgId: string, poNumber: string, clientGstin: str
   }).sort({ dispatchedAt: -1, createdAt: -1 })
   if (!challan) return null
   const [invoice, blockedBy] = await Promise.all([
-    Invoice.findOne({ orgId, challanId: challan._id }).select('invoiceNo').lean() as any,
+    Invoice.findOne({ orgId, challanId: challan._id }).select('invoiceNo notes').lean() as any,
     amendBlocker(orgId, challan),
   ])
   const lines = ((challan.get('lines') as any[]) ?? []).map(l => ({
@@ -140,7 +141,7 @@ async function lastDispatchFor(orgId: string, poNumber: string, clientGstin: str
     invoiceId: invoice ? String(invoice._id) : null, invoiceNo: challan.get('invoiceNo') ?? invoice?.invoiceNo ?? null,
     dispatchedAt: at ? new Date(at).toISOString() : null,
     units: lines.reduce((s, l) => s + l.units, 0),
-    lines, blockedBy,
+    lines, blockedBy, notes: invoice?.notes ?? null,
   }
 }
 

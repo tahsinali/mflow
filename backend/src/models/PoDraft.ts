@@ -29,6 +29,7 @@ const SourcePoSchema = new mongoose.Schema({
   clientGstin: { type: String },
   parsedDispatchDate: { type: Date }, // untrusted date parsed from this PO's PDF (the run guard signal)
   parsedExpiryDate: { type: Date }, // this PO's own printed expiry/validity date, when shown — see poDates.dueDateFromParsed
+  deliveryAddress: { type: String }, // this PO's "Ship To" block, parsed from the PDF — the invoice's ship-to (per member: NOICE's warehouses differ)
   lines: [{
     clientSku: { type: String, required: true },
     description: { type: String },

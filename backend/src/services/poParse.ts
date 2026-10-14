@@ -48,6 +48,10 @@ export interface ParsedPo {
   // dispatchDate for scheduling (services/poDates.ts dueDateFromParsed): one day before this date,
   // not dispatchDate itself.
   expiryDate: string | null
+  // Where the buyer wants the goods delivered — the "Ship To" / "Delivery Address" / warehouse block,
+  // multi-line, or null when the PO prints none. NOT the buyer's billing/registered address. Printed as
+  // the ship-to on the invoice raised against this PO; a NOICE run's member POs each carry their own.
+  deliveryAddress?: string | null
   lines: ParsedPoLine[]
 }
 
@@ -64,6 +68,7 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
  "clientGstin": string,       // the BUYER's GSTIN
  "dispatchDate": string|null, // the delivery / dispatch / "deliver by" date as ISO 'YYYY-MM-DD'; null if no such date is present
  "expiryDate": string|null,   // the PO's own "PO Expiry Date" / "Valid Until" / "PO Validity" date as ISO 'YYYY-MM-DD' — a date the PO document prints for itself, separate from the delivery date; null if no such date is shown
+ "deliveryAddress": string|null, // the "Ship To" / "Deliver To" / "Delivery Address" / warehouse address the goods must be delivered to, verbatim, with line breaks as \\n; NOT the buyer's billing/registered address and NOT the vendor's address; null if no delivery address is shown
  "lines": [{"clientSku": string,      // the "SKU Code" or "Item Code" column
             "description": string,    // item description, verbatim
             "qty": number,            // integer order quantity (units)
@@ -92,6 +97,8 @@ Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ig
     ? parsed.dispatchDate : null
   parsed.expiryDate = typeof parsed.expiryDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.expiryDate)
     ? parsed.expiryDate : null
+  parsed.deliveryAddress = typeof parsed.deliveryAddress === 'string' && parsed.deliveryAddress.trim()
+    ? parsed.deliveryAddress.trim() : null
   parsed.lines = flagUnverifiedPrices((parsed.lines ?? [])
     .filter(l => l && l.clientSku && Number.isFinite(l.qty))
     .map(l => ({ ...l,
