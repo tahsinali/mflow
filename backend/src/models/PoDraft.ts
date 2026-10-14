@@ -39,6 +39,29 @@ const SourcePoSchema = new mongoose.Schema({
   }],
 }, { _id: false })
 
+// A SUPERSEDED version of one member PO, archived whenever a client revision is applied (an inbound
+// "amendment"/"revised" email carrying the same PO number with different lines). The live `sourcePos`
+// only ever holds the latest version, so without this the question "what did they change, and when?"
+// is unanswerable after the fact — which is exactly how an un-noticed amendment under-shipped an order
+// by 253 pouches. Append-only; never read by the production path.
+const PoRevisionSchema = new mongoose.Schema({
+  poNumber: { type: String },
+  revisedAt: { type: Date, default: Date.now },
+  appliedBy: { type: String },          // 'inbound-email' or the acting uid
+  draftStatus: { type: String },        // the run's status WHEN the revision landed (what was at stake)
+  summary: { type: String },            // human one-liner: "846391 216 → 469 units"
+  priorDispatchDate: { type: Date },
+  priorExpiryDate: { type: Date },
+  priorLines: [{
+    clientSku: { type: String },
+    description: { type: String },
+    qty: { type: Number },
+    unitPrice: { type: Number, default: null },
+    hsn: { type: String },
+    gstRate: { type: Number, default: null },
+  }],
+}, { _id: false })
+
 const PoDraftSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   contentHash: { type: String }, // sha256 of the uploaded file — duplicate guard (see unique index below)
@@ -48,6 +71,7 @@ const PoDraftSchema = new mongoose.Schema({
   parsedDispatchDate: { type: Date }, // untrusted date parsed from the PDF — run guard signal + review pre-fill, NOT scheduling
   parsedExpiryDate: { type: Date },   // untrusted PO-expiry date parsed from the PDF — see poDates.dueDateFromParsed
   sourcePos: { type: [SourcePoSchema], default: undefined }, // the run's member POs (≥1 once populated); undefined on legacy single-PO drafts
+  revisions: { type: [PoRevisionSchema], default: undefined }, // superseded member-PO versions, newest last (append-only audit of client amendments)
   dispatchTargetDate: { type: Date }, // user-entered in review (or, for inbound-auto POs, derived from the PO's own expiry
                                        // date one day back — see poDates.dueDateFromParsed) — the ONLY date that drives scheduling + display
   poExpiryDate: { type: Date },       // when the PO lapses (drives the expiry sweep) — user-entered in review, or auto-set
