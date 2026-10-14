@@ -26,7 +26,9 @@ It reads Sales Orders, the SKU catalog codes, the employee list and attendance; 
   mappings (label of any mapping; the spec's naming table lives in the one-off script, so store a display name).
 - **Demand** = per Sales Order line: client brand, SO number, **remaining units** (ordered − dispatched, reuse
   `services/poDispatchDetail.ts` `getPoDispatchLines` / `dispatchedToPo`), and that SO's **dispatch target date**
-  (`PoDraft.dispatchTargetDate`). Only Sales Orders with `status: 'created'`. Lines whose remaining is 0 drop out.
+  (`PoDraft.dispatchTargetDate`). Open Sales Orders = `status: { $in: ['review', 'created'] }` (same as `demandDashboard.ts` OPEN_STATUSES) —
+  NOT only `created`: "Create" just builds production jobs, which the planner ignores, and most orders stay in
+  `review`. `buffering` (60-min inbound hold) is excluded until it settles. Lines whose remaining is 0 drop out.
 - **Sub-tasks**, fixed order: Mixing → Batch-coding → Stickering → **Filling/Casing** (one combined step) → Dispatch.
   Filling/Casing and Dispatch are **always on**. Mixing, Batch-coding, Stickering are **off until ticked** per
   product; the ticks are **remembered per catalog code** (next week starts with the same ticks).
