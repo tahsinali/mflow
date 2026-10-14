@@ -1,15 +1,10 @@
 import Organization from '../models/Organization'
 import PoDraft from '../models/PoDraft'
 import { parsePoPdf, type ParsedPo } from './poParse'
-import { fetchInboundPdfBase64, fetchInboundEmailText, senderAllowed, extractEmail } from './resendInbound'
+import { fetchInboundPdfBase64, senderAllowed, extractEmail } from './resendInbound'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from './poRun'
 import { parseDispatchTarget, isRush, dispatchDayKey, dueDateFromParsed } from './poDates'
-import {
-  applyPoRevision, diffPoDates, diffPoLines, findMember, hasLineChanges, mentionsRevision,
-  summarizeLineDiff, type RevisedPo,
-} from './poRevision'
-import { emitFlag } from './flags'
 
 // Orchestrates one inbound `email.received` event into a PO run. The webhook route has already verified
 // the Svix signature (proving the request is really from Resend); everything here is trust + parse +
@@ -23,7 +18,7 @@ import { emitFlag } from './flags'
 
 export interface InboundEmailEvent { emailId: string; from: string; to: string[]; subject?: string }
 
-export type InboundPoStatus = 'buffered' | 'grouped' | 'revised' | 'revision_review' | 'review' | 'skipped' | 'rejected' | 'ignored' | 'error'
+export type InboundPoStatus = 'buffered' | 'grouped' | 'review' | 'skipped' | 'rejected' | 'ignored' | 'error'
 export interface InboundPoOutcome { status: InboundPoStatus; reason: string; poNumber?: string; draftId?: string }
 
 // Strip plus-addressing (`po+foo@x` → `po@x`) and lower-case, so a tagged address still maps to the
@@ -82,10 +77,6 @@ async function notify(settings: any, subject: string, lines: string[], link = '/
 export interface InboundPoDeps {
   fetchPdf?: (emailId: string, apiKey: string) => Promise<{ filename: string; base64: string } | null>
   parsePdf?: (base64: string) => Promise<ParsedPo>
-  // The covering note. Only fetched when a repeat PO number turns out to order something DIFFERENT —
-  // that is the only moment the word "amendment"/"revised" decides anything, so no happy-path email
-  // pays for the extra Resend call.
-  fetchText?: (emailId: string, apiKey: string) => Promise<string>
 }
 
 // A parse is "good" enough to buffer/group automatically: a PO number + at least one line. Anything
@@ -132,15 +123,28 @@ export async function processInboundPo(
 
     const parsed = await parsePdf(file.base64)
 
-    // A PO number we ALREADY hold. Two very different things arrive this way: a pointless re-forward,
-    // and a client REVISION (an "amendment"/"revised" PO). Telling them apart is a content question —
-    // see handleRepeatPoNumber — so this no longer blanket-skips.
+    // Duplicate guard: a re-forwarded PO that is already a member of ANY live draft (buffering, in
+    // review, created, or completed) must not spawn a second run. Matches the manual upload's
+    // po_already_completed / duplicate_po guards, extended to the buffering state.
     if (parsed.poNumber) {
       const existingMember = await PoDraft.findOne({
         orgId: org.orgId, status: { $ne: 'discarded' },
         $or: [{ 'sourcePos.poNumber': parsed.poNumber }, { poNumber: parsed.poNumber }],
-      })
-      if (existingMember) return handleRepeatPoNumber(org, evt, parsed, existingMember, deps, apiKey)
+      }).select('_id status poNumber').lean() as any
+      if (existingMember) {
+        // Never silent: tell a human WHY a forwarded PO produced nothing. A completed/created run means
+        // it was already produced (re-ingesting would duplicate work); buffering/review means it's still
+        // in the queue. Either way it is NOT re-ingested.
+        const st = existingMember.status as string
+        const alreadyProduced = st === 'completed' || st === 'created'
+        await notify(org.settings, `PO already in MFlow — not re-ingested (${parsed.poNumber})`, [
+          `A PO forwarded by ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") carries PO number ${parsed.poNumber}, which is already in MFlow as run "${existingMember.poNumber ?? parsed.poNumber}" (status: ${st}).`,
+          alreadyProduced
+            ? 'It was NOT re-ingested — that run was already produced, and re-creating it would duplicate the work. If this is genuinely a new order that happens to reuse the number, enter it manually and give it a distinct PO number.'
+            : 'It was NOT added again — the existing draft is still open. Open it to review or create.',
+        ], `/po/review/${existingMember._id}`)
+        return { status: 'skipped', reason: 'duplicate', poNumber: parsed.poNumber }
+      }
     }
 
     // Weak parse (no PO number or no lines): don't guess. Land an editable review draft so nothing is
@@ -160,7 +164,8 @@ export async function processInboundPo(
         parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : undefined,
         sourcePos: [{ poNumber: parsed.poNumber || undefined, clientGstin: parsed.clientGstin,
           parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : null,
-          parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null, lines: (parsed.lines ?? []).map(rawLine) }],
+          parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null, deliveryAddress: parsed.deliveryAddress,
+          lines: (parsed.lines ?? []).map(rawLine) }],
         lines: parsed.lines?.length ? await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines([{ lines: parsed.lines.map(rawLine) }])) : [],
         createdBy: 'inbound-email',
       })
@@ -205,7 +210,8 @@ export async function processInboundPo(
         const sourcePos = (run.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
         sourcePos.push({
           poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-          parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, lines: parsed.lines.map(rawLine),
+          parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, deliveryAddress: parsed.deliveryAddress,
+          lines: parsed.lines.map(rawLine),
         })
         const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
         const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregated)
@@ -225,7 +231,8 @@ export async function processInboundPo(
     // human to set the date anyway, so it goes straight to review.
     const sourcePos = [{
       poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-      parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, lines: parsed.lines.map(rawLine),
+      parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, deliveryAddress: parsed.deliveryAddress,
+      lines: parsed.lines.map(rawLine),
     }]
     const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines(sourcePos.map(s => ({ lines: s.lines }))))
 
@@ -266,132 +273,4 @@ export async function processInboundPo(
     ]).catch(e => console.error('[inbound-po] failure-notify failed', e))
     return { status: 'error', reason: 'exception' }
   }
-}
-
-// --- a PO number we already hold -----------------------------------------------------------------
-// Two signals decide what happens, and both are needed:
-//   SUBSTANCE — does this document order something different from the version we hold? (a pure diff)
-//   INTENT    — does the client's subject/covering note call it an amendment or revision?
-//
-//   keyword + diff  → apply it (services/poRevision.ts)
-//   keyword, no diff→ nothing to do; the existing "already in MFlow" ack
-//   diff, no keyword→ REPORT it, change nothing. This is the dangerous case — the amended PDF forwarded
-//                     with no cover note, whose only tell is an extra "Amendment Lines" page the parser
-//                     never sees. It used to be swallowed as a duplicate; now it pages a human.
-//   no diff, no kw  → the existing "already in MFlow" ack (a re-forward)
-async function handleRepeatPoNumber(
-  org: { orgId: string; settings: any }, evt: InboundEmailEvent, parsed: ParsedPo, draft: any,
-  deps: InboundPoDeps, apiKey: string,
-): Promise<InboundPoOutcome> {
-  const poNumber = parsed.poNumber as string
-  const status = draft.get('status') as string
-  const link = `/po/review/${draft._id}`
-  const who = extractEmail(evt.from)
-  const subject = evt.subject ?? '(no subject)'
-  const runLabel = (draft.get('poNumber') as string) ?? poNumber
-  const clientName = (draft.get('clientName') as string) || 'client'
-
-  const revised: RevisedPo = {
-    poNumber, clientGstin: parsed.clientGstin,
-    lines: (parsed.lines ?? []).map(rawLine),
-    dispatchDate: parsed.dispatchDate ? parseDispatchTarget(parsed.dispatchDate) : null,
-    expiryDate: parsed.expiryDate ? parseDispatchTarget(parsed.expiryDate) : null,
-  }
-
-  // SUBSTANCE first — it is pure and free, so an ordinary re-forward never pays for the body fetch.
-  const stored = findMember(draft, poNumber)
-  const lineDiff = diffPoLines(stored.lines, revised.lines)
-  const dateDiff = diffPoDates(stored.dispatchDate, stored.expiryDate, revised.dispatchDate, revised.expiryDate)
-  const delta = summarizeLineDiff(lineDiff)
-  const dateLine = dateDiff.changed
-    ? `The document also shows delivery ${fmtDate(dateDiff.newDispatch)}${dateDiff.newExpiry ? ` and expiry ${fmtDate(dateDiff.newExpiry)}` : ''} (we hold ${fmtDate(dateDiff.oldDispatch)}).`
-    : null
-
-  if (!hasLineChanges(lineDiff) && !dateDiff.changed) {
-    // Unchanged re-forward: the original behaviour, unchanged.
-    const alreadyProduced = status === 'completed' || status === 'created'
-    await notify(org.settings, `PO already in MFlow — not re-ingested (${poNumber})`, [
-      `A PO forwarded by ${who} ("${subject}") carries PO number ${poNumber}, which is already in MFlow as run "${runLabel}" (status: ${status}), and it orders exactly what we already hold.`,
-      alreadyProduced
-        ? 'It was NOT re-ingested — that run was already produced, and re-creating it would duplicate the work. If this is genuinely a new order that happens to reuse the number, enter it manually and give it a distinct PO number.'
-        : 'It was NOT added again — the existing draft is still open. Open it to review or create.',
-    ], link)
-    return { status: 'skipped', reason: 'duplicate', poNumber, draftId: String(draft._id) }
-  }
-
-  // INTENT. Subject first; only pull the body when the subject is silent.
-  let announced = mentionsRevision(subject)
-  if (!announced) {
-    const fetchText = deps.fetchText ?? fetchInboundEmailText
-    try { announced = mentionsRevision(await fetchText(evt.emailId, apiKey)) }
-    catch (e) { console.error('[inbound-po] body fetch failed; treating as un-announced', e) }
-  }
-
-  if (!announced) {
-    try {
-      await emitFlag({
-        orgId: org.orgId, type: 'po_revision_unannounced', source: 'po_ingestion', severity: 'warning',
-        audience: ['plant_manager', 'ops_manager'],
-        message: `${poNumber} was re-sent with DIFFERENT quantities but the email never says it is an amendment. Nothing was changed — check whether this is a revision.`,
-        payload: { poNumber, poDraftId: String(draft._id), diff: lineDiff },
-        createdBy: 'inbound-email',
-      })
-    } catch (e) { console.error('[inbound-po] unannounced-revision flag failed', e) }
-    await notify(org.settings, `PO re-sent with different quantities — is this a revision? (${poNumber})`, [
-      `A PO forwarded by ${who} ("${subject}") carries PO number ${poNumber}, which MFlow already holds as run "${runLabel}" (status: ${status}) — but the document does NOT match what we hold, and nothing in the email says it is an amendment or revision.`,
-      'What is different:', ...delta, ...(dateLine ? [dateLine] : []),
-      'NOTHING was changed. If this is a revision, open the order and apply it; if the client sent it by mistake, ignore this.',
-    ], link)
-    return { status: 'revision_review', reason: 'unannounced_change', poNumber, draftId: String(draft._id) }
-  }
-
-  const applied = await applyPoRevision(org.orgId, draft, revised, 'inbound-email')
-
-  if (!applied.ok) {
-    if (applied.reason === 'dispatch_history') {
-      await notify(org.settings, `PO revision could NOT be applied — already shipped (${poNumber})`, [
-        `${who} forwarded a revision of PO ${poNumber} (${clientName}), but part of run "${runLabel}" has already been dispatched and invoiced, so MFlow did NOT change it.`,
-        'What the client changed:', ...delta, ...(dateLine ? [dateLine] : []),
-        'Rewriting the order now would leave the invoice disagreeing with the order the customer’s GRN matches. Settle it as a credit note, a short-close, or a top-up shipment.',
-      ], link)
-      return { status: 'revision_review', reason: 'dispatch_history', poNumber, draftId: String(draft._id) }
-    }
-    if (applied.reason === 'run_not_revisable') {
-      await notify(org.settings, `PO revision could NOT be applied — order is closed (${poNumber})`, [
-        `${who} forwarded a revision of PO ${poNumber} (${clientName}), but run "${runLabel}" is ${status}, so MFlow did NOT change it.`,
-        'What the client changed:', ...delta, ...(dateLine ? [dateLine] : []),
-        'Enter it as a new order if the client still expects these goods.',
-      ], link)
-      return { status: 'revision_review', reason: 'run_not_revisable', poNumber, draftId: String(draft._id) }
-    }
-    // no_changes — the pre-check above already covered this; kept for completeness.
-    return { status: 'skipped', reason: 'duplicate', poNumber, draftId: String(draft._id) }
-  }
-
-  const body: string[] = [
-    `${who} forwarded a revision of PO ${poNumber} (${clientName}, run "${runLabel}"). It has been applied.`,
-    'What changed:', ...delta,
-  ]
-  if (applied.mode === 'jobs') {
-    body.push(`Production was already running: ${applied.jobsUpdated} job(s) re-targeted${applied.jobsCreated ? `, ${applied.jobsCreated} new job(s) created` : ''}${applied.jobsCancelled ? `, ${applied.jobsCancelled} job(s) cancelled` : ''}. Open floor tasks now show the revised targets.`)
-  } else {
-    body.push('No production had started, so only the order was updated — nothing on the floor changed.')
-  }
-  if (dateLine) {
-    body.push(applied.datesApplied
-      ? `${dateLine} The delivery date has been updated.`
-      : `${dateLine} MFlow has NOT moved the delivery date — that reschedules every job on the order, so open the order and set it if the new date is right.`)
-  }
-  for (const o of applied.overproduced) {
-    body.push(`⚠ ${o.clientSku} is already packed at ${o.packedUnits} units but the revision orders only ${o.newTarget} — ${o.packedUnits - o.newTarget} units now have no order behind them.`)
-  }
-  if (applied.stalePriceSkus.length) {
-    body.push(`⚠ The price changed on ${applied.stalePriceSkus.join(', ')}, but finished stock or a challan was already costed at the OLD price — that copy does not update. Check what has been billed.`)
-  }
-  for (const h of applied.held) {
-    body.push(`⚠ ${h.clientSku} could not be applied automatically (${h.reason}${h.detail ? `: ${h.detail}` : ''}) — finish it by hand.`)
-  }
-
-  await notify(org.settings, `PO revision applied — ${clientName} (${poNumber})`, body, link)
-  return { status: 'revised', reason: applied.mode === 'jobs' ? 'applied_to_jobs' : 'applied_to_draft', poNumber, draftId: String(draft._id) }
 }

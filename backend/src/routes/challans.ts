@@ -647,6 +647,7 @@ router.post('/po-invoice', requireAuth, async (req, res) => {
   const clientGstin = typeof req.body?.clientGstin === 'string' ? req.body.clientGstin.trim() : ''
   const inLines = Array.isArray(req.body?.lines) ? req.body.lines : []
   const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : ''
+  const notes = notesOf(req.body?.notes)
   if (!poNumber || !clientGstin || !inLines.length) return res.status(400).json({ error: 'invalid_value' })
 
   try {
@@ -654,7 +655,7 @@ router.post('/po-invoice', requireAuth, async (req, res) => {
     const out = await commitPoDispatch(orgId, prepared, {
       uid: res.locals.uid, orgGstin: await orgGstinOf(orgId),
       dispatchedAt: parseDispatchedAt(req.body?.dispatchedAt),
-      ewayBillNo: ewayBillNo || undefined,
+      ewayBillNo: ewayBillNo || undefined, notes,
     })
     res.json({ ok: true, ...out })
   } catch (err) {
@@ -681,6 +682,7 @@ router.post('/po-invoice-bulk', requireAuth, async (req, res) => {
   const orgId = res.locals.orgId
   const clientGstin = typeof req.body?.clientGstin === 'string' ? req.body.clientGstin.trim() : ''
   const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : ''
+  const notes = notesOf(req.body?.notes)   // one note for the batch, like the e-way bill: same lorry
   const inPos = Array.isArray(req.body?.pos) ? req.body.pos : []
   if (!clientGstin || !inPos.length) return res.status(400).json({ error: 'invalid_value' })
 
@@ -709,7 +711,7 @@ router.post('/po-invoice-bulk', requireAuth, async (req, res) => {
     const results = []
     for (const p of prepared) {
       try {
-        results.push(await commitPoDispatch(orgId, p, { uid: res.locals.uid, orgGstin, dispatchedAt, ewayBillNo: ewayBillNo || undefined }))
+        results.push(await commitPoDispatch(orgId, p, { uid: res.locals.uid, orgGstin, dispatchedAt, ewayBillNo: ewayBillNo || undefined, notes }))
       } catch (err) {
         console.error('[po-invoice-bulk] commit failed after', results.length, 'succeeded:', err)
         return res.status(500).json({ error: 'partial_dispatch', committed: results, failedPo: p.poNumber })
@@ -748,12 +750,19 @@ router.post('/po-dispatch/:challanId/amend', requireAuth, async (req, res) => {
       uid: res.locals.uid,
       dispatchedAt: req.body?.dispatchedAt != null ? parseDispatchedAt(req.body.dispatchedAt) : undefined,
       ewayBillNo: typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : undefined,
+      notes: typeof req.body?.notes === 'string' ? (notesOf(req.body.notes) ?? '') : undefined,
     })
     res.json({ ok: true, ...out })
   } catch (err) {
     return dispatchErrorResponse(res, err, '[po-dispatch-amend]', 'amend_failed')
   }
 })
+
+// The invoice's free-text Notes. Capped so a paste accident can't run the PDF onto a second page.
+const NOTES_MAX = 500
+function notesOf(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() ? v.trim().slice(0, NOTES_MAX) : undefined
+}
 
 // Shared error mapping for both dispatch routes — the frontend reads these codes by name.
 function dispatchErrorResponse(res: any, err: unknown, tag: string, fallback: string) {

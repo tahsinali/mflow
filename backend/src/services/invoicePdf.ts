@@ -27,6 +27,8 @@ export interface InvoiceSnapshot {
   invoiceDate: Date | string
   seller: { legalName?: string; address?: string; gstin?: string; pan?: string; cin?: string; phone?: string; email?: string; website?: string }
   buyer: { customerCode?: string | null; name?: string; address?: string; gstin?: string; stateName?: string; country?: string; pin?: string }
+  shipTo?: { address?: string | null } | null
+  notes?: string | null
   stateName?: string | null
   cityName?: string | null
   placeOfSupply?: string | null
@@ -150,6 +152,23 @@ function drawInvoice(doc: PDFKit.PDFDocument, inv: InvoiceSnapshot): void {
   if (buyerPlace) doc.text(buyerPlace, L + 46, doc.y, { width: W * 0.8 })
   doc.font('Helvetica-Bold').text(`GSTIN: ${D(inv.buyer.gstin)}`, L + 46, doc.y, { width: W * 0.6 })
   if (inv.poNumber) doc.font('Helvetica').text(`PO ${inv.poNumber}`, L + 46, doc.y, { width: W * 0.6 })
+  // Ship To: the delivery address from the PO. Printed only when the PO carried one — an invoice for a
+  // PO with no delivery block, or one issued before this was captured, reads exactly as it always has.
+  const shipLines = String(inv.shipTo?.address ?? '').split('\n').map(l => l.trim()).filter(Boolean)
+  if (shipLines.length) {
+    doc.moveDown(0.3)
+    const sy = doc.y
+    doc.fontSize(8).font('Helvetica-Bold').text('Ship To:', L, sy, { width: 44 })
+    doc.font('Helvetica').text(shipLines[0], L + 46, sy, { width: W * 0.6 })
+    for (const line of shipLines.slice(1)) doc.text(line, L + 46, doc.y, { width: W * 0.6 })
+  }
+  const notes = String(inv.notes ?? '').trim()
+  if (notes) {
+    doc.moveDown(0.3)
+    const ny = doc.y
+    doc.fontSize(8).font('Helvetica-Bold').text('Notes:', L, ny, { width: 44 })
+    doc.font('Helvetica').text(notes, L + 46, ny, { width: W - 46 })
+  }
 
   // ── Line items ─────────────────────────────────────────────────────────────────────────────────
   // Column widths are built for the layout actually in use: the UPC column only exists for the clients
