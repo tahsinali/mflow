@@ -9,6 +9,7 @@ import { ensureProductConfig } from '../services/skuDetermination'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from '../services/poRun'
 import { createJobsFromDraft } from '../services/poCreate'
 import { parseDispatchTarget, isRush, dueDateFromParsed } from '../services/poDates'
+import { fixedPoDate, isFirstClubClient } from '../services/clientPoDates'
 import { promoteBufferedPos, promoteBufferedPosAllOrgs } from '../services/inboundPoPromote'
 import { rescheduleJobTasks } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
@@ -22,8 +23,6 @@ import Task from '../models/Task'
 import Challan from '../models/Challan'
 import PoCloseout from '../models/PoCloseout'
 import { memberPosFromDraft } from '../services/poCloseout'
-import { buildDispatchHistory } from '../services/dispatchHistory'
-import { resolveRange, istDay } from './demand'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -76,6 +75,8 @@ router.post('/upload', requireAuth, async (req, res) => {
       // review. "Effective" = one day before a member's own PO-expiry date when it has one, else its
       // raw parsed dispatch date — see poDates.dueDateFromParsed for why the raw date alone isn't
       // trusted (FirstClub notably prints it the same as the PO release date).
+      // FirstClub runs keep their fixed created+6 date (services/clientPoDates) — a joining PO never moves it.
+      const fixedRun = await isFirstClubClient(orgId, run.get('clientGstin') as string)
       const runDate = dueDateFromParsed(run.get('parsedDispatchDate') as Date | null, run.get('parsedExpiryDate') as Date | null)
       const newDate = parsed.dispatchDate ? new Date(parsed.dispatchDate) : null
       const newExpiry = parsed.expiryDate ? new Date(parsed.expiryDate) : null
@@ -96,7 +97,7 @@ router.post('/upload', requireAuth, async (req, res) => {
       run.set({
         sourcePos, lines, poNumber: runPoNumber(sourcePos),
         parsedDispatchDate: earliestDate, parsedExpiryDate: newExpiry ?? run.get('parsedExpiryDate'),
-        ...(earliestDate ? { dispatchTargetDate: earliestDate } : {}),
+        ...(earliestDate && !fixedRun ? { dispatchTargetDate: earliestDate } : {}),
       })
       run.markModified('sourcePos'); run.markModified('lines')
       await run.save()
@@ -158,13 +159,16 @@ router.post('/upload', requireAuth, async (req, res) => {
 
     // Dates are no longer parsed — the manager enters PO-expiry + dispatch-target in review.
     // Rush is unknown until then, so it stays false here and is recomputed on the date PATCH.
+    // Exception: FirstClub's dates are fixed at created day + 6 (services/clientPoDates), so they're set here.
+    const fixedDate = await fixedPoDate(orgId, parsed.clientGstin, new Date())
     let draft
     try {
       draft = await PoDraft.create({
         orgId, contentHash, poNumber: runPoNumber(sourcePos), clientName: parsed.clientName, clientGstin: parsed.clientGstin,
         parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : undefined,
         parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : undefined,
-        sourcePos, rush: false, lines, createdBy: res.locals.uid,
+        sourcePos, rush: fixedDate ? isRush(fixedDate) : false, lines, createdBy: res.locals.uid,
+        ...(fixedDate ? { dispatchTargetDate: fixedDate, poExpiryDate: fixedDate } : {}),
       })
     } catch (e: any) {
       // Lost the race to a concurrent upload of the SAME file (unique orgId+contentHash). The read-then-
@@ -181,6 +185,7 @@ router.post('/upload', requireAuth, async (req, res) => {
     // failed while the PO sat in their review list. Never let post-write bookkeeping fail the write.
     res.json(draft)
 
+    if (fixedDate) return   // dates already set — nothing for a human to enter
     void emitFlag({
       orgId, type: 'untrusted_po_date', severity: 'info', source: 'po_ingestion',
       audience: ['ops_manager', 'plant_manager'],
@@ -203,9 +208,11 @@ router.post('/manual', requireAuth, async (req, res) => {
     const clientName = typeof b.clientName === 'string' ? b.clientName.trim() : ''
     const clientGstin = typeof b.clientGstin === 'string' ? b.clientGstin.trim() : ''
     const poNumber = typeof b.poNumber === 'string' && b.poNumber.trim() ? b.poNumber.trim() : undefined
+    const fixedDate = await fixedPoDate(res.locals.orgId, clientGstin, new Date())
     const draft = await PoDraft.create({
       orgId: res.locals.orgId, source: 'manual', status: 'review',
       poNumber, clientName, clientGstin,
+      ...(fixedDate ? { dispatchTargetDate: fixedDate, poExpiryDate: fixedDate, rush: isRush(fixedDate) } : {}),
       sourcePos: [{ poNumber, clientGstin, lines: [] }], lines: [],
       createdBy: res.locals.uid,
     })
@@ -347,21 +354,6 @@ router.get('/monitor', requireAuth, async (req, res) => {
 router.get('/tracer', requireAuth, async (req, res) => {
   if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   res.json(await buildTracerRows(res.locals.orgId))
-})
-
-// Per-PO dispatch history across the org: closed POs read their frozen PoCloseout snapshot, open POs
-// derive live from PoDraft + dispatched challans. Declared before any `/:id`-style route so the literal
-// path isn't captured as an id.
-router.get('/dispatch-history', requireAuth, async (req, res) => {
-  // Plant-manager-only: this view carries ₹ Ordered/Dispatched/GRN/MLOT totals, gated per the money-visibility policy.
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
-  const orgId = res.locals.orgId
-  const { range, from, to } = resolveRange(String(req.query.range ?? 'last7'), req.query.from, req.query.to, new Date())
-  // resolveRange's `to` is exclusive (start of the next day); buildDispatchHistory's is inclusive — trim 1ms.
-  const inclusiveTo = new Date(to.getTime() - 1)
-  const [rows, shortNames] = await Promise.all([buildDispatchHistory(orgId, from, inclusiveTo), shortNameMap(orgId)])
-  const withShortNames = rows.map(r => ({ ...r, clientShortName: shortNames.get(r.clientGstin) ?? null }))
-  res.json({ rows: withShortNames, scope: { range, from: istDay(from), to: istDay(inclusiveTo) } })
 })
 
 router.post('/:id/recommend', requireAuth, async (req, res) => {

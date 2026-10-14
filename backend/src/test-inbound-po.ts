@@ -2,6 +2,7 @@ import { test, expect, vi } from 'vitest'
 import { connectDB } from './db'
 import Organization from './models/Organization'
 import PoDraft from './models/PoDraft'
+import ClientTerms from './models/ClientTerms'
 import { resolveInboundPoOrg, processInboundPo } from './services/inboundPo'
 import * as emailModule from './services/email'
 import type { ParsedPo } from './services/poParse'
@@ -71,6 +72,20 @@ test('when the PO carries its own expiry date, dispatchTargetDate is one day bef
   // One IST day before the expiry date, not the (deliberately much earlier) raw dispatch date.
   expect(target.toISOString().slice(0, 10)).toBe('2026-08-19')
   expect(new Date(draft.poExpiryDate).toISOString().slice(0, 10)).toBe('2026-08-20')
+})
+
+test('FirstClub (ClientTerms channel firstclub): dispatch target = expiry = received IST day + 6, ignoring the printed dates', async () => {
+  await connectDB(); await seedOrgP()
+  await ClientTerms.deleteMany({ orgId: 'P' })
+  await ClientTerms.create({ orgId: 'P', clientGstin: 'GFC', clientName: 'Firstclub', channel: 'firstclub' })
+  const out = await processInboundPo({ emailId: 'e1', from, to },
+    deps(po({ clientGstin: 'GFC', clientName: 'Firstclub', dispatchDate: '2026-08-10', expiryDate: '2026-09-10' })), NOW)
+  expect(out.status).toBe('buffered')
+  const draft = await PoDraft.findById(out.draftId).lean() as any
+  // NOW = 2026-08-10 11:30 IST → 2026-08-16, 1 PM IST, for both dates.
+  expect(new Date(draft.dispatchTargetDate).toISOString()).toBe('2026-08-16T07:30:00.000Z')
+  expect(new Date(draft.poExpiryDate).toISOString()).toBe('2026-08-16T07:30:00.000Z')
+  await ClientTerms.deleteMany({ orgId: 'P' })
 })
 
 test('sends a per-PO acknowledgment email on buffer (client + delivery date)', async () => {

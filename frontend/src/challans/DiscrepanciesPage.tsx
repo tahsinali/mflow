@@ -22,7 +22,7 @@ export default function DiscrepanciesPage() {
       {err && <p className="text-xs text-bad break-words">{err}</p>}
       <div className="space-y-2">
         {items.map(r => (
-          <button key={r._id} onClick={() => nav('/dispatch-history')}
+          <button key={r._id} onClick={() => nav('/sales-order-dispatcher')}
             className="w-full text-left bg-surface rounded border p-2">
             <div className="flex justify-between">
               <span className="text-sm text-ink">{r.poNumber}</span>

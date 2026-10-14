@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ClipboardList,
   BarChart3,
-  Truck,
   PauseCircle,
   PackageCheck,
   Wallet,
@@ -300,8 +299,6 @@ export const NAV: NavSectionDef[] = [
       // moving out there", not "what did we ship".
       // plant_manager ONLY (not MGRS) — channel commercial performance, gated server-side too.
       { label: 'Channel Sales', path: '/channel-sales', icon: ShoppingCart, roles: ['plant_manager'] },
-      // Per-PO Ordered/Dispatched/GRN/MLOT — plant-manager-only ₹ view, so it lives with the rest of Money.
-      { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
       // What WE billed: one row per invoice (dispatched challan), GST-inclusive, with the GRN value the client
       // acknowledged against that invoice. plant_manager ONLY — all ₹, gated server-side (routes/billing.ts).
       { label: 'B2B Billing', path: '/b2b-billing', icon: IndianRupee, roles: ['plant_manager'] },

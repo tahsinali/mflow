@@ -55,7 +55,6 @@ import BankStatementsPage from './accounts/BankStatementsPage'
 import HeldJobsPage from './jobs/HeldJobsPage'
 import MakeupJobsPage from './jobs/MakeupJobsPage'
 import DiscrepanciesPage from './challans/DiscrepanciesPage'
-import DispatchHistoryPage from './challans/DispatchHistoryPage'
 import SalesOrderDispatcherPage from './challans/SalesOrderDispatcherPage'
 import B2bBillingPage from './billing/B2bBillingPage'
 import CreditNotesPage from './creditnotes/CreditNotesPage'
@@ -195,7 +194,7 @@ export default function App() {
             <Route path="/inventory/valuation" element={<InventoryValuationPage />} />
             <Route path="/company" element={<CompanyProfilePage />} />
             <Route path="/dispatch/discrepancies" element={<DiscrepanciesPage />} />
-            <Route path="/dispatch-history" element={<DispatchHistoryPage />} />
+            <Route path="/dispatch-history" element={<Navigate to="/sales-order-dispatcher" replace />} />
             <Route path="/sales-order-dispatcher" element={<SalesOrderDispatcherPage />} />
             <Route path="/b2b-billing" element={<B2bBillingPage />} />
             <Route path="/credit-notes" element={<CreditNotesPage />} />

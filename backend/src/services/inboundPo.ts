@@ -5,6 +5,7 @@ import { fetchInboundPdfBase64, fetchInboundEmailText, senderAllowed, extractEma
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from './poRun'
 import { parseDispatchTarget, isRush, dispatchDayKey, dueDateFromParsed } from './poDates'
+import { fixedPoDate, FIRSTCLUB_EXPIRY_DAYS } from './clientPoDates'
 import {
   applyPoRevision, diffPoDates, diffPoLines, findMember, hasLineChanges, mentionsRevision,
   summarizeLineDiff, type RevisedPo,
@@ -152,6 +153,8 @@ export async function processInboundPo(
     // the emailed explanation differ.
     const weak = !goodParse(parsed)
     const priceGap = !weak && pricesUnverified(parsed)
+    // FirstClub: dispatch target = expiry = created day + 6 (services/clientPoDates). Overrides the parse.
+    const fixedDate = await fixedPoDate(org.orgId, parsed.clientGstin, now)
     if (weak || priceGap) {
       const draft = await PoDraft.create({
         orgId: org.orgId, source: 'inbound_email', status: 'review',
@@ -163,6 +166,7 @@ export async function processInboundPo(
           parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null, deliveryAddress: parsed.deliveryAddress,
           lines: (parsed.lines ?? []).map(rawLine) }],
         lines: parsed.lines?.length ? await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines([{ lines: parsed.lines.map(rawLine) }])) : [],
+        ...(fixedDate ? { dispatchTargetDate: fixedDate, poExpiryDate: fixedDate, rush: isRush(fixedDate, now) } : {}),
         createdBy: 'inbound-email',
       })
       const badSkus = (parsed.lines ?? []).filter(l => l.priceUnverified).map(l => l.clientSku)
@@ -191,7 +195,8 @@ export async function processInboundPo(
     // The date that actually drives scheduling: one day before the PO's own expiry date when the
     // document shows one, NOT the raw printed delivery date — see poDates.dueDateFromParsed for why
     // (some clients, FirstClub notably, print the delivery date the same as the PO release date).
-    const effectiveDate = dueDateFromParsed(parsedDate, parsedExpiry)
+    const effectiveDate = fixedDate ?? dueDateFromParsed(parsedDate, parsedExpiry)
+    const expiryDate = fixedDate ?? parsedExpiry
     const dayKey = effectiveDate ? dispatchDayKey(effectiveDate) : null
 
     // Try to GROUP into an open buffering run for the same client + same delivery day. Only when we
@@ -238,11 +243,11 @@ export async function processInboundPo(
         orgId: org.orgId, source: 'inbound_email', status: 'buffering', bufferUntil,
         poNumber: runPoNumber(sourcePos), clientName: parsed.clientName, clientGstin: parsed.clientGstin,
         parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry,
-        dispatchTargetDate: effectiveDate, poExpiryDate: parsedExpiry ?? undefined, rush: isRush(effectiveDate, now),
+        dispatchTargetDate: effectiveDate, poExpiryDate: expiryDate ?? undefined, rush: isRush(effectiveDate, now),
         sourcePos, lines, createdBy: 'inbound-email',
       })
       await notify(org.settings, `PO received — ${parsed.clientName || 'client'} (${parsed.poNumber})`, [
-        `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} for delivery ${fmtDate(effectiveDate)}${parsedExpiry ? ` (one day before its ${fmtDate(parsedExpiry)} expiry)` : ''}.`,
+        `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} for delivery ${fmtDate(effectiveDate)}${fixedDate ? ` (expires the same day — ${FIRSTCLUB_EXPIRY_DAYS} days after receipt)` : parsedExpiry ? ` (one day before its ${fmtDate(parsedExpiry)} expiry)` : ''}.`,
         `Holding it until ${fmtTime(bufferUntil)} to group any same-day POs from this client, then jobs will be created automatically. No action needed unless a SKU needs confirming.`,
       ], `/po/review/${draft._id}`)
       return { status: 'buffered', reason: 'window_open', poNumber: parsed.poNumber, draftId: String(draft._id) }

@@ -33,6 +33,11 @@ export interface RegisterRow {
   clientName: string | null
   customer: string
   channel: string | null
+  // Whole-PO ordered value of the PO(s) behind this invoice, GST-inclusive, at the PO's own prices. Deliberately NOT
+  // scoped to what this invoice shipped (Tahsin, 2026-10-14): a PO shipped in 3 invoices shows its full value on all 3
+  // rows, so summing the column over-counts — totals must dedupe by `orderedPos`. null ⇒ no PO found in MFlow.
+  orderedValue: number | null
+  orderedPos: { poNumber: string; value: number }[]   // the per-PO parts orderedValue sums (canonical MFlow PO numbers)
   invoiceValue: number | null         // null ⇒ no dispatch recorded
   grnValue: number | null             // null ⇒ no GRN yet
   variance: number | null
@@ -253,6 +258,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       clientName: ch0?.clientName ?? groupDocs[0]?.clientName ?? null,
       customer: customerOf(gstin, ch0?.clientName ?? groupDocs[0]?.clientName),
       channel: channelOf(gstin),
+      orderedValue: null, orderedPos: [],
       invoiceValue, grnValue,
       variance: invoiceValue != null && grnValue != null ? r2(invoiceValue - grnValue) : null,
       status,
@@ -281,6 +287,15 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       }),
     }
   }
+  // Ordered value per PO, then onto each row. A row's poNumbers can be a GRN's printed spelling of the PO, so a number
+  // with no exact hit is resolved to a known MFlow PO by poNumbersMatch (same rule as "PO in system" above).
+  const orderedByPo = await orderedValueByPo(orgId, rows.flatMap(r => r.poNumbers), knownPos)
+  for (const r of rows) {
+    const canon = [...new Set(r.poNumbers.map(p => orderedByPo.resolve(p)).filter((p): p is string => !!p))]
+    r.orderedPos = canon.map(p => ({ poNumber: p, value: orderedByPo.value.get(p) ?? 0 }))
+    r.orderedValue = canon.length ? r2(r.orderedPos.reduce((s, x) => s + x.value, 0)) : null
+  }
+
   rows.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || (b.invoiceNo ?? '').localeCompare(a.invoiceNo ?? ''))
 
   // ---- 7. Undated GRN lines (no invoice date, no GRN date) — any period; out of every total until dated ----
@@ -301,4 +316,27 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     })
   })
   return { rows, undated }
+}
+
+// GST-inclusive ordered value per client PO number, read from the live PO (sourcePos is rewritten in place by PO
+// revisions, so this is the current order). A PO number on several non-discarded drafts takes the newest one —
+// summing them would double-count a re-ingested PO. Legacy single-PO drafts (no sourcePos) use the top-level lines.
+// Unpriced lines count ₹0, matching how the GRN side treats an unpriced line.
+async function orderedValueByPo(orgId: string, poNumbers: string[], knownPos: string[]) {
+  const wanted = [...new Set(poNumbers.filter(Boolean))]
+  const resolved = new Map<string, string | null>()
+  for (const p of wanted) resolved.set(p, knownPos.find(k => k === p) ?? knownPos.find(k => poNumbersMatch(k, p)) ?? null)
+  const canon = [...new Set([...resolved.values(), ...wanted].filter((p): p is string => !!p))]
+  const value = new Map<string, number>()
+  if (canon.length) {
+    const drafts = await PoDraft.find({ orgId, status: { $ne: 'discarded' }, $or: [{ 'sourcePos.poNumber': { $in: canon } }, { poNumber: { $in: canon } }] })
+      .sort({ createdAt: 1 }).select('poNumber sourcePos.poNumber sourcePos.lines lines').lean() as any[]
+    const valueOf = (lines: any[]) => r2((lines ?? []).reduce((s, l) => s + lineValue(Number(l.qty) || 0, Number(l.unitPrice) || 0, Number(l.gstRate) || 0, 'inter'), 0))
+    // Oldest first, so a newer draft for the same PO number overwrites.
+    for (const d of drafts) {
+      if ((d.sourcePos ?? []).length) for (const sp of d.sourcePos) { if (sp.poNumber) value.set(sp.poNumber, valueOf(sp.lines)) }
+      else if (d.poNumber) value.set(d.poNumber, valueOf(d.lines))
+    }
+  }
+  return { value, resolve: (p: string) => { const c = resolved.get(p) ?? p; return value.has(c) ? c : null } }
 }

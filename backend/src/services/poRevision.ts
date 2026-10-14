@@ -7,6 +7,7 @@ import { aggregatePoLines, allocationsForSku, determineLines, rawLine, type Sour
 import { createJobForLine, unconfirmedSkusFor } from './poCreate'
 import { cancelJobWithCleanup } from './makeup'
 import { dueDateFromParsed, isRush } from './poDates'
+import { isFirstClubClient } from './clientPoDates'
 import { expectedMinutesFor, loadDurationOverrides, taskVolume } from './durations'
 import { emitFlag } from './flags'
 import { flagPoPriceMismatches } from './priceDiscrepancies'
@@ -345,8 +346,9 @@ export async function applyPoRevision(
   // Dates: written automatically ONLY while the run is `buffering`, where the date is machine-set from
   // the parse anyway. On `review`/`created` the date may be a human's, and moving it reschedules every
   // job on the order — so a date move there is REPORTED (dateDiff) and left to a person.
+  // FirstClub's dates are fixed at the run's created day + 6 (services/clientPoDates) — a revision never moves them.
   let datesApplied = false
-  if (status === 'buffering') {
+  if (status === 'buffering' && !(await isFirstClubClient(orgId, draft.get('clientGstin') as string))) {
     const effectives = members
       .map(m => dueDateFromParsed(m.parsedDispatchDate ?? null, m.parsedExpiryDate ?? null))
       .filter((d): d is Date => !!d)

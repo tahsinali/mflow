@@ -211,4 +211,21 @@ describe('register: a GRN receipting two dispatches (Noice shape)', () => {
     expect(by('MS/1')).toMatchObject({ grnValue: 1050, status: 'received' })
     expect(by('MS/2')).toMatchObject({ grnValue: 315, status: 'short', variance: 105 })
   })
+
+  // Ordered ₹ is the WHOLE PO's value (GST-inclusive, live sourcePos), repeated on every invoice of that PO;
+  // orderedPos carries the per-PO parts so the page's total can count each PO once.
+  test('orderedValue is the whole PO value on each of its invoices; discarded drafts ignored; unknown PO → null', async () => {
+    const o = await makeOrg()
+    await PoDraft.create({ orgId: o, clientName: 'Firstclub', status: 'discarded', createdBy: 's', poNumber: 'PO1', lines: [{ clientSku: 'S1', qty: 999, unitPrice: 100, gstRate: 5 }] })
+    await PoDraft.create({ orgId: o, clientName: 'Firstclub', status: 'created', createdBy: 's', poNumber: 'RUN-1', lines: [],
+      sourcePos: [{ poNumber: 'PO1', lines: [{ clientSku: 'S1', qty: 20, unitPrice: 100, gstRate: 5 }, { clientSku: 'S2', qty: 1, unitPrice: null }] }] })
+    await challan(o, 'PO1', 'MS/0411', 10, '2026-09-02T10:00:00+05:30')
+    await challan(o, 'PO1', 'MS/0412', 6, '2026-09-09T10:00:00+05:30')
+    await challan(o, 'PO-UNKNOWN', 'MS/0413', 1, '2026-09-10T10:00:00+05:30')
+    const rows = (await as(pm(o)).get(`/api/billing/register?${RANGE}`)).body.rows as any[]
+    const by = (inv: string) => rows.find(r => r.invoiceNo === inv)
+    expect(by('MS/0411')).toMatchObject({ orderedValue: 2100, orderedPos: [{ poNumber: 'PO1', value: 2100 }], invoiceValue: 1050 })
+    expect(by('MS/0412')).toMatchObject({ orderedValue: 2100 })
+    expect(by('MS/0413')).toMatchObject({ orderedValue: null, orderedPos: [] })
+  })
 })

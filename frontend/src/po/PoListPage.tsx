@@ -25,10 +25,10 @@ const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
 // IST calendar date (YYYY-MM-DD), `days` from today — the mill's day, not UTC's.
 const istISO = (days = 0) => new Date(Date.now() + days * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 const todayISO = () => istISO()
-// Default view: what is due out the door this coming week, across every client.
+// Default view: everything due out the door from today onward (no end date), across every client.
 const DEFAULT_STATUS: StatusGroup = 'active'
 const defaultFrom = () => istISO()
-const defaultTo = () => istISO(7)
+const defaultTo = () => ''
 // Expired = still open (review/created) but past its expiry date. Derived from the date, not a status:
 // expiry doesn't close a PO, so it stays fully workable — extend the date or close it by hand.
 const isExpired = (po: { status: string; poExpiryDate?: string | null }) =>

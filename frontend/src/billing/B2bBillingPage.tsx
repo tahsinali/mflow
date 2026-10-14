@@ -19,6 +19,7 @@ interface Row {
   rowId: string; date: string | null; dateSource: 'invoice' | 'grn' | 'dispatch'
   invoiceNo: string | null; invoiceNoSource: 'dispatch' | 'grn' | 'credit_note'
   poNumbers: string[]; clientGstin: string; clientName: string | null; customer: string; channel: string | null
+  orderedValue: number | null; orderedPos: { poNumber: string; value: number }[]
   invoiceValue: number | null; grnValue: number | null; variance: number | null
   status: RowStatus; unpricedLines: number; amountMismatch: boolean
   challanIds: string[]; grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null }[]
@@ -127,7 +128,11 @@ export default function B2bBillingPage() {
 
   const totals = useMemo(() => {
     const sum = (xs: (number | null)[]) => xs.reduce<number>((s, x) => s + (x ?? 0), 0)
+    // Ordered is the WHOLE PO's value on every invoice of that PO, so the total counts each PO once.
+    const orderedByPo = new Map<string, number>()
+    for (const r of filtered) for (const p of r.orderedPos) orderedByPo.set(p.poNumber, p.value)
     return {
+      ordered: sum([...orderedByPo.values()]),
       grn: sum(filtered.map(r => r.grnValue)),
       grnRows: filtered.filter(r => r.grnValue != null).length,
       invoiced: sum(filtered.map(r => r.invoiceValue)),
@@ -163,8 +168,9 @@ export default function B2bBillingPage() {
     { header: 'Channel', value: r => channelLabel(r.channel) },
     { header: 'Customer', value: r => r.customer },
     { header: 'Client GSTIN', value: r => r.clientGstin },
-    { header: 'GRN value (incl GST)', value: r => r.grnValue },
+    { header: 'Ordered value, whole PO (incl GST)', value: r => r.orderedValue },
     { header: 'Invoice value (incl GST)', value: r => r.invoiceValue },
+    { header: 'GRN value (incl GST)', value: r => r.grnValue },
     { header: 'Variance', value: r => r.variance },
     { header: 'Status', value: r => statusBadge[r.status].label + (r.matchedByQty ? ' (matched by qty)' : '') },
     { header: 'GRN no', value: r => r.grnDocs.map(g => g.grnNumber).filter(Boolean).join(' / ') },
@@ -250,7 +256,7 @@ export default function B2bBillingPage() {
           <thead><tr>
             <th className={th}>Date</th><th className={th}>Invoice no.</th><th className={th}>PO no.</th>
             <th className={th}>Channel</th><th className={th}>Customer</th>
-            <th className={thNum}>GRN ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>Var ₹</th><th className={th}>Status</th>
+            <th className={thNum} title="Full ordered value of the PO(s) behind this invoice, incl GST — repeats on every invoice of the same PO">Ordered ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>GRN ₹</th><th className={thNum}>Var ₹</th><th className={th}>Status</th>
           </tr></thead>
           <tbody>
             {filtered.map(r => (
@@ -270,13 +276,14 @@ export default function B2bBillingPage() {
                 <td className={`${td} whitespace-nowrap`}>{r.poNumbers.join(', ') || '—'}</td>
                 <td className={`${td} whitespace-nowrap ${r.channel ? '' : 'text-warn'}`}>{channelLabel(r.channel)}</td>
                 <td className={`${td} max-w-[14rem] truncate`} title={r.clientName ?? r.clientGstin}>{r.customer}</td>
+                <td className={`${tdNum} text-ink-soft`}>{r.orderedValue == null ? '—' : inr(r.orderedValue)}</td>
+                <td className={tdNum}>{inr(r.invoiceValue)}</td>
                 <td className={`${tdNum} font-semibold`}>
                   {inr(r.grnValue)}
                   {r.grnDocs.filter(g => g.fileUrl).map(g => (
                     <a key={g.id} href={g.fileUrl!} target="_blank" rel="noreferrer" className="block text-[10px] font-normal text-accent hover:underline">{g.grnNumber ?? 'GRN'}</a>
                   ))}
                 </td>
-                <td className={tdNum}>{inr(r.invoiceValue)}</td>
                 <td className={`${tdNum} ${r.variance ? 'text-bad' : ''}`}>{r.variance == null ? '—' : inr(r.variance)}</td>
                 <td className={`${td} whitespace-nowrap`}>
                   <span title={statusBadge[r.status].title}><Badge tone={statusBadge[r.status].tone}>{statusBadge[r.status].label}</Badge></span>
@@ -287,21 +294,22 @@ export default function B2bBillingPage() {
                 </td>
               </tr>
               {r.pin && openPin === r.rowId && (
-                <tr><td colSpan={9} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
+                <tr><td colSpan={10} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
                   <PinCard row={r} pin={r.pin} onDone={() => { setOpenPin(null); load() }} />
                 </td></tr>
               )}
               </Fragment>
             ))}
             {loaded && !filtered.length && (
-              <tr><td colSpan={9} className={`${td} text-center text-ink-faint py-6`}>No invoices match.</td></tr>
+              <tr><td colSpan={10} className={`${td} text-center text-ink-faint py-6`}>No invoices match.</td></tr>
             )}
           </tbody>
           {filtered.length > 0 && (
             <tfoot><tr className="font-bold">
               <td className={td} colSpan={5}>Total ({filtered.length})</td>
-              <td className={tdNum}>{inr(totals.grn)}</td>
+              <td className={tdNum} title="Each PO counted once">{inr(totals.ordered)}</td>
               <td className={tdNum}>{inr(totals.invoiced)}</td>
+              <td className={tdNum}>{inr(totals.grn)}</td>
               <td className={tdNum}>{inr(totals.variance)}</td>
               <td className={td}></td>
             </tr></tfoot>
