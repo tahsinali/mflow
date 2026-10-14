@@ -340,8 +340,8 @@ export const NAV: NavSectionDef[] = [
       { label: 'Traceability', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
       { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
       { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: [...MGRS, 'supervisor'] },
-      // Manual PO upload (PDF → draft → review → jobs). Matches the server gate in routes/po.ts MANAGER_ROLES.
-      { label: 'Upload PO', path: '/po', icon: ClipboardList, roles: MGRS },
+      // Manual Sales Order (customer PO) upload (PDF → draft → review → jobs). Matches the server gate in routes/po.ts MANAGER_ROLES.
+      { label: 'Upload Sales Order', path: '/po', icon: ClipboardList, roles: MGRS },
     ],
   },
   {
