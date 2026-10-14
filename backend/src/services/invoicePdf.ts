@@ -99,20 +99,27 @@ export function renderInvoicePdf(inv: InvoiceSnapshot): Promise<Buffer> {
   const t = invoiceTotals(inv.lines, inv.gstMode)
 
   // ── Seller letterhead ──────────────────────────────────────────────────────────────────────────
-  // A broken/oversized image must never cost us the invoice — fall through to the text header.
+  // Logo sits in the top-RIGHT corner, out of the text flow: drawn at a fixed y and never advancing
+  // doc.y, so the address block starts at the top of the page instead of being pushed down the height
+  // of the image. The text is width-capped to the left of it so the two can never overlap.
+  const LOGO_W = 110, LOGO_H = 40, LOGO_GAP = 12
+  const headTop = doc.y
+  let textWidth = W
   if (inv.logo?.data) {
     try {
-      doc.image(Buffer.from(inv.logo.data, 'base64'), L, doc.y, { fit: [110, 40] })
-      doc.y += 44
-    } catch { /* unreadable logo — the letterhead below still identifies us */ }
+      doc.image(Buffer.from(inv.logo.data, 'base64'), R - LOGO_W, headTop, { fit: [LOGO_W, LOGO_H], align: 'right' })
+      textWidth = W - LOGO_W - LOGO_GAP
+    } catch { /* unreadable logo — the letterhead below still identifies us, full width */ }
   }
-  doc.fontSize(12).font('Helvetica-Bold').text(D(inv.seller.legalName), L, doc.y, { width: W })
+  doc.fontSize(12).font('Helvetica-Bold').text(D(inv.seller.legalName), L, headTop, { width: textWidth })
   doc.fontSize(7.5).font('Helvetica')
-  for (const line of String(inv.seller.address ?? '').split('\n').filter(Boolean)) doc.text(line, L, doc.y, { width: W * 0.65 })
+  for (const line of String(inv.seller.address ?? '').split('\n').filter(Boolean)) doc.text(line, L, doc.y, { width: textWidth })
   const contact = [inv.seller.phone ? `Phone: ${inv.seller.phone}` : '', inv.seller.email ? `Email: ${inv.seller.email}` : '', inv.seller.website ? `Website: ${inv.seller.website}` : ''].filter(Boolean).join(', ')
-  if (contact) doc.text(contact, L, doc.y, { width: W * 0.8 })
-  if (inv.seller.cin) doc.text(`CIN : ${inv.seller.cin}`, L, doc.y, { width: W })
-  doc.text(`GSTIN : ${D(inv.seller.gstin)}${inv.seller.pan ? `, PAN : ${inv.seller.pan}` : ''}`, L, doc.y, { width: W })
+  if (contact) doc.text(contact, L, doc.y, { width: textWidth })
+  if (inv.seller.cin) doc.text(`CIN : ${inv.seller.cin}`, L, doc.y, { width: textWidth })
+  doc.text(`GSTIN : ${D(inv.seller.gstin)}${inv.seller.pan ? `, PAN : ${inv.seller.pan}` : ''}`, L, doc.y, { width: textWidth })
+  // Never let the next block start above the logo, in case the text ran shorter than the image.
+  if (inv.logo?.data) doc.y = Math.max(doc.y, headTop + LOGO_H)
 
   doc.moveDown(0.6)
   doc.fontSize(13).font('Helvetica-Bold').text('Tax Invoice', L, doc.y, { width: W, align: 'center' })
@@ -196,18 +203,24 @@ export function renderInvoicePdf(inv: InvoiceSnapshot): Promise<Buffer> {
   mRow(mcols.map(c => c.t), true)
   // A zero band prints as a dash, not 0.00 — "nothing supplied at this rate" and "supplied at zero
   // value" are different statements and the older invoices distinguish them this way.
-  const dash = (n: number) => (n === 0 ? '₹       -' : `₹ ${money(n)}`)
+  // "Rs." not "₹": PDFKit's built-in Helvetica is WinAnsi-encoded and has no glyph for U+20B9 — it
+  // printed a superscript "1" on every invoice we have issued. Rendering the symbol would mean
+  // shipping a Unicode TTF with the container; "Rs." is standard on an Indian tax invoice and costs
+  // nothing. Keep the two spellings below in step.
+  const dash = (n: number) => (n === 0 ? 'Rs.       -' : `Rs. ${money(n)}`)
   for (const r of t.matrix) mRow([`${r.band}%`, dash(r.taxable), dash(r.cgst), dash(r.sgst), dash(r.igst), dash(r.cess)])
 
   // ── Totals, words, declaration, signature ──────────────────────────────────────────────────────
   doc.moveDown(0.6)
-  doc.fontSize(9).font('Helvetica-Bold').text(`Total invoice value: ₹ ${money(t.invoiceTotal)}`, L, doc.y, { width: W })
+  doc.fontSize(9).font('Helvetica-Bold').text(`Total invoice value: Rs. ${money(t.invoiceTotal)}`, L, doc.y, { width: W })
   doc.fontSize(8).font('Helvetica').text(`Total invoice value (Words): ${amountInWords(t.invoiceTotal)}`, L, doc.y + 3, { width: W * 0.72 })
   doc.text('GST payable under reverse charge: No', L, doc.y + 2, { width: W })
 
   doc.moveDown(0.8)
-  doc.fontSize(7.5).font('Helvetica-Bold').text('Declaration:', L, doc.y, { width: 60, continued: true })
-    .font('Helvetica').text(' We declare that this invoice shows the actual price of the goods and services and that all particulars are true and correct.')
+  // The width on a `continued` run carries to everything appended after it — a 60pt label width was
+  // wrapping the whole declaration into a one-word-wide column down the left margin.
+  doc.fontSize(7.5).font('Helvetica-Bold').text('Declaration:', L, doc.y, { width: W, continued: true })
+    .font('Helvetica').text(' We declare that this invoice shows the actual price of the goods and services and that all particulars are true and correct.', { width: W })
 
   doc.moveDown(1.4)
   const sy = doc.y
