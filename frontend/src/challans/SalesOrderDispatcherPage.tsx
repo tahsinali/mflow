@@ -393,11 +393,18 @@ export default function SalesOrderDispatcherPage() {
           <a href="/upload-grn" className={buttonClasses('ghost')}>+ Upload a GRN for an existing Sales Order</a>
         </div>
       </div>
-      <p className="text-xs text-ink-faint mb-3 leading-relaxed">Every PO and where its GRN stands. <b className="text-ink-soft">Awaiting GRN</b> = shipped but no GRN back yet — chase these. <b className="text-ink-soft">Not shipped</b> = ordered, not dispatched (no GRN due). Expand a received PO to see the lines parsed off each document and open the source PDF to cross-check the parse.</p>
+      <p className="text-xs text-ink-faint mb-3 leading-relaxed">
+        Every PO and where its GRN stands. <b className="text-ink-soft">Period</b> reads a PO by the day it
+        actually shipped — so a PO due yesterday but dispatched this morning sits under Today. A PO that
+        has <i>not</i> shipped yet has no dispatch date to go on, so it falls back to its Dispatch Target.
+        Expand a received PO to see the lines parsed off each document and open the source PDF to
+        cross-check the parse.
+      </p>
 
       {/* Period (dispatch date, or the PO's target date if not yet dispatched) */}
       <div className="flex items-center gap-2 flex-wrap mb-3">
-        <span className="text-[11px] uppercase tracking-wide font-bold text-ink-faint">Period</span>
+        <span className="text-[11px] uppercase tracking-wide font-bold text-ink-faint"
+          title="Dispatched POs are matched on the day they actually shipped; POs not yet dispatched on their Dispatch Target date.">Period</span>
         <select value={win} onChange={e => { setWin(e.target.value as Win); setPage(1) }}
           className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg"
           aria-label="Period">
