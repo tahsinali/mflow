@@ -94,7 +94,7 @@ export default function PoListPage() {
   return (
     <div className="min-h-screen bg-surface-alt p-4 max-w-3xl mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-ink">SO Analyzer</h1>
+        <h1 className="font-semibold text-ink">Sales Orders</h1>
       </div>
 
       {/* Filters */}

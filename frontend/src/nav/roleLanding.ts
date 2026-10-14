@@ -7,9 +7,8 @@ export const ROLE_LANDING: Record<Role, string> = {
   // they need each day, not the retrospective Daily Review standup.
   plant_manager: '/demand',
   ops_manager: '/demand',
-  // Supervisor can't access Daily Review (see DAILY_REVIEW_ROLES) — landingFor
-  // bounces them to the My Tasks fallback regardless of what's configured here.
-  supervisor: '/daily-review',
+  // Supervisor's day is getting orders out the door — land them on the Dispatcher.
+  supervisor: '/sales-order-dispatcher',
   // The books role lives in the money surface — land them on the cash-flow overview.
   accountant: '/accounts',
   analyst: '/tasks',

@@ -52,7 +52,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
 
-export type Section = 'Dashboards' | 'My Work' | 'My Warehouse' | 'HR-Ops' | 'Inventory' | 'Quality' | 'Money' | 'Utilities' | 'Setup'
+export type Section = 'My Work' | 'Dashboards' | 'My Warehouse' | 'HR-Ops' | 'Inventory' | 'Quality' | 'Money' | 'Utilities' | 'Setup'
 
 // A leaf: a navigable link. `roles` gates visibility (intersect with the user's roles).
 export interface NavItem {
@@ -138,37 +138,6 @@ const PLANNER_ROLES: Role[] = ['plant_manager', 'ops_manager', 'supervisor']
 // section, entries render in this order. Groups nest their children one level deep.
 export const NAV: NavSectionDef[] = [
   {
-    section: 'Dashboards',
-    entries: [
-      { label: 'Alarms', path: '/flags', icon: AlertTriangle, roles: [...MGRS, 'quality_manager'] },
-      { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
-      { label: 'Demand', path: '/demand', icon: ListOrdered, roles: MGRS },
-      { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
-      { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
-      { label: 'Upkeep', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
-      // Incident triage + register — managers turn reports into assigned work and track them.
-      { label: 'Incidents', path: '/incidents', icon: Hammer, roles: COMPLIANCE_MGR, badgeKey: 'toTriage' },
-      { label: 'Throughput', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
-      { label: 'Materials Waste', path: '/materials-analytics', icon: TrendingDown, roles: [...MGRS, 'analyst', 'accountant'] },
-      // What the sales channel actually SOLD, from its own periodic export (FirstClub's MTD report).
-      // Channel-side sell-through only — it joins nothing from our POs/jobs, so it answers "what is
-      // moving out there", not "what did we ship".
-      // plant_manager ONLY (not MGRS) — channel commercial performance, gated server-side too.
-      { label: 'Channel Sales', path: '/channel-sales', icon: ShoppingCart, roles: ['plant_manager'] },
-      // What WE billed: one row per invoice (dispatched challan), GST-inclusive, with the GRN value the client
-      // acknowledged against that invoice. plant_manager ONLY — all ₹, gated server-side (routes/billing.ts).
-      { label: 'B2B Billing', path: '/b2b-billing', icon: IndianRupee, roles: ['plant_manager'] },
-      // Credit notes we owe against client debit notes. Wider than B2B Billing on purpose (spec D18): ops_manager
-      // runs this workflow. The badge is every debit note still awaiting a human — without it this is a page
-      // nobody opens, and an unanswered debit note is GST we keep paying.
-      { label: 'Credit Notes', path: '/credit-notes', icon: ReceiptText, roles: ['plant_manager', 'ops_manager', 'accountant'], badgeKey: 'creditNotes' },
-      // Per-worker output vs their own normal. Oversight sees the whole team (decliners first) and can
-      // drill into anyone; a floor worker sees only their own trend (self-view via /me).
-      { label: 'Worker Trends', path: '/productivity-trend', icon: TrendingUp, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager', 'miller', 'siever', 'packer'] },
-      { label: 'Watch-Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
-    ],
-  },
-  {
     section: 'My Work',
     entries: [
       { label: 'Milling Planner', path: '/plan', icon: Target, roles: PLANNER_ROLES },
@@ -189,6 +158,24 @@ export const NAV: NavSectionDef[] = [
     ],
   },
   {
+    section: 'Dashboards',
+    entries: [
+      { label: 'Alarms', path: '/flags', icon: AlertTriangle, roles: [...MGRS, 'quality_manager'] },
+      { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
+      { label: 'Demand', path: '/demand', icon: ListOrdered, roles: MGRS },
+      { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
+      { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
+      // Incident triage + register — managers turn reports into assigned work and track them.
+      { label: 'Incidents', path: '/incidents', icon: Hammer, roles: COMPLIANCE_MGR, badgeKey: 'toTriage' },
+      { label: 'Throughput', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
+      { label: 'Materials Waste', path: '/materials-analytics', icon: TrendingDown, roles: [...MGRS, 'analyst', 'accountant'] },
+      // Per-worker output vs their own normal. Oversight sees the whole team (decliners first) and can
+      // drill into anyone; a floor worker sees only their own trend (self-view via /me).
+      { label: 'Worker Trends', path: '/productivity-trend', icon: TrendingUp, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager', 'miller', 'siever', 'packer'] },
+      { label: 'Watch-Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
+    ],
+  },
+  {
     section: 'My Warehouse',
     entries: [
       // One personal upkeep page: recurring maintenance / hygiene / pest + incidents assigned to me,
@@ -196,6 +183,7 @@ export const NAV: NavSectionDef[] = [
       // verify. One destination whether you're the doer, the verifier, or both; the standalone
       // /compliance/verify page was folded in here rather than kept as a second URL.
       { label: 'My Upkeep', path: '/compliance/mine', icon: Wrench, roles: ALL_ROLES, badgeKey: 'myUpkeep' },
+      { label: 'Upkeep Overview', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
       { label: 'Report an Incident', path: '/incidents/report', icon: AlertOctagon, roles: ALL_ROLES },
     ],
   },
@@ -306,9 +294,21 @@ export const NAV: NavSectionDef[] = [
     entries: [
       // Revenue/₹ breakdown by SKU across Sales Orders — plant_manager-only (backend enforces on
       // GET /po/list and /po/clients too, not just this nav hide).
-      { label: 'SO Analyzer', path: '/po/list', icon: ClipboardList, roles: ['plant_manager'] },
+      { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['plant_manager'] },
+      // What the sales channel actually SOLD, from its own periodic export (FirstClub's MTD report).
+      // Channel-side sell-through only — it joins nothing from our POs/jobs, so it answers "what is
+      // moving out there", not "what did we ship".
+      // plant_manager ONLY (not MGRS) — channel commercial performance, gated server-side too.
+      { label: 'Channel Sales', path: '/channel-sales', icon: ShoppingCart, roles: ['plant_manager'] },
       // Per-PO Ordered/Dispatched/GRN/MLOT — plant-manager-only ₹ view, so it lives with the rest of Money.
       { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
+      // What WE billed: one row per invoice (dispatched challan), GST-inclusive, with the GRN value the client
+      // acknowledged against that invoice. plant_manager ONLY — all ₹, gated server-side (routes/billing.ts).
+      { label: 'B2B Billing', path: '/b2b-billing', icon: IndianRupee, roles: ['plant_manager'] },
+      // Credit notes we owe against client debit notes. Wider than B2B Billing on purpose (spec D18): ops_manager
+      // runs this workflow. The badge is every debit note still awaiting a human — without it this is a page
+      // nobody opens, and an unanswered debit note is GST we keep paying.
+      { label: 'Credit Notes', path: '/credit-notes', icon: ReceiptText, roles: ['plant_manager', 'ops_manager', 'accountant'], badgeKey: 'creditNotes' },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
       // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
       // analyst reads the full register too (2026-08-19) — a claim is money OUT, an expense, which
