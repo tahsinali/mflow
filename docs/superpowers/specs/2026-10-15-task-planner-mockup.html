@@ -1,0 +1,740 @@
+<title>MFlow Task Planner</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Manrope:wght@400;500;600;700&family=Roboto+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one date × task grid. Each cell = that day's assignment (who + how many). Day sheet = the same data read by employee. Tokens mirror frontend/src/index.css. */
+:root {
+  --canvas: #eef0f6; --surface: #ffffff; --surface-alt: #f6f6fb;
+  --ink: #1b1b22; --ink-soft: #6a6b78; --ink-faint: #9a9aa8;
+  --line: rgba(40,40,60,.13); --line-soft: rgba(40,40,60,.07);
+  --accent: #7c4fe0; --accent-soft: #ece3ff; --accent-ink: #4a2e99;
+  --good: #1faa63; --good-soft: #dff5e7; --good-ink: #137346;
+  --warn: #d97a16; --warn-soft: #fcebd2;
+  --bad: #e13f56; --bad-soft: #fbe1e5;
+  --today: #fff6dc;
+  --font-display: 'Outfit', system-ui, sans-serif;
+  --font-sans: 'Manrope', system-ui, sans-serif;
+  --font-mono: 'Roboto Mono', ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --canvas: #0b0b12; --surface: #16161d; --surface-alt: #1c1c25;
+  --ink: #f4f3fa; --ink-soft: #a8a6c0; --ink-faint: #6e6c87;
+  --line: rgba(255,255,255,.1); --line-soft: rgba(255,255,255,.055);
+  --accent: #a45cff; --accent-soft: rgba(164,92,255,.16); --accent-ink: #d7c2ff;
+  --good: #34c77b; --good-soft: rgba(52,199,123,.15); --good-ink: #7fe0ad;
+  --warn: #f0a04b; --warn-soft: rgba(240,160,75,.15);
+  --bad: #ff6b81; --bad-soft: rgba(255,107,129,.15);
+  --today: rgba(255,200,80,.08);
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --canvas: #0b0b12; --surface: #16161d; --surface-alt: #1c1c25;
+  --ink: #f4f3fa; --ink-soft: #a8a6c0; --ink-faint: #6e6c87;
+  --line: rgba(255,255,255,.1); --line-soft: rgba(255,255,255,.055);
+  --accent: #a45cff; --accent-soft: rgba(164,92,255,.16); --accent-ink: #d7c2ff;
+  --good: #34c77b; --good-soft: rgba(52,199,123,.15); --good-ink: #7fe0ad;
+  --warn: #f0a04b; --warn-soft: rgba(240,160,75,.15);
+  --bad: #ff6b81; --bad-soft: rgba(255,107,129,.15);
+  --today: rgba(255,200,80,.08);
+  color-scheme: dark; }
+
+body { background: var(--canvas); color: var(--ink); font-family: var(--font-sans);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 48px; }
+.wrap { max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.mock-note { font-size: 12px; color: var(--ink-soft); background: var(--surface-alt); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; }
+header.top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+h1 { font-family: var(--font-display); font-size: 26px; font-weight: 700; margin: 0; letter-spacing: -.01em; }
+h2 { font: 600 18px var(--font-display); margin: 0; }
+.sub { color: var(--ink-soft); font-size: 13px; margin-top: 2px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 600 13px var(--font-sans); border-radius: 10px; padding: 8px 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+.btn:hover { background: var(--surface-alt); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.range { font: 600 14px var(--font-display); padding: 0 6px; }
+.tabs { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 2px; }
+.tabs button { font: 600 13px var(--font-sans); border: 0; background: none; color: var(--ink-soft); padding: 7px 14px; border-radius: 9px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+/* The grid scrolls inside its own box (both ways) so the sticky date headers and product column stay in view. */
+.grid-scroll { overflow: auto; border-radius: 16px; max-height: calc(100vh - 120px); overscroll-behavior: contain; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 1180px; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { border-bottom: 1px solid var(--line-soft); border-right: 1px solid var(--line-soft); padding: 6px 8px; text-align: left; vertical-align: top; }
+thead th { position: sticky; top: 0; background: var(--surface); font-weight: 600; font-size: 12px; color: var(--ink-soft); border-bottom: 1px solid var(--line); z-index: 2; vertical-align: bottom; }
+thead th.day { text-align: center; width: 128px; }
+thead th.day b { display: block; color: var(--ink); font: 600 15px var(--font-display); }
+thead th.day.today { background: var(--today); }
+thead th.day .daybtn { margin-top: 4px; font: 600 11px var(--font-sans); border: 1px solid var(--line); background: var(--surface); color: var(--accent-ink); border-radius: 7px; padding: 2px 7px; cursor: pointer; }
+td.today { background: var(--today); }
+.stick { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 230px; max-width: 260px; }
+thead .stick { z-index: 3; }
+
+tr.task td { background: var(--surface-alt); border-top: 1px solid var(--line); }
+tr.task td.stick { background: var(--surface-alt); }
+.pname { font: 600 15px var(--font-display); }
+.pmeta { color: var(--ink-soft); font-size: 12px; margin-top: 3px; display: flex; flex-wrap: wrap; gap: 5px; }
+.chip { font-size: 11px; font-weight: 600; border-radius: 999px; padding: 2px 8px; background: var(--accent-soft); color: var(--accent-ink); white-space: nowrap; }
+.chip.so { background: transparent; border: 1px solid var(--line); color: var(--ink-soft); font-weight: 500; }
+tr.task td.dl { text-align: center; vertical-align: middle; }
+.flag { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #fff; background: var(--bad); border-radius: 4px; padding: 2px 6px; }
+/* Missed: still red (so it's easy to spot), but striped and labelled "missed" so it reads apart from an upcoming target. */
+.flag.missed { background: repeating-linear-gradient(135deg, var(--bad) 0 6px, color-mix(in srgb, var(--bad) 70%, #000) 6px 12px); outline: 2px solid color-mix(in srgb, var(--bad) 60%, #000); }
+
+td.sub-name { padding-left: 40px; vertical-align: middle; }
+td.sub-name .left { display: block; }
+tr.task td.stick { display: flex; gap: 6px; align-items: flex-start; }
+.phead { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.caret { border: 0; background: none; color: var(--ink-soft); font-size: 16px; width: 24px; height: 24px; border-radius: 6px; cursor: pointer; flex: none; }
+.caret:hover { background: var(--line-soft); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.alert { display: inline-flex; color: var(--warn); cursor: help; }
+.chip.ok { background: var(--good-soft); color: var(--good-ink); }
+.opts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-soft); margin-top: 4px; }
+.opt { display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; cursor: pointer; color: var(--ink-soft); background: var(--surface); }
+.opt.on { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
+.opt input { accent-color: var(--accent); margin: 0; }
+.cnt { display: block; font-size: 11px; color: var(--accent-ink); font-weight: 600; margin-top: 3px; }
+.strip { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.strip-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.strip-ok { color: var(--good-ink); font-weight: 600; font-size: 14px; }
+.strip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.sg { border-radius: 12px; padding: 10px 12px; background: var(--surface-alt); border-left: 3px solid var(--line); min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.sg.bad { border-left-color: var(--bad); }
+.sg.warn { border-left-color: var(--warn); }
+.sg.info { border-left-color: var(--accent); }
+.sg-t { font: 600 13px var(--font-display); display: flex; justify-content: space-between; gap: 8px; }
+.sg-t .n { font: 700 12px var(--font-mono); border-radius: 999px; padding: 0 7px; background: var(--surface); }
+.sg.bad .n { color: var(--bad); } .sg.warn .n { color: var(--warn); } .sg.info .n { color: var(--accent-ink); }
+.sg ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.sg li.bad { color: var(--bad); font-weight: 600; }
+.jump { all: unset; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.jump:hover { text-decoration-color: currentColor; }
+.jump:focus-visible { outline: 2px solid var(--accent); }
+.seen, .more { font: 600 11px var(--font-sans); border: 1px solid var(--line); background: var(--surface); color: var(--ink-soft); border-radius: 6px; padding: 1px 6px; cursor: pointer; }
+.more { align-self: flex-start; }
+tr.pulse td { background: var(--accent-soft) !important; }
+.banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; padding: 8px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-ink); font-size: 13px; }
+.banner .btn { padding: 4px 10px; font-size: 12px; margin-left: auto; }
+.attn-btn[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+button.sg-t { all: unset; cursor: pointer; font: 600 13px var(--font-display); display: flex; justify-content: space-between; gap: 8px; border-radius: 6px; }
+button.sg-t:hover { text-decoration: underline; text-underline-offset: 3px; }
+button.sg-t:focus-visible { outline: 2px solid var(--accent); }
+.sg.active { outline: 2px solid var(--accent); }
+.chip.why { color: #fff; }
+.chip.why.u0 { background: var(--bad); }
+.chip.why.u1 { background: var(--warn); }
+.chip.why.u2 { background: var(--bad); opacity: .8; }
+.chip.why.u3 { background: var(--ink-soft); }
+/* Date controls sit on the grid's top edge so they read as part of it. */
+.datebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-bottom: 0; border-radius: 16px 16px 0 0; }
+.datebar-l { font-size: 12px; font-weight: 600; color: var(--ink-soft); margin-right: auto; }
+.grid-scroll.attached { border-top-left-radius: 0; border-top-right-radius: 0; }
+.startpick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink-soft); }
+.startpick input { padding: 6px 8px; font-weight: 500; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.toolbar input[type=search] { width: 180px; font-weight: 500; }
+td.sub-name label { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; cursor: pointer; }
+td.sub-name label .left { grid-column: 2; }
+input.act:disabled { opacity: .55; cursor: not-allowed; }
+input.act { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; cursor: pointer; }
+tr.off td { background: var(--surface-alt); }
+tr.off td.stick { background: var(--surface-alt); }
+tr.off .sname { color: var(--ink-faint); font-weight: 500; }
+.left.na { color: var(--ink-faint); font-weight: 500; }
+.sname { font-weight: 600; }
+.left { display: block; font-size: 11px; margin-top: 2px; color: var(--warn); font-weight: 600; }
+.left.ok { color: var(--good-ink); }
+.left.over { color: var(--bad); }
+
+td.cell { padding: 3px; }
+td.cell.target { box-shadow: inset -2px 0 0 var(--ink-faint); }
+.slot { width: 100%; min-height: 50px; border: 1px dashed var(--line); border-radius: 10px; background: transparent; color: var(--ink-faint); font: 500 12px var(--font-sans); cursor: pointer; display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 3px; padding: 5px 6px; text-align: left; }
+.slot:hover { border-color: var(--accent); color: var(--accent-ink); }
+.slot.empty { align-items: center; }
+.slot.filled { border: 1px solid transparent; background: var(--accent-soft); color: var(--accent-ink); }
+/* Completion colours (past days and today, once an actual is entered): green = done in full,
+   yellow = partly done, red = nothing done. Planned-but-not-yet = the purple fill above. */
+.slot.met { background: var(--good-soft); color: var(--good-ink); }
+.slot.under { background: var(--warn-soft); color: var(--warn); }
+.slot.zero { background: var(--bad-soft); color: var(--bad); }
+.slot.nodone { background: transparent; border: 1px dashed var(--ink-faint); color: var(--ink-soft); }
+/* After every dispatch target: a red outline, so it never reads as a completion colour. */
+.slot.filled.late { box-shadow: inset 0 0 0 2px var(--bad); }
+.info { position: relative; display: inline-flex; }
+.info-btn { all: unset; cursor: pointer; font: 600 12px var(--font-sans); color: var(--accent-ink); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.info-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.legend { display: none; position: absolute; top: calc(100% + 6px); right: 0; z-index: 15; width: 250px; flex-direction: column; gap: 8px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.15); font-size: 12px; color: var(--ink); }
+.info:hover .legend, .info:focus-within .legend, .info.open .legend { display: flex; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+.left.behind { color: var(--bad); }
+thead th.day.pastday { color: var(--ink-faint); }
+.slot .q { font: 700 15px var(--font-mono); }
+.slot .q small { font: 500 10px var(--font-sans); opacity: .75; margin-left: 2px; }
+.slot .who { display: flex; flex-wrap: wrap; gap: 3px; }
+.slot .who span { font-size: 11px; font-weight: 600; background: var(--surface); color: var(--ink); border-radius: 999px; padding: 1px 7px; }
+
+/* cell editor */
+.pop { position: fixed; z-index: 20; width: 260px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.18); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.pop .t { font: 600 14px var(--font-display); }
+.pop .s { font-size: 12px; color: var(--ink-soft); margin-top: -6px; }
+.pop label.f { font-size: 12px; font-weight: 600; color: var(--ink-soft); display: flex; flex-direction: column; gap: 4px; }
+.pop input[type=text] { font: 600 16px var(--font-mono); border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--surface); color: var(--ink); }
+.people { display: flex; flex-wrap: wrap; gap: 6px; }
+.people button { font: 600 12px var(--font-sans); border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+.people button.picked { background: var(--accent-soft); border-color: transparent; color: var(--accent-ink); }
+.pick { font: 500 13px var(--font-sans); border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--surface); color: var(--ink); }
+.people:empty { display: none; }
+.pop .row { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* day sheet */
+.sheet-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 10px; }
+.sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.emp { padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.emp h3 { font: 600 16px var(--font-display); margin: 0; display: flex; justify-content: space-between; gap: 8px; }
+.emp h3 small { font: 500 12px var(--font-sans); color: var(--ink-soft); }
+.emp ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.emp li b { font-family: var(--font-mono); }
+.emp li .p { color: var(--ink-soft); }
+.emp.none { color: var(--ink-faint); font-size: 13px; }
+.sign { display: none; gap: 40px; font-size: 12px; margin-top: 8px; }
+.sign span { border-top: 1px solid #000; padding-top: 4px; min-width: 180px; }
+
+/* print preview (the app would use @media print) */
+body.printing { background: #fff; color: #000; }
+body.printing .no-print { display: none !important; }
+body.printing .card { border: 1px solid #000; border-radius: 0; background: #fff; box-shadow: none; }
+body.printing .emp li .p, body.printing .emp h3 small { color: #000; }
+body.printing .sign { display: flex; }
+.print-only { display: none; }
+body.printing .print-only { display: block; }
+body.printing .emp.none { display: none; }
+body.printing .grid-scroll { overflow: visible; max-height: none; }
+body.printing table { min-width: 0; font-size: 11px; }
+body.printing th, body.printing td { border: 1px solid #999 !important; background: #fff !important; color: #000 !important; box-shadow: none !important; position: static; }
+body.printing .daybtn, body.printing .left { display: none; }
+body.printing .slot { border: 0 !important; background: none !important; color: #000 !important; min-height: 0; opacity: 1 !important; padding: 2px; }
+body.printing .slot.empty { visibility: hidden; }
+body.printing .slot .who span { background: none; border: 1px solid #000; color: #000; }
+body.printing .chip { border: 1px solid #000; background: none; color: #000; }
+body.printing .flag { background: #000; }
+</style>
+
+<div class="wrap">
+  <div class="mock-note no-print">Mockup with example data. Products, Sales Orders and worker names are placeholders, not real records. Today is Thu 15; Tue and Wed are past. Any day, past or future, can be edited, and nothing has to be fully planned to save. On past days, enter what was actually done: anything short shows as ↻ behind and is counted against the dispatch targets, so you can re-plan it on today or later. Products are sorted by total units ordered, largest first, and start collapsed. Expand one to plan it. Filling/casing and dispatch are always on; tick mixing, batch-coding or stickering under a product only when it needs them (some example assignments appear when you tick). Click a day cell to assign people and a count.</div>
+
+  <header class="top no-print">
+    <div>
+      <h1>Task Planner</h1>
+      <div class="sub">Who does what, each day · milling is planned in the Milling Planner</div>
+    </div>
+    <div class="controls">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tabGrid" aria-selected="true">Plan grid</button>
+        <button role="tab" id="tabSheet" aria-selected="false">Day sheet</button>
+      </div>
+    </div>
+  </header>
+
+  <section id="strip" class="card strip no-print" aria-label="Needs attention"></section>
+
+  <section id="gridView">
+    <div class="sheet-head" style="margin-bottom:12px">
+      <h2 class="print-only" id="planTitle">Task plan · Tue 13 – Mon 19 Oct 2026</h2>
+      <div class="toolbar no-print">
+        <input type="search" id="q" class="btn" placeholder="Find a product" aria-label="Find a product">
+        <select id="filter" class="btn" aria-label="Show">
+          <option value="all">All products</option>
+          <option value="short">Still short</option>
+          <option value="soon">Due in next 3 days</option>
+          <option value="behind">Behind or missing actuals</option>
+        </select>
+        <button class="btn" type="button" id="expandAll">Expand all</button>
+        <button class="btn" type="button" id="collapseAll">Collapse all</button>
+        <span class="sub" id="summary"></span>
+        <span class="info"><button class="info-btn" type="button" id="infoBtn" aria-expanded="false" aria-describedby="legendPop">ⓘ Colours</button>
+          <div class="legend" id="legendPop" role="tooltip">
+      <span><i class="sw" style="background:var(--accent-soft)"></i>Planned</span>
+      <span><i class="sw" style="background:var(--good-soft)"></i>Done in full</span>
+      <span><i class="sw" style="background:var(--warn-soft)"></i>Partly done</span>
+      <span><i class="sw" style="background:var(--bad-soft)"></i>Nothing done</span>
+      <span><i class="sw" style="border:1px dashed var(--ink-faint)"></i>Past day, actual not entered</span>
+      <span><i class="sw" style="box-shadow:inset 0 0 0 2px var(--bad)"></i>After the last dispatch target</span>
+    </div></span>
+      </div>
+      <button class="btn primary no-print" type="button" id="printPlan">Print plan</button>
+    </div>
+    <div class="banner no-print" id="banner" hidden></div>
+    <div class="datebar no-print" aria-label="Dates shown">
+      <span class="datebar-l">Showing 7 days</span>
+        <button class="btn" type="button" id="prevWk" aria-label="Previous 7 days">‹</button>
+        <label class="startpick">Start <input type="date" id="startDate" class="btn" aria-label="Plan start date"></label>
+        <span class="range" id="range"></span>
+        <button class="btn" type="button" id="nextWk" aria-label="Next 7 days">›</button>
+    </div>
+    <div class="card grid-scroll attached">
+      <table>
+        <thead><tr id="headRow"></tr></thead>
+        <tbody id="body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="sheetView" hidden>
+    <div class="sheet-head">
+      <div>
+        <h2 id="sheetTitle"></h2>
+        <div class="sub">One card per person. Hand it out at the start of the shift.</div>
+      </div>
+      <div class="controls no-print">
+        <select id="sheetDay" class="btn" aria-label="Day"></select>
+        <button class="btn primary" type="button" id="printBtn">Print day sheet</button>
+      </div>
+    </div>
+    <div class="sheet" id="sheet" style="margin-top:14px"></div>
+    <div class="sign"><span>Planned by</span><span>Supervisor</span></div>
+  </section>
+</div>
+
+<div class="pop" id="pop" hidden role="dialog" aria-label="Edit assignment">
+  <div class="t" id="popT"></div>
+  <div class="s" id="popS"></div>
+  <label class="f">Planned (units)<input type="text" id="popQ" inputmode="numeric" placeholder="0"></label>
+  <label class="f" id="popDoneWrap">Actually done<input type="text" id="popA" inputmode="numeric" placeholder="not entered yet"></label>
+  <div class="f" style="font-size:12px;font-weight:600;color:var(--ink-soft)">Assigned to</div>
+  <select id="popSel" class="pick" aria-label="Add a person"></select>
+  <div class="people" id="popP"></div>
+  <div class="row"><button class="btn" type="button" id="popClear">Clear</button><button class="btn primary" type="button" id="popDone">Done</button></div>
+</div>
+
+<script>
+// Days are absolute positions counted from BASE (Tue 13 Oct 2026 = 0); cells and targets are keyed by them.
+// The grid shows a 7-day window from START, which the planner picks — any weekday, not just Monday.
+const BASE = new Date(2026, 9, 13);
+const dayDate = i => new Date(BASE.getFullYear(), BASE.getMonth(), BASE.getDate() + i);
+const lab = i => dayDate(i).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' }).replace(',', '');
+const labM = i => dayDate(i).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+const iso = i => { const d = dayDate(i); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+let START = 0, COLS = [];
+const setStart = n => { START = n; COLS = Array.from({ length: 7 }, (_, k) => START + k); };
+setStart(0);
+const DAYS = { length: 7 }; // only the example-data shift below reads this
+const TODAY = 2;
+// The example data below was written with today as day 0; SHIFT moves it onto this window.
+const PEOPLE = ['Ramesh', 'Sunita', 'Imran', 'Lakshmi', 'Prakash', 'Deepa', 'Anil', 'Bhavna', 'Chetan', 'Divya', 'Ganesh', 'Hema', 'Irfan', 'Jyoti', 'Kiran', 'Manoj', 'Nandini', 'Pooja', 'Rafiq', 'Savitri', 'Tara', 'Usha', 'Vinod', 'Yusuf'];
+// Example data. Task = a catalog product with open Sales Orders. Each SO = [client, SO no., units, dispatch-target day index].
+// cells[day] = { q: count, w: [people] }
+const TASKS = [
+  { name: 'Ragi Pancake Mix 250g', kgPer: .25, sos: [['Blinkit', 'SO 4479', 200, 1], ['FirstClub', 'SO 4471', 400, 3]],
+    subs: [
+      { n: 'Mixing', cells: { 0: { q: 300, w: ['Imran'] }, 1: { q: 300, w: ['Imran'] } } },
+      { n: 'Batch-coding', cells: { 1: { q: 600, w: ['Sunita'] } } },
+      { n: 'Stickering', cells: { 1: { q: 250, w: ['Sunita', 'Deepa'] }, 2: { q: 350, w: ['Deepa'] } } },
+      { n: 'Filling/Casing', cells: { 2: { q: 300, w: ['Ramesh'] }, 3: { q: 200, w: ['Ramesh', 'Lakshmi'] } } },
+      { n: 'Dispatch', cells: { 3: { q: 600, w: ['Prakash'] } } },
+    ] },
+  { name: 'Multigrain Chilla Mix 200g', kgPer: .2, sos: [['FirstClub', 'SO 4482', 350, 5]],
+    subs: [
+      { n: 'Mixing', cells: { 2: { q: 350, w: ['Imran'] } } },
+      { n: 'Batch-coding', cells: { 3: { q: 350, w: ['Lakshmi'] } } },
+      { n: 'Stickering', cells: { 3: { q: 200, w: ['Lakshmi'] } } },
+      { n: 'Filling/Casing', cells: { 6: { q: 150, w: ['Ramesh'] } } },
+      { n: 'Dispatch', cells: {} },
+    ] },
+  { name: 'Jowar Flour 500g', kgPer: .5, sos: [['Blinkit', 'SO 4490', 300, 6]],
+    subs: [
+    ] },
+  { name: 'Sharbati Atta 1kg', kgPer: 1, sos: [['FirstClub', 'SO 4466', 240, 1], ['Blinkit', 'SO 4470', 160, 2]],
+    subs: [
+      { n: 'Batch-coding', cells: { 0: { q: 400, w: ['Deepa'] } } },
+      { n: 'Filling/Casing', cells: { 0: { q: 200, w: ['Ramesh', 'Prakash'] }, 1: { q: 200, w: ['Ramesh'] } } },
+      { n: 'Dispatch', cells: { 1: { q: 400, w: ['Prakash'] } } },
+    ] },
+];
+// More example products so the page carries a realistic 20-product week.
+[['Bajra Flour 500g', .5, [['Blinkit', 'SO 4491', 180, 4]]], ['Besan 500g', .5, [['FirstClub', 'SO 4493', 220, 2]]],
+ ['Oats Pancake Mix 250g', .25, [['Blinkit', 'SO 4494', 150, 3], ['FirstClub', 'SO 4495', 300, 5]]], ['Ragi Flour 1kg', 1, [['NOICE', 'SO 4496', 120, 6]]],
+ ['Multigrain Atta 5kg', 5, [['FirstClub', 'SO 4497', 80, 4]]], ['Jowar Chilla Mix 200g', .2, [['Blinkit', 'SO 4498', 260, 5]]],
+ ['Sattu 500g', .5, [['FirstClub', 'SO 4499', 140, 6]]], ['Khapli Atta 1kg', 1, [['FirstClub', 'SO 4500', 200, 2], ['Blinkit', 'SO 4501', 90, 4]]],
+ ['Rajgira Flour 500g', .5, [['NOICE', 'SO 4502', 100, 5]]], ['Millet Dosa Mix 500g', .5, [['Blinkit', 'SO 4503', 240, 3]]],
+ ['Kuttu Atta 500g', .5, [['FirstClub', 'SO 4504', 110, 6]]], ['Sharbati Atta 5kg', 5, [['Blinkit', 'SO 4505', 60, 1]]],
+ ['Moong Chilla Mix 200g', .2, [['FirstClub', 'SO 4506', 280, 4]]], ['Barley Flour 500g', .5, [['NOICE', 'SO 4507', 90, 6]]],
+ ['Ragi Dosa Mix 500g', .5, [['Blinkit', 'SO 4508', 160, 2], ['FirstClub', 'SO 4509', 200, 5]]], ['Chana Sattu 1kg', 1, [['FirstClub', 'SO 4510', 70, -1]]],
+].forEach(([name, kgPer, sos]) => TASKS.push({ name, kgPer, sos, subs: [] }));
+
+const SHIFT = TODAY;
+TASKS.forEach(t => {
+  t.sos.forEach(so => { so[3] = Math.min(DAYS.length - 1, so[3] + SHIFT); });
+  t.subs.forEach(s => { const c = {}; Object.entries(s.cells).forEach(([d, v]) => { if (+d + SHIFT < DAYS.length) c[+d + SHIFT] = v; }); s.cells = c; });
+});
+// Every product lists all sub-tasks. Filling/casing and dispatch are always on; the optional ones
+// start off and get no row until the planner ticks them in the product header.
+const STEPS = ['Mixing', 'Batch-coding', 'Stickering', 'Filling/Casing', 'Dispatch'];
+const ALWAYS = ['Filling/Casing', 'Dispatch'];
+const OPTIONAL = STEPS.filter(n => !ALWAYS.includes(n));
+TASKS.forEach(t => {
+  t.subs = STEPS.map(n => { const s = t.subs.find(x => x.n === n); return { n, cells: s ? s.cells : {}, on: ALWAYS.includes(n) }; });
+});
+// Past days carry what was actually done. Two examples fell short; one has no actual entered yet.
+const byName = n => TASKS.find(t => t.name === n);
+byName('Ragi Pancake Mix 250g').subs.find(s => s.n === 'Filling/Casing').cells[0] = { q: 200, done: 150, w: ['Ramesh'] };
+byName('Sharbati Atta 1kg').subs.find(s => s.n === 'Filling/Casing').cells[1] = { q: 200, done: 120, w: ['Ramesh', 'Prakash'] };
+byName('Sharbati Atta 1kg').subs.find(s => s.n === 'Dispatch').cells[1] = { q: 100, done: null, w: ['Prakash'] };
+byName('Ragi Pancake Mix 250g').subs.find(s => s.n === 'Filling/Casing').cells[1] = { q: 150, done: 150, w: ['Deepa'] };
+byName('Ragi Pancake Mix 250g').subs.find(s => s.n === 'Dispatch').cells[1] = { q: 100, done: 0, w: ['Prakash'] };
+// Today, part-way through the shift: 80 of 200 filled so far.
+byName('Sharbati Atta 1kg').subs.find(s => s.n === 'Filling/Casing').cells[TODAY].done = 80;
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const req = t => t.sos.reduce((s, x) => s + x[2], 0);
+const firstTarget = t => Math.min(...t.sos.map(x => x[3]));
+const lastTarget = t => Math.max(...t.sos.map(x => x[3]));
+const isTarget = (t, d) => t.sos.some(x => x[3] === d);
+const hasCell = c => c && (c.q || c.w.length);
+// A target is missed once its day has passed and dispatch (cumulative, in target order) didn't cover it.
+const missed = (t, so) => so[3] < TODAY && checks(t, t.subs.find(s => s.n === 'Dispatch')).some(c => c.so === so && c.short > 0);
+// What counts toward an order: actuals for past days (once entered), the plan for today and later.
+const counted = (d, c) => (d < TODAY && c.done != null) ? c.done : c.q;
+// Units planned on earlier days that were not done. The planner re-plans them on today or later.
+const behind = s => Object.entries(s.cells).reduce((a, [d, c]) => a + (+d < TODAY && c.done != null ? Math.max(0, c.q - c.done) : 0), 0);
+const missingActuals = s => Object.entries(s.cells).filter(([d, c]) => +d < TODAY && c.q && c.done == null).length;
+
+// Shortfall per sub-task, checked against each dispatch target in date order (cumulative).
+function checks(t, s) {
+  let need = 0;
+  return [...t.sos].sort((a, b) => a[3] - b[3]).map(so => {
+    need += so[2];
+    const by = Object.entries(s.cells).reduce((a, [d, c]) => a + (+d <= so[3] ? counted(+d, c) : 0), 0);
+    return { so, short: Math.max(0, need - by) };
+  });
+}
+// A product is "short" if any active sub-task can't cover a target yet.
+const shortCount = t => t.subs.filter(s => s.on && checks(t, s).some(c => c.short > 0)).length;
+
+// View state: which products are expanded, search text, filter.
+const open = new Set([0, 3]); // Ragi Pancake + Sharbati Atta, the two with past shortfalls
+let query = '', filter = 'all';
+
+// ⓘ Colours: hover or focus shows the key; a tap toggles it (touch screens have no hover).
+document.getElementById('infoBtn').addEventListener('click', e => {
+  const w = e.currentTarget.parentElement, open = w.classList.toggle('open');
+  e.currentTarget.setAttribute('aria-expanded', open);
+});
+document.addEventListener('click', e => {
+  const w = document.querySelector('.info.open');
+  if (w && !w.contains(e.target)) { w.classList.remove('open'); document.getElementById('infoBtn').setAttribute('aria-expanded', 'false'); }
+});
+
+// ---- triage: a Needs Attention heading as a filter, and the urgency-ordered view
+let stripFilter = null;
+function renderBanner(shown) {
+  const el = document.getElementById('banner');
+  if (stripFilter) {
+    const g = computeGroups().find(g => g.key === stripFilter);
+    el.innerHTML = `Showing only: <b>${g ? g.title : ''}</b> · ${shown} product${shown === 1 ? '' : 's'} <button class="btn" type="button" data-clear>✕ Clear</button>`;
+    el.hidden = false;
+  } else el.hidden = true;
+}
+function setTriage(f) {
+  stripFilter = f;
+  filter = 'all'; document.getElementById('filter').value = 'all';
+  show('grid'); renderGrid();
+  document.getElementById('gridView').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+document.getElementById('banner').addEventListener('click', e => { if (e.target.closest('[data-clear]')) setTriage(null); });
+document.getElementById('strip').addEventListener('click', e => {
+  const h = e.target.closest('[data-group]'); if (!h) return;
+  setTriage(stripFilter === h.dataset.group ? null : h.dataset.group);
+});
+
+function renderGrid(condensed = false) {
+  const showDay = i => !condensed || TASKS.some(t => t.subs.some(s => s.on && hasCell(s.cells[i])));
+  const showSub = s => s.on && (!condensed || COLS.some(i => hasCell(s.cells[i])));
+  let h = '<th class="stick">Task / sub-task</th>';
+  COLS.forEach(i => { if (!showDay(i)) return; const [w, n] = lab(i).split(' ');
+    h += `<th class="day${i === TODAY ? ' today' : ''}${i < TODAY ? ' pastday' : ''}">${w}${i === TODAY ? ' · today' : ''}<b>${n} ${dayDate(i).toLocaleDateString('en-GB', { month: 'short' })}</b><button class="daybtn" data-sheet="${i}">Day sheet</button></th>`; });
+  document.getElementById('headRow').innerHTML = h;
+
+  // Largest demand first (total units across the product's Sales Orders); ties by name so the order never shuffles.
+  const order = TASKS.map((t, ti) => ti).sort((a, b) => req(TASKS[b]) - req(TASKS[a]) || TASKS[a].name.localeCompare(TASKS[b].name));
+  const groups = computeGroups();
+  let order2 = order;
+  if (!condensed && stripFilter) {
+    // A Needs Attention heading was clicked: only the products it lists.
+    const g = groups.find(g => g.key === stripFilter);
+    const set = new Set((g ? g.items : []).map(i => i.ti).filter(x => x != null && x >= 0));
+    order2 = order.filter(ti => set.has(ti));
+  }
+  const triage = !condensed && !!stripFilter;
+  let b = '', shown = 0;
+  order2.forEach(ti => {
+    const t = TASKS[ti];
+    if (condensed) { if (!t.subs.some(showSub)) return; }
+    else {
+      if (query && !t.name.toLowerCase().includes(query)) return;
+      if (!triage && filter === 'short' && !shortCount(t)) return;
+      if (!triage && filter === 'soon' && firstTarget(t) > TODAY + 2) return;
+      if (!triage && filter === 'behind' && !t.subs.some(s => s.on && (behind(s) || missingActuals(s)))) return;
+    }
+    shown++;
+    const r = req(t), isOpen = condensed || triage || open.has(ti), sc = shortCount(t);
+    const why = '';
+    // Alert icon when any switched-on step isn't planned enough for a target; the steps are in the tooltip.
+    const shortSteps = t.subs.filter(s => s.on && checks(t, s).some(c => c.short > 0)).map(s => s.n.toLowerCase());
+    const status = sc
+      ? `<span class="alert" role="img" title="Not fully planned: ${shortSteps.join(', ')}" aria-label="Not fully planned: ${shortSteps.join(', ')}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3 2 21h20L12 3z" fill="currentColor"/><path d="M12 10v5" stroke="var(--surface)" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="18" r="1.3" fill="var(--surface)"/></svg></span>`
+      : '';
+    const opts = OPTIONAL.map((n, k) => { const si = STEPS.indexOf(n), on = t.subs[si].on;
+      return `<label class="opt${on ? ' on' : ''}"><input type="checkbox" class="act" data-t="${ti}" data-s="${si}"${on ? ' checked' : ''}> ${n}</label>`; }).join('');
+    b += `<tr class="task" id="p-${ti}"><td class="stick">
+      <button class="caret no-print" data-open="${ti}" aria-expanded="${isOpen}" aria-label="${isOpen ? 'Collapse' : 'Expand'} ${esc(t.name)}">${isOpen ? '▾' : '▸'}</button>
+      <div class="phead"><div class="pname">${esc(t.name)}</div>
+      <div class="pmeta">${why}<span class="chip">${r} units · ${(r * t.kgPer).toLocaleString('en-IN')} kg</span>${status}</div>
+      <div class="pmeta">${t.sos.map(s => `<span class="chip so">${esc(s[0])} · ${s[2]} · due ${lab(s[3])}</span>`).join('')}</div>
+      ${isOpen ? `<div class="opts no-print"><span>Also needs:</span>${opts}</div>` : ''}</div></td>`;
+    COLS.forEach(i => { if (!showDay(i)) return;
+      const n = t.subs.filter(s => s.on && hasCell(s.cells[i])).length;
+      b += `<td class="dl${i === TODAY ? ' today' : ''}">${t.sos.filter(x => x[3] === i).map(x => missed(t, x) ? `<span class="flag missed" title="Dispatch target missed">⚑ ${esc(x[0])} · ${x[2]} · missed</span>` : `<span class="flag">⚑ ${esc(x[0])} · ${x[2]}</span>`).join(' ')}${!isOpen && n ? `<span class="cnt">${n} planned</span>` : ''}</td>`; });
+    b += '</tr>';
+    if (!isOpen) return;
+    t.subs.forEach((s, si) => {
+      if (!showSub(s)) return;
+      const ck = checks(t, s).map(({ so, short }) => `<span class="left${short ? '' : ' ok'}">${esc(so[0])} by ${lab(so[3])}: ${short ? short + ' short' : '✓ covered'}</span>`).join('');
+      const bh = behind(s), miss = missingActuals(s);
+      const flags = (bh ? `<span class="left behind">↻ ${bh} not done on earlier days</span>` : '') + (miss ? `<span class="left">${miss} past day${miss > 1 ? 's' : ''} need the actual count</span>` : '');
+      b += `<tr><td class="stick sub-name"><span class="sname">${esc(s.n)}</span></td>`;
+      COLS.forEach(di => {
+        if (!showDay(di)) return;
+        const c = s.cells[di];
+        const late = di > lastTarget(t), past = di < TODAY;
+        const tdc = ['cell', di === TODAY ? 'today' : '', isTarget(t, di) ? 'target' : ''].join(' ');
+        const label = `${t.name}, ${s.n}, ${lab(di)}`;
+        if (hasCell(c)) {
+          const kg = s.n === 'Mixing' ? `<small>${(c.q * t.kgPer).toLocaleString('en-IN')} kg</small>` : '';
+          // Past day: show done / planned. Short = amber, met = green, not yet entered = dashed prompt.
+          let q = `${c.q || '—'}${kg}`, st = '';
+          if (di <= TODAY && c.done != null) {
+            st = c.done >= c.q ? ' met' : c.done > 0 ? ' under' : ' zero';
+            q = `${c.done}<small>/ ${c.q} done</small>`;
+          } else if (past) { st = ' nodone'; q = `${c.q} <small>done?</small>`; }
+          b += `<td class="${tdc}"><button class="slot filled${late ? ' late' : ''}${past ? ' past' : ''}${st}" data-t="${ti}" data-s="${si}" data-d="${di}" aria-label="${esc(label)}"><span class="q">${q}</span><span class="who">${c.w.map(w => `<span>${esc(w)}</span>`).join('') || '<span>Unassigned</span>'}</span></button></td>`;
+        } else {
+          b += `<td class="${tdc}"><button class="slot empty${past ? ' past' : ''}" data-t="${ti}" data-s="${si}" data-d="${di}" aria-label="${esc(label)}">+</button></td>`;
+        }
+      });
+      b += '</tr>';
+    });
+  });
+  document.getElementById('body').innerHTML = b || `<tr><td class="stick" colspan="8" style="padding:24px;color:var(--ink-soft)">No products match.</td></tr>`;
+  const totalShort = TASKS.filter(shortCount).length;
+  document.getElementById('summary').textContent = `${TASKS.length} products this week · ${totalShort} still short · showing ${shown}`;
+  if (!condensed) renderStrip(groups);
+  renderBanner(shown);
+}
+
+// ---- "Needs attention" strip: every line is computed from the plan, nothing generated.
+// Example inputs the real app would read: today's attendance, and Sales Order changes since the plan was last opened.
+const ABSENT_TODAY = ['Prakash'];
+const SO_CHANGES = [
+  { kind: 'New order', text: 'Blinkit SO 4505 · Sharbati Atta 5kg · 60 units · due Fri 16', p: 'Sharbati Atta 5kg' },
+  { kind: 'Qty changed', text: 'Blinkit SO 4479 · Ragi Pancake Mix · 150 → 200 units', p: 'Ragi Pancake Mix 250g' },
+  { kind: 'Date moved', text: 'FirstClub SO 4482 · Multigrain Chilla · due Mon 19 (was Tue 20)', p: 'Multigrain Chilla Mix 200g' },
+];
+const seen = new Set();
+const expanded = new Set();
+const planned = s => Object.values(s.cells).some(hasCell);
+
+function computeGroups() {
+  const at = [], behindL = [], missing = [], unplanned = [], overdue = [];
+  TASKS.forEach((t, ti) => {
+    const active = t.subs.filter(s => s.on);
+    const anyPlan = active.some(planned);
+    // Overdue: a target already passed and dispatch for it isn't covered.
+    const disp = t.subs.find(s => s.n === 'Dispatch');
+    checks(t, disp).forEach(({ so, short }) => { if (so[3] < TODAY && short) overdue.push({ ti, text: `${so[0]} ${t.name} · was due ${lab(so[3])} · ${short} not dispatched` }); });
+    if (!anyPlan) {
+      if (firstTarget(t) <= TODAY + 2 && firstTarget(t) >= TODAY) unplanned.push({ ti, text: `${t.name} · ${req(t)} units · first due ${lab(firstTarget(t))}` });
+      return;
+    }
+    // Planned but short: list the earliest target that misses, with the sub-tasks that miss it.
+    const misses = {};
+    active.forEach(s => checks(t, s).forEach(({ so, short }) => { if (short && so[3] >= TODAY) (misses[so[1]] ||= { so, subs: [] }).subs.push(`${s.n.toLowerCase()} ${short}`); }));
+    Object.values(misses).sort((a, b) => a.so[3] - b.so[3]).slice(0, 1).forEach(m =>
+      at.push({ ti, text: `${m.so[0]} ${t.name} · due ${lab(m.so[3])} · short: ${m.subs.join(', ')}` }));
+    active.forEach(s => {
+      const bh = behind(s); if (bh) behindL.push({ ti, text: `${t.name} · ${s.n.toLowerCase()} ${bh} behind` });
+      Object.entries(s.cells).forEach(([d, c]) => { if (+d < TODAY && c.q && c.done == null) missing.push({ ti, text: `${t.name} · ${s.n.toLowerCase()} · ${lab(d)} (planned ${c.q})` }); });
+    });
+  });
+
+  // Today's staffing
+  const today = {}; PEOPLE.forEach(p => today[p] = 0);
+  TASKS.forEach(t => t.subs.forEach(s => { const c = s.on && s.cells[TODAY]; if (hasCell(c)) c.w.forEach(w => today[w]++); }));
+  const staff = [];
+  TASKS.forEach((t, ti) => t.subs.forEach(s => { const c = s.on && s.cells[TODAY];
+    if (hasCell(c)) c.w.filter(w => ABSENT_TODAY.includes(w)).forEach(w => staff.push({ ti, sev: 'bad', text: `${w} is absent today but assigned ${s.n.toLowerCase()} · ${t.name}` })); }));
+  PEOPLE.filter(p => today[p] >= 3).forEach(p => staff.push({ sev: 'warn', text: `${p} has ${today[p]} tasks today` }));
+  const idle = PEOPLE.filter(p => !today[p] && !ABSENT_TODAY.includes(p));
+  if (idle.length) staff.push({ sev: 'info', text: `${idle.length} present with nothing assigned today: ${idle.slice(0, 6).join(', ')}${idle.length > 6 ? ` +${idle.length - 6}` : ''}` });
+
+  const changes = SO_CHANGES.map((c, i) => ({ ...c, i, ti: TASKS.findIndex(t => t.name === c.p) })).filter(c => !seen.has(c.i));
+
+  const groups = [
+    { key: 'over', sev: 'bad', title: 'Overdue', items: overdue },
+    { key: 'miss', sev: 'warn', title: 'Actual counts not entered', items: missing },
+    { key: 'unpl', sev: 'warn', title: 'Due in 3 days, nothing planned', items: unplanned },
+    { key: 'staff', sev: 'info', title: 'Today’s staffing', items: staff },
+    { key: 'chg', sev: 'info', title: 'Order changes since last plan', items: changes },
+  ].filter(g => g.items.length);
+
+  return groups;
+}
+
+function renderStrip(groups) {
+  const el = document.getElementById('strip');
+  if (!groups.length) { el.innerHTML = '<div class="strip-ok">✓ Nothing needs attention. Every order is covered and every past day has its actual count.</div>'; return; }
+  el.innerHTML = `<div class="strip-head"><h2>Needs attention</h2><span class="sub">Worked out from this plan, attendance and Sales Orders · click a line to jump to the product</span></div>
+    <div class="strip-grid">${groups.map(g => {
+      const all = expanded.has(g.key), list = all ? g.items : g.items.slice(0, 4);
+      return `<div class="sg ${g.sev}${stripFilter === g.key ? ' active' : ''}"><button class="sg-t" data-group="${g.key}" aria-pressed="${stripFilter === g.key}" title="Show only these products">${g.title}<span class="n">${g.items.length}</span></button><ul>${list.map(it =>
+        `<li class="${it.sev || ''}">${it.kind ? `<b>${esc(it.kind)}</b> ` : ''}${it.ti != null && it.ti >= 0 ? `<button class="jump" data-jump="${it.ti}">${esc(it.text)}</button>` : esc(it.text)}${it.kind ? ` <button class="seen" data-seen="${it.i}">Mark seen</button>` : ''}</li>`).join('')}</ul>${g.items.length > 4 ? `<button class="more" data-more="${g.key}">${all ? 'Show less' : `+${g.items.length - 4} more`}</button>` : ''}</div>`;
+    }).join('')}</div>`;
+}
+document.getElementById('strip').addEventListener('click', e => {
+  const j = e.target.closest('[data-jump]'), m = e.target.closest('[data-more]'), sn = e.target.closest('[data-seen]');
+  if (sn) { seen.add(+sn.dataset.seen); renderGrid(); return; }
+  if (m) { const k = m.dataset.more; expanded.has(k) ? expanded.delete(k) : expanded.add(k); renderStrip(computeGroups()); return; }
+  if (j) {
+    const ti = +j.dataset.jump; open.add(ti); query = ''; filter = 'all';
+    document.getElementById('q').value = ''; document.getElementById('filter').value = 'all';
+    show('grid'); renderGrid();
+    const row = document.getElementById('p-' + ti);
+    if (row) { row.scrollIntoView({ behavior: 'smooth', block: 'center' }); row.classList.add('pulse'); setTimeout(() => row.classList.remove('pulse'), 1600); }
+  }
+});
+
+// ---- expand / collapse, optional sub-task ticks (unticking clears its assignments)
+document.getElementById('body').addEventListener('click', e => {
+  const c = e.target.closest('[data-open]'); if (!c) return;
+  const ti = +c.dataset.open; open.has(ti) ? open.delete(ti) : open.add(ti); renderGrid();
+});
+document.getElementById('body').addEventListener('change', e => {
+  const c = e.target; if (!c.classList.contains('act')) return;
+  const s = TASKS[c.dataset.t].subs[c.dataset.s];
+  s.on = c.checked; if (!s.on) s.cells = {};
+  renderGrid(); renderSheet();
+});
+document.getElementById('q').addEventListener('input', e => { query = e.target.value.trim().toLowerCase(); renderGrid(); });
+document.getElementById('filter').addEventListener('change', e => { filter = e.target.value; renderGrid(); });
+document.getElementById('expandAll').addEventListener('click', () => { TASKS.forEach((_, i) => open.add(i)); renderGrid(); });
+document.getElementById('collapseAll').addEventListener('click', () => { open.clear(); renderGrid(); });
+
+// ---- cell editor
+const pop = document.getElementById('pop');
+let cur = null, draft = null;
+document.getElementById('body').addEventListener('click', e => {
+  const btn = e.target.closest('.slot'); if (!btn) return;
+  const { t, s, d } = btn.dataset; cur = { t: +t, s: +s, d: +d };
+  const c = TASKS[t].subs[s].cells[d] || { q: 0, w: [] };
+  draft = { q: c.q, done: c.done ?? null, w: [...c.w] };
+  document.getElementById('popDoneWrap').hidden = +d > TODAY;
+  document.getElementById('popA').value = draft.done ?? '';
+  document.getElementById('popT').textContent = `${TASKS[t].subs[s].n} · ${labM(d)}`;
+  document.getElementById('popS').textContent = TASKS[t].name + (d > lastTarget(TASKS[t]) ? ' · after every dispatch target' : '');
+  document.getElementById('popQ').value = draft.q || '';
+  renderPeople();
+  pop.hidden = false;
+  const r = btn.getBoundingClientRect();
+  const x = Math.min(window.innerWidth - pop.offsetWidth - 12, Math.max(12, r.left));
+  const y = r.bottom + 6 + pop.offsetHeight > window.innerHeight ? Math.max(12, r.top - pop.offsetHeight - 6) : r.bottom + 6;
+  pop.style.left = x + 'px'; pop.style.top = y + 'px';
+  document.getElementById('popQ').focus();
+});
+// Dropdown adds a person; each chosen person shows as a chip with × to remove.
+function renderPeople() {
+  const free = PEOPLE.filter(p => !draft.w.includes(p));
+  document.getElementById('popSel').innerHTML = `<option value="">${draft.w.length ? 'Add another person…' : 'Choose a person…'}</option>` +
+    free.map(p => `<option>${esc(p)}</option>`).join('');
+  document.getElementById('popP').innerHTML = draft.w.map(p => `<button type="button" class="picked" data-p="${esc(p)}" aria-label="Remove ${esc(p)}">${esc(p)} ×</button>`).join('');
+}
+document.getElementById('popSel').addEventListener('change', e => {
+  if (e.target.value) { draft.w = [...draft.w, e.target.value]; renderPeople(); }
+});
+document.getElementById('popP').addEventListener('click', e => {
+  const p = e.target.dataset.p; if (!p) return;
+  draft.w = draft.w.filter(x => x !== p); renderPeople();
+});
+document.getElementById('popA').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); draft.done = e.target.value === '' ? null : Number(e.target.value); });
+document.getElementById('popQ').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); draft.q = Number(e.target.value) || 0; });
+function save(clear) {
+  const cells = TASKS[cur.t].subs[cur.s].cells;
+  if (clear || (!draft.q && !draft.w.length)) delete cells[cur.d]; else cells[cur.d] = draft;
+  pop.hidden = true; renderGrid(); renderSheet();
+}
+document.getElementById('popDone').addEventListener('click', () => save(false));
+document.getElementById('popClear').addEventListener('click', () => save(true));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') pop.hidden = true; if (e.key === 'Enter' && !pop.hidden) save(false); });
+document.addEventListener('mousedown', e => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('.slot')) pop.hidden = true; });
+
+// ---- day sheet (same data, read by person)
+const sel = document.getElementById('sheetDay');
+const fillDaySelect = () => { const keep = +sel.value; sel.innerHTML = COLS.map(i => `<option value="${i}">${labM(i)}${i === TODAY ? ' (today)' : ''}</option>`).join(''); sel.value = COLS.includes(keep) ? keep : (COLS.includes(TODAY) ? TODAY : START); };
+fillDaySelect();
+function renderSheet() {
+  const d = +sel.value;
+  document.getElementById('sheetTitle').textContent = `Day sheet · ${labM(d)} 2026`;
+  const by = {}; PEOPLE.forEach(p => by[p] = []);
+  TASKS.forEach(t => t.subs.forEach(s => { const c = s.cells[d]; if (!c) return;
+    c.w.forEach(w => by[w].push({ sub: s.n, prod: t.name, q: c.q, shared: c.w.filter(x => x !== w) })); }));
+  document.getElementById('sheet').innerHTML = PEOPLE.map(p => {
+    const jobs = by[p];
+    if (!jobs.length) return `<div class="card emp none"><h3>${esc(p)} <small>no work planned</small></h3></div>`;
+    return `<div class="card emp"><h3>${esc(p)} <small>${jobs.length} task${jobs.length > 1 ? 's' : ''}</small></h3><ol>${jobs.map(j =>
+      `<li><b>${j.q}</b> · ${esc(j.sub)} <span class="p">— ${esc(j.prod)}${j.shared.length ? ` (with ${j.shared.map(esc).join(', ')})` : ''}</span></li>`).join('')}</ol></div>`;
+  }).join('');
+}
+sel.addEventListener('change', renderSheet);
+
+function show(view) {
+  const grid = view === 'grid';
+  document.getElementById('gridView').hidden = !grid;
+  document.getElementById('sheetView').hidden = grid;
+  document.getElementById('tabGrid').setAttribute('aria-selected', grid);
+  document.getElementById('tabSheet').setAttribute('aria-selected', !grid);
+  pop.hidden = true;
+}
+document.getElementById('tabGrid').addEventListener('click', () => show('grid'));
+document.getElementById('tabSheet').addEventListener('click', () => show('sheet'));
+document.getElementById('headRow').addEventListener('click', e => {
+  const d = e.target.dataset.sheet; if (d === undefined) return;
+  sel.value = d; renderSheet(); show('sheet');
+});
+
+// print preview toggle (the real app opens the browser print dialog)
+const exit = document.createElement('button');
+exit.className = 'btn primary'; exit.type = 'button'; exit.hidden = true; exit.textContent = 'Exit print preview';
+exit.style.cssText = 'position:fixed;right:calc(16px + env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:30';
+document.body.appendChild(exit);
+document.getElementById('printBtn').addEventListener('click', () => { document.body.classList.add('printing'); exit.hidden = false; });
+document.getElementById('printPlan').addEventListener('click', () => { pop.hidden = true; renderGrid(true); document.body.classList.add('printing'); exit.hidden = false; });
+exit.addEventListener('click', () => { document.body.classList.remove('printing'); exit.hidden = true; renderGrid(false); });
+
+// ---- start date: any day, not just Monday. Arrows move the window a full 7 days.
+const startEl = document.getElementById('startDate');
+function applyStart(n) {
+  setStart(n);
+  startEl.value = iso(START);
+  const txt = `${labM(COLS[0])} – ${labM(COLS[6])}`;
+  document.getElementById('range').textContent = `→ ${labM(COLS[6])}`;
+  document.getElementById('planTitle').textContent = `Task plan · ${txt} ${dayDate(COLS[6]).getFullYear()}`;
+  fillDaySelect(); renderGrid(); renderSheet();
+}
+startEl.addEventListener('change', () => {
+  if (!startEl.value) return;
+  const [y, m, d] = startEl.value.split('-').map(Number);
+  applyStart(Math.round((new Date(y, m - 1, d) - BASE) / 864e5));
+});
+document.getElementById('prevWk').addEventListener('click', () => applyStart(START - 7));
+document.getElementById('nextWk').addEventListener('click', () => applyStart(START + 7));
+applyStart(START);
+</script>
