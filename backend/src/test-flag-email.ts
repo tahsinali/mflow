@@ -1,7 +1,7 @@
 import { test, expect } from 'vitest'
 import { rolesForCriticalAlert, criticalAlertContent, CRITICAL_ALERT_ROLES } from './services/flagEmail'
 
-test('the ten paging alerts route to the agreed roles', () => {
+test('the twelve paging alerts route to the agreed roles', () => {
   expect(rolesForCriticalAlert('help_request', 'critical')).toEqual(['supervisor', 'plant_manager', 'ops_manager'])
   expect(rolesForCriticalAlert('compliance_incident', 'critical')).toEqual(['quality_manager', 'plant_manager', 'ops_manager'])
   expect(rolesForCriticalAlert('qc_hold', 'critical')).toEqual(['quality_manager', 'plant_manager', 'ops_manager'])
@@ -16,9 +16,19 @@ test('the ten paging alerts route to the agreed roles', () => {
   // A client PO quoting a price we don't hold — money leaving on an invoice, so it pages the two
   // roles that can settle it.
   expect(rolesForCriticalAlert('sku_price_mismatch', 'critical')).toEqual(['plant_manager', 'ops_manager'])
+  // Client PO revisions — the two cases applying the revision CANNOT fix by itself: the order moved
+  // after goods shipped (an invoice now disagrees with the order), or after the old price was already
+  // copied onto an FG lot / challan line. Both are money or shipped stock, so both page.
+  expect(rolesForCriticalAlert('po_revision_blocked', 'critical')).toEqual(['plant_manager', 'ops_manager'])
+  expect(rolesForCriticalAlert('po_revision_price_stale', 'critical')).toEqual(['plant_manager', 'ops_manager'])
+  // The board-only revision signals must NOT page.
+  expect(rolesForCriticalAlert('po_revised', 'info')).toBeNull()
+  expect(rolesForCriticalAlert('po_revision_overproduced', 'warning')).toBeNull()
+  expect(rolesForCriticalAlert('po_revision_unannounced', 'warning')).toBeNull()
+  expect(rolesForCriticalAlert('po_revision_held', 'warning')).toBeNull()
   // The count is the guard: adding an alert that mails real people has to be a deliberate edit here,
   // not something that rides in unnoticed on an unrelated change.
-  expect(Object.keys(CRITICAL_ALERT_ROLES).length).toBe(10)
+  expect(Object.keys(CRITICAL_ALERT_ROLES).length).toBe(12)
 })
 
 test('production_shortfall only pages on the critical (zero-output) variant, not the partial warning', () => {

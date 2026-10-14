@@ -27,6 +27,11 @@ export const CRITICAL_ALERT_ROLES: Record<string, string[]> = {
   // the PO price is what we bill, so a disagreement left unsettled means the SKU master is quietly
   // wrong for stock valuation and for anyone looking up what we charge.
   sku_price_mismatch:     ['plant_manager', 'ops_manager'],
+  // Client PO revisions (services/poRevision.ts). Both are cases a rewrite CANNOT fix by itself:
+  // the order moved after goods already shipped, or after the old price was already stamped onto an
+  // FG lot / challan line. Money and shipped stock — neither can wait for someone to open a board.
+  po_revision_blocked:     ['plant_manager', 'ops_manager'],
+  po_revision_price_stale: ['plant_manager', 'ops_manager'],
 }
 
 // Subject-line label per alert (the flag `message` carries the specifics).
@@ -41,6 +46,8 @@ const ALERT_LABEL: Record<string, string> = {
   credit_note_unexported: 'Credit note not sent to the CA',
   credit_note_deadline:   'Credit note GST deadline',
   sku_price_mismatch:     'PO price differs from the SKU master',
+  po_revision_blocked:     'PO revised after dispatch — not applied',
+  po_revision_price_stale: 'PO price revised after costing',
 }
 
 // Pure: which roles (if any) this flag should page right now. Returns null when the type isn't a

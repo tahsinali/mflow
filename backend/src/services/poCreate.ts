@@ -36,18 +36,8 @@ export async function createJobsFromDraft(
   // auto-classified by Claude at ingestion and parked `status: pending`; without this block the
   // guessed productionMode/grainVariety would flow straight into a live job. Require every line
   // confirmed first (this is how the mis-classified Sharbati SH-32 got built before the gate existed).
-  const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
-  // Scoped to THIS client: SKU codes are not unique across clients (Hyperpure and Blinkit share item
-  // codes; FirstClub's BLR and HYD GSTINs share theirs), and an unscoped lookup let another client's
-  // `pending` mapping shadow this client's `confirmed` one — holding every Hyperpure PO from 17 Sep.
-  // A draft with no GSTIN (manual, not yet filled in) keeps the old org-wide lookup.
   const gstin = draft.get('clientGstin') as string | undefined
-  const maps = await ClientSkuMapping.find({ orgId, clientSku: { $in: skus }, ...(gstin ? { clientGstin: gstin } : {}) })
-    .select('clientSku status')
-  const statusBySku = new Map(maps.map(m => [m.get('clientSku') as string, m.get('status') as string]))
-  const unconfirmed = lines
-    .filter(l => statusBySku.get(l.clientSku) !== 'confirmed')
-    .map(l => ({ clientSku: l.clientSku, productLabel: l.productLabel ?? l.description ?? l.clientSku }))
+  const unconfirmed = await unconfirmedSkusFor(orgId, gstin, lines)
   if (unconfirmed.length) return { ok: false, reason: 'unconfirmed_skus', skus: unconfirmed }
 
   // GATE: a same-client PO for the same delivery day still open elsewhere would otherwise fragment one
@@ -78,37 +68,7 @@ export async function createJobsFromDraft(
   const sourcePos = (draft.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
   const jobIds: any[] = []
   for (const line of lines) {
-    const packG = Number(line.packSizeGrams) || 0
-    const qtyKg = (Number(line.qty) * packG) / 1000
-    const allocations = sourcePos.length
-      ? allocationsForSku(line.clientSku, sourcePos)
-      : [{ poNumber: draft.get('poNumber'), clientGstin: draft.get('clientGstin'), units: Number(line.qty) }]
-    const shortId = await assignShortId(orgId, line.grainVariety)
-    const job = await ProductionJob.create({
-      shortId,
-      orgId,
-      product: line.productLabel || line.description?.slice(0, 60) || line.clientSku,
-      productCategory: 'flour',
-      qty: qtyKg, unit: 'kg',
-      priority: draft.get('rush') ? 'urgent' : 'normal',
-      // Schedule backward from the user-entered dispatch target date.
-      deliveryDeadline: draft.get('dispatchTargetDate') as Date,
-      clientName: draft.get('clientName'),
-      poNumber: draft.get('poNumber'),
-      sourceAllocations: allocations,
-      clientSku: line.clientSku,
-      clientGstin: draft.get('clientGstin'),
-      unitSellPrice: line.unitPrice ?? undefined,
-      hsn: line.hsn ?? undefined,
-      gstRate: line.gstRate ?? undefined,
-      coo: 'India',
-      grainVariety: line.grainVariety,
-      packSizeGrams: packG, targetUnits: Number(line.qty), packForm: line.packForm,
-      productionMode: line.productionMode,
-      outsourced: line.productionMode === 'outsourced',
-      createdBy: actorUid,
-    })
-    await createTasksForJob(job._id.toString(), orgId, 'flour')
+    const job = await createJobForLine(orgId, draft, line, sourcePos, actorUid)
     line.jobId = job._id
     jobIds.push(job._id)
   }
@@ -130,4 +90,65 @@ export async function createJobsFromDraft(
   } catch (e) { console.error('[po price mismatch flag] non-fatal:', e) }
 
   return { ok: true, created: jobIds.length, jobIds }
+}
+
+
+// Which of `lines` ride a SKU this client has NOT confirmed yet (the gate above, and the same gate a
+// revision's newly-added SKU has to clear before a job can be built for it).
+// Scoped to THIS client: SKU codes are not unique across clients (Hyperpure and Blinkit share item
+// codes; FirstClub's BLR and HYD GSTINs share theirs), and an unscoped lookup let another client's
+// `pending` mapping shadow this client's `confirmed` one — holding every Hyperpure PO from 17 Sep.
+// A draft with no GSTIN (manual, not yet filled in) keeps the old org-wide lookup.
+export async function unconfirmedSkusFor(
+  orgId: string, gstin: string | undefined, lines: any[],
+): Promise<{ clientSku: string; productLabel: string }[]> {
+  const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
+  if (!skus.length) return []
+  const maps = await ClientSkuMapping.find({ orgId, clientSku: { $in: skus }, ...(gstin ? { clientGstin: gstin } : {}) })
+    .select('clientSku status')
+  const statusBySku = new Map(maps.map(m => [m.get('clientSku') as string, m.get('status') as string]))
+  return lines
+    .filter(l => statusBySku.get(l.clientSku) !== 'confirmed')
+    .map(l => ({ clientSku: l.clientSku, productLabel: l.productLabel ?? l.description ?? l.clientSku }))
+}
+
+// Build ONE production job (+ its task graph) from a determined draft line. Extracted from the loop
+// above so a client REVISION that adds a SKU to an already-created run spawns its job through the
+// identical path — same shortId assignment, same field mapping, same task graph — rather than a second
+// copy of this that drifts. Does NOT stamp `line.jobId`; the caller owns the draft and does that.
+export async function createJobForLine(
+  orgId: string, draft: any, line: any, sourcePos: any[], actorUid: string,
+): Promise<any> {
+  const packG = Number(line.packSizeGrams) || 0
+  const qtyKg = (Number(line.qty) * packG) / 1000
+  const allocations = sourcePos.length
+    ? allocationsForSku(line.clientSku, sourcePos)
+    : [{ poNumber: draft.get('poNumber'), clientGstin: draft.get('clientGstin'), units: Number(line.qty) }]
+  const shortId = await assignShortId(orgId, line.grainVariety)
+  const job = await ProductionJob.create({
+    shortId,
+    orgId,
+    product: line.productLabel || line.description?.slice(0, 60) || line.clientSku,
+    productCategory: 'flour',
+    qty: qtyKg, unit: 'kg',
+    priority: draft.get('rush') ? 'urgent' : 'normal',
+    // Schedule backward from the user-entered dispatch target date.
+    deliveryDeadline: draft.get('dispatchTargetDate') as Date,
+    clientName: draft.get('clientName'),
+    poNumber: draft.get('poNumber'),
+    sourceAllocations: allocations,
+    clientSku: line.clientSku,
+    clientGstin: draft.get('clientGstin'),
+    unitSellPrice: line.unitPrice ?? undefined,
+    hsn: line.hsn ?? undefined,
+    gstRate: line.gstRate ?? undefined,
+    coo: 'India',
+    grainVariety: line.grainVariety,
+    packSizeGrams: packG, targetUnits: Number(line.qty), packForm: line.packForm,
+    productionMode: line.productionMode,
+    outsourced: line.productionMode === 'outsourced',
+    createdBy: actorUid,
+  })
+  await createTasksForJob(job._id.toString(), orgId, 'flour')
+  return job
 }
