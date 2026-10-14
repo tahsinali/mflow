@@ -150,6 +150,10 @@ export default function SalesOrderDispatcherPage() {
   const hasRejectionsOnly = hasRejectionsOnlyRaw === '1'
   const setMlotPositiveOnly = (v: boolean) => setMlotPositiveOnlyRaw(v ? '1' : '')
   const setHasRejectionsOnly = (v: boolean) => setHasRejectionsOnlyRaw(v ? '1' : '')
+  // Multi-PO dispatch selection, keyed `po|gstin` like every other row key here. Deliberately NOT
+  // sticky: a selection is a thing you act on in the next few seconds, and one restored from last
+  // week's session would be acted on by mistake.
+  const [picked, setPicked] = useState<string[]>([])
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
   const [recording, setRecording] = useState<string | null>(null)   // "po|gstin" of the row being recognised
@@ -392,6 +396,36 @@ export default function SalesOrderDispatcherPage() {
   const pageClamped = Math.min(page, totalPages)
   const visible = filtered.slice((pageClamped - 1) * PAGE_SIZE, pageClamped * PAGE_SIZE)
 
+  // ── Multi-PO selection ───────────────────────────────────────────────────────────────────────
+  // One dispatch covers ONE client. Mixing clients is always a mis-click: the goods go on different
+  // lorries to different GSTINs, and the tax invoices can't share a consignment. Rather than let the
+  // operator build an illegal selection and reject it at the end, the first tick locks the batch to
+  // that client and every other client's checkbox goes disabled with a reason on hover. (The server
+  // re-checks: the URL can be hand-edited.)
+  const rowKey = (r: OverviewRow) => `${r.poNumber}|${r.clientGstin}`
+  const pickedRows = useMemo(() => {
+    const byKey = new Map(filtered.map(r => [rowKey(r), r]))
+    return picked.map(k => byKey.get(k)).filter(Boolean) as OverviewRow[]
+  }, [picked, filtered])
+  // The client the batch is locked to, or null when nothing is picked yet.
+  const pickedGstin = pickedRows[0]?.clientGstin ?? null
+  const pickedClientName = pickedRows[0]?.clientShortName || pickedRows[0]?.clientName || pickedGstin
+  // Only an open PO can be dispatched — closed ones have no Dispatch button either.
+  const selectable = (r: OverviewRow) => r.poStatus === 'open' && (pickedGstin == null || r.clientGstin === pickedGstin)
+  const togglePick = (r: OverviewRow) => {
+    const k = rowKey(r)
+    setPicked(prev => prev.includes(k) ? prev.filter(x => x !== k) : [...prev, k])
+  }
+  // Drop any pick that the current filters/window have taken off the table — an invisible row in the
+  // batch is a dispatch the operator can no longer see or uncheck.
+  useEffect(() => {
+    const live = new Set(filtered.filter(r => r.poStatus === 'open').map(rowKey))
+    setPicked(prev => prev.length && prev.some(k => !live.has(k)) ? prev.filter(k => live.has(k)) : prev)
+  }, [filtered])
+  const dispatchHref = pickedRows.length
+    ? `/sales-order-dispatcher/dispatch?po=${encodeURIComponent(pickedRows.map(r => r.poNumber).join(','))}&gstin=${encodeURIComponent(pickedGstin ?? '')}`
+    : ''
+
   const chips: { key: StatusFilter; label: string; n: number }[] = [
     { key: 'all', label: 'All', n: chipCounts.all },
     { key: 'awaiting_grn', label: 'Awaiting GRN', n: chipCounts.awaiting_grn },
@@ -577,9 +611,35 @@ export default function SalesOrderDispatcherPage() {
 
       {listErr && <p className="text-sm text-bad mb-2">{listErr}</p>}
 
+      {/* Sticky because the selection is built by scrolling: the operator must be able to see what
+          they've picked, and act on it, without scrolling back to the top of a 50-row page. */}
+      {pickedRows.length > 0 && (
+        <div className="sticky top-2 z-20 mb-2 flex items-center justify-between flex-wrap gap-2 rounded-2xl border border-accent bg-accent-soft px-3 py-2">
+          <div className="text-sm">
+            <b>{pickedRows.length} PO{pickedRows.length === 1 ? '' : 's'}</b> selected
+            <span className="text-ink-soft"> · {pickedClientName}</span>
+            <span className="block text-[11px] text-ink-faint truncate max-w-[52rem]" title={pickedRows.map(r => r.poNumber).join(', ')}>
+              {pickedRows.map(r => r.poNumber).join(', ')}
+            </span>
+            <span className="block text-[11px] text-ink-faint">
+              {pickedRows.length === 1
+                ? 'One tax invoice.'
+                : `${pickedRows.length} tax invoices, one per PO, in one PDF.`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setPicked([])} className="text-xs text-ink-soft hover:text-ink underline">Clear</button>
+            <Link to={dispatchHref} className={buttonClasses('primary')}>
+              Dispatch {pickedRows.length} PO{pickedRows.length === 1 ? '' : 's'} together
+            </Link>
+          </div>
+        </div>
+      )}
+
       <div className="overflow-x-auto">
         <table className="w-full border-separate border-spacing-y-2">
           <thead><tr>
+            <th className={th}></th>
             <th className={th}></th>
             <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('poNumber')}>PO{sortArrow('poNumber')}</th>
             <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('clientName')}>Client{sortArrow('clientName')}</th>
@@ -617,6 +677,17 @@ export default function SalesOrderDispatcherPage() {
                     {canExpand
                       ? <button type="button" className="text-ink-faint hover:text-ink w-4" onClick={() => toggleDetail(r)}>{isOpen ? '▾' : '▸'}</button>
                       : <span className="text-line w-4 inline-block">·</span>}
+                  </td>
+                  <td className={td}>
+                    {r.poStatus === 'open' && (
+                      <input type="checkbox" className="align-middle accent-[var(--accent,#000)] disabled:opacity-25"
+                        checked={picked.includes(rowKey(r))}
+                        disabled={!selectable(r)}
+                        onChange={() => togglePick(r)}
+                        title={selectable(r)
+                          ? 'Dispatch this PO together with others from the same client'
+                          : `Already dispatching ${pickedClientName} — one client per dispatch. Clear the selection to pick this one.`} />
+                    )}
                   </td>
                   <td className={`${td} font-display font-bold whitespace-nowrap`}>
                     {r.poNumber}
@@ -676,6 +747,9 @@ export default function SalesOrderDispatcherPage() {
                 {isOpen && r.grnReceiptId && (
                   <tr>
                     <td></td>
+                    {/* 16 columns with money access, 15 without; one is taken by the empty cell above,
+                        so the expansion spans the remaining 15/14. (It used to span one too many —
+                        harmless, since browsers clamp an over-long colSpan, but wrong.) */}
                     <td colSpan={moneyAccess ? 15 : 14} className="px-3 py-1">
                       {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
                         ? <span className="text-sm text-ink-faint">Loading…</span>

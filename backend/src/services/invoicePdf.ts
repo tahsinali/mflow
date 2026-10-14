@@ -86,13 +86,11 @@ export function invoiceTotals(lines: InvoiceLine[], gstMode: 'intra' | 'inter') 
   return { matrix, taxableTotal: taxable, taxTotal: tax, invoiceTotal: round2(taxable + tax), units: lines.reduce((s, l) => s + l.quantity, 0) }
 }
 
-export function renderInvoicePdf(inv: InvoiceSnapshot): Promise<Buffer> {
-  const stamp = new Date(inv.invoiceDate)
-  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Tax Invoice ${inv.invoiceNo}`, CreationDate: stamp, ModDate: stamp } })
-  const chunks: Buffer[] = []
-  doc.on('data', c => chunks.push(c))
-  const done = new Promise<Buffer>(resolve => doc.on('end', () => resolve(Buffer.concat(chunks))))
-
+// One invoice, painted into an already-open document starting at the current page. Split out of
+// renderInvoicePdf so a multi-PO dispatch can append each PO's own invoice into a single file — the
+// client gets one PDF, and each PO still gets its own numbered tax invoice, which is what the
+// receivable, the GRN and the GST return are all keyed to.
+function drawInvoice(doc: PDFKit.PDFDocument, inv: InvoiceSnapshot): void {
   const L = doc.page.margins.left
   const W = doc.page.width - doc.page.margins.left - doc.page.margins.right
   const R = L + W
@@ -144,7 +142,12 @@ export function renderInvoicePdf(inv: InvoiceSnapshot): Promise<Buffer> {
   doc.fontSize(8).font('Helvetica-Bold').text('Name:', L, by, { width: 44 })
   doc.font('Helvetica').text(D(inv.buyer.name), L + 46, by, { width: W * 0.6 })
   for (const line of String(inv.buyer.address ?? '').split('\n').filter(Boolean)) doc.text(line, L + 46, doc.y, { width: W * 0.6 })
-  doc.text(`State name: ${D(inv.buyer.stateName)}    Country: ${D(inv.buyer.country)}    Pin: ${D(inv.buyer.pin)}`, L + 46, doc.y, { width: W * 0.8 })
+  // State name and Pin print only when we actually hold them. ClientTerms carries neither for any
+  // client today, so the line read "State name: —    Country: India    Pin: —" on every invoice —
+  // three em-dashes of nothing on the face of a tax document. The fields stay in the snapshot: fill
+  // them in on the client and they appear again.
+  const buyerPlace = [inv.buyer.stateName ? `State name: ${inv.buyer.stateName}` : '', inv.buyer.country ? `Country: ${inv.buyer.country}` : '', inv.buyer.pin ? `Pin: ${inv.buyer.pin}` : ''].filter(Boolean).join('    ')
+  if (buyerPlace) doc.text(buyerPlace, L + 46, doc.y, { width: W * 0.8 })
   doc.font('Helvetica-Bold').text(`GSTIN: ${D(inv.buyer.gstin)}`, L + 46, doc.y, { width: W * 0.6 })
   if (inv.poNumber) doc.font('Helvetica').text(`PO ${inv.poNumber}`, L + 46, doc.y, { width: W * 0.6 })
 
@@ -227,7 +230,40 @@ export function renderInvoicePdf(inv: InvoiceSnapshot): Promise<Buffer> {
   doc.fontSize(8).font('Helvetica-Bold').text(`FOR ${String(inv.seller.legalName ?? '').toUpperCase()}`, L, sy, { width: W, align: 'right' })
   doc.font('Helvetica').text('Authorised Signatory', L, sy + 34, { width: W, align: 'right' })
   doc.fontSize(7).fillColor('#666').text('*E- invoice not applicable', L, sy + 52, { width: W })
+  doc.fillColor('#000')
+}
 
+// Collect a PDFKit document into a Buffer.
+function finish(doc: PDFKit.PDFDocument): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  doc.on('data', c => chunks.push(c))
+  const done = new Promise<Buffer>(resolve => doc.on('end', () => resolve(Buffer.concat(chunks))))
   doc.end()
   return done
+}
+
+export function renderInvoicePdf(inv: InvoiceSnapshot): Promise<Buffer> {
+  const stamp = new Date(inv.invoiceDate)
+  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Tax Invoice ${inv.invoiceNo}`, CreationDate: stamp, ModDate: stamp } })
+  drawInvoice(doc, inv)
+  return finish(doc)
+}
+
+// Several invoices in ONE file, each starting on its own page, in the order given. Used when a
+// dispatch covers more than one PO for the same client: the operator sends one attachment instead of
+// chasing N downloads, but nothing is merged — every PO keeps its own invoice number, its own GST
+// matrix and its own total, exactly as if it had been raised on its own.
+export function renderInvoicesPdf(invs: InvoiceSnapshot[]): Promise<Buffer> {
+  if (!invs.length) throw new Error('no_invoices')
+  if (invs.length === 1) return renderInvoicePdf(invs[0])
+  const stamp = new Date(invs[0].invoiceDate)
+  const title = `Tax Invoices ${invs[0].invoiceNo}-${invs[invs.length - 1].invoiceNo}`
+  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: title, CreationDate: stamp, ModDate: stamp } })
+  invs.forEach((inv, i) => {
+    // The constructor already opened page 1 — only the 2nd invoice onward needs a new one, or the
+    // file would start with a blank page.
+    if (i > 0) doc.addPage()
+    drawInvoice(doc, inv)
+  })
+  return finish(doc)
 }
