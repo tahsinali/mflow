@@ -6,9 +6,15 @@ import { gstMode } from './gst'
 import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from './accountEntries'
 import { isPoClosed } from './dispatchOps'
 import { maybeCompletePoByNumber } from './poExpiry'
-import { issueInvoice } from './invoiceIssue'
+import { issueInvoice, buildInvoiceSnapshot } from './invoiceIssue'
 import { reReconcilePoGrn } from './grnReceipt'
-import { getPoDispatchLines } from './poDispatchDetail'
+import { getPoDispatchLines, amendBlocker } from './poDispatchDetail'
+import { invoiceTotals } from './invoicePdf'
+import Invoice from '../models/Invoice'
+import AccountEntry from '../models/AccountEntry'
+import PoCloseout from '../models/PoCloseout'
+import { draftForMemberPo, dispatchedToPo, orderedForPoBySku } from './dispatchOps'
+import { memberPosFromDraft } from './poCloseout'
 
 // Create Invoice -> Dispatch, for one PO. Lifted out of routes/challans.ts so the single-PO and the
 // multi-PO surfaces run the SAME code: a batch dispatch is N of these, not a second implementation
@@ -140,7 +146,169 @@ export async function commitPoDispatch(
   }
 }
 
+// Optional back-dated dispatch: records keyed in late. Same shape the older /finalize route has
+// always used, factored out so the two can't drift — accept a date, reject a clearly future one
+// (tolerating today's date whatever the caller's timezone), else default to now. A bare YYYY-MM-DD
+// parses as midnight UTC, which is 05:30 the same morning in IST, so it lands inside the intended
+// IST day for every downstream day-bucket.
+export function parseDispatchedAt(raw: unknown): Date {
+  if (raw == null || raw === '') return new Date()
+  const d = new Date(raw as string)
+  if (isNaN(d.getTime())) throw new DispatchError('bad_dispatch_date')
+  if (d.getTime() > Date.now() + 24 * 60 * 60 * 1000) throw new DispatchError('future_dispatch_date')
+  return d
+}
+
 export async function orgGstinOf(orgId: string): Promise<string | null> {
   const org = await Organization.findOne({ slug: orgId }).select('company.gstin').lean() as any
   return org?.company?.gstin ?? null
+}
+
+// ── Correcting a dispatch that was keyed in wrong ────────────────────────────────────────────────
+//
+// A typing error caught minutes later — 120 units where 12 were meant. The correction is made IN
+// PLACE, keeping the SAME MS invoice number: the number is a legal identity, the counter only ever
+// goes up, and burning a number per typo would litter the GST series. The invoice snapshot is
+// rewritten rather than re-issued (Tahsin 2026-10-14), which is a deliberate exception to the
+// snapshot-immutability rule in models/Invoice.ts — bought by the guards below, which permit it only
+// while the document provably cannot have been acted on by anyone else.
+//
+// The moment ANY of those is false, correcting in place would mean two different documents sharing
+// one number, so it is refused and the fix becomes a credit note through the CA.
+//
+// Everything downstream recomputes itself from the challan, so there is nothing to unwind by hand:
+// dispatchedToPo() reads live from dispatched challans, upsertReceivableForChallan() is keyed on the
+// challan and recomputes the amount from its lines, and reReconcilePoGrn() is a full rebuild. The one
+// thing that is NOT self-correcting is PO completion — maybeCompletePoByNumber only ever closes, never
+// reopens — so a correction that drops the PO back below its ordered quantity un-completes it here.
+
+export interface AmendableContext {
+  challan: any
+  invoice: any
+  poNumber: string
+  clientGstin: string
+}
+
+// Read-only. Throws DispatchError naming exactly which guard refused.
+export async function prepareAmend(orgId: string, challanId: string, inLines: unknown[]): Promise<{
+  ctx: AmendableContext; challanLines: Record<string, unknown>[]; units: number
+}> {
+  const challan = await Challan.findOne({ _id: challanId, orgId })
+  if (!challan) throw new DispatchError('challan_not_found')
+
+  const blocked = await amendBlocker(orgId, challan)
+  if (blocked) {
+    const ar = blocked === 'amend_ar_settled'
+      ? await AccountEntry.findOne({ orgId, 'source.kind': 'challan', 'source.id': challan._id }).select('status').lean() as any
+      : null
+    throw new DispatchError(blocked, ar ? { arStatus: ar.status } : {})
+  }
+  const poNumber = ((challan.get('poNumbers') as string[]) ?? [])[0]
+  const clientGstin = String(challan.get('clientGstin') ?? '')
+  const invoice = await Invoice.findOne({ orgId, challanId: challan._id })
+  if (!invoice) throw new DispatchError('amend_no_invoice')
+
+  // (5) Re-cap against the order with THIS challan's own units taken back out, or correcting 12 up
+  // to 20 would read as 32 against the PO and trip the cap it is already inside.
+  const { lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
+  const bySku = new Map(lines.map(l => [l.clientSku, l]))
+  const ownUnits = new Map<string, number>()
+  for (const l of ((challan.get('lines') as any[]) ?? [])) {
+    ownUnits.set(String(l.clientSku), (ownUnits.get(String(l.clientSku)) ?? 0) + (Number(l.dispatchedUnits) || 0))
+  }
+
+  const wanted = foldLines(inLines)
+  if (!wanted.size) throw new DispatchError('nothing_to_dispatch', { poNumber })
+
+  const challanLines: Record<string, unknown>[] = []
+  for (const [sku, w] of wanted) {
+    const line = bySku.get(sku)
+    if (!line) throw new DispatchError('sku_not_on_po', { poNumber, clientSku: sku })
+    const headroom = line.remainingUnits + (ownUnits.get(sku) ?? 0)
+    if (w.units > headroom + 1e-6) {
+      throw new DispatchError('exceeds_remaining', { poNumber, clientSku: sku, remainingUnits: headroom, entered: w.units })
+    }
+    if (line.unitSellPrice == null || line.gstRate == null || !line.hsn) {
+      throw new DispatchError('pricing_missing', { poNumber, skus: [sku] })
+    }
+    challanLines.push({
+      clientSku: sku, productLabel: line.productLabel, batchCode: w.batchCode || null,
+      packSizeGrams: line.packSizeGrams, dispatchedUnits: w.units,
+      dispatchedWeightKg: line.packSizeGrams ? (w.units * line.packSizeGrams) / 1000 : undefined,
+      unitSellPrice: line.unitSellPrice, hsn: line.hsn, gstRate: line.gstRate, coo: line.coo,
+    })
+  }
+  return {
+    ctx: { challan, invoice, poNumber, clientGstin }, challanLines,
+    units: challanLines.reduce((s, l) => s + (l.dispatchedUnits as number), 0),
+  }
+}
+
+export async function commitAmend(
+  orgId: string, prepared: { ctx: AmendableContext; challanLines: Record<string, unknown>[]; units: number },
+  opts: { uid: string; dispatchedAt?: Date; ewayBillNo?: string },
+): Promise<CommittedDispatch> {
+  const { ctx, challanLines, units } = prepared
+  const { challan, invoice, poNumber, clientGstin } = ctx
+  const dispatchedAt = opts.dispatchedAt ?? (challan.get('dispatchedAt') as Date) ?? new Date()
+
+  challan.set({
+    lines: challanLines, dispatchedAt,
+    amendedAt: new Date(), amendedBy: opts.uid,
+    ...(opts.ewayBillNo !== undefined ? { ewayBillNo: opts.ewayBillNo || undefined } : {}),
+  })
+  await challan.save()
+
+  // Rebuild the document from the corrected lines, keeping its number and identity. Rebuilt rather
+  // than patched so a corrected invoice is byte-identical to one raised correctly first time.
+  const snap = await buildInvoiceSnapshot({
+    orgId, challanId: challan._id, poNumber, clientGstin,
+    clientName: challan.get('clientName') ?? null, gstMode: challan.get('gstMode'),
+    issuedBy: opts.uid, issuedAt: dispatchedAt, lines: challanLines as any,
+  })
+  const t = invoiceTotals(snap.lines, snap.gstMode)
+  invoice.set({
+    invoiceDate: snap.invoiceDate, seller: snap.seller, buyer: snap.buyer,
+    stateName: snap.stateName, cityName: snap.cityName, placeOfSupply: snap.placeOfSupply,
+    showUpc: snap.showUpc, gstMode: snap.gstMode, lines: snap.lines,
+    taxableTotal: t.taxableTotal, taxTotal: t.taxTotal, invoiceTotal: t.invoiceTotal,
+    amendedAt: new Date(), amendedBy: opts.uid,
+  })
+  await invoice.save()
+
+  // PO completion is the one thing that does not self-correct: it only ever closes. If this
+  // correction has taken the PO back below what was ordered, un-complete it before the recomputes
+  // run, or the order silently stays closed owing units nobody is tracking.
+  try { await uncompletePoIfShort(orgId, poNumber, clientGstin) } catch (e) { console.error('[uncomplete] non-fatal:', e) }
+
+  try { await upsertReceivableForChallan(orgId, challan.toObject()) } catch (e) { console.error('[ar gen] non-fatal:', e) }
+  try { await reReconcilePoGrn(orgId, poNumber, clientGstin) } catch (e) { console.error('[grn re-reconcile] non-fatal:', e) }
+  try { await maybeCompletePoByNumber(orgId, poNumber, clientGstin) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
+  try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
+
+  return {
+    poNumber, invoiceId: String(invoice._id), invoiceNo: invoice.get('invoiceNo'),
+    challanId: String(challan._id), challanNo: challan.get('challanNo') ?? null,
+    invoiceTotal: Number(invoice.get('invoiceTotal')) || 0, units,
+  }
+}
+
+// Reverse of completeIfDelivered: a PO marked completed that no longer has every ordered unit
+// dispatched goes back to 'created', and its close-out snapshots are cleared (isPoClosed is just
+// "does a PoCloseout exist", so a stale one would keep blocking further dispatch).
+async function uncompletePoIfShort(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
+  const po = await draftForMemberPo(orgId, poNumber, clientGstin)
+  if (!po || po.get('status') !== 'completed') return
+  let short = false
+  for (const m of memberPosFromDraft(po)) {
+    const ordered = orderedForPoBySku(po, m.poNumber)
+    if (!ordered.size) continue
+    const delivered = await dispatchedToPo(orgId, m.poNumber, m.clientGstin)
+    for (const [sku, qty] of ordered) if ((delivered.get(sku) ?? 0) < qty) { short = true; break }
+    if (short) break
+  }
+  if (!short) return
+  po.set('status', 'created')
+  await po.save()
+  await PoCloseout.deleteMany({ orgId, poNumber: { $in: memberPosFromDraft(po).map((m: any) => m.poNumber) } })
 }

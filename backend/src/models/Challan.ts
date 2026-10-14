@@ -85,6 +85,9 @@ const ChallanSchema = new mongoose.Schema({
     hasDiscrepancy: Boolean,
   },
   dispatchedBy: String,
+  // Stamped when the dispatch quantities were corrected after the fact (see Invoice.amendedAt).
+  amendedAt: Date,
+  amendedBy: String,
   dispatchedAt: Date,
   createdBy: { type: String, required: true },
   // Not the primary test-data signal for this model (purge scopes Challan via lines.jobId → job.isTest, per

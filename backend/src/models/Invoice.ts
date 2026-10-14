@@ -44,6 +44,14 @@ const InvoiceSchema = new mongoose.Schema({
 
   issuedBy: { type: String, required: true },
   isTest: { type: Boolean, default: false },
+
+  // Set when a dispatch was keyed in wrong and corrected IN PLACE, keeping this number. The only
+  // sanctioned exception to the snapshot immutability above, and it is narrow: the correction is
+  // refused once a GRN has landed, the receivable has moved off 'open', or a later dispatch exists
+  // on the PO — see prepareAmend() in services/poInvoiceDispatch.ts. These two fields are the audit
+  // trail that says the document was rewritten, and when.
+  amendedAt: Date,
+  amendedBy: String,
 }, { timestamps: true })
 
 // An invoice number is a legal identity: never two of the same in one org.

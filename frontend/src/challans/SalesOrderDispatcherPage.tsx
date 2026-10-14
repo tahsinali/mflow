@@ -10,6 +10,7 @@ import Avatar from '../ui/Avatar'
 import FillRing from '../ui/FillRing'
 import SegmentedControl from '../ui/SegmentedControl'
 import { buttonClasses } from '../ui/Button'
+import DateRangePicker from '../ui/DateRangePicker'
 
 // ── Dispatcher — every PO, dispatch/GRN state, and close-out in one table ────────────────────
 type GrnStatus = 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled'
@@ -39,12 +40,11 @@ const grnBadge: Record<GrnStatus, { tone: BadgeTone; label: string }> = {
   discrepancy: { tone: 'bad', label: 'discrepancy' },
   reconciled: { tone: 'good', label: 'reconciled' },
 }
-type StatusFilter = 'all' | GrnStatus
 type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance' | 'poReceivedAt' | 'mlotTotal' | 'fillRate'
   | 'poNumber' | 'clientName' | 'grnStatus' | 'rejected' | 'dispatchTargetDate'
 const GRN_STATUS_ORDER: Record<GrnStatus, number> = { awaiting_dispatch: 0, awaiting_grn: 1, discrepancy: 2, reconciled: 3 }
 type Basis = 'units' | 'kg' | 'value'
-type Win = 'today' | 'd7' | 'next7' | 'all' | 'custom'
+type Win = 'today' | 'yesterday' | 'tomorrow' | 'custom'
 const PAGE_SIZE = 50
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const units = (n: number) => n.toLocaleString('en-IN')
@@ -53,35 +53,28 @@ const fmtBasis = (b: Basis) => (n: number) => b === 'value' ? inr(n) : b === 'kg
 const tripOf = (t: Triple, b: Basis) => b === 'value' ? t.value : b === 'kg' ? t.kg : t.units
 const pct = (r: number | null) => r == null ? '—' : `${(r * 100).toFixed(2)}%`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'
-// [from, to] in ms for a window preset; null bound = open-ended. Custom is handled by the caller.
-// Narrow, CLOSED (both ends bounded) presets on purpose — see the note inside on why.
-// 'all' is the one deliberate exception — no bound on either end sends buildDispatchHistory unwindowed,
-// which is the only way to see every PO regardless of dispatch/target date (an org-wide fetch, not a scan
-// avoided by a window — it's already scoped to relevant POs either way).
+// [from, to] in ms for a window preset. Custom is handled by the caller.
+//
+// Four presets, all exactly ONE calendar day: the board answers "what is going out, or should have
+// gone out, on this day". The multi-day rolling windows it used to carry (last 7 / next 7 / all)
+// were a different question — a report, not a dispatch board — and the single Custom range covers
+// anyone who needs one (Tahsin 2026-10-14).
+//
+// Both ends are BOUNDED and the upper one is END OF DAY, never the current clock time. A PO's
+// dispatchTargetDate is not a date-only value: services/poDates.ts stamps a bare YYYY-MM-DD at
+// 1:00 PM IST so downstream signals don't read it as midnight, so a `to` pinned at "now" hid every
+// PO due today until after lunch. And `to` must never be left OPEN: GRN Reconciliation's "what's
+// due" fallback (server side, includeUndispatchedInWindow) counts an undispatched PO as in-window
+// whenever its target date is after `from` with no upper cap, which would sweep in every
+// future-dated open PO — most of them — and defeat the point of a window.
 function windowRange(w: Win, now: number): { from: number | null; to: number | null } {
-  if (w === 'custom' || w === 'all') return { from: null, to: null }
+  if (w === 'custom') return { from: null, to: null }
   const d = new Date(now)
-  const dayStart = (offset: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset).getTime()
-  const dayEnd = (offset: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset, 23, 59, 59, 999).getTime()
-  // Every window ends at END OF DAY, never at `now`. A PO's dispatchTargetDate is not a date-only
-  // value — services/poDates.ts deliberately stamps a bare YYYY-MM-DD at 1:00 PM IST so downstream
-  // signals don't read it as midnight. With `to` pinned at the current time, a PO due TODAY sat
-  // after the upper bound until 1 PM, so "Today" was empty every morning and the day's orders only
-  // appeared after lunch. End-of-day keeps the window closed and narrow (the reason `to` must never
-  // be left null — see below); it just stops the clock from cutting the current day in half.
-  //
-  // `to` must stay BOUNDED. An open upper bound doesn't only widen the display: GRN Reconciliation's
-  // "what's due" fallback (server side, includeUndispatchedInWindow) counts an undispatched PO as
-  // in-window whenever its target date is after `from` with no upper cap — so "Today" with to:null
-  // silently swept in every future-dated open PO, which is most of them, and defeated the whole
-  // point of a narrow window. A closed `to` is what lets the server skip POs outside the window
-  // instead of just hiding them client-side.
-  //
-  // Last/Next 7 days both include today — 7 calendar days total, so the other 6 days run
-  // backward/forward from today's own date, not from "today" as a 7th day tacked on.
-  if (w === 'd7') return { from: dayStart(-6), to: dayEnd(0) }
-  if (w === 'next7') return { from: dayStart(0), to: dayEnd(6) }
-  return { from: dayStart(0), to: dayEnd(0) }
+  const offset = w === 'yesterday' ? -1 : w === 'tomorrow' ? 1 : 0
+  return {
+    from: new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset).getTime(),
+    to: new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset, 23, 59, 59, 999).getTime(),
+  }
 }
 const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 // Translate a commit/move error code into operator-facing text. Anything unrecognised falls back to the raw code.
@@ -104,7 +97,6 @@ export default function SalesOrderDispatcherPage() {
   const [loaded, setLoaded] = useState(false)
   const [listErr, setListErr] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null)   // draftId of the PO being deleted
-  const [status, setStatus] = useStickyState('grn.status', 'all') as [StatusFilter, (v: StatusFilter) => void]
   // Defaults to ALL clients. It used to default to FirstClub, who were the dominant client when that
   // was decided — but the book moved and the constant didn't: of 134 open POs, Zomato Hyperpure has 53
   // and MOKSH 52, against FirstClub's 23. So four of every five open orders sat outside the default,
@@ -122,34 +114,15 @@ export default function SalesOrderDispatcherPage() {
   const [sortDir, setSortDir] = useStickyState('grn.sortDir', 'asc') as ['asc' | 'desc', (v: 'asc' | 'desc') => void]
   const [basis, setBasis] = useStickyState('grn.basis', 'units') as [Basis, (v: Basis) => void]  // Units / Kg / ₹
   const [win, setWin] = useStickyState('grn.win', 'today') as [Win, (v: Win) => void]            // time window (dispatch date)
-  // A tab's sessionStorage can still hold a preset key retired when the period picker was simplified
-  // (This month/30d/90d/This FY/All → Today/Last 7 days/Next 7 days/Custom) — coerce it to the new default
-  // so a pill is always shown selected instead of silently falling back to "Today" behavior with none highlighted.
-  useEffect(() => { if (win !== 'today' && win !== 'd7' && win !== 'next7' && win !== 'all' && win !== 'custom') setWin('today') }, [win])
+  // A tab's sessionStorage can still hold a preset key retired by an earlier simplification of this
+  // control (month/30d/90d/FY, then last-7/next-7/all) — coerce anything unrecognised back to the
+  // default, or the dropdown would render with no option selected and silently behave as "today".
+  const WINS: Win[] = ['today', 'yesterday', 'tomorrow', 'custom']
+  useEffect(() => { if (!WINS.includes(win)) setWin('today') }, [win])   // eslint-disable-line react-hooks/exhaustive-deps
   const [customFrom, setCustomFrom] = useStickyState('grn.from')
   const [customTo, setCustomTo] = useStickyState('grn.to')
   const [closedOnly, setClosedOnly] = useStickyState('grn.closed')   // '1' = only closed POs (truer fill rate)
   const [page, setPage] = useState(1)
-  const [showMoreFilters, setShowMoreFilters] = useState(false)
-  // PO Received is a SECOND, independent date range from the dispatch-date "Period" window above —
-  // applied client-side on the already-windowed fetch (current data volume doesn't warrant pushing a
-  // second date range into the server query — see spec §5's explicit performance deferral).
-  const [poRecvFrom, setPoRecvFrom] = useStickyState('grn.porecv.from')
-  const [poRecvTo, setPoRecvTo] = useStickyState('grn.porecv.to')
-  const [targetFrom, setTargetFrom] = useStickyState('grn.target.from')
-  const [targetTo, setTargetTo] = useStickyState('grn.target.to')
-  // Sticky like the rest of the controls — these are filter settings, and losing them on every visit
-  // was the same annoyance as the sort resetting.
-  const [poValueMin, setPoValueMin] = useStickyState('grn.poval.min')
-  const [poValueMax, setPoValueMax] = useStickyState('grn.poval.max')
-  const [rejectedMin, setRejectedMin] = useStickyState('grn.rej.min')
-  const [fillRateMax, setFillRateMax] = useStickyState('grn.fill.max')   // "fill rate below X%" — the useful direction to filter for
-  const [mlotPositiveOnlyRaw, setMlotPositiveOnlyRaw] = useStickyState('grn.mlotpos')
-  const [hasRejectionsOnlyRaw, setHasRejectionsOnlyRaw] = useStickyState('grn.hasrej')
-  const mlotPositiveOnly = mlotPositiveOnlyRaw === '1'
-  const hasRejectionsOnly = hasRejectionsOnlyRaw === '1'
-  const setMlotPositiveOnly = (v: boolean) => setMlotPositiveOnlyRaw(v ? '1' : '')
-  const setHasRejectionsOnly = (v: boolean) => setHasRejectionsOnlyRaw(v ? '1' : '')
   // Multi-PO dispatch selection, keyed `po|gstin` like every other row key here. Deliberately NOT
   // sticky: a selection is a thing you act on in the next few seconds, and one restored from last
   // week's session would be acted on by mistake.
@@ -315,52 +288,27 @@ export default function SalesOrderDispatcherPage() {
     return d > 0 ? tripOf(r.accepted, basis) / d : null
   }
 
-  // `scoped` = every filter EXCEPT the status chip — drives the chip counts + funnel. Time windowing
-  // (dispatch date, the "Period" control) already happened server-side (loadOverview sends `range` to
-  // /grn-overview), so `overview` only ever holds rows for the currently-selected window; PO Received
-  // and Dispatch Target are a second, independent date dimension applied here client-side instead —
-  // see the state declarations above for why (current data volume doesn't need a second server param).
+  // Client-side narrowing on top of the server's window. Time windowing (the "Period" control)
+  // already happened server-side — loadOverview sends `range` to /grn-overview, so `overview` only
+  // ever holds rows for the selected window.
+  //
+  // The second date dimensions (PO Received / Dispatch Target), the value/rejection/fill-rate
+  // thresholds and the GRN status chips all used to live here too. They were removed with the
+  // filter bar they belonged to (Tahsin 2026-10-14): a dispatch board is read by day and by client,
+  // and a dozen rarely-touched controls above the table cost more attention than they ever saved.
   const scoped = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    const recvFromMs = poRecvFrom ? new Date(poRecvFrom + 'T00:00:00').getTime() : null
-    const recvToMs = poRecvTo ? new Date(poRecvTo + 'T23:59:59.999').getTime() : null
-    const targetFromMs = targetFrom ? new Date(targetFrom + 'T00:00:00').getTime() : null
-    const targetToMs = targetTo ? new Date(targetTo + 'T23:59:59.999').getTime() : null
-    const poValMinN = poValueMin.trim() ? Number(poValueMin) : null
-    const poValMaxN = poValueMax.trim() ? Number(poValueMax) : null
-    const rejMinN = rejectedMin.trim() ? Number(rejectedMin) : null
-    const fillMaxN = fillRateMax.trim() ? Number(fillRateMax) : null
     return overview
       .filter(r => !closedOnly || r.poStatus === 'closed')
       .filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
       .filter(r => !needle || r.poNumber.toLowerCase().includes(needle) || (r.clientName ?? '').toLowerCase().includes(needle) || r.clientGstin.toLowerCase().includes(needle))
-      .filter(r => recvFromMs == null || Date.parse(r.poReceivedAt) >= recvFromMs)
-      .filter(r => recvToMs == null || Date.parse(r.poReceivedAt) <= recvToMs)
-      .filter(r => targetFromMs == null || Date.parse(r.dispatchTargetDate) >= targetFromMs)
-      .filter(r => targetToMs == null || Date.parse(r.dispatchTargetDate) <= targetToMs)
-      .filter(r => poValMinN == null || tripOf(r.demand, basis) >= poValMinN)
-      .filter(r => poValMaxN == null || tripOf(r.demand, basis) <= poValMaxN)
-      .filter(r => rejMinN == null || tripOf(r.rejected, basis) >= rejMinN)
-      .filter(r => fillMaxN == null || (fillRateOf(r) ?? Infinity) * 100 <= fillMaxN)
-      .filter(r => !mlotPositiveOnly || (r.mlotTotal ?? 0) > 0)
-      .filter(r => !hasRejectionsOnly || r.rejected.units > 0)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overview, closedOnly, clientFilter, q, poRecvFrom, poRecvTo, targetFrom, targetTo, poValueMin, poValueMax, rejectedMin, fillRateMax, mlotPositiveOnly, hasRejectionsOnly, basis])
+  }, [overview, closedOnly, clientFilter, q])
 
-  const chipCounts = useMemo(() => ({
-    all: scoped.length,
-    awaiting_dispatch: scoped.filter(r => r.grnStatus === 'awaiting_dispatch').length,
-    awaiting_grn: scoped.filter(r => r.grnStatus === 'awaiting_grn').length,
-    discrepancy: scoped.filter(r => r.grnStatus === 'discrepancy').length,
-    reconciled: scoped.filter(r => r.grnStatus === 'reconciled').length,
-  }), [scoped])
-
-  // Apply the status chip + sort for the table.
+  // Sort for the table.
   const filtered = useMemo(() => {
     const dir = sortDir === 'asc' ? 1 : -1
     const num = (v: number | null) => v == null ? -Infinity : v
-    return scoped
-      .filter(r => status === 'all' || r.grnStatus === status)
+    return [...scoped]
       .sort((a, b) => {
         if (sortKey === 'dispatchedAt') return dir * ((a.dispatchedAt ? Date.parse(a.dispatchedAt) : -Infinity) - (b.dispatchedAt ? Date.parse(b.dispatchedAt) : -Infinity))
         if (sortKey === 'poReceivedAt') return dir * (Date.parse(a.poReceivedAt) - Date.parse(b.poReceivedAt))
@@ -372,7 +320,7 @@ export default function SalesOrderDispatcherPage() {
         if (sortKey === 'grnStatus') return dir * (GRN_STATUS_ORDER[a.grnStatus] - GRN_STATUS_ORDER[b.grnStatus])
         return dir * (num(a[sortKey] as number | null) - num(b[sortKey] as number | null))
       })
-  }, [scoped, status, sortKey, sortDir, basis])
+  }, [scoped, sortKey, sortDir, basis])
 
   const quality = useMemo(() => {
     const sum = (sel: 'demand' | 'dispatched' | 'accepted' | 'damaged' | 'rejected') => filtered.reduce((a, r) => a + tripOf(r[sel], basis), 0)
@@ -426,16 +374,9 @@ export default function SalesOrderDispatcherPage() {
     ? `/sales-order-dispatcher/dispatch?po=${encodeURIComponent(pickedRows.map(r => r.poNumber).join(','))}&gstin=${encodeURIComponent(pickedGstin ?? '')}`
     : ''
 
-  const chips: { key: StatusFilter; label: string; n: number }[] = [
-    { key: 'all', label: 'All', n: chipCounts.all },
-    { key: 'awaiting_grn', label: 'Awaiting GRN', n: chipCounts.awaiting_grn },
-    { key: 'awaiting_dispatch', label: 'Not shipped', n: chipCounts.awaiting_dispatch },
-    { key: 'discrepancy', label: 'Discrepancy', n: chipCounts.discrepancy },
-    { key: 'reconciled', label: 'Reconciled', n: chipCounts.reconciled },
-  ]
-  const winChips: { key: Win; label: string }[] = [
-    { key: 'today', label: 'Today' }, { key: 'd7', label: 'Last 7 days' }, { key: 'next7', label: 'Next 7 days' },
-    { key: 'all', label: 'All' }, { key: 'custom', label: 'Custom' },
+  const winOptions: { key: Win; label: string }[] = [
+    { key: 'today', label: 'Today' }, { key: 'yesterday', label: 'Yesterday' },
+    { key: 'tomorrow', label: 'Tomorrow' }, { key: 'custom', label: 'Custom range…' },
   ]
   const sortArrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
   const th = 'text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5'
@@ -454,27 +395,20 @@ export default function SalesOrderDispatcherPage() {
       </div>
       <p className="text-xs text-ink-faint mb-3 leading-relaxed">Every PO and where its GRN stands. <b className="text-ink-soft">Awaiting GRN</b> = shipped but no GRN back yet — chase these. <b className="text-ink-soft">Not shipped</b> = ordered, not dispatched (no GRN due). Expand a received PO to see the lines parsed off each document and open the source PDF to cross-check the parse.</p>
 
-      {/* Time window (dispatch date) */}
+      {/* Period (dispatch date, or the PO's target date if not yet dispatched) */}
       <div className="flex items-center gap-2 flex-wrap mb-3">
-        <span className="text-[11px] uppercase tracking-wide font-bold text-ink-faint" title="By dispatch date, or the PO's target date if not yet dispatched">Period</span>
-        <SegmentedControl options={winChips.map(w => ({ value: w.key, label: w.label }))} value={win} onChange={v => { setWin(v); setPage(1) }} />
+        <span className="text-[11px] uppercase tracking-wide font-bold text-ink-faint">Period</span>
+        <select value={win} onChange={e => { setWin(e.target.value as Win); setPage(1) }}
+          className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg"
+          aria-label="Period">
+          {winOptions.map(w => <option key={w.key} value={w.key}>{w.label}</option>)}
+        </select>
         {win === 'custom' && (
-          <span className="flex items-center gap-1 text-xs text-ink-soft">
-            <input type="date" value={customFrom} onChange={e => { setCustomFrom(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg" aria-label="From date" />
-            <span>–</span>
-            <input type="date" value={customTo} onChange={e => { setCustomTo(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg" aria-label="To date" />
-          </span>
+          // One calendar, both ends. No ceiling: a custom range is also how you reach a PO dated
+          // further out than tomorrow, now that the rolling presets are gone.
+          <DateRangePicker from={customFrom} to={customTo} label="Pick a date range"
+            onChange={(f, t) => { setCustomFrom(f); setCustomTo(t); setPage(1) }} />
         )}
-      </div>
-
-      {/* Status chips */}
-      <div className="mb-3">
-        <SegmentedControl
-          options={chips.map(c => ({ value: c.key, label: <>{c.label} <span className="opacity-60">{c.n}</span></> }))}
-          value={status} onChange={v => { setStatus(v); setPage(1) }}
-        />
       </div>
 
       {/* Client + search filters */}
@@ -498,67 +432,7 @@ export default function SalesOrderDispatcherPage() {
           <input type="checkbox" checked={!!closedOnly} onChange={e => { setClosedOnly(e.target.checked ? '1' : ''); setPage(1) }} />
           Closed POs only
         </label>
-        <button type="button" onClick={() => setShowMoreFilters(v => !v)}
-          className="text-xs font-semibold text-accent hover:underline">
-          {showMoreFilters ? '− Fewer filters' : '+ More filters'}
-        </button>
       </div>
-
-      {showMoreFilters && (
-        <Card className="p-3 mb-3 flex flex-wrap items-end gap-x-5 gap-y-2">
-          <label className="flex items-center gap-1 text-xs text-ink-faint">
-            PO Received
-            <input type="date" value={poRecvFrom} onChange={e => { setPoRecvFrom(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" aria-label="PO Received from" />
-            <span>–</span>
-            <input type="date" value={poRecvTo} onChange={e => { setPoRecvTo(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" aria-label="PO Received to" />
-          </label>
-          <label className="flex items-center gap-1 text-xs text-ink-faint">
-            Dispatch Target
-            <input type="date" value={targetFrom} onChange={e => { setTargetFrom(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" aria-label="Dispatch target from" />
-            <span>–</span>
-            <input type="date" value={targetTo} onChange={e => { setTargetTo(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" aria-label="Dispatch target to" />
-          </label>
-          <label className="flex items-center gap-1 text-xs text-ink-faint">
-            Ordered ({basis === 'value' ? '₹' : basis})
-            <input type="number" placeholder="min" value={poValueMin} onChange={e => { setPoValueMin(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface w-16" />
-            <span>–</span>
-            <input type="number" placeholder="max" value={poValueMax} onChange={e => { setPoValueMax(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface w-16" />
-          </label>
-          <label className="flex items-center gap-1 text-xs text-ink-faint">
-            Rejected ≥ ({basis === 'value' ? '₹' : basis})
-            <input type="number" placeholder="0" value={rejectedMin} onChange={e => { setRejectedMin(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface w-16" />
-          </label>
-          <label className="flex items-center gap-1 text-xs text-ink-faint">
-            Fill rate &lt;
-            <input type="number" placeholder="%" value={fillRateMax} onChange={e => { setFillRateMax(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface w-14" />%
-          </label>
-          {moneyAccess && (
-            <label className="flex items-center gap-1.5 text-xs text-ink-faint cursor-pointer">
-              <input type="checkbox" checked={mlotPositiveOnly} onChange={e => { setMlotPositiveOnly(e.target.checked); setPage(1) }} />
-              MLOT &gt; 0
-            </label>
-          )}
-          <label className="flex items-center gap-1.5 text-xs text-ink-faint cursor-pointer">
-            <input type="checkbox" checked={hasRejectionsOnly} onChange={e => { setHasRejectionsOnly(e.target.checked); setPage(1) }} />
-            Has rejections
-          </label>
-          <button type="button"
-            onClick={() => {
-              setPoRecvFrom(''); setPoRecvTo(''); setTargetFrom(''); setTargetTo('')
-              setPoValueMin(''); setPoValueMax(''); setRejectedMin(''); setFillRateMax('')
-              setMlotPositiveOnly(false); setHasRejectionsOnly(false); setPage(1)
-            }}
-            className="text-xs text-ink-faint underline">Clear these</button>
-        </Card>
-      )}
 
       {/* Quality funnel — reflects the filters above (window / status / client / search). Toggle Units / Kg / ₹. */}
       <div className="flex items-center justify-between mb-2">

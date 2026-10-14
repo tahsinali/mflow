@@ -1,4 +1,7 @@
 import GrnReceipt from '../models/GrnReceipt'
+import Challan from '../models/Challan'
+import Invoice from '../models/Invoice'
+import AccountEntry from '../models/AccountEntry'
 import { draftForMemberPo, dispatchedToPo } from './dispatchOps'
 import { startOfTodayIST } from './poExpiry'
 
@@ -25,8 +28,22 @@ export interface PoDispatchLine {
   packSizeGrams: number | null; coo: string
 }
 
+// The most recent dispatch on this PO, and whether it can still be corrected in place. Carried on
+// the read so the page can offer "correct this" — and grey it out for the same reason the route
+// would refuse — without a second round trip or a second copy of the guards.
+export interface LastDispatch {
+  challanId: string; challanNo: string | null
+  invoiceId: string | null; invoiceNo: string | null
+  dispatchedAt: string | null
+  units: number
+  lines: { clientSku: string; units: number; batchCode: string | null }[]
+  /** null = correctable. Otherwise the guard that blocks it, for the operator-facing reason. */
+  blockedBy: string | null
+}
+
 export interface PoDispatchHeader {
   poNumber: string; clientGstin: string; clientName: string | null; draftId: string
+  lastDispatch: LastDispatch | null
   // The order's own expiry date, and whether it has gone by. Surfaced here so the dispatcher can see
   // (and a manager can extend) it without leaving the screen they are shipping from — an expired PO is
   // still fully workable, the date just needs moving or the order closing by hand.
@@ -69,15 +86,74 @@ export function orderedLinesForPo(draft: any, poNumber: string): Map<string, {
   return out
 }
 
+// The guards, in one place so the dispatch page can grey the button out for the same reason the
+// route would refuse. Returns the blocking code, or null when the dispatch is correctable.
+// Each one answers "could anyone else already be holding a copy of these figures?".
+export async function amendBlocker(orgId: string, challan: any): Promise<string | null> {
+  // (1) Still a plain dispatch. 'reconciled'/'discrepancy' both mean a GRN has already landed on it.
+  if (challan.get('status') !== 'dispatched') return 'amend_grn_received'
+  const poNumbers = (challan.get('poNumbers') as string[]) ?? []
+  if (poNumbers.length !== 1) return 'amend_not_single_po'
+  const poNumber = poNumbers[0]
+  const clientGstin = String(challan.get('clientGstin') ?? '')
+
+  if (!(await Invoice.exists({ orgId, challanId: challan._id }))) return 'amend_no_invoice'
+
+  // (2) No GRN anywhere on this PO — the client has acknowledged nothing yet.
+  if (await GrnReceipt.exists({ orgId, poNumber, clientGstin })) return 'amend_grn_received'
+
+  // (3) The receivable is untouched. A settled or cancelled entry means accounts have acted on this
+  // invoice; re-running upsertReceivableForChallan would silently reopen it (it $sets status 'open').
+  const ar = await AccountEntry.findOne({ orgId, 'source.kind': 'challan', 'source.id': challan._id }).select('status').lean() as any
+  if (ar && ar.status !== 'open') return 'amend_ar_settled'
+
+  // (4) It is the LAST dispatch on this PO. Correcting an earlier one would make every later
+  // shipment's remaining-units arithmetic wrong at the time it was recorded.
+  const newer = await Challan.exists({
+    orgId, poNumbers: poNumber, _id: { $ne: challan._id },
+    status: { $in: ['dispatched', 'reconciled', 'discrepancy'] },
+    $or: [
+      { dispatchedAt: { $gt: challan.get('dispatchedAt') ?? challan.get('createdAt') } },
+      { dispatchedAt: null, createdAt: { $gt: challan.get('createdAt') } },
+    ],
+  })
+  if (newer) return 'amend_not_latest'
+  return null
+}
+
+// Newest dispatch on the PO, with its correctability already resolved.
+async function lastDispatchFor(orgId: string, poNumber: string, clientGstin: string): Promise<LastDispatch | null> {
+  const challan = await Challan.findOne({
+    orgId, clientGstin, poNumbers: poNumber, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] },
+  }).sort({ dispatchedAt: -1, createdAt: -1 })
+  if (!challan) return null
+  const [invoice, blockedBy] = await Promise.all([
+    Invoice.findOne({ orgId, challanId: challan._id }).select('invoiceNo').lean() as any,
+    amendBlocker(orgId, challan),
+  ])
+  const lines = ((challan.get('lines') as any[]) ?? []).map(l => ({
+    clientSku: String(l.clientSku), units: Number(l.dispatchedUnits) || 0, batchCode: l.batchCode ?? null,
+  }))
+  const at = challan.get('dispatchedAt') as Date | null
+  return {
+    challanId: String(challan._id), challanNo: challan.get('challanNo') ?? null,
+    invoiceId: invoice ? String(invoice._id) : null, invoiceNo: challan.get('invoiceNo') ?? invoice?.invoiceNo ?? null,
+    dispatchedAt: at ? new Date(at).toISOString() : null,
+    units: lines.reduce((s, l) => s + l.units, 0),
+    lines, blockedBy,
+  }
+}
+
 export async function getPoDispatchLines(orgId: string, poNumber: string, clientGstin: string): Promise<{ header: PoDispatchHeader; lines: PoDispatchLine[] }> {
   const draft = await draftForMemberPo(orgId, poNumber, clientGstin)
   if (!draft) throw new Error('po_not_found')
   const ordered = orderedLinesForPo(draft, poNumber)
-  const [dispatched, receipt] = await Promise.all([
+  const [dispatched, receipt, lastDispatch] = await Promise.all([
     dispatchedToPo(orgId, poNumber, clientGstin),
     // Already summed across every GRN on this PO and recomputed on each commit (services/grnReceipt),
     // so there is nothing to recalculate here.
     GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('reconciliation.lines').lean() as any,
+    lastDispatchFor(orgId, poNumber, clientGstin),
   ])
   const receivedBySku = new Map<string, number>()
   for (const l of ((receipt?.reconciliation?.lines as any[]) ?? [])) {
@@ -103,6 +179,7 @@ export async function getPoDispatchLines(orgId: string, poNumber: string, client
   return {
     header: {
       poNumber, clientGstin, clientName: (draft.get('clientName') as string) ?? null, draftId: String(draft._id),
+      lastDispatch,
       poExpiryDate: expiry ? new Date(expiry).toISOString() : null,
       expired: !!expiry && new Date(expiry) < startOfTodayIST(),
     },
