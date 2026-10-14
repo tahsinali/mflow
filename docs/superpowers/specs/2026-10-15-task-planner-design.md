@@ -87,6 +87,24 @@ Security rules from CLAUDE.md apply: `orgId` / `updatedBy` from `res.locals`, ex
     entered) and plan for today onward.
   - Not forced to plan the whole week; past, present and future cells are all editable; nothing auto-moves — a
     shortfall is shown and the planner re-plans it.
+- **Bulk entry (spreadsheet-style)** — typing every cell is too slow for 15–30 products × steps × 7 days:
+  - **Selection**: click selects a cell; Shift+click selects a rectangle; Ctrl/Cmd+click adds/removes a cell.
+    **Double-click, Enter or the bar's Edit** opens the cell editor (single click no longer opens it). Esc clears
+    the selection. Selection spans the *visible* sub-task rows × visible days only.
+  - **Copy / paste**: Ctrl/Cmd+C copies the selection (counts **and** people) and also writes a tab-separated block
+    of counts to the system clipboard. Ctrl/Cmd+V pastes at the selection's top-left: if the clipboard text is what
+    MFlow copied, cells paste with people; anything else (e.g. a block copied from **Excel / Google Sheets**) pastes
+    as **counts only**. A single value pasted onto several selected cells fills them all. Rows are visible
+    sub-task rows, so unticked steps and collapsed products are never written; overflow past the grid is skipped
+    and reported. Paste never copies or overwrites `doneUnits`. Past-target pastes are allowed and show red.
+  - **Selection bar** (fixed bottom, shown while cells are selected): count · Edit (single cell) · **Assign
+    people…** (dropdown → chips; "Replace people already assigned" on by default, else add) · Copy · Paste · Clear
+    (Delete key). Clear removes plan + people but **keeps any cell with an actual count**.
+  - **Copy a day** (date bar): From day → To day, people always, "Copy counts too" optional; never copies actuals;
+    overwrites the target day's people for each step the source day had assigned.
+  - Every bulk action confirms with a toast ("Pasted 12 cells with people · 2 didn't fit").
+  - Backend: a batch endpoint (`POST /planner/cells/batch`, ≤ ~500 cells, one write per cell, same allowlist +
+    permission checks as the single-cell upsert) so a paste is one request, not N.
 - **Day sheet**: pick a date → one card per employee with their tasks (count · step — product, "with X"). Everyone
   shows on screen; people with no work don't print.
 - **Print**: Print plan = condensed grid (drops days, steps and products with no assignment), A4 landscape, repeated

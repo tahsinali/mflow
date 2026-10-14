@@ -129,6 +129,12 @@ button.sg-t:focus-visible { outline: 2px solid var(--accent); }
 .datebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-bottom: 0; border-radius: 16px 16px 0 0; }
 .datebar-l { font-size: 12px; font-weight: 600; color: var(--ink-soft); margin-right: auto; }
 .grid-scroll.attached { border-top-left-radius: 0; border-top-right-radius: 0; }
+td.cell.sel { box-shadow: inset 0 0 0 2px var(--accent) !important; background: var(--accent-soft); }
+.selbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 25; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.18); font-size: 13px; font-weight: 600; max-width: calc(100vw - 32px); }
+.selbar .btn { padding: 6px 10px; font-size: 12px; }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 30; background: var(--ink); color: var(--surface); font-size: 13px; padding: 8px 14px; border-radius: 10px; max-width: calc(100vw - 32px); }
+.copyday { position: relative; }
+.cdpop { position: absolute; top: calc(100% + 6px); right: 0; left: auto; }
 .startpick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink-soft); }
 .startpick input { padding: 6px 8px; font-weight: 500; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -221,7 +227,7 @@ body.printing .flag { background: #000; }
 </style>
 
 <div class="wrap">
-  <div class="mock-note no-print">Mockup with example data. Products, Sales Orders and worker names are placeholders, not real records. Today is Thu 15; Tue and Wed are past. Any day, past or future, can be edited, and nothing has to be fully planned to save. On past days, enter what was actually done: anything short shows as ↻ behind and is counted against the dispatch targets, so you can re-plan it on today or later. Products are sorted by total units ordered, largest first, and start collapsed. Expand one to plan it. Filling/casing and dispatch are always on; tick mixing, batch-coding or stickering under a product only when it needs them (some example assignments appear when you tick). Click a day cell to assign people and a count.</div>
+  <div class="mock-note no-print">Mockup with example data. Products, Sales Orders and worker names are placeholders, not real records. Today is Thu 15; Tue and Wed are past. Any day, past or future, can be edited, and nothing has to be fully planned to save. On past days, enter what was actually done: anything short shows as ↻ behind and is counted against the dispatch targets, so you can re-plan it on today or later. Products are sorted by total units ordered, largest first, and start collapsed. Expand one to plan it. Filling/casing and dispatch are always on; tick mixing, batch-coding or stickering under a product only when it needs them (some example assignments appear when you tick). Click a cell to select it (Shift+click for a block, Ctrl/Cmd+click to add cells); double-click or Enter to edit. Ctrl/Cmd+C and Ctrl/Cmd+V copy and paste counts with people, and a block copied from Excel pastes as counts. Use the bar at the bottom to assign people to every selected cell, and ⧉ Copy a day to repeat yesterday's assignments.</div>
 
   <header class="top no-print">
     <div>
@@ -267,6 +273,14 @@ body.printing .flag { background: #000; }
     <div class="banner no-print" id="banner" hidden></div>
     <div class="datebar no-print" aria-label="Dates shown">
       <span class="datebar-l">Showing 7 days</span>
+        <span class="copyday"><button class="btn" type="button" id="copyDayBtn">⧉ Copy a day…</button>
+          <span class="pop cdpop" id="copyDayPop" hidden role="dialog" aria-label="Copy a day">
+            <span class="t">Copy one day's assignments to another</span>
+            <label class="f">From <select id="cdFrom" class="pick"></select></label>
+            <label class="f">To <select id="cdTo" class="pick"></select></label>
+            <label class="f" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="cdCounts"> Copy counts too (otherwise people only)</label>
+            <span class="row"><button class="btn" type="button" id="cdCancel">Cancel</button><button class="btn primary" type="button" id="cdApply">Copy</button></span>
+          </span></span>
         <button class="btn" type="button" id="prevWk" aria-label="Previous 7 days">‹</button>
         <label class="startpick">Start <input type="date" id="startDate" class="btn" aria-label="Plan start date"></label>
         <span class="range" id="range"></span>
@@ -296,6 +310,23 @@ body.printing .flag { background: #000; }
   </section>
 </div>
 
+<div class="selbar no-print" id="selbar" hidden role="toolbar" aria-label="Selected cells">
+  <span id="selCount"></span>
+  <button class="btn" type="button" id="selEdit">Edit</button>
+  <button class="btn" type="button" id="selAssign">Assign people…</button>
+  <button class="btn" type="button" id="selCopy" title="Ctrl/Cmd+C">Copy</button>
+  <button class="btn" type="button" id="selPaste" title="Ctrl/Cmd+V — also pastes from Excel">Paste</button>
+  <button class="btn" type="button" id="selClear" title="Delete">Clear</button>
+  <button class="btn" type="button" id="selDone" aria-label="Clear selection">✕</button>
+</div>
+<div class="pop" id="assignPop" hidden role="dialog" aria-label="Assign people to selected cells" style="left:50%;bottom:80px;transform:translateX(-50%)">
+  <div class="t" id="asTitle"></div>
+  <select id="asSel" class="pick" aria-label="Add a person"></select>
+  <div class="people" id="asP"></div>
+  <label class="f" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="asReplace" checked> Replace people already assigned</label>
+  <div class="row"><button class="btn" type="button" id="asCancel">Cancel</button><button class="btn primary" type="button" id="asApply">Assign</button></div>
+</div>
+<div class="toast no-print" id="toast" hidden role="status" aria-live="polite"></div>
 <div class="pop" id="pop" hidden role="dialog" aria-label="Edit assignment">
   <div class="t" id="popT"></div>
   <div class="s" id="popS"></div>
@@ -467,6 +498,7 @@ function renderGrid(condensed = false) {
   }
   const triage = !condensed && !!stripFilter;
   let b = '', shown = 0;
+  if (!condensed) { ROWS = []; VDAYS = COLS.filter(showDay); }
   order2.forEach(ti => {
     const t = TASKS[ti];
     if (condensed) { if (!t.subs.some(showSub)) return; }
@@ -502,12 +534,13 @@ function renderGrid(condensed = false) {
       const ck = checks(t, s).map(({ so, short }) => `<span class="left${short ? '' : ' ok'}">${esc(so[0])} by ${lab(so[3])}: ${short ? short + ' short' : '✓ covered'}</span>`).join('');
       const bh = behind(s), miss = missingActuals(s);
       const flags = (bh ? `<span class="left behind">↻ ${bh} not done on earlier days</span>` : '') + (miss ? `<span class="left">${miss} past day${miss > 1 ? 's' : ''} need the actual count</span>` : '');
+      if (!condensed) ROWS.push({ ti, si });
       b += `<tr><td class="stick sub-name"><span class="sname">${esc(s.n)}</span></td>`;
       COLS.forEach(di => {
         if (!showDay(di)) return;
         const c = s.cells[di];
         const late = di > lastTarget(t), past = di < TODAY;
-        const tdc = ['cell', di === TODAY ? 'today' : '', isTarget(t, di) ? 'target' : ''].join(' ');
+        const tdc = ['cell', di === TODAY ? 'today' : '', isTarget(t, di) ? 'target' : '', !condensed && SEL.has(key(ti, si, di)) ? 'sel' : ''].join(' ');
         const label = `${t.name}, ${s.n}, ${lab(di)}`;
         if (hasCell(c)) {
           const kg = s.n === 'Mixing' ? `<small>${(c.q * t.kgPer).toLocaleString('en-IN')} kg</small>` : '';
@@ -632,9 +665,9 @@ document.getElementById('collapseAll').addEventListener('click', () => { open.cl
 // ---- cell editor
 const pop = document.getElementById('pop');
 let cur = null, draft = null;
-document.getElementById('body').addEventListener('click', e => {
-  const btn = e.target.closest('.slot'); if (!btn) return;
-  const { t, s, d } = btn.dataset; cur = { t: +t, s: +s, d: +d };
+function openEditor(t, s, d) {
+  const btn = document.querySelector(`.slot[data-t="${t}"][data-s="${s}"][data-d="${d}"]`); if (!btn) return;
+  cur = { t: +t, s: +s, d: +d };
   const c = TASKS[t].subs[s].cells[d] || { q: 0, w: [] };
   draft = { q: c.q, done: c.done ?? null, w: [...c.w] };
   document.getElementById('popDoneWrap').hidden = +d > TODAY;
@@ -649,7 +682,7 @@ document.getElementById('body').addEventListener('click', e => {
   const y = r.bottom + 6 + pop.offsetHeight > window.innerHeight ? Math.max(12, r.top - pop.offsetHeight - 6) : r.bottom + 6;
   pop.style.left = x + 'px'; pop.style.top = y + 'px';
   document.getElementById('popQ').focus();
-});
+}
 // Dropdown adds a person; each chosen person shows as a chip with × to remove.
 function renderPeople() {
   const free = PEOPLE.filter(p => !draft.w.includes(p));
@@ -673,8 +706,191 @@ function save(clear) {
 }
 document.getElementById('popDone').addEventListener('click', () => save(false));
 document.getElementById('popClear').addEventListener('click', () => save(true));
-document.addEventListener('keydown', e => { if (e.key === 'Escape') pop.hidden = true; if (e.key === 'Enter' && !pop.hidden) save(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') pop.hidden = true; if (e.key === 'Enter' && !pop.hidden && e.target.id !== 'popSel') save(false); });
 document.addEventListener('mousedown', e => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('.slot')) pop.hidden = true; });
+
+// ---- spreadsheet-style editing --------------------------------------------------------------------
+// Click selects a cell; Shift+click selects a rectangle; Ctrl/Cmd+click adds or removes one cell.
+// Double-click, Enter or "Edit" opens the cell editor. Ctrl/Cmd+C copies (counts + people); Ctrl/Cmd+V
+// pastes at the top-left of the selection — MFlow cells bring their people, a block copied from Excel /
+// Google Sheets brings counts only. A single copied value pasted onto many selected cells fills them all.
+// Rows are the VISIBLE sub-task rows, so unticked steps and collapsed products are never pasted into.
+let ROWS = [], VDAYS = [];
+const SEL = new Set();
+let anchor = null;          // { ti, si, d }
+let CLIP = null, CLIP_TSV = '';
+const key = (ti, si, d) => `${ti}|${si}|${d}`;
+const unkey = k => { const [ti, si, d] = k.split('|').map(Number); return { ti, si, d }; };
+const rowIdx = (ti, si) => ROWS.findIndex(r => r.ti === ti && r.si === si);
+const editing = el => el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA');
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 2600);
+}
+function applySel() {
+  document.querySelectorAll('td.cell').forEach(td => {
+    const b = td.querySelector('.slot');
+    td.classList.toggle('sel', !!b && SEL.has(key(+b.dataset.t, +b.dataset.s, +b.dataset.d)));
+  });
+  const bar = document.getElementById('selbar');
+  bar.hidden = SEL.size === 0;
+  document.getElementById('selCount').textContent = `${SEL.size} cell${SEL.size === 1 ? '' : 's'} selected`;
+  document.getElementById('selEdit').hidden = SEL.size !== 1;
+}
+function selectRect(a, b) {
+  const r1 = rowIdx(a.ti, a.si), r2 = rowIdx(b.ti, b.si), c1 = VDAYS.indexOf(a.d), c2 = VDAYS.indexOf(b.d);
+  if ([r1, r2, c1, c2].some(x => x < 0)) return;
+  SEL.clear();
+  for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++)
+    for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) SEL.add(key(ROWS[r].ti, ROWS[r].si, VDAYS[c]));
+}
+document.getElementById('body').addEventListener('click', e => {
+  const btn = e.target.closest('.slot'); if (!btn) return;
+  const here = { ti: +btn.dataset.t, si: +btn.dataset.s, d: +btn.dataset.d }, k = key(here.ti, here.si, here.d);
+  if (e.shiftKey && anchor) selectRect(anchor, here)
+  else if (e.ctrlKey || e.metaKey) { SEL.has(k) ? SEL.delete(k) : SEL.add(k); anchor = here }
+  else { SEL.clear(); SEL.add(k); anchor = here }
+  applySel();
+});
+document.getElementById('body').addEventListener('dblclick', e => {
+  const btn = e.target.closest('.slot'); if (btn) openEditor(btn.dataset.t, btn.dataset.s, btn.dataset.d);
+});
+
+// The selection as a rectangle in (visible row × visible day) space.
+function selBox() {
+  const pts = [...SEL].map(unkey).map(p => ({ ...p, r: rowIdx(p.ti, p.si), c: VDAYS.indexOf(p.d) })).filter(p => p.r >= 0 && p.c >= 0);
+  if (!pts.length) return null;
+  const r0 = Math.min(...pts.map(p => p.r)), c0 = Math.min(...pts.map(p => p.c));
+  return { r0, c0, r1: Math.max(...pts.map(p => p.r)), c1: Math.max(...pts.map(p => p.c)), pts };
+}
+function copySel() {
+  const box = selBox(); if (!box) return;
+  const cells = [], tsv = [];
+  for (let r = box.r0; r <= box.r1; r++) {
+    const row = [], line = [];
+    for (let c = box.c0; c <= box.c1; c++) {
+      const { ti, si } = ROWS[r], d = VDAYS[c];
+      const cell = SEL.has(key(ti, si, d)) ? TASKS[ti].subs[si].cells[d] : null;
+      row.push(cell && hasCell(cell) ? { q: cell.q, w: [...cell.w] } : null);
+      line.push(cell && hasCell(cell) ? String(cell.q || '') : '');
+    }
+    cells.push(row); tsv.push(line.join('\t'));
+  }
+  CLIP = cells; CLIP_TSV = tsv.join('\n');
+  try { navigator.clipboard.writeText(CLIP_TSV).catch(() => {}); } catch { /* clipboard blocked: the in-page copy still works */ }
+  toast(`Copied ${box.pts.length} cell${box.pts.length === 1 ? '' : 's'} — counts and people`);
+}
+function pasteBlock(block, withPeople) {
+  const box = selBox(); if (!box) { toast('Select where to paste first'); return; }
+  let done = 0, skipped = 0;
+  const put = (ti, si, d, v) => {
+    if (!v) return;
+    const cells = TASKS[ti].subs[si].cells, cell = cells[d] || { q: 0, done: null, w: [] };
+    cell.q = v.q || 0; if (withPeople) cell.w = [...v.w];
+    if (hasCell(cell) || cell.done != null) cells[d] = cell; else delete cells[d];
+    done++;
+  };
+  if (block.length === 1 && block[0].length === 1 && box.pts.length > 1) {
+    box.pts.forEach(p => put(p.ti, p.si, p.d, block[0][0]));            // one value → every selected cell
+  } else {
+    block.forEach((row, i) => row.forEach((v, j) => {
+      const r = ROWS[box.r0 + i], d = VDAYS[box.c0 + j];
+      if (!v) return;
+      if (!r || d === undefined) { skipped++; return; }                // ran off the visible grid
+      put(r.ti, r.si, d, v);
+    }));
+  }
+  renderGrid(); renderSheet();
+  toast(`Pasted ${done} cell${done === 1 ? '' : 's'}${withPeople ? ' with people' : ' (counts only)'}${skipped ? ` · ${skipped} didn't fit the visible grid` : ''}`);
+}
+const parseTsv = text => text.replace(/\r/g, '').replace(/\n$/, '').split('\n')
+  .map(line => line.split('\t').map(x => { const n = parseInt(x.replace(/[^\d]/g, ''), 10); return Number.isFinite(n) ? { q: n, w: [] } : null; }));
+
+document.addEventListener('keydown', e => {
+  if (editing(document.activeElement) || !pop.hidden) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'c' && SEL.size) { e.preventDefault(); copySel(); }
+  else if (e.key === 'Escape' && SEL.size) { SEL.clear(); applySel(); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && SEL.size) { e.preventDefault(); clearSel(); }
+  else if (e.key === 'Enter' && SEL.size === 1) { e.preventDefault(); const p = unkey([...SEL][0]); openEditor(p.ti, p.si, p.d); }
+});
+// Paste arrives as a paste event (the page can't read the clipboard on its own). If it is exactly what we
+// copied, paste the MFlow cells (with people); otherwise treat it as a spreadsheet block (counts only).
+document.addEventListener('paste', e => {
+  if (editing(document.activeElement) || !pop.hidden || !SEL.size) return;
+  const text = e.clipboardData?.getData('text/plain') ?? '';
+  e.preventDefault();
+  if (CLIP && text.trim() === CLIP_TSV.trim()) pasteBlock(CLIP, true);
+  else if (text.trim()) pasteBlock(parseTsv(text), false);
+});
+function clearSel() {
+  let cleared = 0, kept = 0;
+  [...SEL].map(unkey).forEach(p => {
+    const cells = TASKS[p.ti].subs[p.si].cells, c = cells[p.d]; if (!c) return;
+    if (c.done != null) { kept++; return; }                              // never wipe an entered actual
+    delete cells[p.d]; cleared++;
+  });
+  renderGrid(); renderSheet();
+  toast(`Cleared ${cleared} cell${cleared === 1 ? '' : 's'}${kept ? ` · kept ${kept} with an actual count` : ''}`);
+}
+
+// Selection bar
+document.getElementById('selEdit').addEventListener('click', () => { const p = unkey([...SEL][0]); openEditor(p.ti, p.si, p.d); });
+document.getElementById('selCopy').addEventListener('click', copySel);
+document.getElementById('selPaste').addEventListener('click', () => CLIP ? pasteBlock(CLIP, true) : toast('Copy some cells first — or press Ctrl+V to paste from Excel'));
+document.getElementById('selClear').addEventListener('click', clearSel);
+document.getElementById('selDone').addEventListener('click', () => { SEL.clear(); applySel(); });
+
+// Assign people to every selected cell at once
+let assignDraft = [];
+const assignPop = document.getElementById('assignPop');
+function renderAssign() {
+  document.getElementById('asSel').innerHTML = `<option value="">${assignDraft.length ? 'Add another person…' : 'Choose a person…'}</option>` +
+    PEOPLE.filter(p => !assignDraft.includes(p)).map(p => `<option>${esc(p)}</option>`).join('');
+  document.getElementById('asP').innerHTML = assignDraft.map(p => `<button type="button" class="picked" data-p="${esc(p)}">${esc(p)} ×</button>`).join('');
+  document.getElementById('asTitle').textContent = `Assign people to ${SEL.size} cell${SEL.size === 1 ? '' : 's'}`;
+}
+document.getElementById('selAssign').addEventListener('click', () => { assignDraft = []; renderAssign(); assignPop.hidden = false; });
+document.getElementById('asSel').addEventListener('change', e => { if (e.target.value) { assignDraft.push(e.target.value); renderAssign(); } });
+document.getElementById('asP').addEventListener('click', e => { const p = e.target.dataset.p; if (p) { assignDraft = assignDraft.filter(x => x !== p); renderAssign(); } });
+document.getElementById('asCancel').addEventListener('click', () => { assignPop.hidden = true; });
+document.getElementById('asApply').addEventListener('click', () => {
+  const replace = document.getElementById('asReplace').checked;
+  [...SEL].map(unkey).forEach(p => {
+    const cells = TASKS[p.ti].subs[p.si].cells, c = cells[p.d] || { q: 0, done: null, w: [] };
+    c.w = replace ? [...assignDraft] : [...new Set([...c.w, ...assignDraft])];
+    if (hasCell(c) || c.done != null) cells[p.d] = c; else delete cells[p.d];
+  });
+  assignPop.hidden = true; renderGrid(); renderSheet();
+  toast(`${replace ? 'Set' : 'Added'} ${assignDraft.join(', ') || 'nobody'} on ${SEL.size} cell${SEL.size === 1 ? '' : 's'}`);
+});
+
+// Copy a whole day's assignments onto another day (people always; counts optional). Never copies actuals.
+const cdPop = document.getElementById('copyDayPop');
+document.getElementById('copyDayBtn').addEventListener('click', () => {
+  const opts = COLS.map(i => `<option value="${i}">${labM(i)}${i === TODAY ? ' (today)' : ''}</option>`).join('');
+  document.getElementById('cdFrom').innerHTML = opts; document.getElementById('cdTo').innerHTML = opts;
+  document.getElementById('cdFrom').value = COLS.includes(TODAY - 1) ? TODAY - 1 : COLS[0];
+  document.getElementById('cdTo').value = COLS.includes(TODAY) ? TODAY : COLS[1];
+  cdPop.hidden = !cdPop.hidden;
+});
+document.getElementById('cdCancel').addEventListener('click', () => { cdPop.hidden = true; });
+document.getElementById('cdApply').addEventListener('click', () => {
+  const from = +document.getElementById('cdFrom').value, to = +document.getElementById('cdTo').value;
+  const withCounts = document.getElementById('cdCounts').checked;
+  if (from === to) { toast('Pick two different days'); return; }
+  let n = 0;
+  TASKS.forEach(t => t.subs.forEach(s => {
+    const src = s.on && s.cells[from]; if (!src || !src.w.length) return;
+    const c = s.cells[to] || { q: 0, done: null, w: [] };
+    c.w = [...src.w]; if (withCounts) c.q = src.q;
+    s.cells[to] = c; n++;
+  }));
+  cdPop.hidden = true; renderGrid(); renderSheet();
+  toast(`Copied ${n} assignment${n === 1 ? '' : 's'} from ${labM(from)} to ${labM(to)}${withCounts ? ' with counts' : ' (people only)'}`);
+});
 
 // ---- day sheet (same data, read by person)
 const sel = document.getElementById('sheetDay');
