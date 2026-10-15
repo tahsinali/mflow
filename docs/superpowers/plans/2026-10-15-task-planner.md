@@ -4,7 +4,7 @@
 
 **Goal:** A daily work plan for packing-side steps: for each catalog product (`ourSku`) with open Sales Orders, who does which sub-task on which day, how many units, and what was actually done.
 
-**Architecture:** Two new `orgId`-scoped collections (`PlannerProduct`, `PlanCell`) behind one router, `/api/planner`. Server-side services do all the arithmetic: demand from open Sales Orders, coverage per step and the day sheet. Pure functions get unit tests and the routes get supertest contract tests. The frontend is a thin React page under `frontend/src/planner/` that renders the server's answer and re-fetches after every save. Spreadsheet-style bulk entry (select, copy/paste including from Excel, assign to a selection, copy a day) is pure client maths in `planner/bulk.ts`, tested with a new frontend vitest. Every bulk action becomes one request to a batch endpoint that shares the single-cell checks. Two catalog fixes ride along: the "Our SKU code" dropdown, and copying a sibling GSTIN's mapping at ingestion.
+**Architecture:** Two new `orgId`-scoped collections (`PlannerProduct`, `PlanCell`) behind one router, `/api/planner`. Server-side services do all the arithmetic: demand from open Sales Orders, coverage per step and the day sheet. Pure functions get unit tests and the routes get supertest contract tests. The frontend is a thin React page under `frontend/src/planner/` that renders the server's answer and re-fetches after every save. Spreadsheet-style bulk entry (select, copy/paste including from Excel, assign to a selection, copy last week, undo) is pure client maths in `planner/bulk.ts`, tested with a new frontend vitest. Every bulk action becomes one request to a batch endpoint that shares the single-cell checks. Two catalog fixes ride along: the "Our SKU code" dropdown, and copying a sibling GSTIN's mapping at ingestion.
 
 **Tech Stack:** Express 5 + Mongoose + vitest/supertest (backend); React 19 + Vite + Tailwind v4 (frontend).
 
@@ -27,12 +27,13 @@
    - Only products with open orders now are copied. A product with no open orders has no row in the grid, so its copied cells would be invisible yet still print on the day sheet.
    - Every copied cell goes through the same `applyPatches` checks. A person who has left or a step that is no longer ticked is refused and counted in the toast.
    - When the window has no plan at all and last week had one, the page offers it in a banner (`lastWeekHasPlan` in the GET response).
+   - **"Copy a day" is dropped** (decided 2026-10-15). Copy last week covers the weekly routine, and repeating a day inside the week is select the day's cells → Ctrl+C → select the target day → Ctrl+V.
 8. **Theme.** The page uses MFlow's shared design system (`frontend/src/ui/`: `Card`, `buttonClasses`, `Badge`, `SegmentedControl`) and the colour tokens in `index.css`, matching the migrated Dispatcher page (`challans/SalesOrderDispatcherPage.tsx`). Planner-local class strings live in **one** file, `planner/ui.ts`, never re-typed per component. Two rules matter beyond looks:
    - `bg-surface` is translucent glass. Anything that **floats or sticks** (popovers, the selection bar, sticky header row and first column) uses `bg-surface-solid`, or scrolled content shows through.
    - No hard-coded colours. Use tokens so dark mode works. The exceptions are white text on a solid red or accent fill (the target flags, as `buttonClasses('primary')` already does) and print CSS, which forces black on white.
    - Type and controls follow the Dispatcher: `font-display text-xl font-bold tracking-tight` page title, `text-xs text-ink-faint` intro, uppercase `text-[11px]` eyebrow labels, pill buttons from `buttonClasses`, `rounded-lg text-xs` selects and inputs, `Card` for panels, `Badge` for status.
 
-9. **Undo** (added on request). **Ctrl/Cmd+Z**, or the **Undo** button in the confirmation message, reverses the last plan change: a cell edit, paste, clear, assign, copy a day or copy last week. Up to 20 steps; the history is dropped when the 7-day window moves, so undo only ever touches what is on screen. It is **client-side, no new endpoint**:
+9. **Undo** (added on request). **Ctrl/Cmd+Z**, or the **Undo** button in the confirmation message, reverses the last plan change: a cell edit, paste, clear, assign or copy last week. Up to 20 steps; the history is dropped when the 7-day window moves, so undo only ever touches what is on screen. It is **client-side, no new endpoint**:
    - A bulk change remembers the plan + people of every cell it changed: `undoPatches(before, after)` diffs the grid as loaded before the change against the reload after it, and undo sends those back through `POST /cells/batch`. Bulk changes never write actuals, so there is nothing else to restore.
    - A cell edit remembers the whole cell (planned, actual, people) and undo `PUT`s it back, so an actual typed by mistake is undone too.
    - Undo overwrites: if someone else changed the same cell in between, their change is replaced. Acceptable for a small team; not worth versioning cells for.
@@ -62,7 +63,7 @@
    - Tests: Tasks 7, 8 (`PUT /cells`, `batch`) and Task 12 (`bulk.test.ts`).
 6. **Opening a product, changing a filter, or moving the window while cells are selected.** Selected keys that are no longer visible must never be written. Task 12 notes the guard (`box()` ignores keys outside `vRows`) and clears the selection on a window change. Checked in the browser in Task 18, step 5.
 7. **Copy last week.** Expected: same weekday → same weekday; actuals never copied; already-planned cells kept unless "Overwrite"; past days, products with no open orders, unticked steps and departed people skipped and counted; a window start that is not a whole number of weeks after the source is refused. Tests: Task 7 `weekCopyPatches`, Task 8 `POST /copy-week`.
-8. **Undo.** Paste, clear, assign, copy a day, copy last week and a cell edit each undo exactly what they changed and nothing else; cells the change did not touch stay as they are; the history clears when the window moves. Test: Task 12 `undoPatches`; Task 18, step 4.6.
+8. **Undo.** Paste, clear, assign, copy last week and a cell edit each undo exactly what they changed and nothing else; cells the change did not touch stay as they are; the history clears when the window moves. Test: Task 12 `undoPatches`; Task 18, step 4.6.
 9. **Theme.** No translucent `bg-surface` on a sticky or floating element; the page reads correctly in dark mode. Checked in Task 18, step 4.12.
 
 ## File Map
@@ -84,11 +85,11 @@ Backend (all under `backend/src/`):
 Frontend (under `frontend/src/`):
 - `planner/types.ts`, `planner/dates.ts`, `planner/cellTone.ts`, `planner/view.ts`: shared types and pure view helpers.
 - `planner/ui.ts`: the planner's class strings, built on `ui/Button`'s `buttonClasses` and the theme tokens (Decision 8).
-- `planner/bulk.ts`: pure selection / copy / paste / clear / assign / copy-a-day maths (vitest).
+- `planner/bulk.ts`: pure selection / copy / paste / clear / assign / undo maths (vitest).
 - `planner/TaskPlannerPage.tsx`: page, state, toolbar, date bar, tabs, keyboard + clipboard.
 - `planner/PlanGrid.tsx`: table.
 - `planner/CellEditor.tsx`: popover.
-- `planner/SelectionBar.tsx`, `planner/CopyPlan.tsx` (copy a day / copy last week): bulk-entry UI.
+- `planner/SelectionBar.tsx`, `planner/CopyWeek.tsx` (copy last week): bulk-entry UI.
 - `planner/AttentionStrip.tsx`: DEFERRED (Decision 2).
 - `planner/DaySheet.tsx`, `planner/MyDayPage.tsx`.
 - `planner/planner.css`: flags + print rules.
@@ -1171,15 +1172,14 @@ git commit -m "feat(planner): board payload, roster, day sheet"
 
 ### Task 7: Cell writes: one patch engine for single edits and bulk entry
 
-Single-cell saves and every bulk action (paste, assign to selection, clear, copy a day) go through one function. That way the allowlist and the checks exist exactly once (spec: "same allowlist + permission checks as the single-cell upsert").
+Single-cell saves and every bulk action (paste, assign to selection, clear, copy last week) go through one function. That way the allowlist and the checks exist exactly once (spec: "same allowlist + permission checks as the single-cell upsert").
 
 A patch is **partial**. A field left out keeps its stored value:
 - **Paste counts only (Excel):** `{ plannedUnits }`.
 - **Paste MFlow cells:** `{ plannedUnits, assignees }`.
 - **Assign to selection:** `{ assignees, addAssignees }`.
 - **Clear:** `{ plannedUnits: 0, assignees: [] }`. `doneUnits` is untouched, so a cell with an actual survives.
-- **Copy a day:** `{ assignees }` plus `plannedUnits` when "Copy counts too" is ticked.
-- **Copy last week (Decision 7):** the same shape as copy a day, one patch per busy cell of the source week, shifted by a whole number of weeks. Built on the server by the pure `weekCopyPatches`, because the page has not loaded last week's cells.
+- **Copy last week (Decision 7):** `{ assignees }` plus `plannedUnits` when "Copy counts too" is ticked, one patch per busy cell of the source week, shifted by a whole number of weeks. Built on the server by the pure `weekCopyPatches`, because the page has not loaded last week's cells.
 
 Bulk patches can never carry `doneUnits`.
 
@@ -1323,7 +1323,7 @@ import { isStep, isOptionalStep, isDateKey, windowDates, daysBetween, type Step 
 import { openDemand } from './plannerDemand'
 import { plannerToday } from './plannerBoard'
 
-// Every write to the plan — a single cell from the editor, or a paste / bulk assign / clear / copy-a-day
+// Every write to the plan — a single cell from the editor, or a paste / bulk assign / clear / copy last week
 // — is a list of PARTIAL patches applied here, so the allowlist and the checks exist once. A field a
 // patch leaves out keeps its stored value; that is how "paste counts only" keeps people, and how
 // "clear" (planned 0, nobody) leaves an entered actual in place.
@@ -1643,7 +1643,7 @@ router.put('/cells', requireAuth, async (req, res) => {
   }
 })
 
-// Paste / bulk assign / clear / copy-a-day: one request, one write per cell. Never writes actuals.
+// Paste / bulk assign / clear / undo: one request, one write per cell. Never writes actuals.
 router.post('/cells/batch', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const raw = req.body?.cells
@@ -2436,12 +2436,12 @@ git add frontend/src/planner
 git commit -m "feat(planner): cell editor — planned, actual, people; dblclick/Enter opens"
 ```
 
-### Task 12: Bulk entry: select, copy/paste (incl. Excel), assign to selection, clear, copy a day, copy last week, undo
+### Task 12: Bulk entry: select, copy/paste (incl. Excel), assign to selection, clear, copy last week, undo
 
 All the selection and clipboard arithmetic lives in a pure `bulk.ts`. It is the riskiest client logic: an off-by-one pastes a week of counts into the wrong product. So this task adds **vitest to the frontend** (devDependency only, node environment, no DOM) and tests it, and it backfills tests for `view.ts`.
 
 **Files:**
-- Create: `frontend/src/planner/bulk.ts`, `frontend/src/planner/bulk.test.ts`, `frontend/src/planner/view.test.ts`, `frontend/src/planner/SelectionBar.tsx`, `frontend/src/planner/CopyPlan.tsx`
+- Create: `frontend/src/planner/bulk.ts`, `frontend/src/planner/bulk.test.ts`, `frontend/src/planner/view.test.ts`, `frontend/src/planner/SelectionBar.tsx`, `frontend/src/planner/CopyWeek.tsx`
 - Modify: `frontend/package.json` (`"test": "vitest run"`, devDependency `vitest`), `frontend/src/planner/TaskPlannerPage.tsx`
 - Test: `cd frontend && npm test`
 
@@ -2456,7 +2456,6 @@ All the selection and clipboard arithmetic lives in a pure `bulk.ts`. It is the 
   - `pastePatches(rows: GridPos[], days: string[], sel: Set<string>, block: Block, withPeople: boolean): { patches: BatchPatch[]; skipped: number }`
   - `clearPatches(products: PlannerRow[], sel: Set<string>): { patches: BatchPatch[]; kept: number }`
   - `assignPatches(sel: Set<string>, people: string[], replace: boolean): BatchPatch[]`
-  - `copyDayPatches(products: PlannerRow[], from: string, to: string, withCounts: boolean): BatchPatch[]`
   - `undoPatches(before: PlannerRow[], after: PlannerRow[]): BatchPatch[]` (Decision 9: every cell whose plan or people differ → its earlier plan + people; sorted by cell key)
 
 - [ ] **Step 1: Add vitest to the frontend**
@@ -2469,7 +2468,7 @@ Then add `"test": "vitest run"` to `scripts` in `frontend/package.json`. Vitest 
 ```ts
 // frontend/src/planner/bulk.test.ts
 import { describe, expect, test } from 'vitest'
-import { assignPatches, clearPatches, copyBlock, copyDayPatches, parseTsv, pastePatches, rectKeys, undoPatches } from './bulk'
+import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, undoPatches } from './bulk'
 import { cellKey } from './view'
 import type { PlannerRow, Step } from './types'
 
@@ -2532,12 +2531,6 @@ test('clear keeps cells with an actual and skips empty ones', () => {
 test('assign: replace vs add', () => {
   expect(assignPatches(new Set([k(0, 0)]), ['u1'], true)).toEqual([{ ourSku: 'A', step: 'filling_casing', date: D[0], assignees: ['u1'] }])
   expect(assignPatches(new Set([k(0, 0)]), ['u1'], false)[0].addAssignees).toBe(true)
-})
-
-test('copy a day: steps with people only, counts optional, never actuals', () => {
-  const products = [product('A', { filling_casing: [{ date: D[0], plannedUnits: 10, doneUnits: 9, assignees: ['u1'] }], dispatch: [{ date: D[0], plannedUnits: 5 }] })]
-  expect(copyDayPatches(products, D[0], D[1], false)).toEqual([{ ourSku: 'A', step: 'filling_casing', date: D[1], assignees: ['u1'] }])
-  expect(copyDayPatches(products, D[0], D[1], true)[0]).toEqual({ ourSku: 'A', step: 'filling_casing', date: D[1], assignees: ['u1'], plannedUnits: 10 })
 })
 
 test('undo: every changed cell back to its earlier plan + people; untouched cells and actuals left alone', () => {
@@ -2699,19 +2692,6 @@ export function undoPatches(before: PlannerRow[], after: PlannerRow[]): BatchPat
   }
   return out
 }
-
-export function copyDayPatches(products: PlannerRow[], from: string, to: string, withCounts: boolean): BatchPatch[] {
-  const out: BatchPatch[] = []
-  for (const r of products) for (const s of r.steps) {
-    if (!s.on) continue
-    const src = s.cells.find(c => c.date === from)
-    if (!src || !src.assignees.length) continue
-    out.push(withCounts
-      ? { ourSku: r.ourSku, step: s.step, date: to, assignees: [...src.assignees], plannedUnits: src.plannedUnits }
-      : { ourSku: r.ourSku, step: s.step, date: to, assignees: [...src.assignees] })
-  }
-  return out
-}
 ```
 
 - [ ] **Step 5: Run the tests and confirm they pass**
@@ -2779,60 +2759,38 @@ export default function SelectionBar({ count, people, onEdit, onCopy, onPaste, o
 }
 ```
 
-- [ ] **Step 7: `CopyPlan.tsx`** (one "Copy…" menu: last week, or one day)
+- [ ] **Step 7: `CopyWeek.tsx`** (Decision 7)
 
 ```tsx
 import { useState } from 'react'
-import SegmentedControl from '../ui/SegmentedControl'
 import { addDays, fmtDayMonth } from './dates'
-import { btn, btnPrimary, eyebrow, field, popover } from './ui'
+import { btn, btnPrimary, popover } from './ui'
 
-interface Props {
-  start: string; dates: string[]; today: string
-  onCopyDay: (from: string, to: string, withCounts: boolean) => void
-  onCopyWeek: (withCounts: boolean, replace: boolean) => void
-}
+interface Props { start: string; dates: string[]; onCopy: (withCounts: boolean, replace: boolean) => void }
 
-// Both copy shortcuts behind one button. "Last week" copies the 7 days before the window into it,
-// same weekday to same weekday, on the server (Decision 7). "One day" copies inside the visible week,
-// client side. Counts default ON: the point is to start from last week's plan and only edit it.
-// Actuals are never copied either way.
-export default function CopyPlan({ start, dates, today, onCopyDay, onCopyWeek }: Props) {
+// "Copy last week": the 7 days before the window → the window, same weekday to same weekday, on the
+// server (Decision 7). Counts default ON: the point is to start from last week's plan and only edit it.
+// Actuals are never copied.
+export default function CopyWeek({ start, dates, onCopy }: Props) {
   const [open, setOpen] = useState(false)
-  const [mode, setMode] = useState<'week' | 'day'>('week')
-  const i = dates.indexOf(today)
-  const [from, setFrom] = useState(i > 0 ? dates[i - 1] : dates[0])
-  const [to, setTo] = useState(i >= 0 ? today : dates[1])
   const [counts, setCounts] = useState(true)
   const [replace, setReplace] = useState(false)
   const box = 'flex items-center gap-1.5 text-xs font-bold text-ink-soft'
-  const opt = (d: string) => <option key={d} value={d}>{fmtDayMonth(d)}{d === today ? ' (today)' : ''}</option>
-  const go = () => { if (mode === 'week') onCopyWeek(counts, replace); else onCopyDay(from, to, counts); setOpen(false) }
   return (
     <span className="relative">
-      <button type="button" className={btn} aria-expanded={open} onClick={() => setOpen(o => !o)}>⧉ Copy…</button>
+      <button type="button" className={btn} aria-expanded={open} onClick={() => setOpen(o => !o)}>⧉ Copy last week…</button>
       {open && (
-        <span role="dialog" aria-label="Copy a plan" className={`${popover} absolute right-0 top-[calc(100%+6px)] z-50 flex w-[300px] flex-col gap-2.5 p-3.5`}>
-          <SegmentedControl options={[{ value: 'week', label: 'Last week' }, { value: 'day', label: 'One day' }]} value={mode} onChange={setMode} />
-          {mode === 'week' ? (
-            <span className="text-xs leading-relaxed text-ink-soft">
-              Copy the plan of <b className="text-ink">{fmtDayMonth(addDays(start, -7))} – {fmtDayMonth(addDays(start, -1))}</b> into{' '}
-              <b className="text-ink">{fmtDayMonth(dates[0])} – {fmtDayMonth(dates[6])}</b>, same weekday to same weekday. Days before today are skipped.
-            </span>
-          ) : (
-            <>
-              <label className={`flex flex-col gap-1 ${eyebrow}`}>From<select className={field} value={from} onChange={e => setFrom(e.target.value)}>{dates.map(opt)}</select></label>
-              <label className={`flex flex-col gap-1 ${eyebrow}`}>To<select className={field} value={to} onChange={e => setTo(e.target.value)}>{dates.map(opt)}</select></label>
-            </>
-          )}
+        <span role="dialog" aria-label="Copy last week" className={`${popover} absolute right-0 top-[calc(100%+6px)] z-50 flex w-[300px] flex-col gap-2.5 p-3.5`}>
+          <span className="text-xs leading-relaxed text-ink-soft">
+            Copy the plan of <b className="text-ink">{fmtDayMonth(addDays(start, -7))} – {fmtDayMonth(addDays(start, -1))}</b> into{' '}
+            <b className="text-ink">{fmtDayMonth(dates[0])} – {fmtDayMonth(dates[6])}</b>, same weekday to same weekday. Days before today are skipped.
+          </span>
           <label className={box}><input type="checkbox" className="accent-accent" checked={counts} onChange={e => setCounts(e.target.checked)} /> Copy counts too (otherwise people only)</label>
-          {mode === 'week' && (
-            <label className={box}><input type="checkbox" className="accent-accent" checked={replace} onChange={e => setReplace(e.target.checked)} /> Overwrite cells already planned</label>
-          )}
+          <label className={box}><input type="checkbox" className="accent-accent" checked={replace} onChange={e => setReplace(e.target.checked)} /> Overwrite cells already planned</label>
           <span className="text-[11px] text-ink-faint">Actual counts are never copied.</span>
           <span className="flex justify-end gap-2">
             <button type="button" className={btn} onClick={() => setOpen(false)}>Cancel</button>
-            <button type="button" className={btnPrimary} onClick={go}>Copy</button>
+            <button type="button" className={btnPrimary} onClick={() => { onCopy(counts, replace); setOpen(false) }}>Copy</button>
           </span>
         </span>
       )}
@@ -2850,8 +2808,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } fr
 import { apiGet, apiPatch, apiPost, apiPut } from '../api/client'
 import Card from '../ui/Card'
 import SelectionBar from './SelectionBar'
-import CopyPlan from './CopyPlan'
-import { assignPatches, clearPatches, copyBlock, copyDayPatches, parseTsv, pastePatches, rectKeys, type BatchPatch, type Block } from './bulk'
+import CopyWeek from './CopyWeek'
+import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, type BatchPatch, type Block } from './bulk'
 import { errorText, gridRows, hasWork, parseCellKey, visibleProducts, type Filter } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'   // replaces Task 10's './ui' import (adds btnPrimary)
 import type { CopyWeekResult, Step } from './types'
@@ -3001,7 +2959,7 @@ Replace the keyboard effect with one that also handles Ctrl/Cmd+C and Delete/Bac
 
 JSX changes:
 - `onCellClick={onCellClick}` on `<PlanGrid>`.
-- In the date bar, before the "‹" button: `<CopyPlan key={data.start} start={data.start} dates={data.dates} today={data.today} onCopyWeek={(c, r) => void copyWeek(c, r)} onCopyDay={(f, t, c) => f === t ? say('Pick two different days') : void runBatch(copyDayPatches(data.products, f, t, c), \`Copied assignments from ${fmtDayMonth(f)} to ${fmtDayMonth(t)}${c ? ' with counts' : ' (people only)'}\`, 'the day copy')} />`
+- In the date bar, before the "‹" button: `<CopyWeek key={data.start} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />`
 - Directly above the date bar, the weekly starting point. It shows only when nothing is planned in this window yet and last week had a plan, so it disappears as soon as the copy (or any typing) lands:
 
 ```tsx
@@ -3057,7 +3015,7 @@ Expected: tests PASS, build succeeds.
 
 ```bash
 git add frontend/package.json frontend/package-lock.json frontend/src/planner
-git commit -m "feat(planner): spreadsheet bulk entry — select, copy/paste (Excel), assign, clear, copy a day, copy last week, undo"
+git commit -m "feat(planner): spreadsheet bulk entry — select, copy/paste (Excel), assign, clear, copy last week, undo"
 ```
 
 ---
@@ -3815,12 +3773,12 @@ Expected: tests PASS, build succeeds.
   3. Tick Mixing on a product: a row appears. Untick it after planning a future cell: a confirm appears, the future cell goes, and a past cell with an actual stays.
   4. Single click selects a cell. Double-click opens the editor. Planned + people + Done saves, and the cell colours green/yellow/red/dashed as the spec says. A future cell's editor has no "Actually done".
   5. Shift+click a 2×3 rectangle, Ctrl+C, click a cell elsewhere, Ctrl+V: cells paste with people, and the toast counts. Paste `10⇥20⏎30` (copy it from a text editor) at a cell: counts only. Paste onto the bottom-right cell: the toast says "didn't fit".
-  6. Assign people… to 3 selected cells (replace on, then off). Clear on a selection containing a past cell with an actual: the toast says "kept 1". The editor's Clear on a past cell with an actual also keeps the actual. Copy… → One day, from yesterday to today, people only. **Undo:** after each of paste, clear, assign, copy a day and a cell edit, Ctrl+Z puts exactly those cells back (others untouched) and the message's Undo button does the same; three Ctrl+Z in a row walk back three changes; Ctrl+Z inside the Planned box undoes typing only; moving the window then Ctrl+Z says "Nothing to undo".
+  6. Assign people… to 3 selected cells (replace on, then off). Clear on a selection containing a past cell with an actual: the toast says "kept 1". The editor's Clear on a past cell with an actual also keeps the actual. **Undo:** after each of paste, clear, assign and a cell edit, Ctrl+Z puts exactly those cells back (others untouched) and the message's Undo button does the same; three Ctrl+Z in a row walk back three changes; Ctrl+Z inside the Planned box undoes typing only; moving the window then Ctrl+Z says "Nothing to undo".
   7. Needs Attention is NOT on the page (deferred). The "Still short", "Due in next 3 days" and "Behind or missing actuals" filters each narrow the grid; the overdue SO's flag reads "· missed".
   8. Day sheet tab: one card per demo worker, with "with X" for shared cells. Print preview (`emulateMedia print`) hides empty cards and shows the sign lines.
   9. Print plan (print preview): only assigned days/steps/products, black and white, no app chrome.
   10. As `packer` (a demo worker cannot log in, so assign a real local packer to one cell first): `/task-planner` is not in the nav and the API returns 403. `/my-day` lists exactly their task.
-  11. Copy last week: move the window one week ahead (›). The "Nothing planned … yet" banner appears. "Copy last week's plan" fills the same weekdays with last week's counts and people, never actuals, and the banner goes. Undo puts the week back to empty and the banner returns. Run Copy… → Last week again: the toast says "N already planned, left as is". Tick "Overwrite cells already planned" after editing one cell: it is restored. With the window starting before today, the toast reports the past days skipped.
+  11. Copy last week: move the window one week ahead (›). The "Nothing planned … yet" banner appears. "Copy last week's plan" fills the same weekdays with last week's counts and people, never actuals, and the banner goes. Undo puts the week back to empty and the banner returns. Run ⧉ Copy last week… again: the toast says "N already planned, left as is". Tick "Overwrite cells already planned" after editing one cell: it is restored. With the window starting before today, the toast reports the past days skipped.
   12. Theme, in light **and** dark (toggle in the app header): the page matches the Dispatcher's title, pill buttons, inputs and cards. Scroll the grid both ways: the sticky header row and product column are opaque, no rows show through. The cell editor, Copy… menu, Colours legend and selection bar are opaque too.
   13. SKU Catalog: the card's Our SKU field is a dropdown. "Add a new code…" with `ms ragi 500g` normalises to `MS-RAGI-500G` and saves. Typing an unknown code through the API is refused.
 
