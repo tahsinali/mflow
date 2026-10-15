@@ -85,6 +85,25 @@ export async function needsProductConfig(orgId: string, grainVariety: string | n
   return !cfg
 }
 
+// A GSTIN is 2-digit state + 10-char PAN + entity/check chars. Same PAN = the same company registered
+// in another state (Blinkit BLR 29AAFCG9846E… / HYD 36AAFCG9846E…).
+export const panOf = (gstin: string): string | null =>
+  /^\d{2}[A-Z0-9]{10}/i.test(gstin) ? gstin.slice(2, 12).toUpperCase() : null
+
+// A confirmed mapping for the same clientSku under another GSTIN of the same company. Prefers one that
+// carries a catalog code, then the most recently confirmed.
+export async function siblingMapping(orgId: string, clientGstin: string, clientSku: string) {
+  const pan = panOf(clientGstin)
+  if (!pan) return null
+  const cands = await ClientSkuMapping.find({ orgId, clientSku, status: 'confirmed', clientGstin: { $ne: clientGstin } }).lean() as any[]
+  const same = cands.filter(c => panOf(String(c.clientGstin)) === pan)
+  same.sort((a, b) => Number(!!b.ourSku) - Number(!!a.ourSku) || +new Date(b.confirmedAt ?? 0) - +new Date(a.confirmedAt ?? 0))
+  return same[0] ?? null
+}
+
+const SIBLING_FIELDS = ['ourSku', 'grainVariety', 'productLabel', 'shortLabel', 'packSizeGrams', 'packForm', 'productionMode',
+  'nlc', 'mrp', 'sellingPrice', 'gstRate', 'noiceSkuCode'] as const
+
 // Resolve one PO line: confirmed mapping → return it; otherwise propose, upsert a pending mapping,
 // and emit new_sku (+ needs_product_config when a new in-house variety has no ProductConfig).
 export async function determineLine(
@@ -107,6 +126,20 @@ export async function determineLine(
       }
     }
     return { mapping: existing, isNew: false }
+  }
+
+  // A known SKU from a NEW GSTIN of the same company is the same product: copy the confirmed sibling
+  // (catalog code included) instead of an AI guess that lands as pending and floods new_sku flags.
+  // Price differences between the two GSTINs are still caught by the PO's price-discrepancy check.
+  const sib = await siblingMapping(orgId, clientGstin, clientSku)
+  if (sib) {
+    const copied = Object.fromEntries(SIBLING_FIELDS.filter(k => sib[k] !== undefined).map(k => [k, sib[k]]))
+    const mapping = await ClientSkuMapping.findOneAndUpdate(
+      { orgId, clientGstin, clientSku },
+      { $set: { clientName, ...copied, status: 'confirmed', confirmedBy: 'sibling-copy', confirmedAt: new Date() } },
+      { upsert: true, new: true },
+    )
+    return { mapping, isNew: false }
   }
 
   const proposed = await proposeMapping(description)
