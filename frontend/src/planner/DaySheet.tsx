@@ -43,7 +43,7 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
       {!people && !err && <p className="mt-3 text-sm text-ink-soft">Loading…</p>}
       <div className="mt-3.5 grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3.5">
         {people?.map(p => (
-          <div key={p.userId} className={`day-card flex min-w-0 flex-col gap-2 rounded-2xl border border-line bg-surface p-3.5 shadow-sm backdrop-blur-lg ${p.tasks.length ? '' : 'empty text-ink-faint'}`}>
+          <div key={p.userId} className={`day-card flex min-w-0 flex-col gap-2 rounded-2xl border border-line bg-surface p-3.5 shadow-sm backdrop-blur-lg ${p.tasks.length ? '' : 'empty text-ink-faint print:hidden'}`}>
             <h3 className="m-0 flex justify-between gap-2 font-display text-base font-bold">
               <span>{p.name}{p.guest && <span className="ml-1.5 font-sans text-[10px] font-medium text-ink-faint print:text-black">not in MFlow</span>}</span> <small className="font-sans text-xs font-medium text-ink-soft print:text-black">{p.tasks.length ? `${p.tasks.length} task${p.tasks.length > 1 ? 's' : ''}` : 'no work planned'}</small>
             </h3>
