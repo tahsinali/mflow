@@ -20,6 +20,17 @@
 4. **Unticking an optional step** deletes that step's cells for **today and later** and **keeps past cells** (their actual counts are history). The mockup deleted all of them. The UI asks for confirmation first.
 5. **People** = enrolled workers (`enrolledWorkers`: on the wage register with a `joinedOn`) who were employed on a date in the window. Assignees are validated against that roster for the cell's date.
 6. **Undated SOs** (no `dispatchTargetDate`) still count toward required units and get a "no date" chip. They never create a flag, a coverage check or an Overdue line.
+7. **Copy last week** (added on request) copies the whole plan of the 7 days before the window into the window, same weekday to same weekday, so next week starts from last week's plan and only needs editing. It runs **on the server** (`POST /api/planner/copy-week`), because last week's cells are outside the 7 days the page has loaded. Rules:
+   - People are always copied. Counts are copied unless the user unticks "Copy counts too". **Actuals are never copied.**
+   - A cell that already has a plan is **left as is** unless "Overwrite cells already planned" is ticked. Re-running is safe.
+   - Days before today are skipped, so the copy never creates fake "actual not entered" lines.
+   - Only products with open orders now are copied. A product with no open orders has no row in the grid, so its copied cells would be invisible yet still print on the day sheet.
+   - Every copied cell goes through the same `applyPatches` checks. A person who has left or a step that is no longer ticked is refused and counted in the toast.
+   - When the window has no plan at all and last week had one, the page offers it in a banner (`lastWeekHasPlan` in the GET response).
+8. **Theme.** The page uses MFlow's shared design system (`frontend/src/ui/`: `Card`, `buttonClasses`, `Badge`, `SegmentedControl`) and the colour tokens in `index.css`, matching the migrated Dispatcher page (`challans/SalesOrderDispatcherPage.tsx`). Planner-local class strings live in **one** file, `planner/ui.ts`, never re-typed per component. Two rules matter beyond looks:
+   - `bg-surface` is translucent glass. Anything that **floats or sticks** (popovers, the selection bar, sticky header row and first column) uses `bg-surface-solid`, or scrolled content shows through.
+   - No hard-coded colours. Use tokens so dark mode works. The exceptions are white text on a solid red or accent fill (the target flags, as `buttonClasses('primary')` already does) and print CSS, which forces black on white.
+   - Type and controls follow the Dispatcher: `font-display text-xl font-bold tracking-tight` page title, `text-xs text-ink-faint` intro, uppercase `text-[11px]` eyebrow labels, pill buttons from `buttonClasses`, `rounded-lg text-xs` selects and inputs, `Card` for panels, `Badge` for status.
 
 ## Global Constraints
 
@@ -44,6 +55,8 @@
    - A paste from Excel with thousands separators, blank cells or text must write counts only, skip the holes, never touch actuals, and report what ran off the visible grid.
    - Tests: Tasks 7, 8 (`PUT /cells`, `batch`) and Task 12 (`bulk.test.ts`).
 6. **Opening a product, changing a filter, or moving the window while cells are selected.** Selected keys that are no longer visible must never be written. Task 12 notes the guard (`box()` ignores keys outside `vRows`) and clears the selection on a window change. Checked in the browser in Task 18, step 5.
+7. **Copy last week.** Expected: same weekday → same weekday; actuals never copied; already-planned cells kept unless "Overwrite"; past days, products with no open orders, unticked steps and departed people skipped and counted; a window start that is not a whole number of weeks after the source is refused. Tests: Task 7 `weekCopyPatches`, Task 8 `POST /copy-week`.
+8. **Theme.** No translucent `bg-surface` on a sticky or floating element; the page reads correctly in dark mode. Checked in Task 18, step 4.12.
 
 ## File Map
 
@@ -54,7 +67,7 @@ Backend (all under `backend/src/`):
 - `services/plannerDemand.ts` (create): open SOs → product demand rows. Creates `PlannerProduct` rows lazily.
 - `services/plannerAttention.ts` (create): pure Needs Attention groups + order-change diff.
 - `services/plannerBoard.ts` (create): assembles the GET response, the roster, the day sheet and mark-seen.
-- `services/plannerCells.ts` (create): one partial-patch engine behind the single-cell PUT and the bulk `POST /cells/batch`.
+- `services/plannerCells.ts` (create): one partial-patch engine behind the single-cell PUT, the bulk `POST /cells/batch` and `POST /copy-week`.
 - `routes/planner.ts` (create) + mount in `app.ts`.
 - `routes/skuCatalog.ts` (modify): `GET /our-skus`, normalise `ourSku`, refuse unknown codes unless `newOurSku: true`.
 - `services/skuDetermination.ts` (modify): copy a confirmed sibling-GSTIN mapping.
@@ -63,11 +76,12 @@ Backend (all under `backend/src/`):
 
 Frontend (under `frontend/src/`):
 - `planner/types.ts`, `planner/dates.ts`, `planner/cellTone.ts`, `planner/view.ts`: shared types and pure view helpers.
+- `planner/ui.ts`: the planner's class strings, built on `ui/Button`'s `buttonClasses` and the theme tokens (Decision 8).
 - `planner/bulk.ts`: pure selection / copy / paste / clear / assign / copy-a-day maths (vitest).
 - `planner/TaskPlannerPage.tsx`: page, state, toolbar, date bar, tabs, keyboard + clipboard.
 - `planner/PlanGrid.tsx`: table.
 - `planner/CellEditor.tsx`: popover.
-- `planner/SelectionBar.tsx`, `planner/CopyDay.tsx`: bulk-entry UI.
+- `planner/SelectionBar.tsx`, `planner/CopyPlan.tsx` (copy a day / copy last week): bulk-entry UI.
 - `planner/AttentionStrip.tsx`.
 - `planner/DaySheet.tsx`, `planner/MyDayPage.tsx`.
 - `planner/planner.css`: flags + print rules.
@@ -302,7 +316,7 @@ git commit -m "feat(planner): PlannerProduct, PlanCell, PlannerView models"
 - Produces:
   - `STEPS`, `type Step`, `OPTIONAL_STEPS: readonly Step[]`, `ALWAYS_STEPS: readonly Step[]`, `STEP_LABEL: Record<Step,string>`
   - `isStep(s: unknown): s is Step`, `isOptionalStep(s: unknown): s is Step`, `isDateKey(s: unknown): s is string`
-  - `windowDates(start: string, n?: number): string[]`, `fmtDay(key: string): string` (e.g. `'Fri 16'`)
+  - `windowDates(start: string, n?: number): string[]`, `fmtDay(key: string): string` (e.g. `'Fri 16'`), `daysBetween(from: string, to: string): number`
   - `interface CellLite { date: string; plannedUnits: number; doneUnits: number | null }`
   - `interface Target { key: string; date: string | null; units: number }`
   - `interface Credit { from: string | null; alreadyDispatched: number }`
@@ -315,7 +329,7 @@ git commit -m "feat(planner): PlannerProduct, PlanCell, PlannerView models"
 ```ts
 // backend/src/test-planner-math.ts
 import { test, expect } from 'vitest'
-import { stepCoverage, behindUnits, missingActuals, isDateKey, windowDates, fmtDay, isOptionalStep } from './services/plannerMath'
+import { stepCoverage, behindUnits, missingActuals, isDateKey, windowDates, fmtDay, isOptionalStep, daysBetween } from './services/plannerMath'
 
 const T = '2026-10-15'
 const cell = (date: string, plannedUnits: number, doneUnits: number | null = null) => ({ date, plannedUnits, doneUnits })
@@ -361,6 +375,8 @@ test('date keys and helpers', () => {
   expect(isDateKey(20261015)).toBe(false)
   expect(windowDates('2026-10-30')).toEqual(['2026-10-30', '2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'])
   expect(fmtDay('2026-10-16')).toBe('Fri 16')
+  expect(daysBetween('2026-10-26', '2026-11-02')).toBe(7)
+  expect(daysBetween('2026-10-15', '2026-10-08')).toBe(-7)
   expect(isOptionalStep('mixing')).toBe(true)
   expect(isOptionalStep('dispatch')).toBe(false)
 })
@@ -397,6 +413,8 @@ export const isDateKey = (s: unknown): s is string =>
 export const windowDates = (start: string, n = 7): string[] => Array.from({ length: n }, (_, i) => shiftDate(start, i))
 export const fmtDay = (key: string): string =>
   new Date(`${key}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', timeZone: 'UTC' }).replace(',', '')
+export const daysBetween = (from: string, to: string): number =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5)
 
 export interface CellLite { date: string; plannedUnits: number; doneUnits: number | null }
 export interface Target { key: string; date: string | null; units: number }
@@ -913,7 +931,7 @@ git commit -m "feat(planner): Needs Attention groups + order-change diff"
   - `interface StepDto { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: CellDto[] }` (all 5 steps, in `STEPS` order; `cells` = window dates only)
   - `interface SoChipDto { key: string; brand: string; soCode: string; units: number; target: string | null; missed: boolean }`
   - `interface PlannerRowDto { ourSku: string; displayName: string; inCatalog: boolean; packSizeGrams: number | null; requiredUnits: number; requiredKg: number | null; sos: SoChipDto[]; steps: StepDto[]; shortSteps: Step[]; firstTarget: string | null; lastTarget: string | null; behind: boolean }`
-  - `interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRowDto[]; attention: AttentionGroup[] }`
+  - `interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRowDto[]; attention: AttentionGroup[]; lastWeekHasPlan: boolean }` (`lastWeekHasPlan` = some cell exists in the 7 days before `start`; drives the "Copy last week" banner)
   - `interface DayTask { ourSku: string; displayName: string; step: Step; plannedUnits: number; with: string[] }`
   - `interface DaySheetPerson { userId: string; name: string; tasks: DayTask[] }`
   - `plannerToday(orgId: string, now?: Date): Promise<{ tz: string; today: string }>`
@@ -973,6 +991,8 @@ test('builds rows with coverage, kg, people; first open snapshots orders', async
   const r2 = await buildPlanner(ORG, 'mgr', undefined, NOW)
   expect(r2.products[0].shortSteps).toEqual(['mixing'])
   expect(r2.products[0].steps[3].cells).toEqual([{ date: '2026-10-15', plannedUnits: 100, doneUnits: null, assignees: [ramesh] }])
+  expect(r2.lastWeekHasPlan).toBe(false)
+  expect((await buildPlanner(ORG, 'mgr', '2026-10-22', NOW)).lastWeekHasPlan).toBe(true)   // the 15th–16th are "last week" from the 22nd
 })
 
 test('order changes appear after first open and clear with markSeen', async () => {
@@ -1033,7 +1053,7 @@ import PlannerProduct from '../models/PlannerProduct'
 import AttendanceDay from '../models/AttendanceDay'
 import User from '../models/User'
 import { attendanceSettings, localDateKey } from './attendance'
-import { enrolledWorkers, employedOn } from './attendanceCalendar'
+import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
 import { STEPS, ALWAYS_STEPS, stepCoverage, behindUnits, missingActuals, windowDates, type Step } from './plannerMath'
 import { openDemand, ensurePlannerProducts, mostCommon, type ProductDemand } from './plannerDemand'
 import { computeAttention, diffChanges, type AttentionGroup, type SnapEntry, type SnapInfo } from './plannerAttention'
@@ -1047,7 +1067,7 @@ export interface PlannerRowDto {
   requiredUnits: number; requiredKg: number | null; sos: SoChipDto[]; steps: StepDto[]
   shortSteps: Step[]; firstTarget: string | null; lastTarget: string | null; behind: boolean
 }
-export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRowDto[]; attention: AttentionGroup[] }
+export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRowDto[]; attention: AttentionGroup[]; lastWeekHasPlan: boolean }
 export interface DayTask { ourSku: string; displayName: string; step: Step; plannedUnits: number; with: string[] }
 export interface DaySheetPerson { userId: string; name: string; tasks: DayTask[] }
 
@@ -1090,11 +1110,12 @@ export async function buildPlanner(orgId: string, uid: string, start?: string, n
   const skus = [...products.keys()]
   // Coverage credits past work back to the earliest open SO's arrival, so load from there (or the window start).
   const lowerBound = [from, today, ...demand.flatMap(r => r.sos.map(s => s.receivedOn))].sort()[0]
-  const [cells, people, attendance, view] = await Promise.all([
+  const [cells, people, attendance, view, lastWeek] = await Promise.all([
     skus.length ? PlanCell.find({ orgId, ourSku: { $in: skus }, date: { $gte: lowerBound } }).lean() : Promise.resolve([] as any[]),
     plannerRoster(orgId, dates),
     AttendanceDay.find({ orgId, date: today }).select('userId disposition status firstInAt').lean(),
     PlannerView.findOne({ orgId, userId: uid }).lean() as Promise<any>,
+    PlanCell.exists({ orgId, date: { $gte: shiftDate(from, -7), $lt: from } }),
   ])
 
   const cellsOf = new Map<string, CellDto[]>()
@@ -1161,7 +1182,7 @@ export async function buildPlanner(orgId: string, uid: string, start?: string, n
       activeSteps: b.steps.filter(s => s.on).map(s => ({ step: s.step, cells: s.all })),
     })),
   })
-  return { today, start: from, dates, people, products: built.map(b => b.row), attention }
+  return { today, start: from, dates, people, products: built.map(b => b.row), attention, lastWeekHasPlan: !!lastWeek }
 }
 
 // Acknowledge order changes: the listed snapshot keys (or all) take their CURRENT values.
@@ -1232,6 +1253,7 @@ A patch is **partial**. A field left out keeps its stored value:
 - **Assign to selection:** `{ assignees, addAssignees }`.
 - **Clear:** `{ plannedUnits: 0, assignees: [] }`. `doneUnits` is untouched, so a cell with an actual survives.
 - **Copy a day:** `{ assignees }` plus `plannedUnits` when "Copy counts too" is ticked.
+- **Copy last week (Decision 7):** the same shape as copy a day, one patch per busy cell of the source week, shifted by a whole number of weeks. Built on the server by the pure `weekCopyPatches`, because the page has not loaded last week's cells.
 
 Bulk patches can never carry `doneUnits`.
 
@@ -1240,13 +1262,17 @@ Bulk patches can never carry `doneUnits`.
 - Test: `backend/src/test-planner-cells.ts`
 
 **Interfaces:**
-- Consumes: `isStep`, `isOptionalStep`, `isDateKey`, `Step` (Task 3); `plannerToday` (Task 6); `enrolledWorkers`, `employedOn`.
+- Consumes: `isStep`, `isOptionalStep`, `isDateKey`, `windowDates`, `daysBetween`, `Step` (Task 3); `openDemand` (Task 4); `plannerToday` (Task 6); `enrolledWorkers`, `employedOn`, `shiftDate`.
 - Produces:
   - `MAX_UNITS = 1_000_000`, `MAX_BATCH = 500`
   - `interface CellPatch { ourSku: string; step: Step; date: string; plannedUnits?: number; doneUnits?: number | null; assignees?: string[]; addAssignees?: boolean }`
   - `parsePatch(raw: unknown, allowDone: boolean): CellPatch | null` (field allowlist; `null` = malformed)
   - `type PatchError = 'unknown_product' | 'step_off' | 'done_in_future' | 'unknown_assignee' | 'duplicate_cell'`
   - `applyPatches(orgId: string, uid: string, patches: CellPatch[], now?: Date): Promise<{ applied: number; skipped: { index: number; error: PatchError }[] }>` (one `bulkWrite`, one op per cell, an emptied cell becomes `deleteOne`)
+  - `interface WeekCell { ourSku: string; step: Step; date: string; plannedUnits: number; assignees: string[] }`
+  - `interface CopyWeekOpts { from: string; to: string; withCounts: boolean; replace: boolean }` (`from`/`to` = first day of the source / target 7-day window)
+  - `weekCopyPatches(source: WeekCell[], target: WeekCell[], o: CopyWeekOpts & { today: string; inPlan: Set<string> }): { patches: CellPatch[]; kept: number; past: number; notInPlan: number }` (pure; patches sorted by date, ourSku, step)
+  - `copyWeek(orgId: string, uid: string, o: CopyWeekOpts, now?: Date): Promise<{ applied; skipped; kept; past; notInPlan }>`
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1258,7 +1284,7 @@ import PlannerProduct from './models/PlannerProduct'
 import PlanCell from './models/PlanCell'
 import WorkerWage from './models/WorkerWage'
 import { makeUser } from './test/http'
-import { parsePatch, applyPatches } from './services/plannerCells'
+import { parsePatch, applyPatches, weekCopyPatches } from './services/plannerCells'
 
 const ORG = 'planner-cells'
 const NOW = new Date('2026-10-15T06:00:00Z')   // today = 2026-10-15 IST
@@ -1324,6 +1350,35 @@ test('per-cell rejections are reported, the rest still apply', async () => {
   expect((await get('2026-10-16')).plannedUnits).toBe(50)
   expect(await applyPatches(ORG, 'mgr', [], NOW)).toEqual({ applied: 0, skipped: [] })
 })
+
+test('weekCopyPatches: same weekday a week on; counts optional; keeps planned cells unless replace; skips past days and products with no open orders', () => {
+  const w = (ourSku: string, step: any, date: string, plannedUnits: number, assignees: string[] = []) => ({ ourSku, step, date, plannedUnits, assignees })
+  // Window Mon 12 → Sun 18, today Thu 15; source = Mon 5 → Sun 11.
+  const source = [
+    w('MS-A', 'filling_casing', '2026-10-08', 100, ['u1']),   // → Thu 15 (today)
+    w('MS-A', 'dispatch', '2026-10-09', 50),                   // → Fri 16, no people
+    w('MS-A', 'filling_casing', '2026-10-10', 70, ['u2']),    // → Sat 17, already planned there
+    w('MS-A', 'filling_casing', '2026-10-05', 10, ['u1']),    // → Mon 12, before today
+    w('MS-GONE', 'dispatch', '2026-10-09', 5),                 // no open orders now
+  ]
+  const target = [w('MS-A', 'filling_casing', '2026-10-17', 30, ['u3'])]
+  const o = { from: '2026-10-05', to: '2026-10-12', today: '2026-10-15', inPlan: new Set(['MS-A']) }
+  expect(weekCopyPatches(source, target, { ...o, withCounts: true, replace: false })).toEqual({
+    patches: [
+      { ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', plannedUnits: 100, assignees: ['u1'] },
+      { ourSku: 'MS-A', step: 'dispatch', date: '2026-10-16', plannedUnits: 50, assignees: [] },
+    ],
+    kept: 1, past: 1, notInPlan: 1,
+  })
+  // People only + overwrite: a cell with no people has nothing to copy; the planned Sat 17 is replaced.
+  expect(weekCopyPatches(source, target, { ...o, withCounts: false, replace: true })).toEqual({
+    patches: [
+      { ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', assignees: ['u1'] },
+      { ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-17', assignees: ['u2'] },
+    ],
+    kept: 0, past: 1, notInPlan: 0,
+  })
+})
 ```
 
 - [ ] **Step 2: Run it and confirm it fails**
@@ -1337,8 +1392,9 @@ Expected: FAIL, cannot resolve `./services/plannerCells`.
 // backend/src/services/plannerCells.ts
 import PlanCell from '../models/PlanCell'
 import PlannerProduct from '../models/PlannerProduct'
-import { enrolledWorkers, employedOn } from './attendanceCalendar'
-import { isStep, isOptionalStep, isDateKey, type Step } from './plannerMath'
+import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
+import { isStep, isOptionalStep, isDateKey, windowDates, daysBetween, type Step } from './plannerMath'
+import { openDemand } from './plannerDemand'
 import { plannerToday } from './plannerBoard'
 
 // Every write to the plan — a single cell from the editor, or a paste / bulk assign / clear / copy-a-day
@@ -1415,12 +1471,55 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
   if (ops.length) await PlanCell.bulkWrite(ops, { ordered: false })
   return { applied: ops.length, skipped }
 }
+
+export interface WeekCell { ourSku: string; step: Step; date: string; plannedUnits: number; assignees: string[] }
+export interface CopyWeekOpts { from: string; to: string; withCounts: boolean; replace: boolean }
+
+// "Copy last week": each busy cell of the source week → the same weekday in the target week.
+// People always, counts optionally, actuals never. A target cell that already has a plan is kept
+// unless `replace`, so running it twice is harmless. Days before today are skipped (they would only
+// raise "actual not entered"), and so are products with no open orders now: they have no grid row,
+// so a copied cell would be invisible yet still print on someone's day sheet.
+export function weekCopyPatches(source: WeekCell[], target: WeekCell[], o: CopyWeekOpts & { today: string; inPlan: Set<string> }) {
+  const shift = daysBetween(o.from, o.to)
+  const busy = (c: WeekCell) => c.plannedUnits > 0 || c.assignees.length > 0
+  const have = new Map(target.map(c => [`${c.ourSku}|${c.step}|${c.date}`, c]))
+  const patches: CellPatch[] = []
+  let kept = 0, past = 0, notInPlan = 0
+  for (const c of source) {
+    if (!busy(c) || (!o.withCounts && !c.assignees.length)) continue   // nothing to copy
+    if (!o.inPlan.has(c.ourSku)) { notInPlan++; continue }
+    const date = shiftDate(c.date, shift)
+    if (date < o.today) { past++; continue }
+    const t = have.get(`${c.ourSku}|${c.step}|${date}`)
+    if (t && busy(t) && !o.replace) { kept++; continue }
+    patches.push(o.withCounts
+      ? { ourSku: c.ourSku, step: c.step, date, plannedUnits: c.plannedUnits, assignees: [...c.assignees] }
+      : { ourSku: c.ourSku, step: c.step, date, assignees: [...c.assignees] })
+  }
+  patches.sort((a, b) => a.date.localeCompare(b.date) || a.ourSku.localeCompare(b.ourSku) || a.step.localeCompare(b.step))
+  return { patches, kept, past, notInPlan }
+}
+
+export async function copyWeek(orgId: string, uid: string, o: CopyWeekOpts, now: Date = new Date()) {
+  const { tz, today } = await plannerToday(orgId, now)
+  const src = windowDates(o.from), dst = windowDates(o.to)
+  const [demand, source, target] = await Promise.all([
+    openDemand(orgId, tz),
+    PlanCell.find({ orgId, date: { $gte: src[0], $lte: src[6] } }).select('ourSku step date plannedUnits assignees').lean(),
+    PlanCell.find({ orgId, date: { $gte: dst[0], $lte: dst[6] } }).select('ourSku step date plannedUnits assignees').lean(),
+  ])
+  const inPlan = new Set(demand.filter(r => r.inCatalog).map(r => r.ourSku))
+  const { patches, ...counts } = weekCopyPatches(source as any[], target as any[], { ...o, today, inPlan })
+  // Same checks as every other write: a person who has left, or a step no longer ticked, is refused.
+  return { ...(await applyPatches(orgId, uid, patches, now)), ...counts }
+}
 ```
 
 - [ ] **Step 4: Run it and confirm it passes**
 
 Run: `cd backend && npx vitest run src/test-planner-cells.ts`
-Expected: PASS (3 tests).
+Expected: PASS (4 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -1442,6 +1541,7 @@ git commit -m "feat(planner): one partial-patch engine for single and bulk cell 
   - `GET /api/planner?start=YYYY-MM-DD` → `PlannerResponse` (editors; `start` defaults to today)
   - `PUT /api/planner/cells` body `{ ourSku, step, date, plannedUnits, doneUnits, assignees }` → `{ ok: true }` · 400 `invalid_value` / `done_in_future` / `unknown_assignee` · 404 `unknown_product` · 409 `step_off`
   - `POST /api/planner/cells/batch` body `{ cells: Patch[] }` (no `doneUnits`) → `{ applied, skipped: [{ index, error }] }` · 400 `invalid_value` / `too_many_cells`
+  - `POST /api/planner/copy-week` body `{ from, to, withCounts, replace }` → `{ applied, skipped, kept, past, notInPlan }` · 400 `invalid_value` (bad dates/flags, or `to` not a whole number of weeks, ≥ 1, after `from`)
   - `PATCH /api/planner/products/:ourSku/steps` body `{ step, on }` → `{ optionalSteps, removedCells }`
   - `GET /api/planner/day-sheet?date=` → `{ date, people: DaySheetPerson[] }` (editors)
   - `GET /api/planner/my-day?date=` → `{ date, tasks: DayTask[] }` (any signed-in user, own tasks only)
@@ -1457,6 +1557,8 @@ import { connectDB } from './db'
 import PlannerProduct from './models/PlannerProduct'
 import PlanCell from './models/PlanCell'
 import WorkerWage from './models/WorkerWage'
+import PoDraft from './models/PoDraft'
+import ClientSkuMapping from './models/ClientSkuMapping'
 import { as, anon, expectDenied, makeUser } from './test/http'
 import { localDateKey } from './services/attendance'
 import { shiftDate } from './services/attendanceCalendar'
@@ -1518,6 +1620,25 @@ test('POST /cells/batch: no actuals, size cap, partial success', async () => {
   expect(r.body).toEqual({ applied: 1, skipped: [{ index: 1, error: 'step_off' }] })
 })
 
+test('POST /copy-week: last week into this one, through the same checks, never the actual', async () => {
+  const ramesh = await setup()
+  await ClientSkuMapping.create({ orgId: A, clientGstin: 'G1', clientSku: 'S1', ourSku: 'MS-A', productLabel: 'A', status: 'confirmed' })
+  await PoDraft.create({ orgId: A, clientName: 'Blinkit', clientGstin: 'G1', status: 'review', createdBy: 'seed', poNumber: 'PO-1',
+    dispatchTargetDate: new Date(Date.now() + 5 * 864e5), lines: [{ clientSku: 'S1', qty: 100 }] })
+  const t = today(), lastWeek = shiftDate(t, -7)
+  await PlanCell.create({ orgId: A, ourSku: 'MS-A', step: 'dispatch', date: lastWeek, plannedUnits: 40, doneUnits: 38, assignees: [ramesh], updatedBy: 's' })
+  await PlanCell.create({ orgId: A, ourSku: 'MS-A', step: 'stickering', date: lastWeek, plannedUnits: 9, updatedBy: 's' })   // step not ticked now
+  const body = { from: lastWeek, to: t, withCounts: true, replace: false }
+  const r = await sup().post('/api/planner/copy-week').send(body)
+  expect(r.status).toBe(200)
+  expect(r.body).toEqual({ applied: 1, skipped: [{ index: 1, error: 'step_off' }], kept: 0, past: 0, notInPlan: 0 })
+  expect(await PlanCell.findOne({ orgId: A, step: 'dispatch', date: t }).lean()).toMatchObject({ plannedUnits: 40, assignees: [ramesh], doneUnits: null, updatedBy: 'sup' })
+  expect((await sup().post('/api/planner/copy-week').send(body)).body).toMatchObject({ applied: 0, kept: 1 })   // re-run is harmless
+  expect((await sup().post('/api/planner/copy-week').send({ ...body, to: shiftDate(t, -4) })).status).toBe(400)  // not whole weeks
+  expect((await sup().post('/api/planner/copy-week').send({ ...body, withCounts: 'yes' })).status).toBe(400)
+  expectDenied(await as({ roles: ['packer'], orgId: A, uid: 'p' }).post('/api/planner/copy-week').send(body))
+})
+
 test('untick keeps past', async () => {
   await setup()
   const y = shiftDate(today(), -1), t = shiftDate(today(), 1)
@@ -1558,9 +1679,9 @@ import { Router, type Response } from 'express'
 import PlanCell from '../models/PlanCell'
 import PlannerProduct from '../models/PlannerProduct'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { isOptionalStep, isDateKey } from '../services/plannerMath'
+import { isOptionalStep, isDateKey, daysBetween } from '../services/plannerMath'
 import { buildPlanner, buildDaySheet, markSeen, plannerToday } from '../services/plannerBoard'
-import { parsePatch, applyPatches, MAX_BATCH, type PatchError } from '../services/plannerCells'
+import { parsePatch, applyPatches, copyWeek, MAX_BATCH, type PatchError } from '../services/plannerCells'
 
 // The Task Planner: a standalone daily work plan. Never touches jobs, tasks or stock.
 const router = Router()
@@ -1614,6 +1735,23 @@ router.post('/cells/batch', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[planner] batch failed', err)
     res.status(500).json({ error: 'planner_cell_failed' })
+  }
+})
+
+// Copy a whole week's plan forward (Decision 7). Whole weeks only, so Monday lands on Monday.
+router.post('/copy-week', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const { from, to, withCounts, replace } = req.body ?? {}
+  if (!isDateKey(from) || !isDateKey(to) || typeof withCounts !== 'boolean' || typeof replace !== 'boolean') {
+    return res.status(400).json({ error: 'invalid_value' })
+  }
+  const gap = daysBetween(from, to)
+  if (gap < 7 || gap % 7 !== 0) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    res.json(await copyWeek(res.locals.orgId, res.locals.uid, { from, to, withCounts, replace }))
+  } catch (err) {
+    console.error('[planner] copy week failed', err)
+    res.status(500).json({ error: 'planner_copy_failed' })
   }
 })
 
@@ -1684,7 +1822,7 @@ Expected: all PASS. Do not pipe vitest output; read the summary lines directly.
 
 ```bash
 git add backend/src/routes/planner.ts backend/src/app.ts backend/src/test-planner-routes.ts
-git commit -m "feat(planner): /api/planner routes — grid, cells, batch, steps, day sheet, my day, seen"
+git commit -m "feat(planner): /api/planner routes — grid, cells, batch, copy week, steps, day sheet, my day, seen"
 ```
 
 ---
@@ -1694,7 +1832,7 @@ git commit -m "feat(planner): /api/planner routes — grid, cells, batch, steps,
 ### Task 9: Types, view helpers and route + nav
 
 **Files:**
-- Create: `frontend/src/planner/types.ts`, `frontend/src/planner/dates.ts`, `frontend/src/planner/cellTone.ts`, `frontend/src/planner/view.ts`
+- Create: `frontend/src/planner/types.ts`, `frontend/src/planner/dates.ts`, `frontend/src/planner/cellTone.ts`, `frontend/src/planner/view.ts`, `frontend/src/planner/ui.ts`
 - Modify: `frontend/src/App.tsx` (lazy route `/task-planner`), `frontend/src/nav/navItems.ts` (My Work entry)
 - Test: `npm run build` (no frontend runner yet; Task 12 adds vitest and backfills tests for `view.ts`)
 
@@ -1705,6 +1843,7 @@ git commit -m "feat(planner): /api/planner routes — grid, cells, batch, steps,
   - `dates.ts`: `addDays(key, n)`, `fmtDay(key)` → `'Thu 15'`, `fmtDayMonth(key)` → `'Thu 15 Oct'`, `fmtWeekday(key)` → `'Thu'`, `fmtDateMonth(key)` → `'15 Oct'`
   - `cellTone.ts`: `type Tone`, `cellTone(c: Cell | undefined, today: string): Tone`, `TONE_CLASS: Record<Tone,string>`
   - `view.ts`: `type Filter`, `cellKey(ourSku, step, date)`, `parseCellKey(key)`, `hasWork(c?)`, `cellOf(row, step, date)`, `shownDates(rows, dates, condensed)`, `shownSteps(row, open, condensed, dates)`, `gridRows(rows, isOpen, condensed, dates): { ourSku: string; step: Step }[]`, `visibleProducts(data, opts)`, `errorText(e: unknown): string`
+  - `ui.ts`: `btn`, `btnPrimary`, `field`, `numField`, `eyebrow`, `popover`, `chip`, `personChip`
 
 - [ ] **Step 1: `types.ts`**
 
@@ -1731,9 +1870,10 @@ export type AttentionKey = 'over' | 'miss' | 'unpl' | 'staff' | 'chg'
 export type Sev = 'bad' | 'warn' | 'info'
 export interface AttentionItem { text: string; ourSku: string | null; sev?: Sev; kind?: string; seenKey?: string }
 export interface AttentionGroup { key: AttentionKey; sev: Sev; title: string; items: AttentionItem[] }
-export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRow[]; attention: AttentionGroup[] }
+export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRow[]; attention: AttentionGroup[]; lastWeekHasPlan: boolean }
 export interface DayTask { ourSku: string; displayName: string; step: Step; plannedUnits: number; with: string[] }
 export interface DaySheetPerson { userId: string; name: string; tasks: DayTask[] }
+export interface CopyWeekResult { applied: number; skipped: { index: number; error: string }[]; kept: number; past: number; notInPlan: number }
 ```
 
 - [ ] **Step 2: `dates.ts`**
@@ -1837,7 +1977,26 @@ export function errorText(e: unknown): string {
 }
 ```
 
-- [ ] **Step 5: Route + nav.** In `App.tsx`, next to the other `lazy(...)` imports:
+- [ ] **Step 5: `ui.ts`** (Decision 8). Every planner component imports its classes from here; none re-types a button or popover style.
+
+```ts
+import { buttonClasses } from '../ui/Button'
+
+// The Task Planner's class strings, in one place, built on the shared design system (ui/Button +
+// the index.css tokens) so the page matches the rest of MFlow. Reference: challans/SalesOrderDispatcherPage.
+// bg-surface is translucent glass. Anything that floats over content or stays stuck while the grid
+// scrolls uses bg-surface-solid, or the rows underneath show through.
+export const btn = buttonClasses('ghost')
+export const btnPrimary = buttonClasses('primary')
+export const field = 'rounded-lg border border-line bg-surface px-2 py-1 text-xs text-ink backdrop-blur-lg'
+export const numField = 'rounded-lg border border-line bg-surface-solid px-2.5 py-1.5 font-mono text-base font-bold text-ink'
+export const eyebrow = 'text-[11px] font-bold uppercase tracking-wide text-ink-faint'
+export const popover = 'rounded-2xl border border-line bg-surface-solid text-ink shadow-xl'
+export const chip = 'whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-[11px] font-semibold text-ink-soft'
+export const personChip = 'rounded-full bg-accent-soft px-2.5 py-1 text-xs font-bold text-accent-ink'
+```
+
+- [ ] **Step 6: Route + nav.** In `App.tsx`, next to the other `lazy(...)` imports:
 
 ```tsx
 const TaskPlannerPage = lazy(() => import('./planner/TaskPlannerPage'))
@@ -1852,8 +2011,8 @@ and after `<Route path="/plan" element={<MillingPlanPage />} />`:
 In `nav/navItems.ts` under `My Work`, directly after the `Milling Planner` entry:
 
 ```ts
-      // Daily who-does-what for packing-side steps (mixing → dispatch). Mirrors PLANNER_EDIT_ROLES in
-      // backend/src/routes/planner.ts.
+      // Daily who-does-what for packing-side steps (mixing → dispatch). Same roles as the Milling
+      // Planner, which is why it reuses PLANNER_ROLES; the backend twin is PLANNER_EDIT_ROLES in routes/planner.ts.
       { label: 'Task Planner', path: '/task-planner', icon: CalendarDays, roles: PLANNER_ROLES },
 ```
 
@@ -1872,8 +2031,12 @@ Build is deferred to Task 10, because `TaskPlannerPage` doesn't exist until then
 - [ ] **Step 1: `planner.css`** (screen part; Task 15 appends the print part)
 
 ```css
-/* Dispatch-target flags: red; a MISSED target is striped + outlined so it reads apart from an upcoming one. */
-.planner-flag { display: inline-block; margin: 1px; border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #fff; background: var(--color-bad); }
+/* Dispatch-target flags: red; a MISSED target is striped + outlined so it reads apart from an upcoming one.
+   White on the solid red fill is deliberate (Decision 8) and reads in both themes. */
+.planner-flag { display: inline-block; margin: 1px; border-radius: 9999px; padding: 2px 7px; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #fff; background: var(--color-bad); }
+/* Jump-to-product highlight (the strip's "click a line"). The sticky name cell stays opaque. */
+.planner-pulse > td { background: var(--color-accent-soft); }
+.planner-pulse > td:first-child { background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-solid)); }
 .planner-flag.missed { background: repeating-linear-gradient(135deg, var(--color-bad) 0 6px, color-mix(in srgb, var(--color-bad) 70%, #000) 6px 12px); outline: 2px solid color-mix(in srgb, var(--color-bad) 60%, #000); }
 ```
 
@@ -1883,10 +2046,12 @@ Build is deferred to Task 10, because `TaskPlannerPage` doesn't exist until then
 import type { MouseEvent, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle } from 'lucide-react'
+import Badge from '../ui/Badge'
 import { OPTIONAL_STEPS, STEP_LABEL, type Person, type PlannerRow, type Step } from './types'
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
 import { cellTone, TONE_CLASS } from './cellTone'
 import { cellKey, cellOf, hasWork, shownDates, shownSteps } from './view'
+import { btn, chip, eyebrow } from './ui'
 
 export interface PlanGridProps {
   rows: PlannerRow[]; dates: string[]; today: string; people: Person[]
@@ -1906,17 +2071,18 @@ export default function PlanGrid(p: PlanGridProps) {
   const names = new Map(p.people.map(x => [x.userId, x.name]))
   const who = (u: string) => names.get(u) ?? 'Former employee'
   return (
-    <div className="planner-grid-scroll max-h-[calc(100vh-120px)] overflow-auto overscroll-contain rounded-b-2xl border border-line bg-surface">
+    <div className="planner-grid-scroll max-h-[calc(100vh-120px)] overflow-auto overscroll-contain rounded-b-2xl border border-line bg-surface shadow-sm backdrop-blur-lg">
       <table className="planner-table w-full min-w-[1180px] border-separate border-spacing-0 text-[13px] tabular-nums">
         <thead>
           <tr>
-            <th className="sticky left-0 top-0 z-30 min-w-[230px] max-w-[260px] border-b border-r border-line bg-surface px-2 py-1.5 text-left text-xs font-semibold text-ink-soft">Task / sub-task</th>
+            {/* Sticky header + first column are OPAQUE (bg-surface-solid): glass would let scrolled rows show through. */}
+            <th className={`sticky left-0 top-0 z-30 min-w-[230px] max-w-[260px] border-b border-r border-line bg-surface-solid px-3 py-2.5 text-left ${eyebrow}`}>Task / sub-task</th>
             {days.map(d => (
-              <th key={d} className={`sticky top-0 z-20 w-32 border-b border-r border-line px-2 py-1.5 text-center align-bottom text-xs font-semibold ${d === p.today ? 'bg-warn-soft' : 'bg-surface'} ${d < p.today ? 'text-ink-faint' : 'text-ink-soft'}`}>
+              <th key={d} className={`sticky top-0 z-20 w-32 border-b border-r border-line bg-surface-solid px-2 py-2 text-center align-bottom text-[11px] font-bold uppercase tracking-wide ${d === p.today ? 'text-warn shadow-[inset_0_-2px_0_var(--color-warn)]' : 'text-ink-faint'}`}>
                 {fmtWeekday(d)}{d === p.today ? ' · today' : ''}
-                <b className="block font-display text-[15px] text-ink">{fmtDateMonth(d)}</b>
+                <b className={`block font-display text-[15px] normal-case tracking-normal ${d < p.today ? 'text-ink-faint' : 'text-ink'}`}>{fmtDateMonth(d)}</b>
                 {p.onDaySheet && (
-                  <button type="button" onClick={() => p.onDaySheet!(d)} className="mt-1 rounded-md border border-line bg-surface px-1.5 py-0.5 text-[11px] font-semibold text-accent-ink print:hidden">Day sheet</button>
+                  <button type="button" onClick={() => p.onDaySheet!(d)} className={`${btn} mt-1 normal-case tracking-normal print:hidden`}>Day sheet</button>
                 )}
               </th>
             ))}
@@ -1937,8 +2103,8 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
   return (
     // One <tbody> per product so print can keep a product on one page (break-inside: avoid).
     <tbody id={`p-${r.ourSku}`} className="planner-product">
-      <tr className={p.pulse === r.ourSku ? '[&>td]:!bg-accent-soft' : ''}>
-        <td className="sticky left-0 z-10 border-r border-t border-line bg-surface-alt px-2 py-1.5 align-top">
+      <tr className={p.pulse === r.ourSku ? 'planner-pulse' : ''}>
+        <td className="sticky left-0 z-10 border-r border-t border-line bg-surface-solid px-3 py-2 align-top">
           <div className="flex gap-1.5">
             {r.inCatalog && !p.condensed && (
               <button type="button" onClick={() => p.onToggleOpen(r.ourSku)} aria-expanded={open}
@@ -1946,12 +2112,12 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
                 className="h-6 w-6 flex-none rounded-md text-ink-soft hover:bg-line-soft print:hidden">{open ? '▾' : '▸'}</button>
             )}
             <div className="flex min-w-0 flex-col gap-1">
-              <div className="font-display text-[15px] font-semibold">{r.displayName}</div>
+              <div className="font-display text-[15px] font-bold tracking-tight">{r.displayName}</div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent-ink">
+                <span className="rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-ink">
                   {r.requiredUnits.toLocaleString('en-IN')} units{r.requiredKg != null ? ` · ${r.requiredKg.toLocaleString('en-IN')} kg` : ''}
                 </span>
-                {!r.inCatalog && <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn">not in catalog</span>}
+                {!r.inCatalog && <Badge tone="warn">not in catalog</Badge>}
                 {r.shortSteps.length > 0 && (
                   <span role="img" className="text-warn" title={`Not fully planned: ${shortList}`} aria-label={`Not fully planned: ${shortList}`}>
                     <AlertTriangle className="h-4 w-4" />
@@ -1960,7 +2126,7 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
               </div>
               <div className="flex flex-wrap gap-1">
                 {r.sos.map(s => (
-                  <span key={s.key} className="whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-[11px] text-ink-soft">
+                  <span key={s.key} className={chip}>
                     {s.brand} · {s.units} · {s.target ? `due ${fmtDay(s.target)}` : 'no date'}
                   </span>
                 ))}
@@ -1971,7 +2137,7 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
                   {OPTIONAL_STEPS.map(step => {
                     const on = !!r.steps.find(s => s.step === step)?.on
                     return (
-                      <label key={step} className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-0.5 ${on ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface'}`}>
+                      <label key={step} className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 font-bold ${on ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface text-ink-soft'}`}>
                         <input type="checkbox" className="accent-accent" checked={on} onChange={e => p.onToggleStep(r.ourSku, step, e.target.checked)} /> {STEP_LABEL[step]}
                       </label>
                     )
@@ -2000,7 +2166,7 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
       </tr>
       {steps.map(s => (
         <tr key={s.step}>
-          <td className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface py-1.5 pl-10 pr-2 align-middle font-semibold">{STEP_LABEL[s.step]}</td>
+          <td className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid py-1.5 pl-10 pr-2 align-middle text-xs font-bold text-ink-soft">{STEP_LABEL[s.step]}</td>
           {days.map(d => <GridCell key={d} r={r} step={s.step} date={d} who={who} {...p} />)}
         </tr>
       ))}
@@ -2028,13 +2194,13 @@ function GridCell({ r, step, date, who, today, selected, onCellClick, onCellOpen
         aria-label={`${r.displayName}, ${STEP_LABEL[step]}, ${fmtDay(date)}`}
         onClick={e => onCellClick(key, e)}
         onDoubleClick={e => onCellOpen?.(key, e.currentTarget.getBoundingClientRect())}
-        className={`planner-slot flex min-h-[50px] w-full flex-col justify-center gap-0.5 rounded-[10px] px-1.5 py-1 text-left text-xs ${TONE_CLASS[tone]} ${tone === 'empty' ? 'items-center' : ''} ${late ? 'shadow-[inset_0_0_0_2px_var(--color-bad)]' : ''} ${isSel ? 'outline-2 outline-offset-0 outline-accent' : ''}`}>
+        className={`planner-slot flex min-h-[50px] w-full flex-col justify-center gap-0.5 rounded-xl px-1.5 py-1 text-left text-xs ${TONE_CLASS[tone]} ${tone === 'empty' ? 'items-center' : ''} ${late ? 'shadow-[inset_0_0_0_2px_var(--color-bad)]' : ''} ${isSel ? 'outline-2 outline-offset-0 outline-accent' : ''}`}>
         {tone === 'empty' ? '+' : (
           <>
             <span className="font-mono text-[15px] font-bold">{q}</span>
             <span className="flex flex-wrap gap-0.5">
               {(c!.assignees.length ? c!.assignees.map(who) : ['Unassigned']).map((n, i) => (
-                <span key={i} className="rounded-full bg-surface px-1.5 text-[11px] font-semibold text-ink">{n}</span>
+                <span key={i} className="rounded-full bg-surface-solid px-1.5 text-[11px] font-bold text-ink">{n}</span>
               ))}
             </span>
           </>
@@ -2054,9 +2220,9 @@ import PlanGrid from './PlanGrid'
 import { STEP_LABEL, type PlannerResponse, type Step } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { errorText, hasWork, visibleProducts, type Filter } from './view'
+import { btn, eyebrow, field, popover } from './ui'
 import './planner.css'
 
-export const btn = 'rounded-[10px] border border-line bg-surface px-3 py-2 text-[13px] font-semibold text-ink hover:bg-surface-alt disabled:opacity-40'
 const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still short'], ['soon', 'Due in next 3 days'], ['behind', 'Behind or missing actuals']]
 
 export default function TaskPlannerPage() {
@@ -2105,11 +2271,11 @@ export default function TaskPlannerPage() {
   const shortCount = data.products.filter(r => r.shortSteps.length).length
 
   return (
-    <div className="mx-auto flex max-w-[1400px] flex-col gap-4 px-4 py-5">
-      <header className="flex flex-wrap items-end justify-between gap-3 print:hidden">
+    <div className="mx-auto flex min-h-screen max-w-[1600px] flex-col gap-4 p-4 text-ink">
+      <header className="flex flex-wrap items-start justify-between gap-3 print:hidden">
         <div>
-          <h1 className="font-display text-[26px] font-bold">Task Planner</h1>
-          <p className="text-[13px] text-ink-soft">Who does what, each day · milling is planned in the Milling Planner</p>
+          <h1 className="font-display text-xl font-bold tracking-tight">Task Planner</h1>
+          <p className="text-xs leading-relaxed text-ink-faint">Who does what, each day · milling is planned in the Milling Planner</p>
         </div>
       </header>
       {err && <p role="alert" className="text-xs text-bad">{err}</p>}
@@ -2117,16 +2283,16 @@ export default function TaskPlannerPage() {
       <section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 print:hidden">
-            <input type="search" className={`${btn} w-44 font-medium`} placeholder="Find a product" aria-label="Find a product" value={query} onChange={e => setQuery(e.target.value)} />
-            <select className={btn} aria-label="Show" value={filter} onChange={e => setFilter(e.target.value as Filter)}>
+            <input type="search" className={`${field} w-44`} placeholder="Find a product" aria-label="Find a product" value={query} onChange={e => setQuery(e.target.value)} />
+            <select className={field} aria-label="Show" value={filter} onChange={e => setFilter(e.target.value as Filter)}>
               {FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
             <button type="button" className={btn} onClick={() => setOpen(new Set(data.products.map(r => r.ourSku)))}>Expand all</button>
             <button type="button" className={btn} onClick={() => setOpen(new Set())}>Collapse all</button>
-            <span className="text-[13px] text-ink-soft">{data.products.length} products · {shortCount} still short · showing {rows.length}</span>
+            <span className="text-xs text-ink-faint">{data.products.length} products · {shortCount} still short · showing {rows.length}</span>
             <details className="relative">
-              <summary className="cursor-pointer list-none text-xs font-semibold text-accent-ink underline decoration-line underline-offset-2">ⓘ Colours</summary>
-              <div className="absolute right-0 top-[calc(100%+6px)] z-40 flex w-64 flex-col gap-2 rounded-xl border border-line bg-surface p-3 text-xs shadow-lg">
+              <summary className="cursor-pointer list-none text-xs font-bold text-accent-ink underline decoration-line underline-offset-2">ⓘ Colours</summary>
+              <div className={`${popover} absolute right-0 top-[calc(100%+6px)] z-40 flex w-64 flex-col gap-2 p-3 text-xs`}>
                 {[['bg-accent-soft', 'Planned'], ['bg-good-soft', 'Done in full'], ['bg-warn-soft', 'Partly done'], ['bg-bad-soft', 'Nothing done'],
                   ['border border-dashed border-ink-faint', 'Past day, actual not entered'], ['shadow-[inset_0_0_0_2px_var(--color-bad)]', 'After the last dispatch target']]
                   .map(([cls, label]) => <span key={label} className="inline-flex items-center gap-1.5"><i className={`inline-block h-3.5 w-3.5 rounded ${cls}`} />{label}</span>)}
@@ -2135,13 +2301,13 @@ export default function TaskPlannerPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 rounded-t-2xl border border-b-0 border-line bg-surface px-3 py-2 print:hidden" aria-label="Dates shown">
-          <span className="mr-auto text-xs font-semibold text-ink-soft">Showing 7 days</span>
+        <div className="flex flex-wrap items-center gap-2 rounded-t-2xl border border-b-0 border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Dates shown">
+          <span className={`mr-auto ${eyebrow}`}>Showing 7 days</span>
           <button type="button" className={btn} aria-label="Previous 7 days" onClick={() => load(addDays(data.start, -7))}>‹</button>
-          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-soft">
-            Start <input type="date" className={btn} aria-label="Plan start date" value={data.start} onChange={e => e.target.value && load(e.target.value)} />
+          <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>
+            Start <input type="date" className={field} aria-label="Plan start date" value={data.start} onChange={e => e.target.value && load(e.target.value)} />
           </label>
-          <span className="px-1.5 font-display text-sm font-semibold">→ {fmtDayMonth(data.dates[6])}</span>
+          <span className="px-1.5 font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
           <button type="button" className={btn} aria-label="Next 7 days" onClick={() => load(addDays(data.start, 7))}>›</button>
         </div>
 
@@ -2155,7 +2321,7 @@ export default function TaskPlannerPage() {
       </section>
 
       {toast && (
-        <div role="status" aria-live="polite" className="fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-[10px] bg-ink px-3.5 py-2 text-[13px] text-canvas print:hidden">{toast}</div>
+        <div role="status" aria-live="polite" className="fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-xs font-bold text-canvas shadow-xl print:hidden">{toast}</div>
       )}
     </div>
   )
@@ -2180,7 +2346,7 @@ git commit -m "feat(planner): grid page — products, SO chips, target flags, ti
 
 ### Task 11: Cell editor popover
 
-Single click selects a cell. **Double-click, Enter, or the selection bar's Edit** opens the editor. Fields: Planned, "Actually done" (today and past only), and an "Assigned to" dropdown that adds removable chips. Buttons: Clear and Done.
+Single click selects a cell. **Double-click, Enter, or the selection bar's Edit** opens the editor. Fields: Planned, "Actually done" (today and past only), and an "Assigned to" dropdown that adds removable chips. Buttons: Clear and Done. **Clear removes the plan and the people but keeps an entered actual**, the same as bulk Clear in Task 12 (agreed 2026-10-15).
 
 **Files:**
 - Create: `frontend/src/planner/CellEditor.tsx`
@@ -2198,6 +2364,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { STEP_LABEL, type Person, type PlannerRow, type Step } from './types'
 import { fmtDayMonth } from './dates'
 import { cellOf } from './view'
+import { btn, btnPrimary, eyebrow, field, numField, personChip, popover } from './ui'
 
 interface Props {
   row: PlannerRow; step: Step; date: string; today: string; people: Person[]; anchor: DOMRect; saving: boolean
@@ -2205,7 +2372,6 @@ interface Props {
   onClose: () => void
 }
 
-const field = 'rounded-[9px] border border-line bg-surface px-2.5 py-1.5 font-mono text-base font-semibold text-ink'
 const digits = (s: string) => s.replace(/\D/g, '')
 
 export default function CellEditor({ row, step, date, today, people, anchor, saving, onSave, onClose }: Props) {
@@ -2245,21 +2411,21 @@ export default function CellEditor({ row, step, date, today, people, anchor, sav
 
   return (
     <form ref={ref} onSubmit={submit} role="dialog" aria-label="Edit assignment" style={{ left: pos.left, top: pos.top }}
-      className="fixed z-50 flex w-[260px] flex-col gap-2.5 rounded-[14px] border border-line bg-surface p-3.5 shadow-xl print:hidden">
+      className={`${popover} fixed z-50 flex w-[260px] flex-col gap-2.5 p-3.5 print:hidden`}>
       <div>
-        <div className="font-display text-sm font-semibold">{STEP_LABEL[step]} · {fmtDayMonth(date)}</div>
-        <div className="text-xs text-ink-soft">{row.displayName}{after ? ' · after every dispatch target' : ''}</div>
+        <div className="font-display text-sm font-bold">{STEP_LABEL[step]} · {fmtDayMonth(date)}</div>
+        <div className="text-xs text-ink-faint">{row.displayName}{after ? ' · after every dispatch target' : ''}</div>
       </div>
-      <label className="flex flex-col gap-1 text-xs font-semibold text-ink-soft">Planned (units)
-        <input className={field} inputMode="numeric" placeholder="0" value={planned} onChange={e => setPlanned(digits(e.target.value))} />
+      <label className={`flex flex-col gap-1 ${eyebrow}`}>Planned (units)
+        <input className={numField} inputMode="numeric" placeholder="0" value={planned} onChange={e => setPlanned(digits(e.target.value))} />
       </label>
       {date <= today && (
-        <label className="flex flex-col gap-1 text-xs font-semibold text-ink-soft">Actually done
-          <input className={field} inputMode="numeric" placeholder="not entered yet" value={done} onChange={e => setDone(digits(e.target.value))} />
+        <label className={`flex flex-col gap-1 ${eyebrow}`}>Actually done
+          <input className={numField} inputMode="numeric" placeholder="not entered yet" value={done} onChange={e => setDone(digits(e.target.value))} />
         </label>
       )}
-      <div className="text-xs font-semibold text-ink-soft">Assigned to</div>
-      <select className="rounded-[9px] border border-line bg-surface px-2.5 py-1.5 text-[13px]" aria-label="Add a person" value=""
+      <div className={eyebrow}>Assigned to</div>
+      <select className={field} aria-label="Add a person" value=""
         onChange={e => e.target.value && setWho(w => [...w, e.target.value])}>
         <option value="">{who.length ? 'Add another person…' : 'Choose a person…'}</option>
         {people.filter(p => !who.includes(p.userId)).map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}
@@ -2268,14 +2434,16 @@ export default function CellEditor({ row, step, date, today, people, anchor, sav
         <div className="flex flex-wrap gap-1.5">
           {who.map(u => (
             <button key={u} type="button" onClick={() => setWho(w => w.filter(x => x !== u))} aria-label={`Remove ${names.get(u) ?? 'person'}`}
-              className="rounded-full bg-accent-soft px-2.5 py-1 text-xs font-semibold text-accent-ink">{names.get(u) ?? 'Former employee'} ×</button>
+              className={personChip}>{names.get(u) ?? 'Former employee'} ×</button>
           ))}
         </div>
       )}
       <div className="flex justify-end gap-2">
-        <button type="button" disabled={saving} onClick={() => onSave({ plannedUnits: 0, doneUnits: null, assignees: [] })}
-          className="rounded-[10px] border border-line px-3 py-1.5 text-[13px] font-semibold disabled:opacity-40">Clear</button>
-        <button type="submit" disabled={saving} className="rounded-[10px] bg-accent px-3 py-1.5 text-[13px] font-semibold text-white disabled:opacity-40">
+        {/* Clear removes the plan and the people but KEEPS an entered actual, exactly like bulk Clear
+            (Task 12). An actual is history; to correct one, edit the "Actually done" box instead. */}
+        <button type="button" disabled={saving} onClick={() => onSave({ plannedUnits: 0, doneUnits: c?.doneUnits ?? null, assignees: [] })}
+          className={btn}>Clear</button>
+        <button type="submit" disabled={saving} className={btnPrimary}>
           {saving ? 'Saving…' : 'Done'}
         </button>
       </div>
@@ -2358,17 +2526,17 @@ git add frontend/src/planner
 git commit -m "feat(planner): cell editor — planned, actual, people; dblclick/Enter opens"
 ```
 
-### Task 12: Bulk entry: select, copy/paste (incl. Excel), assign to selection, clear, copy a day
+### Task 12: Bulk entry: select, copy/paste (incl. Excel), assign to selection, clear, copy a day, copy last week
 
 All the selection and clipboard arithmetic lives in a pure `bulk.ts`. It is the riskiest client logic: an off-by-one pastes a week of counts into the wrong product. So this task adds **vitest to the frontend** (devDependency only, node environment, no DOM) and tests it, and it backfills tests for `view.ts`.
 
 **Files:**
-- Create: `frontend/src/planner/bulk.ts`, `frontend/src/planner/bulk.test.ts`, `frontend/src/planner/view.test.ts`, `frontend/src/planner/SelectionBar.tsx`, `frontend/src/planner/CopyDay.tsx`
+- Create: `frontend/src/planner/bulk.ts`, `frontend/src/planner/bulk.test.ts`, `frontend/src/planner/view.test.ts`, `frontend/src/planner/SelectionBar.tsx`, `frontend/src/planner/CopyPlan.tsx`
 - Modify: `frontend/package.json` (`"test": "vitest run"`, devDependency `vitest`), `frontend/src/planner/TaskPlannerPage.tsx`
 - Test: `cd frontend && npm test`
 
 **Interfaces:**
-- Consumes: `POST /api/planner/cells/batch` (Task 8); `cellKey`, `parseCellKey`, `cellOf`, `hasWork`, `gridRows`, `shownDates` (Task 9).
+- Consumes: `POST /api/planner/cells/batch`, `POST /api/planner/copy-week` (Task 8); `lastWeekHasPlan` (Task 6); `cellKey`, `parseCellKey`, `cellOf`, `hasWork`, `gridRows`, `shownDates`, `ui.ts` (Task 9).
 - Produces (`bulk.ts`):
   - `type GridPos = { ourSku: string; step: Step }`, `type ClipCell = { plannedUnits: number; assignees: string[] }`, `type Block = (ClipCell | null)[][]`
   - `interface BatchPatch { ourSku: string; step: Step; date: string; plannedUnits?: number; assignees?: string[]; addAssignees?: boolean }`
@@ -2615,8 +2783,7 @@ The clear test expects the cell with an actual to still get a patch; the server 
 ```tsx
 import { useState } from 'react'
 import type { Person } from './types'
-
-const b = 'rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-alt'
+import { btn as b, btnPrimary, field, personChip, popover } from './ui'
 
 interface Props {
   count: number; people: Person[]
@@ -2634,29 +2801,29 @@ export default function SelectionBar({ count, people, onEdit, onCopy, onPaste, o
     <>
       {assigning && (
         <div role="dialog" aria-label="Assign people to selected cells"
-          className="fixed bottom-20 left-1/2 z-50 flex w-[260px] -translate-x-1/2 flex-col gap-2.5 rounded-[14px] border border-line bg-surface p-3.5 shadow-xl print:hidden">
-          <div className="font-display text-sm font-semibold">Assign people to {count} cell{count === 1 ? '' : 's'}</div>
-          <select className="rounded-[9px] border border-line bg-surface px-2.5 py-1.5 text-[13px]" aria-label="Add a person" value=""
+          className={`${popover} fixed bottom-20 left-1/2 z-50 flex w-[260px] -translate-x-1/2 flex-col gap-2.5 p-3.5 print:hidden`}>
+          <div className="font-display text-sm font-bold">Assign people to {count} cell{count === 1 ? '' : 's'}</div>
+          <select className={field} aria-label="Add a person" value=""
             onChange={e => e.target.value && setWho(w => [...w, e.target.value])}>
             <option value="">{who.length ? 'Add another person…' : 'Choose a person…'}</option>
             {people.filter(p => !who.includes(p.userId)).map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}
           </select>
           <div className="flex flex-wrap gap-1.5">
-            {who.map(u => <button key={u} type="button" onClick={() => setWho(w => w.filter(x => x !== u))} className="rounded-full bg-accent-soft px-2.5 py-1 text-xs font-semibold text-accent-ink">{names.get(u)} ×</button>)}
+            {who.map(u => <button key={u} type="button" onClick={() => setWho(w => w.filter(x => x !== u))} className={personChip}>{names.get(u)} ×</button>)}
           </div>
-          <label className="flex items-center gap-1.5 text-xs font-semibold text-ink-soft">
-            <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} /> Replace people already assigned
+          <label className="flex items-center gap-1.5 text-xs font-bold text-ink-soft">
+            <input type="checkbox" className="accent-accent" checked={replace} onChange={e => setReplace(e.target.checked)} /> Replace people already assigned
           </label>
           <div className="flex justify-end gap-2">
             <button type="button" className={b} onClick={() => setAssigning(false)}>Cancel</button>
-            <button type="button" className="rounded-[10px] bg-accent px-3 py-1.5 text-xs font-semibold text-white"
+            <button type="button" className={btnPrimary}
               onClick={() => { onAssign(who, replace); setAssigning(false); setWho([]) }}>Assign</button>
           </div>
         </div>
       )}
       <div role="toolbar" aria-label="Selected cells"
-        className="fixed bottom-[calc(16px+env(safe-area-inset-bottom,0px))] left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-2xl border border-line bg-surface px-2.5 py-2 shadow-xl print:hidden">
-        <span className="px-1 text-xs font-semibold">{count} cell{count === 1 ? '' : 's'} selected</span>
+        className={`${popover} fixed bottom-[calc(16px+env(safe-area-inset-bottom,0px))] left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-1.5 px-2.5 py-2 print:hidden`}>
+        <span className="px-1 text-xs font-bold">{count} cell{count === 1 ? '' : 's'} selected</span>
         {count === 1 && <button type="button" className={b} onClick={onEdit}>Edit</button>}
         <button type="button" className={b} onClick={() => setAssigning(true)}>Assign people…</button>
         <button type="button" className={b} onClick={onCopy} title="Ctrl/Cmd+C">Copy</button>
@@ -2669,35 +2836,60 @@ export default function SelectionBar({ count, people, onEdit, onCopy, onPaste, o
 }
 ```
 
-- [ ] **Step 7: `CopyDay.tsx`**
+- [ ] **Step 7: `CopyPlan.tsx`** (one "Copy…" menu: last week, or one day)
 
 ```tsx
 import { useState } from 'react'
-import { fmtDayMonth } from './dates'
+import SegmentedControl from '../ui/SegmentedControl'
+import { addDays, fmtDayMonth } from './dates'
+import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 
-interface Props { dates: string[]; today: string; onCopy: (from: string, to: string, withCounts: boolean) => void }
+interface Props {
+  start: string; dates: string[]; today: string
+  onCopyDay: (from: string, to: string, withCounts: boolean) => void
+  onCopyWeek: (withCounts: boolean, replace: boolean) => void
+}
 
-// Copy one day's assignments to another (people always; counts optional; never actuals).
-export default function CopyDay({ dates, today, onCopy }: Props) {
+// Both copy shortcuts behind one button. "Last week" copies the 7 days before the window into it,
+// same weekday to same weekday, on the server (Decision 7). "One day" copies inside the visible week,
+// client side. Counts default ON: the point is to start from last week's plan and only edit it.
+// Actuals are never copied either way.
+export default function CopyPlan({ start, dates, today, onCopyDay, onCopyWeek }: Props) {
   const [open, setOpen] = useState(false)
+  const [mode, setMode] = useState<'week' | 'day'>('week')
   const i = dates.indexOf(today)
   const [from, setFrom] = useState(i > 0 ? dates[i - 1] : dates[0])
   const [to, setTo] = useState(i >= 0 ? today : dates[1])
-  const [counts, setCounts] = useState(false)
-  const pick = 'rounded-[9px] border border-line bg-surface px-2.5 py-1.5 text-[13px]'
+  const [counts, setCounts] = useState(true)
+  const [replace, setReplace] = useState(false)
+  const box = 'flex items-center gap-1.5 text-xs font-bold text-ink-soft'
   const opt = (d: string) => <option key={d} value={d}>{fmtDayMonth(d)}{d === today ? ' (today)' : ''}</option>
+  const go = () => { if (mode === 'week') onCopyWeek(counts, replace); else onCopyDay(from, to, counts); setOpen(false) }
   return (
     <span className="relative">
-      <button type="button" className="rounded-[10px] border border-line bg-surface px-3 py-2 text-[13px] font-semibold hover:bg-surface-alt" onClick={() => setOpen(o => !o)}>⧉ Copy a day…</button>
+      <button type="button" className={btn} aria-expanded={open} onClick={() => setOpen(o => !o)}>⧉ Copy…</button>
       {open && (
-        <span role="dialog" aria-label="Copy a day" className="absolute right-0 top-[calc(100%+6px)] z-50 flex w-[260px] flex-col gap-2.5 rounded-[14px] border border-line bg-surface p-3.5 shadow-xl">
-          <span className="font-display text-sm font-semibold">Copy one day's assignments to another</span>
-          <label className="flex flex-col gap-1 text-xs font-semibold text-ink-soft">From<select className={pick} value={from} onChange={e => setFrom(e.target.value)}>{dates.map(opt)}</select></label>
-          <label className="flex flex-col gap-1 text-xs font-semibold text-ink-soft">To<select className={pick} value={to} onChange={e => setTo(e.target.value)}>{dates.map(opt)}</select></label>
-          <label className="flex items-center gap-1.5 text-xs font-semibold text-ink-soft"><input type="checkbox" checked={counts} onChange={e => setCounts(e.target.checked)} /> Copy counts too (otherwise people only)</label>
+        <span role="dialog" aria-label="Copy a plan" className={`${popover} absolute right-0 top-[calc(100%+6px)] z-50 flex w-[300px] flex-col gap-2.5 p-3.5`}>
+          <SegmentedControl options={[{ value: 'week', label: 'Last week' }, { value: 'day', label: 'One day' }]} value={mode} onChange={setMode} />
+          {mode === 'week' ? (
+            <span className="text-xs leading-relaxed text-ink-soft">
+              Copy the plan of <b className="text-ink">{fmtDayMonth(addDays(start, -7))} – {fmtDayMonth(addDays(start, -1))}</b> into{' '}
+              <b className="text-ink">{fmtDayMonth(dates[0])} – {fmtDayMonth(dates[6])}</b>, same weekday to same weekday. Days before today are skipped.
+            </span>
+          ) : (
+            <>
+              <label className={`flex flex-col gap-1 ${eyebrow}`}>From<select className={field} value={from} onChange={e => setFrom(e.target.value)}>{dates.map(opt)}</select></label>
+              <label className={`flex flex-col gap-1 ${eyebrow}`}>To<select className={field} value={to} onChange={e => setTo(e.target.value)}>{dates.map(opt)}</select></label>
+            </>
+          )}
+          <label className={box}><input type="checkbox" className="accent-accent" checked={counts} onChange={e => setCounts(e.target.checked)} /> Copy counts too (otherwise people only)</label>
+          {mode === 'week' && (
+            <label className={box}><input type="checkbox" className="accent-accent" checked={replace} onChange={e => setReplace(e.target.checked)} /> Overwrite cells already planned</label>
+          )}
+          <span className="text-[11px] text-ink-faint">Actual counts are never copied.</span>
           <span className="flex justify-end gap-2">
-            <button type="button" className="rounded-[10px] border border-line px-3 py-1.5 text-xs font-semibold" onClick={() => setOpen(false)}>Cancel</button>
-            <button type="button" className="rounded-[10px] bg-accent px-3 py-1.5 text-xs font-semibold text-white" onClick={() => { onCopy(from, to, counts); setOpen(false) }}>Copy</button>
+            <button type="button" className={btn} onClick={() => setOpen(false)}>Cancel</button>
+            <button type="button" className={btnPrimary} onClick={go}>Copy</button>
           </span>
         </span>
       )}
@@ -2713,10 +2905,13 @@ Imports:
 ```tsx
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { apiGet, apiPatch, apiPost, apiPut } from '../api/client'
+import Card from '../ui/Card'
 import SelectionBar from './SelectionBar'
-import CopyDay from './CopyDay'
+import CopyPlan from './CopyPlan'
 import { assignPatches, clearPatches, copyBlock, copyDayPatches, parseTsv, pastePatches, rectKeys, type BatchPatch, type Block } from './bulk'
 import { errorText, gridRows, hasWork, parseCellKey, visibleProducts, type Filter } from './view'
+import { btn, btnPrimary, eyebrow, field, popover } from './ui'   // replaces Task 10's './ui' import (adds btnPrimary)
+import type { CopyWeekResult } from './types'
 ```
 
 State, derived rows, and actions (after `rows` is computed):
@@ -2765,6 +2960,23 @@ State, derived rows, and actions (after `rows` is computed):
     const { patches, kept } = clearPatches(data.products, selected)
     void runBatch(patches, `Cleared ${plural(patches.length - kept)}${kept ? ` · kept ${kept} with an actual count` : ''}`)
   }
+  // Last week's plan → this window (Decision 7). The server builds and checks the patches; the toast
+  // says what it left alone, so a partial copy never looks like a complete one.
+  const copyWeek = async (withCounts: boolean, replace: boolean) => {
+    if (!data) return
+    try {
+      const r = await apiPost<CopyWeekResult>('/planner/copy-week', { from: addDays(data.start, -7), to: data.start, withCounts, replace })
+      await reload()
+      const notes = [
+        r.kept ? `${r.kept} already planned, left as is` : '',
+        r.past ? `${r.past} on past days skipped` : '',
+        r.notInPlan ? `${r.notInPlan} for products with no open orders skipped` : '',
+        r.skipped.length ? `${r.skipped.length} refused (person left or step unticked)` : '',
+      ].filter(Boolean)
+      setToast(`Copied ${plural(r.applied)} from last week${notes.length ? ` · ${notes.join(' · ')}` : ''}`)
+    } catch (e) { setErr(errorText(e)) }
+  }
+  const windowEmpty = !!data && !data.products.some(r => r.steps.some(s => s.on && s.cells.some(hasWork)))
 ```
 
 Replace the keyboard effect with one that also handles Ctrl/Cmd+C and Delete/Backspace, plus a `paste` listener. The page cannot read the clipboard on its own, so paste arrives as an event. If the text is exactly what MFlow copied, paste with people; anything else is a spreadsheet block, counts only.
@@ -2795,7 +3007,20 @@ Replace the keyboard effect with one that also handles Ctrl/Cmd+C and Delete/Bac
 
 JSX changes:
 - `onCellClick={onCellClick}` on `<PlanGrid>`.
-- In the date bar, before the "‹" button: `<CopyDay key={data.start} dates={data.dates} today={data.today} onCopy={(f, t, c) => f === t ? setToast('Pick two different days') : void runBatch(copyDayPatches(data.products, f, t, c), \`Copied assignments from ${fmtDayMonth(f)} to ${fmtDayMonth(t)}${c ? ' with counts' : ' (people only)'}\`)} />`
+- In the date bar, before the "‹" button: `<CopyPlan key={data.start} start={data.start} dates={data.dates} today={data.today} onCopyWeek={(c, r) => void copyWeek(c, r)} onCopyDay={(f, t, c) => f === t ? setToast('Pick two different days') : void runBatch(copyDayPatches(data.products, f, t, c), \`Copied assignments from ${fmtDayMonth(f)} to ${fmtDayMonth(t)}${c ? ' with counts' : ' (people only)'}\`)} />`
+- Directly above the date bar, the weekly starting point. It shows only when nothing is planned in this window yet and last week had a plan, so it disappears as soon as the copy (or any typing) lands:
+
+```tsx
+        {windowEmpty && data.lastWeekHasPlan && (
+          <Card className="mb-2.5 flex flex-wrap items-center gap-3 px-4 py-3 print:hidden">
+            <span className="text-sm">
+              <b>Nothing planned for {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} yet.</b>{' '}
+              <span className="text-ink-faint">Start from last week's plan and edit what changed.</span>
+            </span>
+            <button type="button" className={`${btnPrimary} ml-auto`} onClick={() => void copyWeek(true, false)}>Copy last week's plan</button>
+          </Card>
+        )}
+```
 - Before the toast:
 
 ```tsx
@@ -2819,7 +3044,7 @@ Expected: tests PASS, build succeeds.
 
 ```bash
 git add frontend/package.json frontend/package-lock.json frontend/src/planner
-git commit -m "feat(planner): spreadsheet bulk entry — select, copy/paste (Excel), assign, clear, copy a day"
+git commit -m "feat(planner): spreadsheet bulk entry — select, copy/paste (Excel), assign, clear, copy a day, copy last week"
 ```
 
 ---
@@ -2841,11 +3066,12 @@ git commit -m "feat(planner): spreadsheet bulk entry — select, copy/paste (Exc
 
 ```tsx
 import { useState } from 'react'
+import Card from '../ui/Card'
 import type { AttentionGroup, AttentionKey, Sev } from './types'
+import { btn as small } from './ui'
 
 const EDGE: Record<Sev, string> = { bad: 'border-l-bad', warn: 'border-l-warn', info: 'border-l-accent' }
 const NUM: Record<Sev, string> = { bad: 'text-bad', warn: 'text-warn', info: 'text-accent-ink' }
-const small = 'rounded-md border border-line bg-surface px-1.5 py-px text-[11px] font-semibold text-ink-soft'
 
 interface Props {
   groups: AttentionGroup[]; active: AttentionKey | null
@@ -2857,13 +3083,13 @@ interface Props {
 export default function AttentionStrip({ groups, active, onFilter, onJump, onSeen }: Props) {
   const [more, setMore] = useState<Set<AttentionKey>>(new Set())
   if (!groups.length) {
-    return <section className="rounded-2xl border border-line bg-surface px-4 py-3.5 text-sm font-semibold text-good-ink print:hidden">✓ Nothing needs attention. Every order is covered and every past day has its actual count.</section>
+    return <Card className="px-4 py-3.5 text-sm font-bold text-good-ink print:hidden">✓ Nothing needs attention. Every order is covered and every past day has its actual count.</Card>
   }
   return (
-    <section aria-label="Needs attention" className="flex flex-col gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5 print:hidden">
+    <Card aria-label="Needs attention" className="flex flex-col gap-3 px-4 py-3.5 print:hidden">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-display text-lg font-semibold">Needs attention</h2>
-        <span className="text-[13px] text-ink-soft">Worked out from this plan, attendance and Sales Orders · click a line to jump to the product</span>
+        <h2 className="font-display text-lg font-bold tracking-tight">Needs attention</h2>
+        <span className="text-xs text-ink-faint">Worked out from this plan, attendance and Sales Orders · click a line to jump to the product</span>
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-3">
         {groups.map(g => {
@@ -2895,7 +3121,7 @@ export default function AttentionStrip({ groups, active, onFilter, onJump, onSee
           )
         })}
       </div>
-    </section>
+    </Card>
   )
 }
 ```
@@ -2937,9 +3163,9 @@ JSX: below the header, add `<AttentionStrip groups={data.attention} active={stri
 
 ```tsx
         {stripFilter && (
-          <div className="mb-2.5 flex flex-wrap items-center gap-2 rounded-[10px] bg-accent-soft px-3 py-2 text-[13px] text-accent-ink print:hidden">
+          <div className="mb-2.5 flex flex-wrap items-center gap-2 rounded-xl bg-accent-soft px-3 py-2 text-xs text-accent-ink print:hidden">
             Showing only: <b>{data.attention.find(g => g.key === stripFilter)?.title ?? ''}</b> · {rows.length} product{rows.length === 1 ? '' : 's'}
-            <button type="button" className={`${btn} ml-auto px-2.5 py-1 text-xs`} onClick={() => setStripFilter(null)}>✕ Clear</button>
+            <button type="button" className={`${btn} ml-auto`} onClick={() => setStripFilter(null)}>✕ Clear</button>
           </div>
         )}
 ```
@@ -2976,6 +3202,7 @@ import { useEffect, useState } from 'react'
 import { apiGet } from '../api/client'
 import { STEP_LABEL, type DaySheetPerson, type DayTask } from './types'
 import { fmtDayMonth } from './dates'
+import { btnPrimary, field } from './ui'
 
 export function TaskLine({ t }: { t: DayTask }) {
   return (
@@ -3002,22 +3229,22 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
     <section>
       <div className="flex flex-wrap items-end justify-between gap-2.5">
         <div>
-          <h2 className="font-display text-lg font-semibold">Day sheet · {fmtDayMonth(date)} {date.slice(0, 4)}</h2>
-          <p className="text-[13px] text-ink-soft print:hidden">One card per person. Hand it out at the start of the shift.</p>
+          <h2 className="font-display text-lg font-bold tracking-tight">Day sheet · {fmtDayMonth(date)} {date.slice(0, 4)}</h2>
+          <p className="text-xs text-ink-faint print:hidden">One card per person. Hand it out at the start of the shift.</p>
         </div>
         <div className="flex gap-2 print:hidden">
-          <select className="rounded-[10px] border border-line bg-surface px-3 py-2 text-[13px] font-semibold" aria-label="Day" value={date} onChange={e => onDate(e.target.value)}>
+          <select className={field} aria-label="Day" value={date} onChange={e => onDate(e.target.value)}>
             {options.map(d => <option key={d} value={d}>{fmtDayMonth(d)}{d === today ? ' (today)' : ''}</option>)}
           </select>
-          <button type="button" className="rounded-[10px] bg-accent px-3 py-2 text-[13px] font-semibold text-white" onClick={() => window.print()}>Print day sheet</button>
+          <button type="button" className={btnPrimary} onClick={() => window.print()}>Print day sheet</button>
         </div>
       </div>
       {err && <p className="mt-2 text-xs text-bad">{err}</p>}
       {!people && !err && <p className="mt-3 text-sm text-ink-soft">Loading…</p>}
       <div className="mt-3.5 grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3.5">
         {people?.map(p => (
-          <div key={p.userId} className={`day-card flex min-w-0 flex-col gap-2 rounded-2xl border border-line bg-surface p-3.5 ${p.tasks.length ? '' : 'empty text-ink-faint'}`}>
-            <h3 className="m-0 flex justify-between gap-2 font-display text-base font-semibold">
+          <div key={p.userId} className={`day-card flex min-w-0 flex-col gap-2 rounded-2xl border border-line bg-surface p-3.5 shadow-sm backdrop-blur-lg ${p.tasks.length ? '' : 'empty text-ink-faint'}`}>
+            <h3 className="m-0 flex justify-between gap-2 font-display text-base font-bold">
               {p.name} <small className="font-sans text-xs font-medium text-ink-soft print:text-black">{p.tasks.length ? `${p.tasks.length} task${p.tasks.length > 1 ? 's' : ''}` : 'no work planned'}</small>
             </h3>
             {p.tasks.length > 0 && <ol className="m-0 flex list-decimal flex-col gap-1.5 pl-[18px] text-[13px]">{p.tasks.map((t, i) => <TaskLine key={i} t={t} />)}</ol>}
@@ -3066,6 +3293,7 @@ import { apiGet } from '../api/client'
 import type { DayTask } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { TaskLine } from './DaySheet'
+import { btn } from './ui'
 
 // A floor worker's own assignments for a day. Read-only; the server only ever returns the caller's.
 export default function MyDayPage() {
@@ -3079,21 +3307,20 @@ export default function MyDayPage() {
       .catch(() => { if (live) setErr('Could not load your day.') })
     return () => { live = false }
   }, [date])
-  const nav = 'rounded-[10px] border border-line bg-surface px-3 py-2 text-[13px] font-semibold'
   return (
     <div className="mx-auto flex max-w-md flex-col gap-3 px-4 py-5">
-      <h1 className="font-display text-2xl font-bold">My day</h1>
+      <h1 className="font-display text-xl font-bold tracking-tight">My day</h1>
       {date && (
         <div className="flex items-center gap-2">
-          <button type="button" className={nav} aria-label="Previous day" onClick={() => setDate(addDays(date, -1))}>‹</button>
-          <span className="flex-1 text-center font-display text-sm font-semibold">{fmtDayMonth(date)}</span>
-          <button type="button" className={nav} aria-label="Next day" onClick={() => setDate(addDays(date, 1))}>›</button>
+          <button type="button" className={btn} aria-label="Previous day" onClick={() => setDate(addDays(date, -1))}>‹</button>
+          <span className="flex-1 text-center font-display text-sm font-bold">{fmtDayMonth(date)}</span>
+          <button type="button" className={btn} aria-label="Next day" onClick={() => setDate(addDays(date, 1))}>›</button>
         </div>
       )}
       {err && <p className="text-xs text-bad">{err}</p>}
       {tasks && (tasks.length
-        ? <ol className="flex list-decimal flex-col gap-2 rounded-2xl border border-line bg-surface p-4 pl-8 text-sm">{tasks.map((t, i) => <TaskLine key={i} t={t} />)}</ol>
-        : <p className="rounded-2xl border border-line bg-surface p-4 text-sm text-ink-soft">Nothing planned for you on this day.</p>)}
+        ? <ol className="flex list-decimal flex-col gap-2 rounded-2xl border border-line bg-surface p-4 pl-8 text-sm shadow-sm backdrop-blur-lg">{tasks.map((t, i) => <TaskLine key={i} t={t} />)}</ol>
+        : <p className="rounded-2xl border border-line bg-surface p-4 text-sm text-ink-faint shadow-sm backdrop-blur-lg">Nothing planned for you on this day.</p>)}
     </div>
   )
 }
@@ -3157,7 +3384,7 @@ git commit -m "feat(planner): day sheet tab + worker My Day page"
 - `rows` memo: pass `condensed` (and add it to deps). With `condensed: true`, `visibleProducts` ignores search, filter and strip.
 - `isOpen`: `(s) => condensed || !!only || open.has(s)`.
 - `<PlanGrid condensed={condensed} …>`.
-- Toolbar: add `<button type="button" className="rounded-[10px] bg-accent px-3 py-2 text-[13px] font-semibold text-white print:hidden" onClick={printPlan}>Print plan</button>` at the right end of the toolbar row.
+- Toolbar: add `<button type="button" className={`${btnPrimary} print:hidden`} onClick={printPlan}>Print plan</button>` at the right end of the toolbar row.
 - Above the date bar: `<h2 className="hidden font-display text-lg font-semibold print:block">Task plan · {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} {data.dates[6].slice(0, 4)}</h2>`.
 
 - [ ] **Step 3: Hide app chrome in print.** In `AppShell.tsx`, add `print:hidden` to the sticky `<header …>` className, and to `<AmbientBlobs />` (or its root element).
@@ -3575,12 +3802,14 @@ Expected: tests PASS, build succeeds.
   3. Tick Mixing on a product: a row appears. Untick it after planning a future cell: a confirm appears, the future cell goes, and a past cell with an actual stays.
   4. Single click selects a cell. Double-click opens the editor. Planned + people + Done saves, and the cell colours green/yellow/red/dashed as the spec says. A future cell's editor has no "Actually done".
   5. Shift+click a 2×3 rectangle, Ctrl+C, click a cell elsewhere, Ctrl+V: cells paste with people, and the toast counts. Paste `10⇥20⏎30` (copy it from a text editor) at a cell: counts only. Paste onto the bottom-right cell: the toast says "didn't fit".
-  6. Assign people… to 3 selected cells (replace on, then off). Clear on a selection containing a past cell with an actual: the toast says "kept 1". Copy a day from yesterday to today, people only.
+  6. Assign people… to 3 selected cells (replace on, then off). Clear on a selection containing a past cell with an actual: the toast says "kept 1". The editor's Clear on a past cell with an actual also keeps the actual. Copy… → One day, from yesterday to today, people only.
   7. Needs Attention: Overdue, Due in 3 days, Actual counts not entered, and Today's staffing all appear. Clicking a heading filters ("Showing only … ✕ Clear"). Clicking a line jumps and expands. Create a new SO (or edit qty) in another tab, reload, and "Order changes" shows it. Mark seen removes it.
   8. Day sheet tab: one card per demo worker, with "with X" for shared cells. Print preview (`emulateMedia print`) hides empty cards and shows the sign lines.
   9. Print plan (print preview): only assigned days/steps/products, black and white, no app chrome.
   10. As `packer` (a demo worker cannot log in, so assign a real local packer to one cell first): `/task-planner` is not in the nav and the API returns 403. `/my-day` lists exactly their task.
-  11. SKU Catalog: the card's Our SKU field is a dropdown. "Add a new code…" with `ms ragi 500g` normalises to `MS-RAGI-500G` and saves. Typing an unknown code through the API is refused.
+  11. Copy last week: move the window one week ahead (›). The "Nothing planned … yet" banner appears. "Copy last week's plan" fills the same weekdays with last week's counts and people, never actuals, and the banner goes. Run Copy… → Last week again: the toast says "N already planned, left as is". Tick "Overwrite cells already planned" after editing one cell: it is restored. With the window starting before today, the toast reports the past days skipped.
+  12. Theme, in light **and** dark (toggle in the app header): the page matches the Dispatcher's title, pill buttons, inputs and cards. Scroll the grid both ways: the sticky header row and product column are opaque, no rows show through. The cell editor, Copy… menu, Colours legend and selection bar are opaque too.
+  13. SKU Catalog: the card's Our SKU field is a dropdown. "Add a new code…" with `ms ragi 500g` normalises to `MS-RAGI-500G` and saves. Typing an unknown code through the API is refused.
 
 Then purge: `npx ts-node src/seed-task-planner-demo.ts --purge`.
 
@@ -3594,7 +3823,8 @@ Then purge: `npx ts-node src/seed-task-planner-demo.ts --purge`.
   - demand (Task 4), coverage (Task 3), PlannerProduct ticks (Tasks 2, 8), PlanCell rules (Tasks 2, 7)
   - PlannerView (Tasks 2, 6, as a snapshot; Decision 2), permissions (Task 8)
   - strip groups (Tasks 5, 13), toolbar/filters/legend/date bar (Task 10), grid visuals (Task 10)
-  - cell editor (Task 11), bulk entry + batch endpoint (Tasks 7, 8, 12), day sheet (Task 14), print (Task 15)
+  - cell editor (Task 11), bulk entry + batch endpoint (Tasks 7, 8, 12), copy last week (Tasks 6–8, 12; Decision 7), day sheet (Task 14), print (Task 15)
+  - MFlow theme via `ui/` components and `planner/ui.ts` (Task 9 onward; Decision 8)
   - unmapped rows (Tasks 4, 10), the two catalog gaps (Tasks 16, 17)
 - **Deviations from the spec:** Decisions 1–6 at the top. Also, the demand read batches dispatched units (`dispatchedByPo`) instead of calling `getPoDispatchLines`/`dispatchedToPo` per PO. The attribution rule is the same, shared by delegation.
 - **Deferred:** none. Worker self-reporting, notifications and capacity stay out of scope per the spec.

@@ -7,7 +7,7 @@
   --canvas: #eef0f6; --surface: #ffffff; --surface-alt: #f6f6fb;
   --ink: #1b1b22; --ink-soft: #6a6b78; --ink-faint: #9a9aa8;
   --line: rgba(40,40,60,.13); --line-soft: rgba(40,40,60,.07);
-  --accent: #7c4fe0; --accent-soft: #ece3ff; --accent-ink: #4a2e99;
+  --accent: #7c4fe0; --accent-2: #d6478c; --accent-soft: #ece3ff; --accent-ink: #4a2e99;
   --good: #1faa63; --good-soft: #dff5e7; --good-ink: #137346;
   --warn: #d97a16; --warn-soft: #fcebd2;
   --bad: #e13f56; --bad-soft: #fbe1e5;
@@ -20,7 +20,7 @@
   --canvas: #0b0b12; --surface: #16161d; --surface-alt: #1c1c25;
   --ink: #f4f3fa; --ink-soft: #a8a6c0; --ink-faint: #6e6c87;
   --line: rgba(255,255,255,.1); --line-soft: rgba(255,255,255,.055);
-  --accent: #a45cff; --accent-soft: rgba(164,92,255,.16); --accent-ink: #d7c2ff;
+  --accent: #a45cff; --accent-2: #ec4899; --accent-soft: rgba(164,92,255,.16); --accent-ink: #d7c2ff;
   --good: #34c77b; --good-soft: rgba(52,199,123,.15); --good-ink: #7fe0ad;
   --warn: #f0a04b; --warn-soft: rgba(240,160,75,.15);
   --bad: #ff6b81; --bad-soft: rgba(255,107,129,.15);
@@ -30,7 +30,7 @@
   --canvas: #0b0b12; --surface: #16161d; --surface-alt: #1c1c25;
   --ink: #f4f3fa; --ink-soft: #a8a6c0; --ink-faint: #6e6c87;
   --line: rgba(255,255,255,.1); --line-soft: rgba(255,255,255,.055);
-  --accent: #a45cff; --accent-soft: rgba(164,92,255,.16); --accent-ink: #d7c2ff;
+  --accent: #a45cff; --accent-2: #ec4899; --accent-soft: rgba(164,92,255,.16); --accent-ink: #d7c2ff;
   --good: #34c77b; --good-soft: rgba(52,199,123,.15); --good-ink: #7fe0ad;
   --warn: #f0a04b; --warn-soft: rgba(240,160,75,.15);
   --bad: #ff6b81; --bad-soft: rgba(255,107,129,.15);
@@ -42,18 +42,28 @@ body { background: var(--canvas); color: var(--ink); font-family: var(--font-san
 .wrap { max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .mock-note { font-size: 12px; color: var(--ink-soft); background: var(--surface-alt); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; }
 header.top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
-h1 { font-family: var(--font-display); font-size: 26px; font-weight: 700; margin: 0; letter-spacing: -.01em; }
+h1 { font-family: var(--font-display); font-size: 20px; font-weight: 700; margin: 0; letter-spacing: -.02em; }
+[hidden] { display: none !important; }
 h2 { font: 600 18px var(--font-display); margin: 0; }
 .sub { color: var(--ink-soft); font-size: 13px; margin-top: 2px; }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.btn { font: 600 13px var(--font-sans); border-radius: 10px; padding: 8px 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
-.btn:hover { background: var(--surface-alt); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* Matches MFlow's ui/Button: rounded-full pills, 12px bold; primary = accent→accent-2 gradient. */
+.btn { font: 700 12px var(--font-sans); border-radius: 999px; padding: 6px 14px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-soft); cursor: pointer; }
+.btn:hover { border-color: var(--accent); color: var(--ink); }
+.btn.primary { background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-color: transparent; color: #fff; }
+input.btn, select.btn { border-radius: 8px; padding: 5px 8px; font-weight: 500; color: var(--ink); }
+/* Matches ui/SegmentedControl. */
+.seg { display: inline-flex; gap: 2px; background: var(--surface-alt); border-radius: 999px; padding: 4px; align-self: flex-start; }
+.seg button { font: 700 12px var(--font-sans); border: 0; background: none; color: var(--ink-soft); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.seg button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.cwbanner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; padding: 12px 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; }
+.cwbanner .muted { color: var(--ink-faint); }
+.cwbanner .btn { margin-left: auto; }
 .btn:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .range { font: 600 14px var(--font-display); padding: 0 6px; }
-.tabs { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 2px; }
-.tabs button { font: 600 13px var(--font-sans); border: 0; background: none; color: var(--ink-soft); padding: 7px 14px; border-radius: 9px; cursor: pointer; }
-.tabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.tabs { display: inline-flex; background: var(--surface-alt); border-radius: 999px; padding: 4px; gap: 2px; }
+.tabs button { font: 700 12px var(--font-sans); border: 0; background: none; color: var(--ink-soft); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
 /* The grid scrolls inside its own box (both ways) so the sticky date headers and product column stay in view. */
@@ -134,7 +144,7 @@ td.cell.sel { box-shadow: inset 0 0 0 2px var(--accent) !important; background: 
 .selbar .btn { padding: 6px 10px; font-size: 12px; }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 30; background: var(--ink); color: var(--surface); font-size: 13px; padding: 8px 14px; border-radius: 10px; max-width: calc(100vw - 32px); }
 .copyday { position: relative; }
-.cdpop { position: absolute; top: calc(100% + 6px); right: 0; left: auto; }
+.pop.cdpop { position: absolute; top: calc(100% + 6px); right: 0; left: auto; }
 .startpick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink-soft); }
 .startpick input { padding: 6px 8px; font-weight: 500; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -227,7 +237,7 @@ body.printing .flag { background: #000; }
 </style>
 
 <div class="wrap">
-  <div class="mock-note no-print">Mockup with example data. Products, Sales Orders and worker names are placeholders, not real records. Today is Thu 15; Tue and Wed are past. Any day, past or future, can be edited, and nothing has to be fully planned to save. On past days, enter what was actually done: anything short shows as ↻ behind and is counted against the dispatch targets, so you can re-plan it on today or later. Products are sorted by total units ordered, largest first, and start collapsed. Expand one to plan it. Filling/casing and dispatch are always on; tick mixing, batch-coding or stickering under a product only when it needs them (some example assignments appear when you tick). Click a cell to select it (Shift+click for a block, Ctrl/Cmd+click to add cells); double-click or Enter to edit. Ctrl/Cmd+C and Ctrl/Cmd+V copy and paste counts with people, and a block copied from Excel pastes as counts. Use the bar at the bottom to assign people to every selected cell, and ⧉ Copy a day to repeat yesterday's assignments.</div>
+  <div class="mock-note no-print">Mockup with example data. Products, Sales Orders and worker names are placeholders, not real records. Today is Thu 15; Tue and Wed are past. Any day, past or future, can be edited, and nothing has to be fully planned to save. On past days, enter what was actually done: anything short shows as ↻ behind and is counted against the dispatch targets, so you can re-plan it on today or later. Products are sorted by total units ordered, largest first, and start collapsed. Expand one to plan it. Filling/casing and dispatch are always on; tick mixing, batch-coding or stickering under a product only when it needs them (some example assignments appear when you tick). Click a cell to select it (Shift+click for a block, Ctrl/Cmd+click to add cells); double-click or Enter to edit. Ctrl/Cmd+C and Ctrl/Cmd+V copy and paste counts with people, and a block copied from Excel pastes as counts. Use the bar at the bottom to assign people to every selected cell. <b>⧉ Copy… → Last week</b> copies the 7 days before the window into it, same weekday to same weekday (people + counts, never actuals; already-planned cells are kept unless you tick Overwrite; days before today are skipped). To try it fresh, press › to go to next week: it is empty, so a banner offers last week's plan. This week also works: a few example cells sit in last week (Tue 6 – Mon 12), so you see the skipped-past-days and already-planned counts. In next week the copied cells carry a red outline only because no example order is due that week. <b>Copy… → One day</b> is the old copy-a-day.</div>
 
   <header class="top no-print">
     <div>
@@ -271,15 +281,24 @@ body.printing .flag { background: #000; }
       <button class="btn primary no-print" type="button" id="printPlan">Print plan</button>
     </div>
     <div class="banner no-print" id="banner" hidden></div>
+    <div class="cwbanner no-print" id="cwBanner" hidden>
+      <span><b id="cwbRange"></b> <span class="muted">Start from last week's plan and edit what changed.</span></span>
+      <button class="btn primary" type="button" id="cwbCopy">Copy last week's plan</button>
+    </div>
     <div class="datebar no-print" aria-label="Dates shown">
       <span class="datebar-l">Showing 7 days</span>
-        <span class="copyday"><button class="btn" type="button" id="copyDayBtn">⧉ Copy a day…</button>
-          <span class="pop cdpop" id="copyDayPop" hidden role="dialog" aria-label="Copy a day">
-            <span class="t">Copy one day's assignments to another</span>
-            <label class="f">From <select id="cdFrom" class="pick"></select></label>
-            <label class="f">To <select id="cdTo" class="pick"></select></label>
-            <label class="f" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="cdCounts"> Copy counts too (otherwise people only)</label>
-            <span class="row"><button class="btn" type="button" id="cdCancel">Cancel</button><button class="btn primary" type="button" id="cdApply">Copy</button></span>
+        <span class="copyday"><button class="btn" type="button" id="copyBtn" aria-expanded="false">⧉ Copy…</button>
+          <span class="pop cdpop" id="copyPop" hidden role="dialog" aria-label="Copy a plan" style="width:300px">
+            <span class="seg" role="tablist"><button type="button" role="tab" data-mode="week" aria-selected="true">Last week</button><button type="button" role="tab" data-mode="day" aria-selected="false">One day</button></span>
+            <span class="s" id="cwText" style="margin-top:0;line-height:1.5"></span>
+            <span id="cdDays" style="display:flex;flex-direction:column;gap:10px" hidden>
+              <label class="f">From <select id="cdFrom" class="pick"></select></label>
+              <label class="f">To <select id="cdTo" class="pick"></select></label>
+            </span>
+            <label class="f" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="cpCounts" checked> Copy counts too (otherwise people only)</label>
+            <label class="f" id="cwReplaceWrap" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="cwReplace"> Overwrite cells already planned</label>
+            <span class="s" style="margin-top:0">Actual counts are never copied.</span>
+            <span class="row"><button class="btn" type="button" id="cpCancel">Cancel</button><button class="btn primary" type="button" id="cpApply">Copy</button></span>
           </span></span>
         <button class="btn" type="button" id="prevWk" aria-label="Previous 7 days">‹</button>
         <label class="startpick">Start <input type="date" id="startDate" class="btn" aria-label="Plan start date"></label>
@@ -413,6 +432,13 @@ byName('Sharbati Atta 1kg').subs.find(s => s.n === 'Filling/Casing').cells[1] = 
 byName('Sharbati Atta 1kg').subs.find(s => s.n === 'Dispatch').cells[1] = { q: 100, done: null, w: ['Prakash'] };
 byName('Ragi Pancake Mix 250g').subs.find(s => s.n === 'Filling/Casing').cells[1] = { q: 150, done: 150, w: ['Deepa'] };
 byName('Ragi Pancake Mix 250g').subs.find(s => s.n === 'Dispatch').cells[1] = { q: 100, done: 0, w: ['Prakash'] };
+// Last week (days -7..-1) had a plan too, so "Copy… → Last week" has something to copy into this week.
+// All done in full, so they add no "behind" lines. Ragi Pancake's Mixing is unticked, so its copy is refused.
+// Jowar has nothing planned this week; Ragi Pancake's -3 lands on Sat 17, which is already planned (kept unless Overwrite).
+Object.assign(byName('Jowar Flour 500g').subs.find(s => s.n === 'Filling/Casing').cells, { [-6]: { q: 150, done: 150, w: ['Lakshmi'] }, [-5]: { q: 150, done: 150, w: ['Lakshmi', 'Anil'] } });
+Object.assign(byName('Jowar Flour 500g').subs.find(s => s.n === 'Dispatch').cells, { [-4]: { q: 300, done: 300, w: ['Prakash'] } });
+Object.assign(byName('Ragi Pancake Mix 250g').subs.find(s => s.n === 'Filling/Casing').cells, { [-6]: { q: 250, done: 250, w: ['Ramesh'] }, [-3]: { q: 250, done: 250, w: ['Ramesh', 'Deepa'] } });
+Object.assign(byName('Ragi Pancake Mix 250g').subs.find(s => s.n === 'Mixing').cells, { [-7]: { q: 500, done: 500, w: ['Imran'] } });
 // Today, part-way through the shift: 80 of 200 filled so far.
 byName('Sharbati Atta 1kg').subs.find(s => s.n === 'Filling/Casing').cells[TODAY].done = 80;
 
@@ -563,6 +589,7 @@ function renderGrid(condensed = false) {
   document.getElementById('summary').textContent = `${TASKS.length} products this week · ${totalShort} still short · showing ${shown}`;
   if (!condensed) renderStrip(groups);
   renderBanner(shown);
+  if (!condensed) renderCopyBanner();
 }
 
 // ---- "Needs attention" strip: every line is computed from the plan, nothing generated.
@@ -867,19 +894,33 @@ document.getElementById('asApply').addEventListener('click', () => {
   toast(`${replace ? 'Set' : 'Added'} ${assignDraft.join(', ') || 'nobody'} on ${SEL.size} cell${SEL.size === 1 ? '' : 's'}`);
 });
 
-// Copy a whole day's assignments onto another day (people always; counts optional). Never copies actuals.
-const cdPop = document.getElementById('copyDayPop');
-document.getElementById('copyDayBtn').addEventListener('click', () => {
+// ---- Copy… : last week (the 7 days before the window → the window, same weekday to same weekday), or one day.
+// Both copy people always, counts optionally, and NEVER actuals. In the app "Last week" runs on the server
+// through the same per-cell checks as any edit; here those checks are the step tick and the past-day rule.
+const cpPop = document.getElementById('copyPop');
+let cpMode = 'week';
+function setCpMode(m) {
+  cpMode = m;
+  cpPop.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-selected', b.dataset.mode === m));
+  document.getElementById('cwText').hidden = m !== 'week';
+  document.getElementById('cwReplaceWrap').hidden = m !== 'week';
+  document.getElementById('cdDays').hidden = m !== 'day';
+}
+document.getElementById('copyBtn').addEventListener('click', e => {
   const opts = COLS.map(i => `<option value="${i}">${labM(i)}${i === TODAY ? ' (today)' : ''}</option>`).join('');
   document.getElementById('cdFrom').innerHTML = opts; document.getElementById('cdTo').innerHTML = opts;
   document.getElementById('cdFrom').value = COLS.includes(TODAY - 1) ? TODAY - 1 : COLS[0];
   document.getElementById('cdTo').value = COLS.includes(TODAY) ? TODAY : COLS[1];
-  cdPop.hidden = !cdPop.hidden;
+  document.getElementById('cwText').innerHTML = `Copy the plan of <b>${labM(START - 7)} – ${labM(START - 1)}</b> into <b>${labM(COLS[0])} – ${labM(COLS[6])}</b>, same weekday to same weekday. Days before today are skipped.`;
+  setCpMode(cpMode);
+  cpPop.hidden = !cpPop.hidden; e.currentTarget.setAttribute('aria-expanded', !cpPop.hidden);
 });
-document.getElementById('cdCancel').addEventListener('click', () => { cdPop.hidden = true; });
-document.getElementById('cdApply').addEventListener('click', () => {
+cpPop.addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) setCpMode(b.dataset.mode); });
+document.getElementById('cpCancel').addEventListener('click', () => { cpPop.hidden = true; });
+document.getElementById('cpApply').addEventListener('click', () => {
+  const withCounts = document.getElementById('cpCounts').checked;
+  if (cpMode === 'week') { cpPop.hidden = true; copyWeek(withCounts, document.getElementById('cwReplace').checked); return; }
   const from = +document.getElementById('cdFrom').value, to = +document.getElementById('cdTo').value;
-  const withCounts = document.getElementById('cdCounts').checked;
   if (from === to) { toast('Pick two different days'); return; }
   let n = 0;
   TASKS.forEach(t => t.subs.forEach(s => {
@@ -888,9 +929,41 @@ document.getElementById('cdApply').addEventListener('click', () => {
     c.w = [...src.w]; if (withCounts) c.q = src.q;
     s.cells[to] = c; n++;
   }));
-  cdPop.hidden = true; renderGrid(); renderSheet();
+  cpPop.hidden = true; renderGrid(); renderSheet();
   toast(`Copied ${n} assignment${n === 1 ? '' : 's'} from ${labM(from)} to ${labM(to)}${withCounts ? ' with counts' : ' (people only)'}`);
 });
+
+function copyWeek(withCounts, replace) {
+  let applied = 0, kept = 0, past = 0, refused = 0;
+  TASKS.forEach(t => t.subs.forEach(s => {
+    for (let d = START - 7; d < START; d++) {
+      const src = s.cells[d];
+      if (!hasCell(src) || (!withCounts && !src.w.length)) continue;     // nothing to copy
+      const to = d + 7;
+      if (to < TODAY) { past++; continue; }                               // would only raise "actual not entered"
+      if (!s.on) { refused++; continue; }                                 // step no longer ticked on this product
+      const cur = s.cells[to];
+      if (hasCell(cur) && !replace) { kept++; continue; }                 // already planned: left as is
+      const c = cur || { q: 0, done: null, w: [] };                       // an existing actual stays untouched
+      c.w = [...src.w]; if (withCounts) c.q = src.q;
+      s.cells[to] = c; applied++;
+    }
+  }));
+  // Expand what got a plan, so the copy is visible straight away.
+  TASKS.forEach((t, ti) => { if (t.subs.some(s => s.on && COLS.some(d => hasCell(s.cells[d])))) open.add(ti); });
+  renderGrid(); renderSheet();
+  const notes = [kept && `${kept} already planned, left as is`, past && `${past} on past days skipped`, refused && `${refused} refused (step unticked)`].filter(Boolean);
+  toast(`Copied ${applied} cell${applied === 1 ? '' : 's'} from last week${notes.length ? ' · ' + notes.join(' · ') : ''}`);
+}
+// Offer last week's plan when this window has none yet.
+function renderCopyBanner() {
+  const empty = !TASKS.some(t => t.subs.some(s => s.on && COLS.some(d => hasCell(s.cells[d]))));
+  const lastWeek = TASKS.some(t => t.subs.some(s => Object.keys(s.cells).some(d => +d >= START - 7 && +d < START && hasCell(s.cells[d]))));
+  const el = document.getElementById('cwBanner');
+  el.hidden = !(empty && lastWeek);
+  document.getElementById('cwbRange').textContent = `Nothing planned for ${labM(COLS[0])} – ${labM(COLS[6])} yet.`;
+}
+document.getElementById('cwbCopy').addEventListener('click', () => copyWeek(true, false));
 
 // ---- day sheet (same data, read by person)
 const sel = document.getElementById('sheetDay');
