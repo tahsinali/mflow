@@ -1094,7 +1094,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   for (const list of cellsOf.values()) list.sort((a, b) => a.date.localeCompare(b.date))
   const inWindow = (c: CellDto) => c.date >= dates[0] && c.date <= dates[dates.length - 1]
 
-  const built = demand.map(r => {
+  const rows: PlannerRowDto[] = demand.map(r => {
     const p = products.get(r.ourSku)
     const packSizeGrams: number | null = p?.packSizeGrams ?? r.packSizeGrams
     const requiredUnits = r.sos.reduce((a, s) => a + s.remainingUnits, 0)
@@ -1112,20 +1112,18 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     })
     const dated = r.sos.map(s => s.target).filter((t): t is string => !!t).sort()
     return {
-      r, steps, row: {
-        ourSku: r.ourSku, displayName: nameFor(r, p), inCatalog: r.inCatalog, packSizeGrams, requiredUnits,
-        requiredKg: packSizeGrams ? Math.round(requiredUnits * packSizeGrams / 100) / 10 : null,
-        sos: r.sos.map(s => ({ key: s.key, brand: s.brand, soCode: s.soCode, units: s.remainingUnits, target: s.target, missed: !!s.target && s.target < today })),
-        steps: steps.map(({ all, ...s }) => ({ ...s, cells: all.filter(inWindow) })),
-        shortSteps: steps.filter(s => s.short).map(s => s.step),
-        firstTarget: dated[0] ?? null, lastTarget: dated[dated.length - 1] ?? null,
-        behind: steps.some(s => s.on && (s.behindUnits > 0 || s.missingActuals > 0)),
-      } as PlannerRowDto,
+      ourSku: r.ourSku, displayName: nameFor(r, p), inCatalog: r.inCatalog, packSizeGrams, requiredUnits,
+      requiredKg: packSizeGrams ? Math.round(requiredUnits * packSizeGrams / 100) / 10 : null,
+      sos: r.sos.map(s => ({ key: s.key, brand: s.brand, soCode: s.soCode, units: s.remainingUnits, target: s.target, missed: !!s.target && s.target < today })),
+      steps: steps.map(({ all, ...s }) => ({ ...s, cells: all.filter(inWindow) })),
+      shortSteps: steps.filter(s => s.short).map(s => s.step),
+      firstTarget: dated[0] ?? null, lastTarget: dated[dated.length - 1] ?? null,
+      behind: steps.some(s => s.on && (s.behindUnits > 0 || s.missingActuals > 0)),
     }
   })
-  built.sort((a, b) => b.row.requiredUnits - a.row.requiredUnits || a.row.displayName.localeCompare(b.row.displayName))
+  rows.sort((a, b) => b.requiredUnits - a.requiredUnits || a.displayName.localeCompare(b.displayName))
 
-  return { today, start: from, dates, people, products: built.map(b => b.row), lastWeekHasPlan: !!lastWeek }
+  return { today, start: from, dates, people, products: rows, lastWeekHasPlan: !!lastWeek }
 }
 
 // One card per person for a date. Everyone on the roster appears (on screen); onlyUid = a worker's own sheet.
