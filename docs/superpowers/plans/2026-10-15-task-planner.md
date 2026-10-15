@@ -43,7 +43,8 @@
 11. **People not in MFlow** (added 2026-10-15, built directly — code is the reference). Temporary / contract labour is assigned by typed name, stored in `PlanCell.assignees` as `name:<Name>` next to uids, so copy / paste / undo / copy-week carry it unchanged. Never roster-checked; normalised (spaces collapsed, ≤ 40 chars); a typed name equal to an employee's picks the employee. The GET returns `guests` (such names used in the last 60 days) so the picker offers them again; the day sheet gives each a card marked "not in MFlow". No My Day page (no login). Shared `planner/PersonPicker.tsx` in the editor and Assign people….
 12. **One copy control** (decided 2026-10-15; the empty-week banner is dropped). "⧉ Copy last week…" in the date bar is the only place; it is highlighted (primary style) while this week is empty and last week has a plan. The date bar is `relative z-40`: its backdrop blur creates a stacking context, and without it the options box opened under the grid.
 
-13. **No per-order chips under the product name** (decided 2026-10-15: they made rows too wide). The target flags in the day columns carry client · units · date. Only orders with no dispatch date (no flag) get one short line: "+ N orders with no date (U units: brands)".
+13. **No per-order chips under the product name** (decided 2026-10-15: they made rows too wide). The target flags in the day columns carry client · units · date.
+15. **Undated orders are left out entirely** (decided 2026-10-15, supersedes Decision 6): `openDemand` only reads Sales Orders with a `dispatchTargetDate`. In prod on 2026-10-15 that was 12 of 147 open SOs, all emailed MOKSH POs stuck in review since Aug–Sep (expiry not parsed, never reviewed).
 14. **Landing page:** plant_manager, ops_manager and supervisor open on `/task-planner` (`nav/roleLanding.ts`).
 
 ## Global Constraints

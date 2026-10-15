@@ -55,15 +55,14 @@ test('buffering / completed excluded; fully dispatched lines drop out', async ()
   expect(await openDemand(ORG, TZ)).toEqual([])
 })
 
-test('undated SO and IST date keys', async () => {
+test('undated SOs are left out entirely; IST date keys', async () => {
   await connectDB()
-  await map('G-BLR', 'S1', 'MS-A')
-  await draft({ poNumber: 'PO-U', lines: [{ clientSku: 'S1', qty: 5 }] })                                                // no date
+  await map('G-BLR', 'S1', 'MS-A'); await map('G-BLR', 'S7', 'MS-ONLY-UNDATED')
+  await draft({ poNumber: 'PO-U', lines: [{ clientSku: 'S1', qty: 5 }, { clientSku: 'S7', qty: 9 }] })                 // no date
   await draft({ poNumber: 'PO-L', dispatchTargetDate: new Date('2026-10-15T18:30:00Z'), lines: [{ clientSku: 'S1', qty: 5 }] }) // = 00:00 IST 16th
-  const sos = (await openDemand(ORG, TZ))[0].sos
-  const byPo = (t: string | null) => sos.find(s => s.target === t)
-  expect(byPo(null)?.soCode).toBe('—')
-  expect(byPo('2026-10-16')).toBeTruthy()
+  const rows = await openDemand(ORG, TZ)
+  expect(rows.map(r => r.ourSku)).toEqual(['MS-A'])          // a product with only undated orders drops off
+  expect(rows[0].sos.map(s => [s.target, s.remainingUnits])).toEqual([['2026-10-16', 5]])
 })
 
 test('ensurePlannerProducts creates lazily with the most common label and never overwrites', async () => {

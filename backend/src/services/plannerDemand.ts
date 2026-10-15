@@ -12,6 +12,9 @@ import { shortNameMap } from './clientShortNames'
 // Open = review|created (same as the Demand Dashboard). NOT only 'created' — "Create" just builds
 // production jobs, which the planner ignores, and most orders stay in review. 'buffering' is a 60-min
 // inbound hold, excluded until it settles.
+// Only orders with a dispatch date count (Tahsin, 2026-10-15: "we only need to show items with clear due
+// dates"). An undated order is one still waiting in review — e.g. an emailed PO whose expiry date could not
+// be read — and is left out of demand, coverage and copy-last-week until someone sets its date.
 export const OPEN_SO_STATUSES = ['review', 'created'] as const
 
 export interface SoDemand {
@@ -33,7 +36,7 @@ export interface ProductDemand {
 }
 
 export async function openDemand(orgId: string, tz: string): Promise<ProductDemand[]> {
-  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] } })
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null } })
   if (!drafts.length) return []
   const members = drafts.flatMap(d => memberPosFromDraft(d).map(m => ({ draft: d, poNumber: m.poNumber, clientGstin: m.clientGstin })))
   const skus = new Set<string>()
