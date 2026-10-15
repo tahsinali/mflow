@@ -6,7 +6,7 @@ import { OPTIONAL_STEPS, STEP_LABEL, type Person, type PlannerRow, type Step } f
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
 import { cellTone, TONE_CLASS } from './cellTone'
 import { cellKey, cellOf, hasWork, personName, shownDates, shownSteps } from './view'
-import { btn, chip, eyebrow } from './ui'
+import { btn, eyebrow } from './ui'
 
 export interface PlanGridProps {
   rows: PlannerRow[]; dates: string[]; today: string; people: Person[]
@@ -55,6 +55,7 @@ export default function PlanGrid(p: PlanGridProps) {
 function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerRow; days: string[]; open: boolean; who: (u: string) => string }) {
   const steps = shownSteps(r, open, p.condensed, days)
   const shortList = r.shortSteps.map(s => STEP_LABEL[s].toLowerCase()).join(', ')
+  const undated = r.sos.filter(s => !s.target)
   return (
     // One <tbody> per product so print can keep a product on one page (break-inside: avoid).
     <tbody id={`p-${r.ourSku}`} className="planner-product">
@@ -81,13 +82,13 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
                   </span>
                 )}
               </div>
-              <div className="flex flex-wrap gap-1">
-                {r.sos.map(s => (
-                  <span key={s.key} className={chip}>
-                    {s.brand} · {s.units} · {s.target ? `due ${fmtDay(s.target)}` : 'no date'}
-                  </span>
-                ))}
-              </div>
+              {/* Orders show as target flags in the day columns. Only an order with NO dispatch date has
+                  no flag, so it is the one thing listed here (Tahsin 2026-10-15: per-order chips made rows too wide). */}
+              {undated.length > 0 && (
+                <div className="text-[11px] text-ink-faint">
+                  + {undated.length} order{undated.length === 1 ? '' : 's'} with no date ({undated.reduce((a, s) => a + s.units, 0).toLocaleString('en-IN')} units: {undated.map(s => s.brand).join(', ')})
+                </div>
+              )}
               {open && r.inCatalog && !p.condensed && (
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-soft print:hidden">
                   <span>Also needs:</span>

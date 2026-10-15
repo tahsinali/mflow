@@ -553,7 +553,6 @@ function renderGrid(condensed = false) {
       <button class="caret no-print" data-open="${ti}" aria-expanded="${isOpen}" aria-label="${isOpen ? 'Collapse' : 'Expand'} ${esc(t.name)}">${isOpen ? '▾' : '▸'}</button>
       <div class="phead"><div class="pname">${esc(t.name)}</div>
       <div class="pmeta">${why}<span class="chip">${r} units · ${(r * t.kgPer).toLocaleString('en-IN')} kg</span>${status}</div>
-      <div class="pmeta">${t.sos.map(s => `<span class="chip so">${esc(s[0])} · ${s[2]} · due ${lab(s[3])}</span>`).join('')}</div>
       ${isOpen ? `<div class="opts no-print"><span>Also needs:</span>${opts}</div>` : ''}</div></td>`;
     COLS.forEach(i => { if (!showDay(i)) return;
       const n = t.subs.filter(s => s.on && hasCell(s.cells[i])).length;

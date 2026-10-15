@@ -10,5 +10,4 @@ export const field = 'rounded-lg border border-line bg-surface px-2 py-1 text-xs
 export const numField = 'rounded-lg border border-line bg-surface-solid px-2.5 py-1.5 font-mono text-base font-bold text-ink'
 export const eyebrow = 'text-[11px] font-bold uppercase tracking-wide text-ink-faint'
 export const popover = 'rounded-2xl border border-line bg-surface-solid text-ink shadow-xl'
-export const chip = 'whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-[11px] font-semibold text-ink-soft'
 export const personChip = 'rounded-full bg-accent-soft px-2.5 py-1 text-xs font-bold text-accent-ink'
