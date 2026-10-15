@@ -4,7 +4,7 @@
 
 **Goal:** A daily work plan for packing-side steps: for each catalog product (`ourSku`) with open Sales Orders, who does which sub-task on which day, how many units, and what was actually done.
 
-**Architecture:** Three new `orgId`-scoped collections (`PlannerProduct`, `PlanCell`, `PlannerView`) behind one router, `/api/planner`. Server-side services do all the arithmetic: demand from open Sales Orders, coverage per step, the Needs Attention groups and the day sheet. Pure functions get unit tests and the routes get supertest contract tests. The frontend is a thin React page under `frontend/src/planner/` that renders the server's answer and re-fetches after every save. Spreadsheet-style bulk entry (select, copy/paste including from Excel, assign to a selection, copy a day) is pure client maths in `planner/bulk.ts`, tested with a new frontend vitest. Every bulk action becomes one request to a batch endpoint that shares the single-cell checks. Two catalog fixes ride along: the "Our SKU code" dropdown, and copying a sibling GSTIN's mapping at ingestion.
+**Architecture:** Two new `orgId`-scoped collections (`PlannerProduct`, `PlanCell`) behind one router, `/api/planner`. Server-side services do all the arithmetic: demand from open Sales Orders, coverage per step and the day sheet. Pure functions get unit tests and the routes get supertest contract tests. The frontend is a thin React page under `frontend/src/planner/` that renders the server's answer and re-fetches after every save. Spreadsheet-style bulk entry (select, copy/paste including from Excel, assign to a selection, copy a day) is pure client maths in `planner/bulk.ts`, tested with a new frontend vitest. Every bulk action becomes one request to a batch endpoint that shares the single-cell checks. Two catalog fixes ride along: the "Our SKU code" dropdown, and copying a sibling GSTIN's mapping at ingestion.
 
 **Tech Stack:** Express 5 + Mongoose + vitest/supertest (backend); React 19 + Vite + Tailwind v4 (frontend).
 
@@ -15,7 +15,7 @@
 1. **Coverage vs. "remaining units".** The spec's demand is *remaining* = ordered − dispatched. If past actuals also counted in full, units already shipped would be counted twice. Rule:
    - **Dispatch step:** count only the plan from today onward. Past dispatches are already subtracted through Challans, so any SO with remaining > 0 whose target has passed is **Overdue / missed**.
    - **Other steps:** credit = max(0, Σ past counted units since the product's earliest open SO was received − units already dispatched on those open SOs) + the plan from today onward.
-2. **`PlannerView` stores a snapshot** `seen: [{ key, units, target }]` as well as `lastOpenedAt`. Nothing else in the app records that an SO's dispatch date moved, so "Date moved" can't be worked out from `lastOpenedAt` alone. Changes stay listed until "Mark seen" or "Mark all seen". The first time someone opens the planner, the snapshot is taken from the current orders, so nothing shows as changed.
+2. **Needs Attention is DEFERRED** (decided 2026-10-15): the team learns the grid first; the strip comes back later. Out of this build: Task 5 (`plannerAttention.ts`), Task 13 (`AttentionStrip.tsx`), the `PlannerView` model (the per-user order snapshot behind "Order changes since last plan") and `POST /seen`. Their designs stay below, marked DEFERRED, so bringing it back is one defined slice. What stays: the grid's own signals ("Still short" / "Due in next 3 days" / "Behind or missing actuals" filters, the not-fully-planned icon, missed-target flags, cell colours). The mockup keeps the strip in its code with `hidden` on it.
 3. **"Not in catalog" rows are read-only.** They show demand and link to SKU Catalog. Cells are keyed by `ourSku`, so a plan typed against a placeholder key would be orphaned the moment the mapping is fixed.
 4. **Unticking an optional step** deletes that step's cells for **today and later** and **keeps past cells** (their actual counts are history). The mockup deleted all of them. The UI asks for confirmation first.
 5. **People** = enrolled workers (`enrolledWorkers`: on the wage register with a `joinedOn`) who were employed on a date in the window. Assignees are validated against that roster for the cell's date.
@@ -62,17 +62,17 @@
 
 Backend (all under `backend/src/`):
 - `services/dispatchOps.ts` (modify): add a batched `dispatchedByPo` and make `dispatchedToPo` delegate to it, so there is one attribution rule.
-- `models/PlannerProduct.ts`, `models/PlanCell.ts`, `models/PlannerView.ts` (create).
+- `models/PlannerProduct.ts`, `models/PlanCell.ts` (create). (`models/PlannerView.ts`: DEFERRED with Needs Attention, Decision 2.)
 - `services/plannerMath.ts` (create): pure step constants, date keys, coverage, behind/missing.
 - `services/plannerDemand.ts` (create): open SOs → product demand rows. Creates `PlannerProduct` rows lazily.
-- `services/plannerAttention.ts` (create): pure Needs Attention groups + order-change diff.
+- `services/plannerAttention.ts`: DEFERRED (Decision 2).
 - `services/plannerBoard.ts` (create): assembles the GET response, the roster, the day sheet and mark-seen.
 - `services/plannerCells.ts` (create): one partial-patch engine behind the single-cell PUT, the bulk `POST /cells/batch` and `POST /copy-week`.
 - `routes/planner.ts` (create) + mount in `app.ts`.
 - `routes/skuCatalog.ts` (modify): `GET /our-skus`, normalise `ourSku`, refuse unknown codes unless `newOurSku: true`.
 - `services/skuDetermination.ts` (modify): copy a confirmed sibling-GSTIN mapping.
 - `seed-task-planner-demo.ts` (create): local data for verifier-ui.
-- Tests: `test-dispatched-by-po.ts`, `test-planner-math.ts`, `test-planner-demand.ts`, `test-planner-attention.ts`, `test-planner-board.ts`, `test-planner-cells.ts`, `test-planner-routes.ts`, `test-sku-catalog-our-sku.ts`, `test-sku-sibling-copy.ts`.
+- Tests: `test-dispatched-by-po.ts`, `test-planner-math.ts`, `test-planner-demand.ts`, `test-planner-board.ts`, `test-planner-cells.ts`, `test-planner-routes.ts`, `test-sku-catalog-our-sku.ts`, `test-sku-sibling-copy.ts`.
 
 Frontend (under `frontend/src/`):
 - `planner/types.ts`, `planner/dates.ts`, `planner/cellTone.ts`, `planner/view.ts`: shared types and pure view helpers.
@@ -82,14 +82,14 @@ Frontend (under `frontend/src/`):
 - `planner/PlanGrid.tsx`: table.
 - `planner/CellEditor.tsx`: popover.
 - `planner/SelectionBar.tsx`, `planner/CopyPlan.tsx` (copy a day / copy last week): bulk-entry UI.
-- `planner/AttentionStrip.tsx`.
+- `planner/AttentionStrip.tsx`: DEFERRED (Decision 2).
 - `planner/DaySheet.tsx`, `planner/MyDayPage.tsx`.
 - `planner/planner.css`: flags + print rules.
 - `App.tsx`, `nav/navItems.ts`, `components/AppShell.tsx` (modify: routes, nav, `print:hidden` on chrome).
 - `package.json`: vitest devDependency + `npm test` (the first frontend test runner; pure tests only).
 - `catalog/OurSkuPicker.tsx` (create) + `catalog/SkuCatalogPage.tsx` (modify).
 
-Slices (review stops): **A** Tasks 1–8 data model + API (incl. batch endpoint) · **B** Tasks 9–10 grid · **C** Tasks 11–12 cell editor + bulk entry · **D** Tasks 13–15 Needs Attention, day sheet, print · **E** Tasks 16–17 catalog gaps · **F** Task 18 seed + verify.
+Slices (review stops): **A** Tasks 1–8 data model + API (incl. batch endpoint) · **B** Tasks 9–10 grid · **C** Tasks 11–12 cell editor + bulk entry · **D** Tasks 14–15 day sheet, print (Task 13 deferred) · **E** Tasks 16–17 catalog gaps · **F** Task 18 seed + verify.
 
 ---
 
@@ -213,11 +213,11 @@ git commit -m "refactor(dispatch): batched dispatchedByPo; dispatchedToPo delega
 ### Task 2: Planner models
 
 **Files:**
-- Create: `backend/src/models/PlannerProduct.ts`, `backend/src/models/PlanCell.ts`, `backend/src/models/PlannerView.ts`
+- Create: `backend/src/models/PlannerProduct.ts`, `backend/src/models/PlanCell.ts`
 - Test: covered by Tasks 4–7, which write through these models. This task ends with the `tsc` check below.
 
 **Interfaces:**
-- Produces: default-exported Mongoose models `PlannerProduct`, `PlanCell`, `PlannerView` with the fields below.
+- Produces: default-exported Mongoose models `PlannerProduct`, `PlanCell` with the fields below.
 
 - [ ] **Step 1: Create `PlannerProduct.ts`**
 
@@ -267,7 +267,7 @@ PlanCellSchema.index({ orgId: 1, date: 1 })          // day sheet
 export default mongoose.model('PlanCell', PlanCellSchema)
 ```
 
-- [ ] **Step 3: Create `PlannerView.ts`**
+- [ ] **Step 3: DEFERRED (Decision 2) — do not create `PlannerView.ts`.** Kept here for when Needs Attention returns.
 
 ```ts
 import mongoose from 'mongoose'
@@ -302,8 +302,8 @@ Expected: no errors.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add backend/src/models/PlannerProduct.ts backend/src/models/PlanCell.ts backend/src/models/PlannerView.ts
-git commit -m "feat(planner): PlannerProduct, PlanCell, PlannerView models"
+git add backend/src/models/PlannerProduct.ts backend/src/models/PlanCell.ts
+git commit -m "feat(planner): PlannerProduct, PlanCell models"
 ```
 
 ### Task 3: Pure planner maths
@@ -712,7 +712,9 @@ git add backend/src/services/plannerDemand.ts backend/src/test-planner-demand.ts
 git commit -m "feat(planner): open-SO demand grouped by catalog code"
 ```
 
-### Task 5: Needs Attention groups and order-change diff (pure)
+### Task 5: DEFERRED (Decision 2) — Needs Attention groups and order-change diff (pure)
+
+> **Do not build in this round.** Kept as the design for when the strip returns. Task 6 no longer consumes it.
 
 **Files:**
 - Create: `backend/src/services/plannerAttention.ts`
@@ -917,28 +919,27 @@ git add backend/src/services/plannerAttention.ts backend/src/test-planner-attent
 git commit -m "feat(planner): Needs Attention groups + order-change diff"
 ```
 
-### Task 6: Board assembly: GET payload, roster, day sheet, mark-seen
+### Task 6: Board assembly: GET payload, roster, day sheet
 
 **Files:**
 - Create: `backend/src/services/plannerBoard.ts`
 - Test: `backend/src/test-planner-board.ts`
 
 **Interfaces:**
-- Consumes: Tasks 2–5; `attendanceSettings`, `localDateKey` (`services/attendance.ts`); `enrolledWorkers`, `employedOn` (`services/attendanceCalendar.ts`); `AttendanceDay`, `User`.
+- Consumes: Tasks 2–4; `attendanceSettings`, `localDateKey` (`services/attendance.ts`); `enrolledWorkers`, `employedOn`, `shiftDate` (`services/attendanceCalendar.ts`); `User`.
 - Produces (the API's response shapes; the frontend `types.ts` in Task 9 mirrors these exactly):
   - `interface Person { userId: string; name: string }`
   - `interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[] }`
   - `interface StepDto { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: CellDto[] }` (all 5 steps, in `STEPS` order; `cells` = window dates only)
   - `interface SoChipDto { key: string; brand: string; soCode: string; units: number; target: string | null; missed: boolean }`
   - `interface PlannerRowDto { ourSku: string; displayName: string; inCatalog: boolean; packSizeGrams: number | null; requiredUnits: number; requiredKg: number | null; sos: SoChipDto[]; steps: StepDto[]; shortSteps: Step[]; firstTarget: string | null; lastTarget: string | null; behind: boolean }`
-  - `interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRowDto[]; attention: AttentionGroup[]; lastWeekHasPlan: boolean }` (`lastWeekHasPlan` = some cell exists in the 7 days before `start`; drives the "Copy last week" banner)
+  - `interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRowDto[]; lastWeekHasPlan: boolean }` (`lastWeekHasPlan` = some cell exists in the 7 days before `start`; drives the "Copy last week" banner)
   - `interface DayTask { ourSku: string; displayName: string; step: Step; plannedUnits: number; with: string[] }`
   - `interface DaySheetPerson { userId: string; name: string; tasks: DayTask[] }`
   - `plannerToday(orgId: string, now?: Date): Promise<{ tz: string; today: string }>`
   - `plannerRoster(orgId: string, dates: string[]): Promise<Person[]>` (enrolled workers employed on ANY of `dates`, sorted by name)
-  - `buildPlanner(orgId: string, uid: string, start?: string, now?: Date): Promise<PlannerResponse>`
+  - `buildPlanner(orgId: string, start?: string, now?: Date): Promise<PlannerResponse>`
   - `buildDaySheet(orgId: string, date: string, onlyUid?: string): Promise<{ date: string; people: DaySheetPerson[] }>`
-  - `markSeen(orgId: string, uid: string, keys: string[] | 'all', now?: Date): Promise<void>`
 
 - [ ] **Step 1: Write the failing test**
 
@@ -951,9 +952,8 @@ import ClientSkuMapping from './models/ClientSkuMapping'
 import PlannerProduct from './models/PlannerProduct'
 import PlanCell from './models/PlanCell'
 import WorkerWage from './models/WorkerWage'
-import AttendanceDay from './models/AttendanceDay'
 import { makeUser } from './test/http'
-import { buildPlanner, buildDaySheet, markSeen, plannerToday } from './services/plannerBoard'
+import { buildPlanner, buildDaySheet, plannerToday } from './services/plannerBoard'
 
 const ORG = 'planner-board'
 const NOW = new Date('2026-10-15T06:00:00Z')   // 11:30 IST, Thu 15 Oct
@@ -973,9 +973,9 @@ async function seed() {
   return { ramesh, sunita }
 }
 
-test('builds rows with coverage, kg, people; first open snapshots orders', async () => {
+test('builds rows with coverage, kg, people', async () => {
   const { ramesh } = await seed()
-  const r1 = await buildPlanner(ORG, 'mgr', undefined, NOW)
+  const r1 = await buildPlanner(ORG, undefined, NOW)
   expect(r1.today).toBe('2026-10-15')
   expect(r1.dates).toHaveLength(7)
   expect(r1.people.map(p => p.name)).toEqual(['Ramesh', 'Sunita'])
@@ -983,38 +983,15 @@ test('builds rows with coverage, kg, people; first open snapshots orders', async
   expect(p).toMatchObject({ ourSku: 'MS-A', displayName: 'Sharbati Atta 1kg', inCatalog: true, requiredUnits: 100, requiredKg: 100, firstTarget: '2026-10-16', lastTarget: '2026-10-16', behind: false })
   expect(p.steps.map(s => [s.step, s.on])).toEqual([['mixing', false], ['batch_coding', false], ['stickering', false], ['filling_casing', true], ['dispatch', true]])
   expect(p.shortSteps).toEqual(['filling_casing', 'dispatch'])
-  expect(r1.attention.find(g => g.key === 'chg')).toBeUndefined()   // first open = snapshot, no changes
 
   await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', plannedUnits: 100, assignees: [ramesh], updatedBy: 'mgr' })
   await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'dispatch', date: '2026-10-16', plannedUnits: 100, assignees: [], updatedBy: 'mgr' })
   await PlannerProduct.updateOne({ orgId: ORG, ourSku: 'MS-A' }, { optionalSteps: ['mixing'] })
-  const r2 = await buildPlanner(ORG, 'mgr', undefined, NOW)
+  const r2 = await buildPlanner(ORG, undefined, NOW)
   expect(r2.products[0].shortSteps).toEqual(['mixing'])
   expect(r2.products[0].steps[3].cells).toEqual([{ date: '2026-10-15', plannedUnits: 100, doneUnits: null, assignees: [ramesh] }])
   expect(r2.lastWeekHasPlan).toBe(false)
-  expect((await buildPlanner(ORG, 'mgr', '2026-10-22', NOW)).lastWeekHasPlan).toBe(true)   // the 15th–16th are "last week" from the 22nd
-})
-
-test('order changes appear after first open and clear with markSeen', async () => {
-  await seed()
-  await buildPlanner(ORG, 'mgr', undefined, NOW)
-  await PoDraft.create({ orgId: ORG, clientName: 'Blinkit', clientGstin: 'G1', status: 'created', createdBy: 'seed', poNumber: 'PO-2',
-    dispatchTargetDate: new Date('2026-10-18T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 40 }] })
-  const r = await buildPlanner(ORG, 'mgr', undefined, NOW)
-  const chg = r.attention.find(g => g.key === 'chg')!
-  expect(chg.items.map(i => i.kind)).toEqual(['New order'])
-  await markSeen(ORG, 'mgr', [chg.items[0].seenKey!], NOW)
-  expect((await buildPlanner(ORG, 'mgr', undefined, NOW)).attention.find(g => g.key === 'chg')).toBeUndefined()
-  expect((await buildPlanner(ORG, 'other-mgr', undefined, NOW)).attention.find(g => g.key === 'chg')).toBeUndefined() // per-user, first open
-})
-
-test('staffing reads today’s attendance', async () => {
-  const { ramesh, sunita } = await seed()
-  await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', plannedUnits: 100, assignees: [ramesh], updatedBy: 'mgr' })
-  await AttendanceDay.create({ orgId: ORG, userId: ramesh, date: '2026-10-15', disposition: 'approved_leave' })
-  await AttendanceDay.create({ orgId: ORG, userId: sunita, date: '2026-10-15', firstInAt: new Date('2026-10-15T03:30:00Z') })
-  const staff = (await buildPlanner(ORG, 'mgr', undefined, NOW)).attention.find(g => g.key === 'staff')!
-  expect(staff.items.map(i => i.sev)).toEqual(['bad', 'info'])
+  expect((await buildPlanner(ORG, '2026-10-22', NOW)).lastWeekHasPlan).toBe(true)   // the 15th–16th are "last week" from the 22nd
 })
 
 test('now just after IST midnight is the IST date', async () => {
@@ -1024,7 +1001,7 @@ test('now just after IST midnight is the IST date', async () => {
 
 test('day sheet: everyone on the roster, tasks with co-workers; onlyUid narrows', async () => {
   const { ramesh, sunita } = await seed()
-  await buildPlanner(ORG, 'mgr', undefined, NOW)   // creates the PlannerProduct (display name)
+  await buildPlanner(ORG, undefined, NOW)   // creates the PlannerProduct (display name)
   await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'dispatch', date: '2026-10-15', plannedUnits: 40, assignees: [ramesh, sunita], updatedBy: 'mgr' })
   await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', plannedUnits: 60, assignees: [ramesh], updatedBy: 'mgr' })
   const sheet = await buildDaySheet(ORG, '2026-10-15')
@@ -1048,15 +1025,12 @@ Expected: FAIL, cannot resolve `./services/plannerBoard`.
 ```ts
 // backend/src/services/plannerBoard.ts
 import PlanCell from '../models/PlanCell'
-import PlannerView from '../models/PlannerView'
 import PlannerProduct from '../models/PlannerProduct'
-import AttendanceDay from '../models/AttendanceDay'
 import User from '../models/User'
 import { attendanceSettings, localDateKey } from './attendance'
 import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
 import { STEPS, ALWAYS_STEPS, stepCoverage, behindUnits, missingActuals, windowDates, type Step } from './plannerMath'
 import { openDemand, ensurePlannerProducts, mostCommon, type ProductDemand } from './plannerDemand'
-import { computeAttention, diffChanges, type AttentionGroup, type SnapEntry, type SnapInfo } from './plannerAttention'
 
 export interface Person { userId: string; name: string }
 export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[] }
@@ -1067,12 +1041,9 @@ export interface PlannerRowDto {
   requiredUnits: number; requiredKg: number | null; sos: SoChipDto[]; steps: StepDto[]
   shortSteps: Step[]; firstTarget: string | null; lastTarget: string | null; behind: boolean
 }
-export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRowDto[]; attention: AttentionGroup[]; lastWeekHasPlan: boolean }
+export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRowDto[]; lastWeekHasPlan: boolean }
 export interface DayTask { ourSku: string; displayName: string; step: Step; plannedUnits: number; with: string[] }
 export interface DaySheetPerson { userId: string; name: string; tasks: DayTask[] }
-
-// A day nobody is coming: leave, their weekly off, a holiday — or punches say absent.
-const ABSENT_DISPOSITIONS = ['approved_leave', 'unauthorised_leave', 'weekly_off', 'holiday']
 
 export async function plannerToday(orgId: string, now: Date = new Date()) {
   const tz = (await attendanceSettings(orgId)).timezone
@@ -1090,18 +1061,7 @@ export async function plannerRoster(orgId: string, dates: string[]): Promise<Per
 
 const nameFor = (r: ProductDemand, p: any): string => p?.displayName ?? mostCommon(r.labels) ?? r.ourSku.split(':').pop()!
 
-function snapshotOf(demand: ProductDemand[], products: Map<string, any>): { entries: SnapEntry[]; info: Map<string, SnapInfo> } {
-  const entries: SnapEntry[] = []
-  const info = new Map<string, SnapInfo>()
-  for (const r of demand) for (const so of r.sos) {
-    const key = `${so.key}|${r.ourSku}`
-    entries.push({ key, units: so.orderedUnits, target: so.target })
-    info.set(key, { ourSku: r.ourSku, brand: so.brand, soCode: so.soCode, name: nameFor(r, products.get(r.ourSku)) })
-  }
-  return { entries, info }
-}
-
-export async function buildPlanner(orgId: string, uid: string, start?: string, now: Date = new Date()): Promise<PlannerResponse> {
+export async function buildPlanner(orgId: string, start?: string, now: Date = new Date()): Promise<PlannerResponse> {
   const { tz, today } = await plannerToday(orgId, now)
   const from = start ?? today
   const dates = windowDates(from)
@@ -1110,11 +1070,9 @@ export async function buildPlanner(orgId: string, uid: string, start?: string, n
   const skus = [...products.keys()]
   // Coverage credits past work back to the earliest open SO's arrival, so load from there (or the window start).
   const lowerBound = [from, today, ...demand.flatMap(r => r.sos.map(s => s.receivedOn))].sort()[0]
-  const [cells, people, attendance, view, lastWeek] = await Promise.all([
+  const [cells, people, lastWeek] = await Promise.all([
     skus.length ? PlanCell.find({ orgId, ourSku: { $in: skus }, date: { $gte: lowerBound } }).lean() : Promise.resolve([] as any[]),
     plannerRoster(orgId, dates),
-    AttendanceDay.find({ orgId, date: today }).select('userId disposition status firstInAt').lean(),
-    PlannerView.findOne({ orgId, userId: uid }).lean() as Promise<any>,
     PlanCell.exists({ orgId, date: { $gte: shiftDate(from, -7), $lt: from } }),
   ])
 
@@ -1159,46 +1117,7 @@ export async function buildPlanner(orgId: string, uid: string, start?: string, n
   })
   built.sort((a, b) => b.row.requiredUnits - a.row.requiredUnits || a.row.displayName.localeCompare(b.row.displayName))
 
-  const absent = new Set<string>(), present = new Set<string>()
-  for (const d of attendance as any[]) {
-    if (ABSENT_DISPOSITIONS.includes(d.disposition) || (d.status === 'absent' && !d.firstInAt)) absent.add(d.userId)
-    else if (d.firstInAt || ['present', 'wfh'].includes(d.disposition)) present.add(d.userId)
-  }
-
-  // Order changes: diff against this user's acknowledged snapshot. First open seeds the snapshot.
-  const { entries, info } = snapshotOf(demand, products)
-  let changes: ReturnType<typeof diffChanges> = []
-  if (!view) await PlannerView.updateOne({ orgId, userId: uid }, { $set: { lastOpenedAt: now, seen: entries } }, { upsert: true })
-  else {
-    changes = diffChanges(entries, view.seen ?? [], info)
-    await PlannerView.updateOne({ orgId, userId: uid }, { $set: { lastOpenedAt: now } })
-  }
-
-  const attention = computeAttention({
-    today, people, absent, present, changes,
-    rows: built.map(b => ({
-      ourSku: b.row.ourSku, displayName: b.row.displayName, inCatalog: b.row.inCatalog, requiredUnits: b.row.requiredUnits,
-      sos: b.row.sos.map(s => ({ brand: s.brand, units: s.units, target: s.target })),
-      activeSteps: b.steps.filter(s => s.on).map(s => ({ step: s.step, cells: s.all })),
-    })),
-  })
-  return { today, start: from, dates, people, products: built.map(b => b.row), attention, lastWeekHasPlan: !!lastWeek }
-}
-
-// Acknowledge order changes: the listed snapshot keys (or all) take their CURRENT values.
-export async function markSeen(orgId: string, uid: string, keys: string[] | 'all', now: Date = new Date()): Promise<void> {
-  const { tz } = await plannerToday(orgId, now)
-  const { entries } = snapshotOf(await openDemand(orgId, tz), new Map())
-  const view = await PlannerView.findOne({ orgId, userId: uid }).lean() as any
-  let seen: SnapEntry[]
-  if (keys === 'all' || !view) seen = entries
-  else {
-    const current = new Map(entries.map(e => [e.key, e]))
-    const next = new Map((view.seen as SnapEntry[]).map(e => [e.key, e]))
-    for (const k of keys) { const c = current.get(k); if (c) next.set(k, c); else next.delete(k) }
-    seen = [...next.values()]
-  }
-  await PlannerView.updateOne({ orgId, userId: uid }, { $set: { seen, lastOpenedAt: now } }, { upsert: true })
+  return { today, start: from, dates, people, products: built.map(b => b.row), lastWeekHasPlan: !!lastWeek }
 }
 
 // One card per person for a date. Everyone on the roster appears (on screen); onlyUid = a worker's own sheet.
@@ -1233,14 +1152,14 @@ export async function buildDaySheet(orgId: string, date: string, onlyUid?: strin
 
 - [ ] **Step 4: Run it and confirm it passes**
 
-Run: `cd backend && npx vitest run src/test-planner-board.ts src/test-planner-demand.ts src/test-planner-attention.ts src/test-planner-math.ts`
+Run: `cd backend && npx vitest run src/test-planner-board.ts src/test-planner-demand.ts src/test-planner-math.ts`
 Expected: all PASS. `npx tsc --noEmit` is clean.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add backend/src/services/plannerBoard.ts backend/src/test-planner-board.ts
-git commit -m "feat(planner): board payload, roster, day sheet, mark-seen"
+git commit -m "feat(planner): board payload, roster, day sheet"
 ```
 
 ### Task 7: Cell writes: one patch engine for single edits and bulk entry
@@ -1536,7 +1455,7 @@ git commit -m "feat(planner): one partial-patch engine for single and bulk cell 
 - Test: `backend/src/test-planner-routes.ts`
 
 **Interfaces:**
-- Consumes: `buildPlanner`, `buildDaySheet`, `markSeen`, `plannerToday` (Task 6); `parsePatch`, `applyPatches`, `MAX_BATCH` (Task 7); `isOptionalStep`, `isDateKey` (Task 3).
+- Consumes: `buildPlanner`, `buildDaySheet`, `plannerToday` (Task 6); `parsePatch`, `applyPatches`, `MAX_BATCH` (Task 7); `isOptionalStep`, `isDateKey` (Task 3).
 - Produces (HTTP):
   - `GET /api/planner?start=YYYY-MM-DD` → `PlannerResponse` (editors; `start` defaults to today)
   - `PUT /api/planner/cells` body `{ ourSku, step, date, plannedUnits, doneUnits, assignees }` → `{ ok: true }` · 400 `invalid_value` / `done_in_future` / `unknown_assignee` · 404 `unknown_product` · 409 `step_off`
@@ -1545,7 +1464,6 @@ git commit -m "feat(planner): one partial-patch engine for single and bulk cell 
   - `PATCH /api/planner/products/:ourSku/steps` body `{ step, on }` → `{ optionalSteps, removedCells }`
   - `GET /api/planner/day-sheet?date=` → `{ date, people: DaySheetPerson[] }` (editors)
   - `GET /api/planner/my-day?date=` → `{ date, tasks: DayTask[] }` (any signed-in user, own tasks only)
-  - `POST /api/planner/seen` body `{ keys: string[] }` or `{ all: true }` → `{ ok: true }`
   - `PLANNER_EDIT_ROLES = ['plant_manager','ops_manager','supervisor']`
 
 - [ ] **Step 1: Write the failing test**
@@ -1586,7 +1504,6 @@ test('auth + role gates', async () => {
   expectDenied(await packer.post('/api/planner/cells/batch').send({ cells: [] }))
   expectDenied(await packer.patch('/api/planner/products/MS-A/steps').send({ step: 'mixing', on: false }))
   expectDenied(await packer.get(`/api/planner/day-sheet?date=${today()}`))
-  expectDenied(await packer.post('/api/planner/seen').send({ all: true }))
   for (const role of ['plant_manager', 'ops_manager', 'supervisor']) {
     expect((await as({ roles: [role], orgId: A, uid: role }).get('/api/planner')).status).toBe(200)
   }
@@ -1662,8 +1579,6 @@ test('my-day shows only the caller’s tasks; day-sheet needs a valid date', asy
   expect(other.body.tasks).toEqual([])
   expect((await sup().get('/api/planner/day-sheet')).status).toBe(400)
   expect((await sup().get(`/api/planner/day-sheet?date=${today()}`)).body.people[0].name).toBe('Ramesh')
-  expect((await sup().post('/api/planner/seen').send({ keys: [1] })).status).toBe(400)
-  expect((await sup().post('/api/planner/seen').send({ all: true })).status).toBe(200)
 })
 ```
 
@@ -1680,7 +1595,7 @@ import PlanCell from '../models/PlanCell'
 import PlannerProduct from '../models/PlannerProduct'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { isOptionalStep, isDateKey, daysBetween } from '../services/plannerMath'
-import { buildPlanner, buildDaySheet, markSeen, plannerToday } from '../services/plannerBoard'
+import { buildPlanner, buildDaySheet, plannerToday } from '../services/plannerBoard'
 import { parsePatch, applyPatches, copyWeek, MAX_BATCH, type PatchError } from '../services/plannerCells'
 
 // The Task Planner: a standalone daily work plan. Never touches jobs, tasks or stock.
@@ -1696,7 +1611,7 @@ router.get('/', requireAuth, async (req, res) => {
   const start = req.query.start
   if (start !== undefined && !isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
   try {
-    res.json(await buildPlanner(res.locals.orgId, res.locals.uid, start as string | undefined))
+    res.json(await buildPlanner(res.locals.orgId, start as string | undefined))
   } catch (err) {
     console.error('[planner] load failed', err)
     res.status(500).json({ error: 'planner_load_failed' })
@@ -1798,16 +1713,6 @@ router.get('/my-day', requireAuth, async (req, res) => {
   } catch (err) { console.error('[planner] my day failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 
-router.post('/seen', requireAuth, async (req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
-  const b = req.body ?? {}
-  const keys = b.all === true ? 'all' as const
-    : Array.isArray(b.keys) && b.keys.length <= 1000 && b.keys.every((k: unknown) => typeof k === 'string') ? b.keys as string[] : null
-  if (!keys) return res.status(400).json({ error: 'invalid_value' })
-  try { await markSeen(res.locals.orgId, res.locals.uid, keys); res.json({ ok: true }) }
-  catch (err) { console.error('[planner] mark seen failed', err); res.status(500).json({ error: 'planner_seen_failed' }) }
-})
-
 export default router
 ```
 
@@ -1815,14 +1720,14 @@ export default router
 
 In `app.ts`, add `import plannerRouter from './routes/planner'` beside `planRouter`, and `app.use('/api/planner', plannerRouter)` right after `app.use('/api/plan', planRouter)`.
 
-Run: `cd backend && npx tsc --noEmit && npx vitest run src/test-planner-routes.ts src/test-planner-cells.ts src/test-planner-board.ts src/test-planner-demand.ts src/test-planner-attention.ts src/test-planner-math.ts src/test-dispatched-by-po.ts src/test-admin-routes-contract.ts`
+Run: `cd backend && npx tsc --noEmit && npx vitest run src/test-planner-routes.ts src/test-planner-cells.ts src/test-planner-board.ts src/test-planner-demand.ts src/test-planner-math.ts src/test-dispatched-by-po.ts src/test-admin-routes-contract.ts`
 Expected: all PASS. Do not pipe vitest output; read the summary lines directly.
 
 - [ ] **Step 5: Commit, then stop for the Slice A review**
 
 ```bash
 git add backend/src/routes/planner.ts backend/src/app.ts backend/src/test-planner-routes.ts
-git commit -m "feat(planner): /api/planner routes — grid, cells, batch, copy week, steps, day sheet, my day, seen"
+git commit -m "feat(planner): /api/planner routes — grid, cells, batch, copy week, steps, day sheet, my day"
 ```
 
 ---
@@ -1839,7 +1744,7 @@ git commit -m "feat(planner): /api/planner routes — grid, cells, batch, copy w
 **Interfaces:**
 - Consumes: the Task 6/8 response shapes (mirrored exactly).
 - Produces:
-  - `types.ts`: `Step`, `STEPS`, `STEP_LABEL`, `OPTIONAL_STEPS`, `Cell`, `StepRow`, `SoChip`, `PlannerRow`, `Person`, `AttentionKey`, `AttentionItem`, `AttentionGroup`, `PlannerResponse`, `DayTask`, `DaySheetPerson`
+  - `types.ts`: `Step`, `STEPS`, `STEP_LABEL`, `OPTIONAL_STEPS`, `Cell`, `StepRow`, `SoChip`, `PlannerRow`, `Person`, `PlannerResponse`, `DayTask`, `DaySheetPerson`
   - `dates.ts`: `addDays(key, n)`, `fmtDay(key)` → `'Thu 15'`, `fmtDayMonth(key)` → `'Thu 15 Oct'`, `fmtWeekday(key)` → `'Thu'`, `fmtDateMonth(key)` → `'15 Oct'`
   - `cellTone.ts`: `type Tone`, `cellTone(c: Cell | undefined, today: string): Tone`, `TONE_CLASS: Record<Tone,string>`
   - `view.ts`: `type Filter`, `cellKey(ourSku, step, date)`, `parseCellKey(key)`, `hasWork(c?)`, `cellOf(row, step, date)`, `shownDates(rows, dates, condensed)`, `shownSteps(row, open, condensed, dates)`, `gridRows(rows, isOpen, condensed, dates): { ourSku: string; step: Step }[]`, `visibleProducts(data, opts)`, `errorText(e: unknown): string`
@@ -1848,7 +1753,7 @@ git commit -m "feat(planner): /api/planner routes — grid, cells, batch, copy w
 - [ ] **Step 1: `types.ts`**
 
 ```ts
-// Mirrors backend/src/services/plannerBoard.ts + plannerAttention.ts response shapes. Keep in step.
+// Mirrors backend/src/services/plannerBoard.ts response shapes. Keep in step.
 export const STEPS = ['mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'] as const
 export type Step = typeof STEPS[number]
 export const OPTIONAL_STEPS: Step[] = ['mixing', 'batch_coding', 'stickering']
@@ -1866,11 +1771,7 @@ export interface PlannerRow {
   shortSteps: Step[]; firstTarget: string | null; lastTarget: string | null; behind: boolean
 }
 export interface Person { userId: string; name: string }
-export type AttentionKey = 'over' | 'miss' | 'unpl' | 'staff' | 'chg'
-export type Sev = 'bad' | 'warn' | 'info'
-export interface AttentionItem { text: string; ourSku: string | null; sev?: Sev; kind?: string; seenKey?: string }
-export interface AttentionGroup { key: AttentionKey; sev: Sev; title: string; items: AttentionItem[] }
-export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRow[]; attention: AttentionGroup[]; lastWeekHasPlan: boolean }
+export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRow[]; lastWeekHasPlan: boolean }
 export interface DayTask { ourSku: string; displayName: string; step: Step; plannedUnits: number; with: string[] }
 export interface DaySheetPerson { userId: string; name: string; tasks: DayTask[] }
 export interface CopyWeekResult { applied: number; skipped: { index: number; error: string }[]; kept: number; past: number; notInPlan: number }
@@ -3049,9 +2950,11 @@ git commit -m "feat(planner): spreadsheet bulk entry — select, copy/paste (Exc
 
 ---
 
-## Slice D: Needs Attention, day sheet, print
+## Slice D: day sheet, print
 
-### Task 13: Needs Attention strip
+### Task 13: DEFERRED (Decision 2) — Needs Attention strip
+
+> **Do not build in this round.** Design kept for when the strip returns; it also needs Task 5, `PlannerView`, `attention` in the GET payload and `POST /seen` back.
 
 **Files:**
 - Create: `frontend/src/planner/AttentionStrip.tsx`
@@ -3733,7 +3636,6 @@ import User from './models/User'
 import WorkerWage from './models/WorkerWage'
 import PlannerProduct from './models/PlannerProduct'
 import PlanCell from './models/PlanCell'
-import PlannerView from './models/PlannerView'
 import { plannerToday } from './services/plannerBoard'
 import { shiftDate } from './services/attendanceCalendar'
 
@@ -3753,7 +3655,6 @@ async function main() {
     User.deleteMany({ orgId: ORG, email: /@tp-demo\.local$/ }),
     PlannerProduct.deleteMany({ orgId: ORG, ourSku: { $in: skus } }),
     PlanCell.deleteMany({ orgId: ORG, ourSku: { $in: skus } }),
-    PlannerView.deleteMany({ orgId: ORG }),
   ])
   if (process.argv.includes('--purge')) { console.log('purged'); return }
 
@@ -3803,7 +3704,7 @@ Expected: tests PASS, build succeeds.
   4. Single click selects a cell. Double-click opens the editor. Planned + people + Done saves, and the cell colours green/yellow/red/dashed as the spec says. A future cell's editor has no "Actually done".
   5. Shift+click a 2×3 rectangle, Ctrl+C, click a cell elsewhere, Ctrl+V: cells paste with people, and the toast counts. Paste `10⇥20⏎30` (copy it from a text editor) at a cell: counts only. Paste onto the bottom-right cell: the toast says "didn't fit".
   6. Assign people… to 3 selected cells (replace on, then off). Clear on a selection containing a past cell with an actual: the toast says "kept 1". The editor's Clear on a past cell with an actual also keeps the actual. Copy… → One day, from yesterday to today, people only.
-  7. Needs Attention: Overdue, Due in 3 days, Actual counts not entered, and Today's staffing all appear. Clicking a heading filters ("Showing only … ✕ Clear"). Clicking a line jumps and expands. Create a new SO (or edit qty) in another tab, reload, and "Order changes" shows it. Mark seen removes it.
+  7. Needs Attention is NOT on the page (deferred). The "Still short", "Due in next 3 days" and "Behind or missing actuals" filters each narrow the grid; the overdue SO's flag reads "· missed".
   8. Day sheet tab: one card per demo worker, with "with X" for shared cells. Print preview (`emulateMedia print`) hides empty cards and shows the sign lines.
   9. Print plan (print preview): only assigned days/steps/products, black and white, no app chrome.
   10. As `packer` (a demo worker cannot log in, so assign a real local packer to one cell first): `/task-planner` is not in the nav and the API returns 403. `/my-day` lists exactly their task.
@@ -3821,7 +3722,7 @@ Then purge: `npx ts-node src/seed-task-planner-demo.ts --purge`.
 
 - **Spec coverage:** everything is covered:
   - demand (Task 4), coverage (Task 3), PlannerProduct ticks (Tasks 2, 8), PlanCell rules (Tasks 2, 7)
-  - PlannerView (Tasks 2, 6, as a snapshot; Decision 2), permissions (Task 8)
+  - permissions (Task 8). Needs Attention + PlannerView: DEFERRED (Decision 2; Tasks 5, 13)
   - strip groups (Tasks 5, 13), toolbar/filters/legend/date bar (Task 10), grid visuals (Task 10)
   - cell editor (Task 11), bulk entry + batch endpoint (Tasks 7, 8, 12), copy last week (Tasks 6–8, 12; Decision 7), day sheet (Task 14), print (Task 15)
   - MFlow theme via `ui/` components and `planner/ui.ts` (Task 9 onward; Decision 8)
