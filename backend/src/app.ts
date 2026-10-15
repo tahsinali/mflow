@@ -58,6 +58,7 @@ import holidaysRouter from './routes/holidays'
 import leaveRouter from './routes/leave'
 import reportsRouter from './routes/reports'
 import planRouter from './routes/plan'
+import plannerRouter from './routes/planner'
 import productionRouter from './routes/production'
 import productLaunchesRouter from './routes/productLaunches'
 import billingRouter from './routes/billing'
@@ -149,6 +150,7 @@ export function createApp() {
   app.use('/api/reports', reportsRouter)
   app.use('/api/reports/wages', workerWagesRouter)
   app.use('/api/plan', planRouter)
+  app.use('/api/planner', plannerRouter)
   app.use('/api/production', productionRouter)
   app.use('/api/launches', productLaunchesRouter)
 
