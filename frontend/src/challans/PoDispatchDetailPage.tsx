@@ -262,6 +262,16 @@ export default function PoDispatchDetailPage() {
 
   // Per-PO and whole-batch totals in one pass — the footer shows the batch, each section header
   // shows its own PO so the operator can see what each invoice will come to before raising it.
+  // The most a box can hold. Normally what the PO still owes; while correcting, the invoice being
+  // corrected gives its own units back first — the same headroom the server's amend cap uses — or a
+  // dispatch that took the whole order would read every line as "over the order" and block the fix.
+  const capOf = (p: Po, l: Line): number => {
+    if (amendPo !== p.header.poNumber) return l.remainingUnits
+    const own = (p.header.lastDispatch?.lines ?? [])
+      .filter(x => x.clientSku === l.clientSku).reduce((s, x) => s + x.units, 0)
+    return l.remainingUnits + own
+  }
+
   const totals = useMemo(() => {
     const perPo = new Map<string, { units: number; value: number; over: number }>()
     let units = 0, value = 0, over = 0, posWithQty = 0
@@ -271,14 +281,14 @@ export default function PoDispatchDetailPage() {
         const n = Number(shipNow[cellKey(p.header.poNumber, l.clientSku)]) || 0
         pu += n
         pv += n * (l.unitSellPrice ?? 0)
-        if (n > l.remainingUnits) po++
+        if (n > capOf(p, l)) po++
       }
       perPo.set(p.header.poNumber, { units: pu, value: pv, over: po })
       units += pu; value += pv; over += po
       if (pu > 0) posWithQty++
     }
     return { perPo, units, value, over, posWithQty }
-  }, [pos, shipNow])
+  }, [pos, shipNow, amendPo]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Raising the invoice IS recording the dispatch — one action, one document per PO, no second
   // number to key in and no chance of the two disagreeing. Always the bulk endpoint, including for a
@@ -458,7 +468,9 @@ export default function PoDispatchDetailPage() {
                 <th className={`${th} text-right`}>Ordered</th>
                 <th className={`${th} text-right`}>Dispatched</th>
                 <th className={`${th} text-right`} title="What the client's GRNs acknowledge receiving, across every GRN on this PO">Received</th>
-                <th className={`${th} text-right`}>Remaining</th>
+                <th className={`${th} text-right`} title={correcting ? 'Ordered, less every OTHER dispatch on this PO — the most this corrected invoice can carry' : undefined}>
+                  {correcting ? 'Can invoice' : 'Remaining'}
+                </th>
                 <th className={`${th} text-right`}>Ship now</th>
                 <th className={th}>Batch</th>
               </tr></thead>
@@ -466,8 +478,9 @@ export default function PoDispatchDetailPage() {
                 {p.lines.map(l => {
                   const k = cellKey(p.header.poNumber, l.clientSku)
                   const entered = Number(shipNow[k]) || 0
-                  const over = entered > l.remainingUnits
-                  const settled = l.remainingUnits === 0
+                  const cap = capOf(p, l)
+                  const over = entered > cap
+                  const settled = cap === 0
                   // A gap between what left and what was acknowledged. Flagged, never fed into Ship now:
                   // the fix for a short GRN is a credit note or a conversation, not another lorry.
                   const shortByGrn = l.receivedUnits != null && l.receivedUnits < l.dispatchedUnits
@@ -489,12 +502,12 @@ export default function PoDispatchDetailPage() {
                               {shortByGrn ? <span className="block text-[10px]">{l.dispatchedUnits - l.receivedUnits} not acknowledged</span> : null}
                             </span>}
                       </td>
-                      <td className={`${td} text-right ${settled ? 'text-good' : 'text-ink-soft'}`}>{settled ? '✓' : l.remainingUnits}</td>
+                      <td className={`${td} text-right ${settled ? 'text-good' : 'text-ink-soft'}`}>{settled ? '✓' : cap}</td>
                       <td className={`${td} text-right`}>
-                        <input type="number" min={0} max={l.remainingUnits} value={shipNow[k] ?? ''}
+                        <input type="number" min={0} max={cap} value={shipNow[k] ?? ''}
                           onChange={e => setShipNow(prev => ({ ...prev, [k]: e.target.value }))}
                           className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${over ? 'border-bad bg-bad-soft' : 'border-line'}`} />
-                        {over && <div className="text-[10px] mt-0.5 text-bad">{entered - l.remainingUnits} over the order</div>}
+                        {over && <div className="text-[10px] mt-0.5 text-bad">{entered - cap} over the order</div>}
                       </td>
                       <td className={td}>
                         <input value={batch[k] ?? ''} placeholder="—"
