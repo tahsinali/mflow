@@ -651,6 +651,15 @@ export default function SalesOrderDispatcherPage() {
                         Dispatch
                       </Link>
                     )}
+                    {/* A closed PO that shipped: its last invoice may still be correctable (no GRN yet,
+                        receivable untouched). The dispatch screen checks and says why if it isn't —
+                        and correcting it below the order reopens the PO. */}
+                    {r.poStatus === 'closed' && r.dispatchedAt && (
+                      <Link to={`/sales-order-dispatcher/dispatch?po=${encodeURIComponent(r.poNumber)}&gstin=${encodeURIComponent(r.clientGstin)}&correct=1`}
+                        className="text-[11px] font-semibold text-accent hover:underline whitespace-nowrap">
+                        ✎ Correct invoice
+                      </Link>
+                    )}
                   </td>
                 </tr>
                 {isOpen && r.grnReceiptId && (

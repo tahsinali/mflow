@@ -110,6 +110,10 @@ export default function PoDispatchDetailPage() {
     () => [...new Set((params.get('po') ?? '').split(',').map(s => s.trim()).filter(Boolean))],
     [params])
   const clientGstin = params.get('gstin') ?? ''
+  // `correct=1`: opened from the Dispatcher's "Correct invoice" link on a closed PO — go straight into
+  // correcting its last dispatch. A full-PO invoice raised by mistake closes the PO, and a closed PO
+  // has no Dispatch button, so this link is the only way back to the correction.
+  const wantCorrect = params.get('correct') === '1'
 
   const [pos, setPos] = useState<Po[]>([])
   const [shipNow, setShipNow] = useState<Record<string, string>>({})   // po|sku -> entered qty
@@ -154,6 +158,17 @@ export default function PoDispatchDetailPage() {
     } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setLoading(false) }
   }
   useEffect(() => { if (poNumbers.length && clientGstin) load() }, [poNumbers.join(','), clientGstin]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Once, on first load only — after a correction the page reloads and must not re-enter it.
+  const [autoCorrected, setAutoCorrected] = useState(false)
+  useEffect(() => {
+    if (!wantCorrect || autoCorrected || pos.length !== 1) return
+    setAutoCorrected(true)
+    const last = pos[0].header.lastDispatch
+    if (!last) { setErr('Nothing has been dispatched on this PO yet, so there is no invoice to correct.'); return }
+    if (last.blockedBy) { setErr(`Invoice ${last.invoiceNo ?? ''} can't be corrected: ${blockReason(last.blockedBy)}`); return }
+    startAmend(pos[0])
+  }, [pos]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const resetToSuggested = () =>
     setShipNow(amendPo ? prefillFromDispatch(amendPo) : suggestShipNow(pos))
