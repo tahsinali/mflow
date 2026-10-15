@@ -140,6 +140,9 @@ export const NAV: NavSectionDef[] = [
     section: 'My Work',
     entries: [
       { label: 'Milling Planner', path: '/plan', icon: Target, roles: PLANNER_ROLES },
+      // Daily who-does-what for packing-side steps (mixing → dispatch). Same roles as the Milling
+      // Planner, which is why it reuses PLANNER_ROLES; the backend twin is PLANNER_EDIT_ROLES in routes/planner.ts.
+      { label: 'Task Planner', path: '/task-planner', icon: CalendarDays, roles: PLANNER_ROLES },
       // Plan-driven milling (Task 7): siever's per-grain-lot production card — replaces the old
       // per-job `siever_sieve_run` task card for NEW flour. Siever-only; legacy in-flight job task
       // cards are untouched and still reachable via My Tasks.

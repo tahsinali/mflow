@@ -1,0 +1,54 @@
+import type { Cell, PlannerResponse, PlannerRow, Step, StepRow } from './types'
+import { addDays } from './dates'
+
+// Pure view logic shared by the grid, selection, paste and print. Rows are the VISIBLE sub-task rows:
+// bulk actions address (visible row × visible day), so unticked steps and collapsed products are never written.
+export type Filter = 'all' | 'short' | 'soon' | 'behind'
+
+export const cellKey = (ourSku: string, step: Step, date: string) => `${ourSku}|${step}|${date}`
+export function parseCellKey(key: string): { ourSku: string; step: Step; date: string } {
+  const date = key.slice(-10), rest = key.slice(0, -11), i = rest.lastIndexOf('|')
+  return { ourSku: rest.slice(0, i), step: rest.slice(i + 1) as Step, date }
+}
+export const hasWork = (c?: Cell) => !!c && (c.plannedUnits > 0 || c.assignees.length > 0)
+export const cellOf = (row: PlannerRow, step: Step, date: string): Cell | undefined =>
+  row.steps.find(s => s.step === step)?.cells.find(c => c.date === date)
+
+/** Print drops days nobody has work on. */
+export const shownDates = (rows: PlannerRow[], dates: string[], condensed: boolean): string[] =>
+  condensed ? dates.filter(d => rows.some(r => r.steps.some(s => s.on && hasWork(s.cells.find(c => c.date === d))))) : dates
+
+/** The sub-task rows under a product: active steps; print keeps only those with work in the shown days. */
+export function shownSteps(row: PlannerRow, open: boolean, condensed: boolean, dates: string[]): StepRow[] {
+  if (!row.inCatalog || (!open && !condensed)) return []
+  return row.steps.filter(s => s.on && (!condensed || s.cells.some(c => dates.includes(c.date) && hasWork(c))))
+}
+
+export const gridRows = (rows: PlannerRow[], isOpen: (ourSku: string) => boolean, condensed: boolean, dates: string[]) =>
+  rows.flatMap(r => shownSteps(r, isOpen(r.ourSku), condensed, dates).map(s => ({ ourSku: r.ourSku, step: s.step })))
+
+export function visibleProducts(data: PlannerResponse, o: { query: string; filter: Filter; only: Set<string> | null; condensed: boolean }): PlannerRow[] {
+  // Server order (required units desc, then name) is kept as-is: the grid never re-sorts while editing.
+  if (o.condensed) return data.products.filter(r => r.steps.some(s => s.on && s.cells.some(c => c.assignees.length > 0)))
+  if (o.only) return data.products.filter(r => o.only!.has(r.ourSku))
+  const q = o.query.trim().toLowerCase()
+  const soonBy = addDays(data.today, 2)
+  return data.products.filter(r =>
+    (!q || r.displayName.toLowerCase().includes(q) || r.ourSku.toLowerCase().includes(q)) &&
+    (o.filter !== 'short' || r.shortSteps.length > 0) &&
+    (o.filter !== 'soon' || (!!r.firstTarget && r.firstTarget <= soonBy)) &&
+    (o.filter !== 'behind' || r.behind))
+}
+
+const ERRORS: Record<string, string> = {
+  done_in_future: 'Actual counts can only be entered for today or earlier.',
+  unknown_assignee: 'One of those people is not on the employee list for that day.',
+  step_off: 'Tick that step under the product first.',
+  unknown_product: 'That product is no longer in the plan. Reload the page.',
+  too_many_cells: 'Too many cells at once. Paste at most 500.',
+  invalid_value: 'That value is not valid.',
+}
+export function errorText(e: unknown): string {
+  try { const code = JSON.parse((e as Error).message)?.error; if (ERRORS[code]) return ERRORS[code] } catch { /* non-JSON */ }
+  return 'Could not save. Check the connection and try again.'
+}
