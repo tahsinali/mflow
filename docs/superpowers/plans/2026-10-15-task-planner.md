@@ -47,6 +47,8 @@
 15. **Undated orders are left out entirely** (decided 2026-10-15, supersedes Decision 6): `openDemand` only reads Sales Orders with a `dispatchTargetDate`. In prod on 2026-10-15 that was 12 of 147 open SOs, all emailed MOKSH POs stuck in review since Aug–Sep (expiry not parsed, never reviewed).
 14. **Landing page:** plant_manager, ops_manager and supervisor open on `/task-planner` (`nav/roleLanding.ts`).
 
+16. **Only orders due today or later count** (decided 2026-10-15, supersedes the Overdue handling in Decision 1): an order past its dispatch date is left out of demand, coverage and copy-last-week. In prod that day 120 of 144 open orders were >7 days late (92k of 138k units; e.g. NOICE Sharbati 5 kg read 61,060 kg instead of 6,920 kg). They stay in Sales Orders to be closed or extended. Flags use Client Setup's short name, else a tidied legal name (`tidyClientName`).
+
 ## Global Constraints
 
 - `orgId` from `res.locals.orgId`, `updatedBy` from `res.locals.uid`, never from the body. Explicit field allowlists, no `...req.body`.

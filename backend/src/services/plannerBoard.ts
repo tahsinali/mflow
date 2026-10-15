@@ -40,7 +40,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   const { tz, today } = await plannerToday(orgId, now)
   const from = start ?? today
   const dates = windowDates(from)
-  const demand = await openDemand(orgId, tz)
+  const demand = await openDemand(orgId, tz, now)
   const products = new Map((await ensurePlannerProducts(orgId, demand)).map((p: any) => [p.ourSku as string, p]))
   const skus = [...products.keys()]
   // Coverage credits past work back to the earliest open SO's arrival, so load from there (or the window start).

@@ -15,6 +15,10 @@ import { shortNameMap } from './clientShortNames'
 // Only orders with a dispatch date count (Tahsin, 2026-10-15: "we only need to show items with clear due
 // dates"). An undated order is one still waiting in review — e.g. an emailed PO whose expiry date could not
 // be read — and is left out of demand, coverage and copy-last-week until someone sets its date.
+// Likewise only orders due TODAY OR LATER count (Tahsin, 2026-10-15). An order past its date is not
+// planned: in prod on 2026-10-15, 120 of 144 open orders were over a week late (92k of 138k units —
+// mostly never closed out after shipping) and swamped the grid. They stay in Sales Orders, where they
+// are closed or extended; an extended date brings an order back into the plan.
 export const OPEN_SO_STATUSES = ['review', 'created'] as const
 
 export interface SoDemand {
@@ -35,7 +39,8 @@ export interface ProductDemand {
   sos: SoDemand[]
 }
 
-export async function openDemand(orgId: string, tz: string): Promise<ProductDemand[]> {
+export async function openDemand(orgId: string, tz: string, now: Date = new Date()): Promise<ProductDemand[]> {
+  const today = localDateKey(now, tz)
   const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null } })
   if (!drafts.length) return []
   const members = drafts.flatMap(d => memberPosFromDraft(d).map(m => ({ draft: d, poNumber: m.poNumber, clientGstin: m.clientGstin })))
@@ -71,7 +76,7 @@ export async function openDemand(orgId: string, tz: string): Promise<ProductDema
       if (!so) {
         so = {
           key: draftId,
-          brand: shortNames.get(runGstin) || clientName || runGstin,
+          brand: shortNames.get(runGstin) || tidyClientName(clientName) || runGstin,
           soCode: due ? soCode(clientName, new Date(due)) : '—',
           target: due ? localDateKey(new Date(due), tz) : null,
           receivedOn: localDateKey(new Date(d.get('createdAt') as Date), tz),
@@ -86,8 +91,17 @@ export async function openDemand(orgId: string, tz: string): Promise<ProductDema
     }
   }
   return [...rows.values()]
-    .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0) }))
+    .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0 && !!s.target && s.target >= today) }))
     .filter(r => r.sos.length > 0)
+}
+
+// A flag-sized client name when Client Setup has no short name: drop the legal suffixes and shouting
+// ("ZOMATO HYPERPURE PRIVATE LIMITED" → "Zomato Hyperpure", "Firstclub Technology PVT. LTD" → "Firstclub").
+export function tidyClientName(name: string): string {
+  const t = name.replace(/\b(private|pvt|limited|ltd|technology|technologies|enterprises?|india|co)\b\.?/gi, ' ')
+    .replace(/[.,]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const words = (t || name).split(' ')
+  return words.map(w => (w === w.toUpperCase() && w.length > 1 ? w[0] + w.slice(1).toLowerCase() : w)).join(' ')
 }
 
 export function mostCommon<T extends string | number>(xs: (T | null | undefined)[]): T | null {

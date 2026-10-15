@@ -115,7 +115,7 @@ export async function copyWeek(orgId: string, uid: string, o: CopyWeekOpts, now:
   const { tz, today } = await plannerToday(orgId, now)
   const src = windowDates(o.from), dst = windowDates(o.to)
   const [demand, source, target] = await Promise.all([
-    openDemand(orgId, tz),
+    openDemand(orgId, tz, now),
     PlanCell.find({ orgId, date: { $gte: src[0], $lte: src[6] } }).select('ourSku step date plannedUnits assignees').lean(),
     PlanCell.find({ orgId, date: { $gte: dst[0], $lte: dst[6] } }).select('ourSku step date plannedUnits assignees').lean(),
   ])
