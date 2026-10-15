@@ -33,7 +33,7 @@
    - No hard-coded colours. Use tokens so dark mode works. The exceptions are white text on a solid red or accent fill (the target flags, as `buttonClasses('primary')` already does) and print CSS, which forces black on white.
    - Type and controls follow the Dispatcher: `font-display text-xl font-bold tracking-tight` page title, `text-xs text-ink-faint` intro, uppercase `text-[11px]` eyebrow labels, pill buttons from `buttonClasses`, `rounded-lg text-xs` selects and inputs, `Card` for panels, `Badge` for status.
 
-9. **Undo** (added on request). **Ctrl/Cmd+Z**, or the **Undo** button in the confirmation message, reverses the last plan change: a cell edit, paste, clear, assign or copy last week. Up to 20 steps; the history is dropped when the 7-day window moves, so undo only ever touches what is on screen. It is **client-side, no new endpoint**:
+9. **Undo** (added on request). **Ctrl/Cmd+Z**, or the **Undo** button in the confirmation message, reverses the last plan change: a cell edit, paste, cut, clear, assign or copy last week. Up to 20 steps; the history is dropped when the 7-day window moves, so undo only ever touches what is on screen. It is **client-side, no new endpoint**:
    - A bulk change remembers the plan + people of every cell it changed: `undoPatches(before, after)` diffs the grid as loaded before the change against the reload after it, and undo sends those back through `POST /cells/batch`. Bulk changes never write actuals, so there is nothing else to restore.
    - A cell edit remembers the whole cell (planned, actual, people) and undo `PUT`s it back, so an actual typed by mistake is undone too.
    - Undo overwrites: if someone else changed the same cell in between, their change is replaced. Acceptable for a small team; not worth versioning cells for.
@@ -2436,7 +2436,7 @@ git add frontend/src/planner
 git commit -m "feat(planner): cell editor — planned, actual, people; dblclick/Enter opens"
 ```
 
-### Task 12: Bulk entry: select (mouse + arrow keys), copy/paste (incl. Excel), assign to selection, clear, copy last week, undo
+### Task 12: Bulk entry: select (mouse + arrow keys), copy/cut/paste (incl. Excel), assign to selection, clear, copy last week, undo
 
 All the selection and clipboard arithmetic lives in a pure `bulk.ts`. It is the riskiest client logic: an off-by-one pastes a week of counts into the wrong product. So this task adds **vitest to the frontend** (devDependency only, node environment, no DOM) and tests it, and it backfills tests for `view.ts`.
 
@@ -2731,12 +2731,12 @@ import { btn as b, btnPrimary, field, personChip, popover } from './ui'
 
 interface Props {
   count: number; people: Person[]
-  onEdit: () => void; onCopy: () => void; onPaste: () => void; onClear: () => void; onDone: () => void
+  onEdit: () => void; onCopy: () => void; onCut: () => void; onPaste: () => void; onClear: () => void; onDone: () => void
   onAssign: (userIds: string[], replace: boolean) => void
 }
 
 // Fixed bottom bar while cells are selected. Assign opens a small picker: people → chips, replace by default.
-export default function SelectionBar({ count, people, onEdit, onCopy, onPaste, onClear, onDone, onAssign }: Props) {
+export default function SelectionBar({ count, people, onEdit, onCopy, onCut, onPaste, onClear, onDone, onAssign }: Props) {
   const [assigning, setAssigning] = useState(false)
   const [who, setWho] = useState<string[]>([])
   const [replace, setReplace] = useState(true)
@@ -2770,6 +2770,7 @@ export default function SelectionBar({ count, people, onEdit, onCopy, onPaste, o
         <span className="px-1 text-xs font-bold">{count} cell{count === 1 ? '' : 's'} selected</span>
         {count === 1 && <button type="button" className={b} onClick={onEdit}>Edit</button>}
         <button type="button" className={b} onClick={() => setAssigning(true)}>Assign people…</button>
+        <button type="button" className={b} onClick={onCut} title="Ctrl/Cmd+X">Cut</button>
         <button type="button" className={b} onClick={onCopy} title="Ctrl/Cmd+C">Copy</button>
         <button type="button" className={b} onClick={onPaste} title="Ctrl/Cmd+V — also pastes from Excel">Paste</button>
         <button type="button" className={b} onClick={onClear} title="Delete">Clear</button>
@@ -2933,6 +2934,14 @@ State, derived rows, and actions (after `rows` is computed):
     const { patches, kept } = clearPatches(data.products, selected)
     void runBatch(patches, `Cleared ${plural(patches.length)}${kept ? ` · kept the actual count on ${kept}` : ''}`, 'the clear')
   }
+  // Cut = copy, then clear straight away (actuals stay, as with Clear). Ctrl/Cmd+V puts it wherever it
+  // goes; Undo brings it back. Two undo steps if both cut and paste are undone — each is its own change.
+  const cutSel = () => {
+    if (!data || !copyBlock(data.products, vRows, data.dates, selected)) return
+    copySel()
+    const { patches, kept } = clearPatches(data.products, selected)
+    void runBatch(patches, `Cut ${plural(patches.length)} — select where they go and press Ctrl/Cmd+V${kept ? ` · kept the actual count on ${kept}` : ''}`, 'the cut')
+  }
   // Last week's plan → this window (Decision 7). The server builds and checks the patches; the toast
   // says what it left alone, so a partial copy never looks like a complete one.
   const copyWeek = async (withCounts: boolean, replace: boolean) => {
@@ -2975,6 +2984,7 @@ The rest of this effect: The page cannot read the clipboard on its own, so paste
       const mod = e.ctrlKey || e.metaKey
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); void undo() }   // inputs keep their own undo (typing() above)
       else if (mod && e.key.toLowerCase() === 'c' && selected.size) { e.preventDefault(); copySel() }
+      else if (mod && e.key.toLowerCase() === 'x' && selected.size) { e.preventDefault(); cutSel() }
       else if (e.key === 'Escape') setSelected(new Set())
       else if (ARROWS[e.key] && data) {
         // Spreadsheet movement: arrows move the selection, Shift+arrows grow a block from the anchor.
@@ -3025,7 +3035,7 @@ JSX changes:
 ```tsx
       {selected.size > 0 && !editing && (
         <SelectionBar count={selected.size} people={data.people}
-          onEdit={() => openEditor([...selected][0])} onCopy={copySel}
+          onEdit={() => openEditor([...selected][0])} onCopy={copySel} onCut={cutSel}
           onPaste={() => clip.current ? paste(clip.current.block, true) : say('Copy some cells first, or press Ctrl+V to paste from Excel')}
           onClear={clearSel} onDone={() => setSelected(new Set())}
           onAssign={(who, replace) => void runBatch(assignPatches(selected, who, replace), `${replace ? 'Set' : 'Added'} ${who.length ? `${who.length} ${who.length === 1 ? 'person' : 'people'}` : 'nobody'} on ${plural(selected.size)}`, 'the assignment')} />
@@ -3820,7 +3830,7 @@ Expected: tests PASS, build succeeds.
   2. Start-date picker + ‹ › move the 7-day window. The header shows today highlighted.
   3. Tick Mixing on a product: a row appears. Untick it after planning a future cell: a confirm appears, the future cell goes, and a past cell with an actual stays.
   4. Single click selects a cell. Double-click opens the editor. Planned + people + Done saves, and the cell colours green/yellow/red/dashed as the spec says. A future cell's editor has no "Actually done".
-  5. Arrow keys from a selected cell move it one cell at a time and stop at the grid edges; Shift+arrows grow a block; a cell near the bottom-right scrolls into view without hiding under the sticky header or product column; arrows inside the cell editor move the text cursor, not the selection. Shift+click a 2×3 rectangle, Ctrl+C, click a cell elsewhere, Ctrl+V: cells paste with people, and the toast counts. Paste `10⇥20⏎30` (copy it from a text editor) at a cell: counts only. Paste onto the bottom-right cell: the toast says "didn't fit".
+  5. Arrow keys from a selected cell move it one cell at a time and stop at the grid edges; Shift+arrows grow a block; a cell near the bottom-right scrolls into view without hiding under the sticky header or product column; arrows inside the cell editor move the text cursor, not the selection. Ctrl+X on a block empties it (an actual stays) and Ctrl+V elsewhere puts it there with its people; Ctrl+Z twice puts both back. Shift+click a 2×3 rectangle, Ctrl+C, click a cell elsewhere, Ctrl+V: cells paste with people, and the toast counts. Paste `10⇥20⏎30` (copy it from a text editor) at a cell: counts only. Paste onto the bottom-right cell: the toast says "didn't fit".
   6. Assign people… to 3 selected cells (replace on, then off). Clear on a selection containing a past cell with an actual: the toast says "kept 1". The editor's Clear on a past cell with an actual also keeps the actual. **Undo:** after each of paste, clear, assign and a cell edit, Ctrl+Z puts exactly those cells back (others untouched) and the message's Undo button does the same; three Ctrl+Z in a row walk back three changes; Ctrl+Z inside the Planned box undoes typing only; moving the window then Ctrl+Z says "Nothing to undo".
   7. Needs Attention is NOT on the page (deferred). The "Still short", "Due in next 3 days" and "Behind or missing actuals" filters each narrow the grid; the overdue SO's flag reads "· missed".
   8. Day sheet tab: one card per demo worker, with "with X" for shared cells. Print preview (`emulateMedia print`) hides empty cards and shows the sign lines.
