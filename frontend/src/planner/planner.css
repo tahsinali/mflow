@@ -1,6 +1,9 @@
 /* Dispatch-target flags: red; a MISSED target is striped + outlined so it reads apart from an upcoming one.
    White on the solid red fill is deliberate (Decision 8) and reads in both themes. */
 .planner-flag { display: inline-block; margin: 1px; border-radius: 9999px; padding: 2px 7px; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #fff; background: var(--color-bad); }
+/* Product header rows: one solid grey band across the row, like the mockup. OPAQUE, so the sticky
+   product-name cell can use it too; mixed from theme tokens so dark mode gets a matching band. */
+.planner-head { background: color-mix(in srgb, var(--color-ink) 5%, var(--color-surface-solid)); }
 /* Jump-to-product highlight (the strip's "click a line"). The sticky name cell stays opaque. */
 .planner-pulse > td { background: var(--color-accent-soft); }
 .planner-pulse > td:first-child { background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-solid)); }

@@ -1,6 +1,6 @@
 import type { MouseEvent, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react'
 import Badge from '../ui/Badge'
 import { OPTIONAL_STEPS, STEP_LABEL, type Person, type PlannerRow, type Step } from './types'
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
@@ -59,12 +59,14 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
     // One <tbody> per product so print can keep a product on one page (break-inside: avoid).
     <tbody id={`p-${r.ourSku}`} className="planner-product">
       <tr className={p.pulse === r.ourSku ? 'planner-pulse' : ''}>
-        <td className="sticky left-0 z-10 border-r border-t border-line bg-surface-solid px-3 py-2 align-top">
+        <td className="planner-head sticky left-0 z-10 border-r border-t border-line px-3 py-2 align-top">
           <div className="flex gap-1.5">
             {r.inCatalog && !p.condensed && (
               <button type="button" onClick={() => p.onToggleOpen(r.ourSku)} aria-expanded={open}
                 aria-label={`${open ? 'Collapse' : 'Expand'} ${r.displayName}`}
-                className="h-6 w-6 flex-none rounded-md text-ink-soft hover:bg-line-soft print:hidden">{open ? '▾' : '▸'}</button>
+                className="-ml-1 flex h-8 w-8 flex-none items-center justify-center rounded-lg text-ink-soft hover:bg-line-soft hover:text-ink print:hidden">
+                {open ? <ChevronDown className="h-5 w-5" strokeWidth={2.5} /> : <ChevronRight className="h-5 w-5" strokeWidth={2.5} />}
+              </button>
             )}
             <div className="flex min-w-0 flex-col gap-1">
               <div className="font-display text-[15px] font-bold tracking-tight">{r.displayName}</div>
@@ -108,7 +110,7 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
         {days.map(d => {
           const n = r.steps.filter(s => s.on && hasWork(s.cells.find(c => c.date === d))).length
           return (
-            <td key={d} className={`border-r border-t border-line px-1 py-1.5 text-center align-middle ${d === p.today ? todayBg : 'bg-surface-alt'}`}>
+            <td key={d} className={`border-r border-t border-line px-1 py-1.5 text-center align-middle ${d === p.today ? todayBg : 'planner-head'}`}>
               {r.sos.filter(s => s.target === d).map(s => (
                 <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''}`} title={s.missed ? 'Dispatch target missed' : undefined}>
                   ⚑ {s.brand} · {s.units}{s.missed ? ' · missed' : ''}

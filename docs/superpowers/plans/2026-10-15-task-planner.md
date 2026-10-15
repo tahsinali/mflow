@@ -1942,6 +1942,9 @@ Build is deferred to Task 10, because `TaskPlannerPage` doesn't exist until then
 /* Dispatch-target flags: red; a MISSED target is striped + outlined so it reads apart from an upcoming one.
    White on the solid red fill is deliberate (Decision 8) and reads in both themes. */
 .planner-flag { display: inline-block; margin: 1px; border-radius: 9999px; padding: 2px 7px; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #fff; background: var(--color-bad); }
+/* Product header rows: one solid grey band across the row, like the mockup. OPAQUE, so the sticky
+   product-name cell can use it too; mixed from theme tokens so dark mode gets a matching band. */
+.planner-head { background: color-mix(in srgb, var(--color-ink) 5%, var(--color-surface-solid)); }
 /* Jump-to-product highlight (the strip's "click a line"). The sticky name cell stays opaque. */
 .planner-pulse > td { background: var(--color-accent-soft); }
 .planner-pulse > td:first-child { background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-solid)); }
@@ -1953,7 +1956,7 @@ Build is deferred to Task 10, because `TaskPlannerPage` doesn't exist until then
 ```tsx
 import type { MouseEvent, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react'
 import Badge from '../ui/Badge'
 import { OPTIONAL_STEPS, STEP_LABEL, type Person, type PlannerRow, type Step } from './types'
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
@@ -2012,12 +2015,14 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
     // One <tbody> per product so print can keep a product on one page (break-inside: avoid).
     <tbody id={`p-${r.ourSku}`} className="planner-product">
       <tr className={p.pulse === r.ourSku ? 'planner-pulse' : ''}>
-        <td className="sticky left-0 z-10 border-r border-t border-line bg-surface-solid px-3 py-2 align-top">
+        <td className="planner-head sticky left-0 z-10 border-r border-t border-line px-3 py-2 align-top">
           <div className="flex gap-1.5">
             {r.inCatalog && !p.condensed && (
               <button type="button" onClick={() => p.onToggleOpen(r.ourSku)} aria-expanded={open}
                 aria-label={`${open ? 'Collapse' : 'Expand'} ${r.displayName}`}
-                className="h-6 w-6 flex-none rounded-md text-ink-soft hover:bg-line-soft print:hidden">{open ? '▾' : '▸'}</button>
+                className="-ml-1 flex h-8 w-8 flex-none items-center justify-center rounded-lg text-ink-soft hover:bg-line-soft hover:text-ink print:hidden">
+                {open ? <ChevronDown className="h-5 w-5" strokeWidth={2.5} /> : <ChevronRight className="h-5 w-5" strokeWidth={2.5} />}
+              </button>
             )}
             <div className="flex min-w-0 flex-col gap-1">
               <div className="font-display text-[15px] font-bold tracking-tight">{r.displayName}</div>
@@ -2061,7 +2066,7 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
         {days.map(d => {
           const n = r.steps.filter(s => s.on && hasWork(s.cells.find(c => c.date === d))).length
           return (
-            <td key={d} className={`border-r border-t border-line px-1 py-1.5 text-center align-middle ${d === p.today ? todayBg : 'bg-surface-alt'}`}>
+            <td key={d} className={`border-r border-t border-line px-1 py-1.5 text-center align-middle ${d === p.today ? todayBg : 'planner-head'}`}>
               {r.sos.filter(s => s.target === d).map(s => (
                 <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''}`} title={s.missed ? 'Dispatch target missed' : undefined}>
                   ⚑ {s.brand} · {s.units}{s.missed ? ' · missed' : ''}
