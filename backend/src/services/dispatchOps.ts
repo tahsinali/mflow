@@ -7,36 +7,59 @@ import { cancelJobWithCleanup } from './makeup'
 
 const DISPATCHED = ['dispatched', 'reconciled', 'discrepancy'] as const
 
-// Units already dispatched to ONE PO, keyed by clientSku. A challan can be CONSOLIDATED across several
-// POs (poNumbers has many entries), and a line carries only its jobId — so we must attribute each line to
-// the PO(s) its job belongs to and count a line for `poNumber` only when its job serves that PO.
-// (Summing every line of any challan that merely CONTAINS this PO over-credited it with the other POs'
+export const poKey = (poNumber: string, clientGstin: string) => `${poNumber}|||${clientGstin}`
+
+// Units already dispatched per (member PO, clientSku), for MANY POs in at most two queries — THE
+// attribution rule; dispatchedToPo below is the one-PO view of it. A challan can be CONSOLIDATED across
+// several POs (poNumbers has many entries), and a line carries only its jobId — so each line is
+// attributed to the PO(s) its job serves, and counted for a PO only when its job serves that PO.
+// (Summing every line of any challan that merely CONTAINS a PO over-credited it with the other POs'
 // units — a consolidated 5-PO challan made a makeup job look fully dispatched and vanish from dispatch.)
-export async function dispatchedToPo(orgId: string, poNumber: string, clientGstin: string): Promise<Map<string, number>> {
-  const challans = await Challan.find({ orgId, clientGstin, poNumbers: poNumber, status: { $in: DISPATCHED } }).select('lines poNumbers').lean()
+export async function dispatchedByPo(
+  orgId: string, pos: { poNumber: string; clientGstin: string }[],
+): Promise<Map<string, Map<string, number>>> {
+  const out = new Map<string, Map<string, number>>()
+  if (!pos.length) return out
+  const wanted = new Set(pos.map(p => poKey(p.poNumber, p.clientGstin)))
+  const challans = await Challan.find({
+    orgId, status: { $in: DISPATCHED },
+    clientGstin: { $in: [...new Set(pos.map(p => p.clientGstin))] },
+    poNumbers: { $in: [...new Set(pos.map(p => p.poNumber))] },
+  }).select('lines poNumbers clientGstin').lean()
   // Drop job-LESS lines (jobId: null) — GRN-recognized late shipments book a line with no production job
   // (see grnDispatchRecognition). Leaving them in would feed "null" into the ObjectId `$in` below and throw
-  // a CastError (500). They carry no job, so they attribute to no PO and are correctly excluded here.
+  // a CastError (500). They are attributed by the challan's PO tag instead (below).
   const jobIds = [...new Set(challans.flatMap(c => (c.lines as any[]).map(l => l.jobId).filter(Boolean).map(String)))]
   const jobs = jobIds.length ? await ProductionJob.find({ orgId, _id: { $in: jobIds } }).select('poNumber sourceAllocations').lean() : []
-  const servesPo = new Set<string>()
+  const jobPos = new Map<string, string[]>()
   for (const j of jobs) {
     const allocs = (j.sourceAllocations as any[]) ?? []
-    const pos = allocs.length ? allocs.map(a => a.poNumber) : [(j as any).poNumber]
-    if (pos.includes(poNumber)) servesPo.add(String(j._id))
+    jobPos.set(String(j._id), allocs.length ? allocs.map(a => a.poNumber) : [(j as any).poNumber])
   }
-  const m = new Map<string, number>()
-  for (const c of challans) for (const l of (c.lines as any[])) {
-    // A line with no job is attributed by the CHALLAN's own PO tag. Dispatch is recorded against the
-    // order now, so most lines carry no job at all, and walking job -> PO would drop every one of
-    // them — the PO would read as never delivered no matter how much shipped. Only trust the tag when
-    // the challan names this PO alone; a legacy multi-PO challan must not credit its units to each.
-    if (!l.jobId) {
-      if (((c.poNumbers as string[]) ?? []).length !== 1) continue
-    } else if (!servesPo.has(String(l.jobId))) continue
-    m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.dispatchedUnits) || 0))
+  for (const c of challans) {
+    const cpos = (c.poNumbers as string[]) ?? []
+    for (const poNumber of cpos) {
+      const k = poKey(poNumber, String(c.clientGstin))
+      if (!wanted.has(k)) continue
+      for (const l of (c.lines as any[])) {
+        // A line with no job is attributed by the CHALLAN's own PO tag. Dispatch is recorded against the
+        // order now, so most lines carry no job at all, and walking job -> PO would drop every one of
+        // them — the PO would read as never delivered no matter how much shipped. Only trust the tag when
+        // the challan names this PO alone; a legacy multi-PO challan must not credit its units to each.
+        if (!l.jobId) { if (cpos.length !== 1) continue }
+        else if (!(jobPos.get(String(l.jobId)) ?? []).includes(poNumber)) continue
+        const m = out.get(k) ?? new Map<string, number>()
+        out.set(k, m)
+        m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.dispatchedUnits) || 0))
+      }
+    }
   }
-  return m
+  return out
+}
+
+// Units already dispatched to ONE PO, keyed by clientSku.
+export async function dispatchedToPo(orgId: string, poNumber: string, clientGstin: string): Promise<Map<string, number>> {
+  return (await dispatchedByPo(orgId, [{ poNumber, clientGstin }])).get(poKey(poNumber, clientGstin)) ?? new Map()
 }
 
 // That PO's ordered units per clientSku, from the run draft's sourcePos.
