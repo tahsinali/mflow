@@ -111,6 +111,9 @@ export default function SalesOrderDispatcherPage() {
   // (what ships next), not the largest reconciliation gap. Sticky like every other control here so
   // leaving the page and coming back returns you to the view you left, not a reset one.
   const [sortKey, setSortKey] = useStickyState('grn.sortKey', 'dispatchTargetDate') as [SortKey, (v: SortKey) => void]
+  // Rejected and MLOT are no longer table columns; a sort remembered on one would order the table by
+  // something invisible.
+  useEffect(() => { if (sortKey === 'rejected' || sortKey === 'mlotTotal') setSortKey('dispatchTargetDate') }, [sortKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const [sortDir, setSortDir] = useStickyState('grn.sortDir', 'asc') as ['asc' | 'desc', (v: 'asc' | 'desc') => void]
   const [basis, setBasis] = useStickyState('grn.basis', 'units') as [Basis, (v: Basis) => void]  // Units / Kg / ₹
   const [win, setWin] = useStickyState('grn.win', 'today') as [Win, (v: Win) => void]            // time window (dispatch date)
@@ -550,8 +553,6 @@ export default function SalesOrderDispatcherPage() {
             <th className={thNum} onClick={() => sortBy('dispatchedValue')}>Dispatched{sortArrow('dispatchedValue')}</th>
             <th className={thNum} onClick={() => sortBy('receivedValue')}>Received{sortArrow('receivedValue')}</th>
             <th className={thNum} onClick={() => sortBy('variance')} title="Dispatched minus received — the value not yet acknowledged by a GRN.">Variance{sortArrow('variance')}</th>
-            <th className={thNum} onClick={() => sortBy('rejected')}>Rejected{sortArrow('rejected')}</th>
-            {moneyAccess && <th className={thNum} onClick={() => sortBy('mlotTotal')} title="Money left on table — final for closed POs, provisional (recon gap only) for open POs with a GRN already in.">MLOT{sortArrow('mlotTotal')}</th>}
             <th className={thNum} onClick={() => sortBy('fillRate')} title="Accepted ÷ demand, once a GRN is in.">Fill %{sortArrow('fillRate')}</th>
             <th className={`${th} text-right cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('dispatchedAt')}>Dispatched On{sortArrow('dispatchedAt')}</th>
             <th className={th}></th>
@@ -627,12 +628,6 @@ export default function SalesOrderDispatcherPage() {
                   <td className={`${td} text-right`}>{fmt(dispatchedVal)}</td>
                   <td className={`${td} text-right`}>{receivedVal == null ? '—' : fmt(receivedVal)}</td>
                   <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'awaiting_grn' || r.grnStatus === 'awaiting_dispatch' ? 'text-warn' : 'text-bad') : 'text-ink-faint'}`}>{fmt(varianceVal)}</td>
-                  <td className={`${td} text-right ${r.rejected.units ? 'text-bad' : 'text-ink-faint'}`}>{fmt(tripOf(r.rejected, basis))}</td>
-                  {moneyAccess && (
-                    <td className={`${td} text-right ${r.mlotTotal ? 'text-bad' : 'text-ink-faint'}`}>
-                      {inr(r.mlotTotal)}{r.mlotProvisional && r.mlotTotal != null && <span className="text-[10px] text-warn ml-0.5" title="Provisional — this PO is still open, so the dispatch gap could still close.">*</span>}
-                    </td>
-                  )}
                   <td className={`${td} text-right`}><FillRing pct={fillFrac == null ? null : fillFrac * 100} label={pct(fillFrac)} /></td>
                   <td className={`${td} text-right text-ink-faint`}>
                     {fmtDate(r.dispatchedAt)}
@@ -665,10 +660,8 @@ export default function SalesOrderDispatcherPage() {
                 {isOpen && r.grnReceiptId && (
                   <tr>
                     <td></td>
-                    {/* 16 columns with money access, 15 without; one is taken by the empty cell above,
-                        so the expansion spans the remaining 15/14. (It used to span one too many —
-                        harmless, since browsers clamp an over-long colSpan, but wrong.) */}
-                    <td colSpan={moneyAccess ? 15 : 14} className="px-3 py-1">
+                    {/* 14 columns; one is taken by the empty cell above, so the expansion spans 13. */}
+                    <td colSpan={13} className="px-3 py-1">
                       {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
                         ? <span className="text-sm text-ink-faint">Loading…</span>
                         : (details[r.grnReceiptId] as Detail).grns.length === 0
@@ -753,8 +746,8 @@ export default function SalesOrderDispatcherPage() {
               </Fragment>
               )
             })}
-            {loaded && visible.length === 0 && <tr><td colSpan={moneyAccess ? 15 : 14} className="px-3 py-3 text-sm text-ink-faint">No POs match the current filters.</td></tr>}
-            {!loaded && <tr><td colSpan={moneyAccess ? 15 : 14} className="px-3 py-3 text-sm text-ink-faint">Loading…</td></tr>}
+            {loaded && visible.length === 0 && <tr><td colSpan={14} className="px-3 py-3 text-sm text-ink-faint">No POs match the current filters.</td></tr>}
+            {!loaded && <tr><td colSpan={14} className="px-3 py-3 text-sm text-ink-faint">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
