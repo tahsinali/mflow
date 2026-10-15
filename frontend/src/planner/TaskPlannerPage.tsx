@@ -270,10 +270,17 @@ export default function TaskPlannerPage() {
     const planned = data?.products.find(r => r.ourSku === ourSku)?.steps.find(s => s.step === step)?.cells
       .some(c => c.date >= data.today && hasWork(c))
     if (!on && planned && !window.confirm(`Untick ${STEP_LABEL[step]}? Its plan for today and later is removed. Past days keep their counts.`)) return
+    // The tick (and its row) shows at once; unticking also empties today-and-later, as the server does.
+    if (!data) return
+    const today = data.today
+    version.current++
+    setData(d => d && { ...d, products: d.products.map(r => r.ourSku !== ourSku ? r : {
+      ...r, steps: r.steps.map(s => s.step !== step ? s : { ...s, on, cells: on ? s.cells : s.cells.filter(c => c.date < today) }),
+    }) })
     try {
-      await apiPatch(`/planner/products/${encodeURIComponent(ourSku)}/steps`, { step, on })
+      await queueSave(() => apiPatch(`/planner/products/${encodeURIComponent(ourSku)}/steps`, { step, on }))
       await reload()
-    } catch (e) { setErr(errorText(e)) }
+    } catch (e) { setErr(errorText(e)); void reload() }
   }
 
   const stepRef = useRef(toggleStep)
