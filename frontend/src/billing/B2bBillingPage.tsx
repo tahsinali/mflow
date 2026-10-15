@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPost, apiGetBlob } from '../api/client'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import Card from '../ui/Card'
 import Badge, { type BadgeTone } from '../ui/Badge'
 import SegmentedControl from '../ui/SegmentedControl'
+import FillRing from '../ui/FillRing'
 
 // B2B Billing register — "what is my GRN value for this period". The GRN is the source of truth: every GRN line
 // counts at the value printed on the GRN, dated by its invoice date (else the GRN date), whether or not the PO is in
@@ -22,9 +23,11 @@ interface Row {
   orderedValue: number | null; orderedPos: { poNumber: string; value: number }[]
   invoiceValue: number | null; grnValue: number | null; variance: number | null
   status: RowStatus; unpricedLines: number; amountMismatch: boolean
-  challanIds: string[]; grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null }[]
+  challanIds: string[]; invoiceIds: string[]; grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null }[]
   matchedByQty: boolean; pin: Pin | null
 }
+// Per PO, lifetime. receivedUnits null = no GRN yet, so no fill rate (not 0%).
+interface PoTotal { ordered: number; grnToDate: number; fillRate: number | null; orderedUnits: number; receivedUnits: number | null }
 interface Undated {
   grnDocId: string; lineIdx: number; fileUrl: string | null; grnNumber: string | null; uploadedAt: string
   clientGstin: string; customer: string; channel: string | null
@@ -84,7 +87,7 @@ export default function B2bBillingPage() {
   const [rows, setRows] = useState<Row[]>([])
   const [undated, setUndated] = useState<Undated[]>([])
   // Period-independent per-PO totals (keyed by canonical MFlow PO number) for the group headers.
-  const [poTotals, setPoTotals] = useState<Record<string, { ordered: number; grnToDate: number }>>({})
+  const [poTotals, setPoTotals] = useState<Record<string, PoTotal>>({})
   const [loaded, setLoaded] = useState(false)
   const [err, setErr] = useState('')
   const [period, setPeriod] = useStickyState('billing.period', 'this_month') as [Period, (v: Period) => void]
@@ -103,7 +106,7 @@ export default function B2bBillingPage() {
     if (!range) return
     setErr('')
     try {
-      const r = await apiGet<{ rows: Row[]; undated: Undated[]; poTotals?: Record<string, { ordered: number; grnToDate: number }> }>(`/billing/register?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`)
+      const r = await apiGet<{ rows: Row[]; undated: Undated[]; poTotals?: Record<string, PoTotal> }>(`/billing/register?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`)
       setRows(r.rows); setUndated(r.undated); setPoTotals(r.poTotals ?? {})
     } catch { setErr('Could not load the billing register.') }
     finally { setLoaded(true) }
@@ -149,6 +152,21 @@ export default function B2bBillingPage() {
   // in MFlow, else the printed PO number(s), else "no PO". Groups newest-first by their latest invoice; rows oldest-first
   // inside, so a PO reads in the order it shipped. The header's "GRNed to date" is lifetime (all GRNs filed against the
   // PO, any period), because a PO's invoices often straddle the period picked here.
+  // The issued invoice, in a new tab. The tab is opened at click time (before the fetch) so a popup blocker lets it
+  // through, then pointed at the PDF. Opened WITHOUT noopener and revoked late, so the viewer's own download button
+  // can still read the blob — a noopener tab or an early revoke is what made it fail with a "network error".
+  async function openInvoice(ids: string[]) {
+    const tab = window.open('', '_blank')
+    try {
+      const url = URL.createObjectURL(await apiGetBlob(`/challans/invoices/pdf?ids=${ids.join(',')}`))
+      if (tab) tab.location.href = url; else window.open(url, '_blank')
+      setTimeout(() => URL.revokeObjectURL(url), 30 * 60_000)
+    } catch {
+      tab?.close()
+      setErr('Could not open the invoice PDF.')
+    }
+  }
+
   const groups = useMemo(() => {
     const m = new Map<string, { key: string; pos: string[]; canon: string[]; rows: Row[] }>()
     for (const r of filtered) {
@@ -164,9 +182,13 @@ export default function B2bBillingPage() {
       const known = g.canon.filter(p => poTotals[p])
       const ordered = known.length ? sum(known.map(p => poTotals[p].ordered)) : null
       const grnToDate = known.length ? sum(known.map(p => poTotals[p].grnToDate)) : null
+      // Fill % the Dispatcher's way: units the GRNs acknowledge ÷ units ordered, over the POs that have a GRN.
+      const received = known.filter(p => poTotals[p].receivedUnits != null)
+      const fillOrdered = sum(received.map(p => poTotals[p].orderedUnits))
+      const fill = fillOrdered > 0 ? sum(received.map(p => poTotals[p].receivedUnits)) / fillOrdered : null
       return {
         ...g, rows: rowsAsc, latest: rowsAsc[rowsAsc.length - 1]?.date ?? '',
-        ordered, grnToDate,
+        ordered, grnToDate, fill,
         invoiced: sum(g.rows.map(r => r.invoiceValue)), grn: sum(g.rows.map(r => r.grnValue)), variance: sum(g.rows.map(r => r.variance)),
         anyInvoice: g.rows.some(r => r.invoiceValue != null), anyGrn: g.rows.some(r => r.grnValue != null), anyVar: g.rows.some(r => r.variance != null),
         channel: g.rows[0].channel, customer: g.rows[0].customer, clientName: g.rows[0].clientName, clientGstin: g.rows[0].clientGstin,
@@ -287,7 +309,9 @@ export default function B2bBillingPage() {
           <thead><tr>
             <th className={th}>Invoice date</th><th className={th}>Invoice no.</th><th className={th}>PO no.</th>
             <th className={th}>Channel</th><th className={th}>Customer</th>
-            <th className={thNum} title="Full ordered value of the PO, incl GST — shown once, on the PO's header row">Ordered ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>GRN ₹</th><th className={thNum}>Var ₹</th><th className={th}>Status</th>
+            <th className={thNum} title="Full ordered value of the PO, incl GST — shown once, on the PO's header row">Ordered ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>GRN ₹</th><th className={thNum}>Var ₹</th>
+            <th className={thNum} title="Units the client's GRNs acknowledge ÷ units ordered, once a GRN is in — same as the Dispatcher's Fill %">Fill %</th>
+            <th className={th}>Status</th>
           </tr></thead>
           <tbody>
             {groups.map(g => (
@@ -305,6 +329,7 @@ export default function B2bBillingPage() {
                 <td className={`${tdNum} font-semibold`}>{g.anyInvoice ? inr(g.invoiced) : '—'}</td>
                 <td className={`${tdNum} font-semibold`}>{g.anyGrn ? inr(g.grn) : '—'}</td>
                 <td className={`${tdNum} font-semibold ${g.variance ? 'text-bad' : ''}`}>{g.anyVar ? inr(g.variance) : '—'}</td>
+                <td className={tdNum}><FillRing pct={g.fill == null ? null : g.fill * 100} label={g.fill == null ? '—' : `${Math.round(g.fill * 100)}%`} /></td>
                 <td className={`${td} whitespace-nowrap text-xs`}>
                   {g.grnToDate != null && g.ordered
                     ? <span title="Every GRN filed against this PO, in any period">GRNed to date <b>{inr(g.grnToDate)}</b> · {Math.round((g.grnToDate / g.ordered) * 100)}%</span>
@@ -329,7 +354,12 @@ export default function B2bBillingPage() {
                 {/* PO, channel, customer and Ordered live on the group header above. */}
                 <td className={td} colSpan={3}></td>
                 <td className={td}></td>
-                <td className={tdNum}>{inr(r.invoiceValue)}</td>
+                <td className={tdNum}>
+                  {r.invoiceIds.length
+                    ? <button type="button" onClick={() => openInvoice(r.invoiceIds)} className="text-accent hover:underline tabular-nums"
+                        title="Open the tax invoice PDF in a new tab">{inr(r.invoiceValue)}</button>
+                    : inr(r.invoiceValue)}
+                </td>
                 <td className={`${tdNum} font-semibold`}>
                   {inr(r.grnValue)}
                   {r.grnDocs.filter(g => g.fileUrl).map(g => (
@@ -337,6 +367,7 @@ export default function B2bBillingPage() {
                   ))}
                 </td>
                 <td className={`${tdNum} ${r.variance ? 'text-bad' : ''}`}>{r.variance == null ? '—' : inr(r.variance)}</td>
+                <td className={td}></td>
                 <td className={`${td} whitespace-nowrap`}>
                   <span title={statusBadge[r.status].title}><Badge tone={statusBadge[r.status].tone}>{statusBadge[r.status].label}</Badge></span>
                   {r.matchedByQty && <span className="ml-1.5 text-[10px] text-ink-faint" title="Pinned to this invoice by quantities — the GRN copy had no readable invoice number">by qty</span>}
@@ -346,7 +377,7 @@ export default function B2bBillingPage() {
                 </td>
               </tr>
               {r.pin && openPin === r.rowId && (
-                <tr><td colSpan={10} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
+                <tr><td colSpan={11} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
                   <PinCard row={r} pin={r.pin} onDone={() => { setOpenPin(null); load() }} />
                 </td></tr>
               )}
@@ -355,7 +386,7 @@ export default function B2bBillingPage() {
               </Fragment>
             ))}
             {loaded && !filtered.length && (
-              <tr><td colSpan={10} className={`${td} text-center text-ink-faint py-6`}>No invoices match.</td></tr>
+              <tr><td colSpan={11} className={`${td} text-center text-ink-faint py-6`}>No invoices match.</td></tr>
             )}
           </tbody>
           {filtered.length > 0 && (
@@ -365,6 +396,7 @@ export default function B2bBillingPage() {
               <td className={tdNum}>{inr(totals.invoiced)}</td>
               <td className={tdNum}>{inr(totals.grn)}</td>
               <td className={tdNum}>{inr(totals.variance)}</td>
+              <td className={td}></td>
               <td className={td}></td>
             </tr></tfoot>
           )}

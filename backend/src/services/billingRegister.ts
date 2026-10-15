@@ -8,6 +8,7 @@ import { lineValue } from './grnReconcile'
 import { invoiceNoKeys } from './grnParse'
 import { poNumbersMatch } from './grnMatch'
 import { candidateChallans, isPlaceholderInvoiceNo } from './invoiceAttribution'
+import Invoice from '../models/Invoice'
 
 // B2B Billing register — the GRN is the source of truth (spec 2026-10-08-b2b-billing-grn-source-of-truth.md,
 // superseding the challan-first rows of 2026-09-15).
@@ -45,6 +46,7 @@ export interface RegisterRow {
   unpricedLines: number               // GRN lines with no rate on the GRN or the PO (counted as ₹0)
   amountMismatch: boolean             // a line's computed value disagrees with its printed total (parser misread)
   challanIds: string[]
+  invoiceIds: string[]                // MS tax invoices issued for those challans — what the Invoice ₹ link opens
   grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null }[]
   matchedByQty: boolean
   // Present on GRN-only rows whose GRN is filed against an MFlow PO: lets a human pin it to a dispatch.
@@ -84,7 +86,9 @@ function unionFind() {
 
 // Per-PO, period-INDEPENDENT totals for the page's PO group headers: "how much of this PO has been GRNed" can't be
 // read off the window's rows when a PO's invoices span periods.
-export interface PoTotals { ordered: number; grnToDate: number }
+// fillRate: units the client's GRNs acknowledge ÷ units ordered — the Dispatcher's Fill % (units basis), so the two
+// screens agree. null until a GRN is in: an unreceived PO has demand but nothing acknowledged, which isn't a 0% fill.
+export interface PoTotals { ordered: number; grnToDate: number; fillRate: number | null; orderedUnits: number; receivedUnits: number | null }
 
 export async function buildBillingRegister(orgId: string, from: Date, to: Date): Promise<{ rows: RegisterRow[]; undated: UndatedLine[]; poTotals: Record<string, PoTotals> }> {
   const fromDay = istDay(from), toDay = istDay(to)
@@ -268,7 +272,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       status,
       unpricedLines: gLines.filter(l => l.value == null).length,
       amountMismatch: gLines.some(l => l.amountMismatch),
-      challanIds: chs.map(c => String(c._id)),
+      challanIds: chs.map(c => String(c._id)), invoiceIds: [],
       grnDocs: groupDocs.map(d => ({ id: String(d._id), fileUrl: d.fileUrl ?? null, grnNumber: d.grnNumber ?? null })),
       matchedByQty: uploads.some(u => u.upload.matchedBy === 'qty_fit'),
       pin: null,
@@ -294,6 +298,15 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   // Ordered value per PO, then onto each row. A row's poNumbers can be a GRN's printed spelling of the PO, so a number
   // with no exact hit is resolved to a known MFlow PO by poNumbersMatch (same rule as "PO in system" above).
   const orderedByPo = await orderedValueByPo(orgId, rows.flatMap(r => r.poNumbers), knownPos)
+  // The issued invoice behind each row, so its ₹ can open the PDF. Only dispatches raised as MFlow invoices have one;
+  // older dispatches with a hand-typed invoice number get none, and their amount stays plain text.
+  const allChallanIds = [...new Set(rows.flatMap(r => r.challanIds))]
+  const invByChallan = new Map<string, string>()
+  if (allChallanIds.length) {
+    const invs = await Invoice.find({ orgId, challanId: { $in: allChallanIds } }).select('challanId').lean() as any[]
+    for (const i of invs) invByChallan.set(String(i.challanId), String(i._id))
+  }
+  for (const r of rows) r.invoiceIds = r.challanIds.map(id => invByChallan.get(id)).filter((x): x is string => !!x)
   for (const r of rows) {
     const canon = [...new Set(r.poNumbers.map(p => orderedByPo.resolve(p)).filter((p): p is string => !!p))]
     r.orderedPos = canon.map(p => ({ poNumber: p, value: orderedByPo.value.get(p) ?? 0 }))
@@ -320,8 +333,17 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     })
   })
   const poTotals: Record<string, PoTotals> = {}
-  const grnByPo = await grnToDateByPo(orgId, [...orderedByPo.value.keys()])
-  for (const [po, ordered] of orderedByPo.value) poTotals[po] = { ordered, grnToDate: grnByPo.get(po) ?? 0 }
+  const pos = [...orderedByPo.value.keys()]
+  const [grnByPo, recvUnitsByPo] = await Promise.all([grnToDateByPo(orgId, pos), grnReceivedUnitsByPo(orgId, pos)])
+  for (const [po, ordered] of orderedByPo.value) {
+    const orderedUnits = orderedByPo.units.get(po) ?? 0
+    const recv = recvUnitsByPo.get(po)
+    poTotals[po] = {
+      ordered, grnToDate: grnByPo.get(po) ?? 0,
+      fillRate: recv != null && orderedUnits > 0 ? recv / orderedUnits : null,
+      orderedUnits, receivedUnits: recv ?? null,
+    }
+  }
   return { rows, undated, poTotals }
 }
 
@@ -335,17 +357,33 @@ async function orderedValueByPo(orgId: string, poNumbers: string[], knownPos: st
   for (const p of wanted) resolved.set(p, knownPos.find(k => k === p) ?? knownPos.find(k => poNumbersMatch(k, p)) ?? null)
   const canon = [...new Set([...resolved.values(), ...wanted].filter((p): p is string => !!p))]
   const value = new Map<string, number>()
+  const units = new Map<string, number>()
   if (canon.length) {
     const drafts = await PoDraft.find({ orgId, status: { $ne: 'discarded' }, $or: [{ 'sourcePos.poNumber': { $in: canon } }, { poNumber: { $in: canon } }] })
       .sort({ createdAt: 1 }).select('poNumber sourcePos.poNumber sourcePos.lines lines').lean() as any[]
+    const unitsOf = (lines: any[]) => (lines ?? []).reduce((s, l) => s + (Number(l.qty) || 0), 0)
     const valueOf = (lines: any[]) => r2((lines ?? []).reduce((s, l) => s + lineValue(Number(l.qty) || 0, Number(l.unitPrice) || 0, Number(l.gstRate) || 0, 'inter'), 0))
     // Oldest first, so a newer draft for the same PO number overwrites.
     for (const d of drafts) {
-      if ((d.sourcePos ?? []).length) for (const sp of d.sourcePos) { if (sp.poNumber) value.set(sp.poNumber, valueOf(sp.lines)) }
-      else if (d.poNumber) value.set(d.poNumber, valueOf(d.lines))
+      if ((d.sourcePos ?? []).length) for (const sp of d.sourcePos) { if (sp.poNumber) { value.set(sp.poNumber, valueOf(sp.lines)); units.set(sp.poNumber, unitsOf(sp.lines)) } }
+      else if (d.poNumber) { value.set(d.poNumber, valueOf(d.lines)); units.set(d.poNumber, unitsOf(d.lines)) }
     }
   }
-  return { value, resolve: (p: string) => { const c = resolved.get(p) ?? p; return value.has(c) ? c : null } }
+  return { value, units, resolve: (p: string) => { const c = resolved.get(p) ?? p; return value.has(c) ? c : null } }
+}
+
+// Units received per PO across every GRN on its GrnReceipt — the same source and sum the Dispatcher's Fill % uses
+// (routes/challans.ts grn-overview). A PO with no GrnReceipt is absent from the map, not 0.
+async function grnReceivedUnitsByPo(orgId: string, poNumbers: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  if (!poNumbers.length) return out
+  const recs = await GrnReceipt.find({ orgId, poNumber: { $in: poNumbers } }).select('poNumber grns.parsedLines.receivedQty').lean() as any[]
+  for (const r of recs) {
+    let u = 0
+    for (const g of (r.grns ?? [])) for (const l of (g.parsedLines ?? [])) u += Number(l.receivedQty) || 0
+    out.set(r.poNumber, (out.get(r.poNumber) ?? 0) + u)
+  }
+  return out
 }
 
 // Lifetime GRN value per MFlow PO: every non-test GRN filed against it (GrnDocument.poNumber), or — when filing found

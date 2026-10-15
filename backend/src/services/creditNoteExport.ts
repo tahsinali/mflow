@@ -2,6 +2,7 @@ import archiver from 'archiver'
 import { PassThrough } from 'stream'
 import { renderCreditNotePdf } from './creditNotePdf'
 import { csvRow } from './bankStatementExport'
+import { gstStateName } from './gst'
 
 // The hand-off to the CA (slice 3, D14–D17): a zip of the selected credit notes' PDFs plus ONE schedule CSV
 // covering exactly that set — the schedule must match the zip or the CA reconciles against the wrong list.
@@ -10,19 +11,10 @@ import { csvRow } from './bankStatementExport'
 // Deterministic by construction: PDFs render from snapshots with pinned timestamps (D13) and every zip entry
 // is dated from its own credit note, so a re-export of the same set is byte-identical (D15).
 
-// GST state codes → names, for the schedule's Place of Supply column ("29-Karnataka", the GSTR-1 form).
-const GST_STATES: Record<string, string> = {
-  '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand',
-  '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan', '09': 'Uttar Pradesh', '10': 'Bihar', '11': 'Sikkim',
-  '12': 'Arunachal Pradesh', '13': 'Nagaland', '14': 'Manipur', '15': 'Mizoram', '16': 'Tripura', '17': 'Meghalaya',
-  '18': 'Assam', '19': 'West Bengal', '20': 'Jharkhand', '21': 'Odisha', '22': 'Chhattisgarh', '23': 'Madhya Pradesh',
-  '24': 'Gujarat', '26': 'Dadra and Nagar Haveli and Daman and Diu', '27': 'Maharashtra', '29': 'Karnataka',
-  '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala', '33': 'Tamil Nadu', '34': 'Puducherry',
-  '35': 'Andaman and Nicobar Islands', '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh', '97': 'Other Territory',
-}
 export const placeOfSupply = (gstin: string | null | undefined): string => {
   const code = String(gstin ?? '').slice(0, 2)
-  return GST_STATES[code] ? `${code}-${GST_STATES[code]}` : code
+  const name = gstStateName(gstin)
+  return name ? `${code}-${name}` : code
 }
 
 // IST calendar day of an instant, DD-MM-YYYY. Debit-note dates are calendar days stored at UTC midnight.

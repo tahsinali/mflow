@@ -238,6 +238,7 @@ describe('register: a GRN receipting two dispatches (Noice shape)', () => {
     await doc(o, 'h1', { poNumber: 'PO1', lines: [line('MS0411', '02/09/2026', 10)] })   // Sep
     await doc(o, 'h2', { poNumber: 'PO1', lines: [line('MS/0499', '03/10/2026', 4)] })   // Oct — outside the Sep window
     const res = await as(pm(o)).get(`/api/billing/register?${RANGE}`)
-    expect(res.body.poTotals).toEqual({ PO1: { ordered: 2100, grnToDate: 1470 } })
+    // No GrnReceipt on PO1, so no fill rate — absent, not 0%.
+    expect(res.body.poTotals).toEqual({ PO1: { ordered: 2100, grnToDate: 1470, orderedUnits: 20, receivedUnits: null, fillRate: null } })
   })
 })

@@ -191,7 +191,10 @@ export default function PoDispatchDetailPage() {
     if (!last || last.blockedBy) return
     setAmendPo(p.header.poNumber)
     setDone(null); setErr('')
-    setShipNow(prefillFromDispatch(p.header.poNumber))
+    // Start empty, like a fresh dispatch: the operator types only what actually went. Starting at the recorded
+    // figures meant clearing every line that didn't ship — the same trap that produced the wrong invoice.
+    // "Fill with what was recorded" brings them back for the one-typo case.
+    setShipNow({})
     setBatch(Object.fromEntries(last.lines.map(l => [cellKey(p.header.poNumber, l.clientSku), l.batchCode ?? ''])))
     setDispatchedAt(last.dispatchedAt ? last.dispatchedAt.slice(0, 10) : todayIso)
     setNotes(last.notes ?? '')
@@ -442,8 +445,8 @@ export default function PoDispatchDetailPage() {
           {correcting && last && (
             <div className="flex items-start justify-between flex-wrap gap-2 text-xs rounded-lg border border-warn bg-warn-soft px-3 py-2">
               <span>
-                Correcting invoice <b>{last.invoiceNo}</b> — it keeps its number, and the figures below replace
-                what was recorded. Everything downstream (the PO balance, the receivable) follows.
+                Correcting invoice <b>{last.invoiceNo}</b> — it keeps its number. Enter only what actually shipped;
+                lines left empty come off the invoice and stay owed on the PO. Everything downstream (the PO balance, the receivable) follows.
               </span>
               <button type="button" onClick={cancelAmend} className="font-semibold underline whitespace-nowrap">Cancel</button>
             </div>
@@ -550,7 +553,7 @@ export default function PoDispatchDetailPage() {
             {multi && !amendPo && <> across <b>{totals.posWithQty}</b> of {pos.length} POs</>}
           </div>
           <button type="button" onClick={resetToSuggested} className="text-xs text-accent hover:underline">
-            {amendPo ? 'Reset to what was recorded' : 'Fill all remaining'}
+            {amendPo ? 'Fill with what was recorded' : 'Fill all remaining'}
           </button>
         </div>
         <div className="grid grid-cols-3 gap-3">

@@ -5,7 +5,7 @@ import ClientSkuMapping from '../models/ClientSkuMapping'
 import Invoice from '../models/Invoice'
 import { assignMsInvoiceNo } from './challanNumber'
 import { draftForMemberPo } from './dispatchOps'
-import { gstMode } from './gst'
+import { gstMode, gstStateName } from './gst'
 import { invoiceTotals, InvoiceLine, InvoiceSnapshot } from './invoicePdf'
 import { skuName } from './skuName'
 
@@ -90,13 +90,16 @@ export async function buildInvoiceSnapshot(input: IssueInput): Promise<Omit<Invo
       // The billing address printed on THIS PO wins; Client Setup is the fallback for POs that print none
       // (and for every PO ingested before the parser read it).
       name: clientName, address: member?.billingAddress ?? terms?.address ?? null, gstin: input.clientGstin,
-      stateName: terms?.stateName ?? null, country: 'India', pin: terms?.pin ?? null,
+      // Client Setup wins; otherwise the state the buyer's GSTIN is registered in, which is never wrong for it.
+      stateName: terms?.stateName || gstStateName(input.clientGstin), country: 'India', pin: terms?.pin ?? null,
     },
     shipTo: { address: input.shipTo?.trim() || member?.deliveryAddress || null },
     notes: input.notes?.trim() || null,
     stateName: co.stateName ?? null,
     cityName: co.cityName ?? null,
-    placeOfSupply: terms?.placeOfSupply ?? null,
+    // Place of supply for goods is where they're delivered. Client Setup can say so explicitly; otherwise it is the
+    // buyer GSTIN's state — each client GSTIN is a per-state registration, and we deliver into that state.
+    placeOfSupply: terms?.placeOfSupply || gstStateName(input.clientGstin),
     poNumber: input.poNumber,
     showUpc,
     gstMode: input.gstMode ?? gstMode(input.clientGstin, co.gstin),
