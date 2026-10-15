@@ -26,7 +26,7 @@
    - Days before today are skipped, so the copy never creates fake "actual not entered" lines.
    - Only products with open orders now are copied. A product with no open orders has no row in the grid, so its copied cells would be invisible yet still print on the day sheet.
    - Every copied cell goes through the same `applyPatches` checks. A person who has left or a step that is no longer ticked is refused and counted in the toast.
-   - When the window has no plan at all and last week had one, the page offers it in a banner (`lastWeekHasPlan` in the GET response).
+   - When the window has no plan at all and last week had one, the date-bar button is highlighted (`lastWeekHasPlan` in the GET response). (A separate banner was tried and dropped: two controls for one action.)
    - **"Copy a day" is dropped** (decided 2026-10-15). Copy last week covers the weekly routine, and repeating a day inside the week is select the day's cells → Ctrl+C → select the target day → Ctrl+V.
 8. **Theme.** The page uses MFlow's shared design system (`frontend/src/ui/`: `Card`, `buttonClasses`, `Badge`, `SegmentedControl`) and the colour tokens in `index.css`, matching the migrated Dispatcher page (`challans/SalesOrderDispatcherPage.tsx`). Planner-local class strings live in **one** file, `planner/ui.ts`, never re-typed per component. Two rules matter beyond looks:
    - `bg-surface` is translucent glass. Anything that **floats or sticks** (popovers, the selection bar, sticky header row and first column) uses `bg-surface-solid`, or scrolled content shows through.
@@ -41,7 +41,7 @@
 
 10. **Grinding** (added 2026-10-15, built directly — code is the reference). A fourth optional step, first in the fixed order: grinding → mixing → batch-coding → stickering → filling/casing → dispatch. Ticked per product like the others; its cells show kg like mixing.
 11. **People not in MFlow** (added 2026-10-15, built directly — code is the reference). Temporary / contract labour is assigned by typed name, stored in `PlanCell.assignees` as `name:<Name>` next to uids, so copy / paste / undo / copy-week carry it unchanged. Never roster-checked; normalised (spaces collapsed, ≤ 40 chars); a typed name equal to an employee's picks the employee. The GET returns `guests` (such names used in the last 60 days) so the picker offers them again; the day sheet gives each a card marked "not in MFlow". No My Day page (no login). Shared `planner/PersonPicker.tsx` in the editor and Assign people….
-12. **One copy control at a time.** While the week is empty the banner's "Copy last week's plan…" opens the same options box as the date bar's (counts, overwrite), and the date-bar button is hidden. Both containers are `relative z-40`: their backdrop blur creates a stacking context, and without it the options box opened under the grid.
+12. **One copy control** (decided 2026-10-15; the empty-week banner is dropped). "⧉ Copy last week…" in the date bar is the only place; it is highlighted (primary style) while this week is empty and last week has a plan. The date bar is `relative z-40`: its backdrop blur creates a stacking context, and without it the options box opened under the grid.
 
 ## Global Constraints
 

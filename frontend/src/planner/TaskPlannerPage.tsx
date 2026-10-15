@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { apiGet, apiPatch, apiPost, apiPut } from '../api/client'
-import Card from '../ui/Card'
 import SegmentedControl from '../ui/SegmentedControl'
 import PlanGrid from './PlanGrid'
 import CellEditor from './CellEditor'
@@ -283,23 +282,13 @@ export default function TaskPlannerPage() {
           </div>
           <h2 className="mb-2 hidden font-display text-lg font-bold print:block">Task plan · {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} {data.dates[6].slice(0, 4)}</h2>
 
-          {windowEmpty && data.lastWeekHasPlan && (
-            // relative z-40: Card's backdrop blur makes its own layer; without lifting it the options box opens UNDER the grid.
-          <Card className="relative z-40 mb-2.5 flex flex-wrap items-center gap-3 px-4 py-3 print:hidden">
-              <span className="text-sm">
-                <b>Nothing planned for {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} yet.</b>{' '}
-                <span className="text-ink-faint">Start from last week's plan and edit what changed.</span>
-              </span>
-              <span className="ml-auto"><CopyWeek key={data.start} primary start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} /></span>
-            </Card>
-          )}
-
+  
           {/* relative z-40: the bar's backdrop blur makes its own layer, and the grid (also blurred) comes later
             on the page — without this the Copy last week options open BEHIND the grid and the button looks dead. */}
         <div className="relative z-40 flex flex-wrap items-center gap-2 rounded-t-2xl border border-b-0 border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Dates shown">
             <span className={`mr-auto ${eyebrow}`}>Showing 7 days</span>
-            {/* One copy control at a time: the banner above offers it while this week is empty. */}
-          {!(windowEmpty && data.lastWeekHasPlan) && <CopyWeek key={data.start} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />}
+            {/* The one place to copy last week's plan. Highlighted while this week is still empty and last week has a plan. */}
+          <CopyWeek key={data.start} primary={windowEmpty && data.lastWeekHasPlan} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />
             <button type="button" className={btn} aria-label="Previous 7 days" onClick={() => load(addDays(data.start, -7))}>‹</button>
             <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>
               Start <input type="date" className={field} aria-label="Plan start date" value={data.start} onChange={e => e.target.value && load(e.target.value)} />

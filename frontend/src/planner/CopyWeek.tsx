@@ -15,7 +15,7 @@ export default function CopyWeek({ start, dates, onCopy, primary = false }: Prop
   return (
     <span className="relative">
       <button type="button" className={primary ? btnPrimary : btn} aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        {primary ? 'Copy last week’s plan…' : '⧉ Copy last week…'}
+        ⧉ Copy last week…
       </button>
       {open && (
         <span role="dialog" aria-label="Copy last week" className={`${popover} absolute right-0 top-[calc(100%+6px)] z-50 flex w-[300px] flex-col gap-2.5 p-3.5`}>
