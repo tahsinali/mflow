@@ -1,5 +1,6 @@
 // One-off (2026-10-15): seed Client Setup's "Dispatch: N days after PO date" with Tahsin's defaults —
-// FirstClub 6, Blinkit 7, Hyperpure 7, Swiggy 3, NOICE (Moksh Enterprises) 3 — on every matching client row (each GSTIN / city).
+// FirstClub 6, Blinkit 7, Hyperpure 7, Swiggy 3 — on every matching client row. Swiggy, NOICE and Moksh
+// Enterprises are one client (names used interchangeably), so one 3-day rule covers all three names (each GSTIN / city).
 // Only fills BLANK values, so it never overwrites a number someone already set in Client Setup.
 // Clients are matched by name (channel tags don't separate Blinkit from Hyperpure, and Swiggy has none).
 //
@@ -15,8 +16,7 @@ const RULES: [RegExp, number, string][] = [
   [/firstclub/i, 6, 'FirstClub'],
   [/hyperpure/i, 7, 'Hyperpure'],
   [/blink/i, 7, 'Blinkit'],
-  [/swiggy|scootsy|instamart/i, 3, 'Swiggy'],
-  [/moksh|noice/i, 3, 'NOICE (Moksh)'],
+  [/swiggy|scootsy|instamart|moksh|noice/i, 3, 'Swiggy / NOICE / Moksh'],
 ]
 
 async function main() {

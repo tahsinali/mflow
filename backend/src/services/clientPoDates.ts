@@ -6,7 +6,7 @@ import { parseDispatchTarget, dispatchDayKey } from './poDates'
 // fixed at the PO's own date + N days, ALWAYS — the dates the PO prints are ignored for that client
 // (Tahsin, 2026-10-15; generalises the earlier FirstClub-only "created + 6" rule, whose printed
 // "delivery date" is just the release date). Defaults set 2026-10-15: FirstClub 6, Blinkit 7,
-// Hyperpure 7, Swiggy 3 (no Swiggy client yet), NOICE / Moksh 3. Blank = no rule: parsed / hand-entered dates as before.
+// Hyperpure 7, Swiggy 3 (Swiggy = NOICE = Moksh Enterprises, one client). Blank = no rule: parsed / hand-entered dates as before.
 //
 // "The PO's own date" is the creation date printed on the PO PDF, NOT the day MFlow created the order —
 // an emailed PO can sit in the inbound buffer, so MFlow's date lags. MFlow's created day is the fallback
