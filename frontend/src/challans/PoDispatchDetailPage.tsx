@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { apiGet, apiPost, apiGetBlob } from '../api/client'
+import { apiGet, apiPost, apiDownloadFile } from '../api/client'
 
 // Record a shipment against one PO — or against several POs of the SAME client in one go. One row
 // per SKU — what was ordered, what has already gone out, what is still owed — and the operator types
@@ -327,26 +327,24 @@ export default function PoDispatchDetailPage() {
     } catch (e) { setErr(dispatchErrorText(e)) } finally { setDispatching(false) }
   }
 
-  // Fetched with the auth header and opened as a blob: a plain <a href> to the API carries no
-  // Firebase token, so the request is rejected before it reaches the route.
+  // Saved straight to Downloads under the invoice number. It used to open as a blob: URL in a new
+  // tab, which Chrome's own download button then failed on with a "network error" — the blob was
+  // revoked after 60s and a noopener tab can't always read another page's blob anyway.
   async function openInvoicePdf() {
     if (!done?.invoices.length) return
-    await openPdf(`/challans/invoices/pdf?ids=${done.invoices.map(i => i.invoiceId).join(',')}`)
+    const first = done.invoices[0].invoiceNo
+    await savePdf(`/challans/invoices/pdf?ids=${done.invoices.map(i => i.invoiceId).join(',')}`,
+      done.invoices.length === 1 ? `${first}.pdf` : `${first}-+${done.invoices.length - 1}.pdf`)
   }
 
   // Every invoice already raised on this PO — reachable any time, not only from the success banner.
   const openPoInvoices = (poNumber: string) =>
-    openPdf(`/challans/po-invoices/pdf?poNumber=${encodeURIComponent(poNumber)}&clientGstin=${encodeURIComponent(clientGstin)}`)
+    savePdf(`/challans/po-invoices/pdf?poNumber=${encodeURIComponent(poNumber)}&clientGstin=${encodeURIComponent(clientGstin)}`,
+      `Invoices-${poNumber}.pdf`)
 
-  async function openPdf(path: string) {
+  async function savePdf(path: string, name: string) {
     setErr('')
-    try {
-      const url = URL.createObjectURL(await apiGetBlob(path))
-      window.open(url, '_blank', 'noopener')
-      // Freed on the next tick, not immediately — revoking before the new tab has read it shows a
-      // blank viewer.
-      setTimeout(() => URL.revokeObjectURL(url), 60_000)
-    } catch { setErr('Could not open the invoice PDF.') }
+    try { await apiDownloadFile(path, name) } catch { setErr('Could not download the invoice PDF.') }
   }
 
   if (!poNumbers.length || !clientGstin) return <div className="p-4 text-sm text-bad">Missing PO or client — go back and open this from Dispatcher.</div>
@@ -408,7 +406,7 @@ export default function PoDispatchDetailPage() {
             </ul>
           )}
           <button type="button" onClick={openInvoicePdf} className="underline font-medium">
-            {done.invoices.length === 1 ? 'Open the invoice PDF →' : `Open all ${done.invoices.length} invoices as one PDF →`}
+            {done.invoices.length === 1 ? 'Download the invoice PDF ↓' : `Download all ${done.invoices.length} invoices as one PDF ↓`}
           </button>
         </div>
       )}
@@ -430,7 +428,7 @@ export default function PoDispatchDetailPage() {
                 {last.dispatchedAt ? ` · ${fmtDay(last.dispatchedAt)}` : ''}
                 {last.invoiceId && (
                   <button type="button" onClick={() => openPoInvoices(p.header.poNumber)} className="ml-2 font-semibold text-accent hover:underline">
-                    Invoice PDF →
+                    Invoice PDF ↓
                   </button>
                 )}
               </span>
