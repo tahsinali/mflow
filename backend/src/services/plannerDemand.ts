@@ -1,0 +1,121 @@
+import PoDraft from '../models/PoDraft'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import PlannerProduct from '../models/PlannerProduct'
+import { dispatchedByPo, poKey } from './dispatchOps'
+import { memberPosFromDraft } from './poCloseout'
+import { orderedLinesForPo } from './poDispatchDetail'
+import { localDateKey } from './attendance'
+import { soCode } from './productionProgress'
+import { shortNameMap } from './clientShortNames'
+
+// What the Task Planner has to plan for: every open Sales Order line, grouped by our catalog code.
+// Open = review|created (same as the Demand Dashboard). NOT only 'created' — "Create" just builds
+// production jobs, which the planner ignores, and most orders stay in review. 'buffering' is a 60-min
+// inbound hold, excluded until it settles.
+export const OPEN_SO_STATUSES = ['review', 'created'] as const
+
+export interface SoDemand {
+  key: string            // PoDraft _id — one chip per Sales Order (run), however many member POs it has
+  brand: string
+  soCode: string
+  target: string | null  // local YYYY-MM-DD of dispatchTargetDate; null = undated
+  receivedOn: string     // local date the SO was created — start of the past-work credit window
+  orderedUnits: number
+  dispatchedUnits: number
+  remainingUnits: number
+}
+export interface ProductDemand {
+  ourSku: string         // catalog code, or 'unmapped:<gstin>:<clientSku>' when the mapping has none
+  inCatalog: boolean
+  labels: string[]
+  packSizeGrams: number | null
+  sos: SoDemand[]
+}
+
+export async function openDemand(orgId: string, tz: string): Promise<ProductDemand[]> {
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] } })
+  if (!drafts.length) return []
+  const members = drafts.flatMap(d => memberPosFromDraft(d).map(m => ({ draft: d, poNumber: m.poNumber, clientGstin: m.clientGstin })))
+  const skus = new Set<string>()
+  const withLines = members.map(m => {
+    const ordered = orderedLinesForPo(m.draft, m.poNumber)
+    for (const s of ordered.keys()) skus.add(s)
+    return { ...m, ordered }
+  })
+  const [dispatched, mappings, shortNames] = await Promise.all([
+    dispatchedByPo(orgId, members.map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin }))),
+    ClientSkuMapping.find({ orgId, clientSku: { $in: [...skus] } }).select('clientGstin clientSku ourSku').lean(),
+    shortNameMap(orgId),
+  ])
+  const ourSkuOf = new Map(mappings.map(m => [`${m.clientGstin}|${m.clientSku}`, (m.ourSku as string | null) || null]))
+
+  const rows = new Map<string, ProductDemand>()
+  for (const m of withLines) {
+    const d = m.draft
+    const draftId = String(d._id)
+    const runGstin = String(d.get('clientGstin') ?? m.clientGstin)
+    const clientName = String(d.get('clientName') ?? '')
+    const due = d.get('dispatchTargetDate') as Date | null | undefined
+    const sent = dispatched.get(poKey(m.poNumber, m.clientGstin))
+    for (const [sku, o] of m.ordered) {
+      const our = ourSkuOf.get(`${m.clientGstin}|${sku}`) ?? ourSkuOf.get(`${runGstin}|${sku}`) ?? null
+      const rowKey = our ?? `unmapped:${m.clientGstin}:${sku}`
+      const row = rows.get(rowKey) ?? { ourSku: rowKey, inCatalog: !!our, labels: [], packSizeGrams: null, sos: [] }
+      rows.set(rowKey, row)
+      if (o.productLabel) row.labels.push(o.productLabel)
+      row.packSizeGrams ??= o.packSizeGrams ?? null
+      let so = row.sos.find(s => s.key === draftId)
+      if (!so) {
+        so = {
+          key: draftId,
+          brand: shortNames.get(runGstin) || clientName || runGstin,
+          soCode: due ? soCode(clientName, new Date(due)) : '—',
+          target: due ? localDateKey(new Date(due), tz) : null,
+          receivedOn: localDateKey(new Date(d.get('createdAt') as Date), tz),
+          orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0,
+        }
+        row.sos.push(so)
+      }
+      const out = Math.min(sent?.get(sku) ?? 0, o.qty)   // an over-shipment must not inflate the credit
+      so.orderedUnits += o.qty
+      so.dispatchedUnits += out
+      so.remainingUnits += o.qty - out
+    }
+  }
+  return [...rows.values()]
+    .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0) }))
+    .filter(r => r.sos.length > 0)
+}
+
+export function mostCommon<T extends string | number>(xs: (T | null | undefined)[]): T | null {
+  const n = new Map<T, number>()
+  for (const x of xs) if (x != null && x !== '') n.set(x, (n.get(x) ?? 0) + 1)
+  return [...n.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))[0]?.[0] ?? null
+}
+
+// Lazily create a PlannerProduct the first time a catalog code shows up with demand. $setOnInsert only:
+// a display name someone corrected, or remembered ticks, are never overwritten.
+export async function ensurePlannerProducts(orgId: string, rows: ProductDemand[]) {
+  const skus = rows.filter(r => r.inCatalog).map(r => r.ourSku)
+  if (!skus.length) return []
+  const have = new Set((await PlannerProduct.find({ orgId, ourSku: { $in: skus } }).select('ourSku').lean()).map(p => p.ourSku as string))
+  const missing = skus.filter(s => !have.has(s))
+  if (missing.length) {
+    const maps = await ClientSkuMapping.find({ orgId, ourSku: { $in: missing } }).select('ourSku productLabel packSizeGrams').lean()
+    await PlannerProduct.bulkWrite(missing.map(s => {
+      const mine = maps.filter(m => m.ourSku === s)
+      return {
+        updateOne: {
+          filter: { orgId, ourSku: s },
+          update: { $setOnInsert: {
+            displayName: mostCommon(mine.map(m => m.productLabel as string)) ?? s,
+            packSizeGrams: mostCommon(mine.map(m => m.packSizeGrams as number | null)) ?? null,
+            optionalSteps: [],
+          } },
+          upsert: true,
+        },
+      }
+    }))
+  }
+  return PlannerProduct.find({ orgId, ourSku: { $in: skus } }).sort({ ourSku: 1 }).lean()
+}
