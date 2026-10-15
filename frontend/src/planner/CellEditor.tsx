@@ -6,7 +6,7 @@ import { btn, btnPrimary, eyebrow, numField, popover } from './ui'
 import PersonPicker from './PersonPicker'
 
 interface Props {
-  row: PlannerRow; step: Step; date: string; today: string; people: Person[]; guests: string[]; anchor: DOMRect; saving: boolean
+  row: PlannerRow; step: Step; date: string; today: string; people: Person[]; guests: string[]; anchor: DOMRect
   seed?: string   // a digit typed on the selected cell: Planned starts with it, ready to keep typing
   onSave: (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }) => void
   onClose: () => void
@@ -14,7 +14,7 @@ interface Props {
 
 const digits = (s: string) => s.replace(/\D/g, '')
 
-export default function CellEditor({ row, step, date, today, people, guests, anchor, saving, seed, onSave, onClose }: Props) {
+export default function CellEditor({ row, step, date, today, people, guests, anchor, seed, onSave, onClose }: Props) {
   const c = cellOf(row, step, date)
   const [planned, setPlanned] = useState(seed ?? (c?.plannedUnits ? String(c.plannedUnits) : ''))
   const [done, setDone] = useState(c?.doneUnits == null ? '' : String(c.doneUnits))
@@ -83,11 +83,9 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
       <div className="flex justify-end gap-2">
         {/* Clear removes the plan and the people but KEEPS an entered actual, exactly like bulk Clear
             (Task 12). An actual is history; to correct one, edit the "Actually done" box instead. */}
-        <button type="button" disabled={saving} onClick={() => onSave({ plannedUnits: 0, doneUnits: c?.doneUnits ?? null, assignees: [] })}
+        <button type="button" onClick={() => onSave({ plannedUnits: 0, doneUnits: c?.doneUnits ?? null, assignees: [] })}
           className={btn}>Clear</button>
-        <button type="submit" disabled={saving} className={btnPrimary}>
-          {saving ? 'Saving…' : 'Done'}
-        </button>
+        <button type="submit" className={btnPrimary}>Done</button>
       </div>
     </form>
   )

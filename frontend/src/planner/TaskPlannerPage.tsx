@@ -9,7 +9,7 @@ import DaySheet from './DaySheet'
 import { STEP_LABEL, type CopyWeekResult, type PlannerResponse, type Step } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
-import { cellOf, errorText, gridRows, hasWork, parseCellKey, visibleProducts, type Filter } from './view'
+import { cellOf, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import './planner.css'
 
@@ -36,7 +36,6 @@ export default function TaskPlannerPage() {
   const [toast, setToast] = useState<string | null>(null)
   const [toastUndo, setToastUndo] = useState(false)
   const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
-  const [saving, setSaving] = useState(false)
   const [tab, setTab] = useState<'grid' | 'sheet'>('grid')
   const [sheetDate, setSheetDate] = useState<string | null>(null)
   const [condensed, setCondensed] = useState(false)   // print view of the grid
@@ -44,17 +43,31 @@ export default function TaskPlannerPage() {
   const cursor = useRef<string | null>(null)   // the cell the arrow keys move from
   const clip = useRef<{ block: Block; tsv: string } | null>(null)
   const undoStack = useRef<UndoEntry[]>([])
+  // Edits show at once and save behind the scenes. Saves go out one at a time, in order, and a reload
+  // only lands if nothing changed on screen since it was asked for — otherwise a slow reload would
+  // briefly wipe out a newer edit. The latest change's own reload brings the server's numbers.
+  const saves = useRef<Promise<unknown>>(Promise.resolve())
+  const version = useRef(0)
+  const shownStart = useRef<string | undefined>(undefined)
 
   // Returns what it loaded (or null), so a change can compare the grid before and after itself (undo).
   const load = useCallback(async (start?: string): Promise<PlannerResponse | null> => {
     try {
+      const v = ++version.current
       const r = await apiGet<PlannerResponse>(`/planner${start ? `?start=${start}` : ''}`)
-      setData(r); setErr(null)
+      if (v === version.current) { setData(r); shownStart.current = r.start; setErr(null) }
       return r
     } catch { setErr('Could not load the plan. Check the connection and reload.'); return null }
   }, [])
   useEffect(() => { void load() }, [load])
-  const reload = useCallback(() => load(data?.start), [load, data?.start])
+  const reload = useCallback(() => load(shownStart.current), [load])
+  // Show a change before the server has it.
+  const showNow = (patches: LocalPatch[]) => { version.current++; setData(d => d && withPatches(d, patches)) }
+  const queueSave = <T,>(send: () => Promise<T>): Promise<T> => {
+    const p = saves.current.catch(() => undefined).then(send)
+    saves.current = p
+    return p
+  }
 
   const say = (text: string, undoable = false) => { setToast(text); setToastUndo(undoable) }
   useEffect(() => {
@@ -102,6 +115,7 @@ export default function TaskPlannerPage() {
     const e = undoStack.current.pop()
     if (!e) { say('Nothing to undo'); return }
     try {
+      await saves.current.catch(() => undefined)
       if ('cell' in e) await apiPut('/planner/cells', e.cell)
       else for (let i = 0; i < e.patches.length; i += 500) await apiPost('/planner/cells/batch', { cells: e.patches.slice(i, i + 500) })
       await reload()
@@ -109,22 +123,25 @@ export default function TaskPlannerPage() {
     } catch (err) { setErr(errorText(err)) }
   }
 
-  const saveCell = async (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }) => {
+  // The editor closes at once and the cell shows the new value; the save runs behind. A refused save
+  // puts the server's plan back and says why.
+  const saveCell = (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }) => {
     if (!editing || !data) return
     const at = parseCellKey(editing.key)
     const row = data.products.find(r => r.ourSku === at.ourSku)
     const c = row && cellOf(row, at.step, at.date)
-    setSaving(true)
-    try {
-      await apiPut('/planner/cells', { ...at, ...v })
-      remember({ label: 'the cell edit', cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] } })
-      await reload()
-      closeEditor()
-    } catch (e) { setErr(errorText(e)) } finally { setSaving(false) }
+    const entry: UndoEntry = { label: 'the cell edit', cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] } }
+    remember(entry)
+    showNow([{ ...at, ...v }])
+    closeEditor()
+    queueSave(() => apiPut('/planner/cells', { ...at, ...v })).then(
+      () => reload(),
+      e => { undoStack.current = undoStack.current.filter(x => x !== entry); setErr(errorText(e)); void reload() },
+    )
   }
 
   // ---- selection + bulk entry --------------------------------------------------------------------
-  const onCellClick = (key: string, e: MouseEvent<HTMLButtonElement>) => {
+  const clickCell = (key: string, e: MouseEvent<HTMLButtonElement>) => {
     // A second plain click on the one selected cell opens it (also a phone's second tap).
     if (!e.shiftKey && !e.ctrlKey && !e.metaKey && selected.size === 1 && selected.has(key)) { openEditor(key, e.currentTarget.getBoundingClientRect()); return }
     cursor.current = key
@@ -138,15 +155,18 @@ export default function TaskPlannerPage() {
   const runBatch = async (patches: BatchPatch[], done: string, label: string) => {
     if (!patches.length || !data) { say(done); return }
     const before = data
+    showNow(patches)
     try {
       let rejected = 0
-      for (let i = 0; i < patches.length; i += 500) {
-        const r = await apiPost<{ applied: number; skipped: unknown[] }>('/planner/cells/batch', { cells: patches.slice(i, i + 500) })
-        rejected += r.skipped.length
-      }
+      await queueSave(async () => {
+        for (let i = 0; i < patches.length; i += 500) {
+          const r = await apiPost<{ applied: number; skipped: unknown[] }>('/planner/cells/batch', { cells: patches.slice(i, i + 500) })
+          rejected += r.skipped.length
+        }
+      })
       const undoable = rememberDiff(label, before, await reload())
       say(`${done}${rejected ? ` · ${rejected} refused` : ''}`, undoable)
-    } catch (e) { setErr(errorText(e)) }
+    } catch (e) { setErr(errorText(e)); void reload() }
   }
   const plural = (n: number) => `${n} cell${n === 1 ? '' : 's'}`
   const copySel = () => {
@@ -232,6 +252,13 @@ export default function TaskPlannerPage() {
     return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste) }
   })
 
+  // One function for the grid's whole life, so a click re-renders only the cells whose selection changed.
+  const clickRef = useRef(clickCell)
+  clickRef.current = clickCell
+  const onCellClick = useCallback((key: string, e: MouseEvent<HTMLButtonElement>) => clickRef.current(key, e), [])
+  const onToggleOpen = useCallback((s: string) => setOpen(o => { const n = new Set(o); if (n.has(s)) n.delete(s); else n.add(s); return n }), [])
+  const onDaySheet = useCallback((d: string) => { setSheetDate(d); setTab('sheet'); setSelected(new Set()) }, [])
+
   const toggleStep = async (ourSku: string, step: Step, on: boolean) => {
     const planned = data?.products.find(r => r.ourSku === ourSku)?.steps.find(s => s.step === step)?.cells
       .some(c => c.date >= data.today && hasWork(c))
@@ -241,6 +268,10 @@ export default function TaskPlannerPage() {
       await reload()
     } catch (e) { setErr(errorText(e)) }
   }
+
+  const stepRef = useRef(toggleStep)
+  stepRef.current = toggleStep
+  const onToggleStep = useCallback((ourSku: string, step: Step, on: boolean) => void stepRef.current(ourSku, step, on), [])
 
   if (!data) return <div className="p-4 text-sm text-ink-soft">{err ?? 'Loading the plan…'}</div>
   const shortCount = data.products.filter(r => r.shortSteps.length).length
@@ -300,11 +331,11 @@ export default function TaskPlannerPage() {
           <PlanGrid
             rows={rows} dates={data.dates} today={data.today} people={data.people}
             isOpen={isOpen} condensed={condensed} pulse={null} selected={selected}
-            onToggleOpen={s => setOpen(o => { const n = new Set(o); if (n.has(s)) n.delete(s); else n.add(s); return n })}
-            onToggleStep={toggleStep}
+            onToggleOpen={onToggleOpen}
+            onToggleStep={onToggleStep}
             onCellClick={onCellClick}
             onCellOpen={openEditor}
-            onDaySheet={d => { setSheetDate(d); setTab('sheet'); setSelected(new Set()) }}
+            onDaySheet={onDaySheet}
           />
         </section>
       )}
@@ -318,7 +349,7 @@ export default function TaskPlannerPage() {
         const row = data.products.find(r => r.ourSku === ourSku)
         return row ? (
           <CellEditor key={editing.key} row={row} step={step} date={date} today={data.today} people={data.people} guests={data.guests}
-            anchor={editing.rect} seed={editing.seed} saving={saving} onSave={saveCell} onClose={closeEditor} />
+            anchor={editing.rect} seed={editing.seed} onSave={saveCell} onClose={closeEditor} />
         ) : null
       })()}
 

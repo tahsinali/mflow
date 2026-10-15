@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react'
 import Badge from '../ui/Badge'
@@ -6,6 +6,7 @@ import { OPTIONAL_STEPS, STEP_LABEL, type Person, type PlannerRow, type Step } f
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
 import { cellTone, TONE_CLASS } from './cellTone'
 import { cellKey, cellOf, hasWork, personName, shownDates, shownSteps } from './view'
+import type { Cell } from './types'
 import { btn, eyebrow } from './ui'
 
 export interface PlanGridProps {
@@ -21,12 +22,34 @@ export interface PlanGridProps {
 
 const todayBg = 'bg-warn-soft/40'
 
-export default function PlanGrid(p: PlanGridProps) {
-  const days = shownDates(p.rows, p.dates, p.condensed)
-  const names = new Map(p.people.map(x => [x.userId, x.name]))
-  const who = (u: string) => personName(u, names)
+// The grid scrolls inside its own box (so the header row and first column stay put). The box ends at the
+// bottom of the window, wherever the toolbar above leaves its top — a fixed height ran past the window
+// and the last rows could never be scrolled into view.
+function useFitToWindow() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [maxHeight, setMaxHeight] = useState<number>()
+  useLayoutEffect(() => {
+    const fit = () => {
+      const el = ref.current
+      if (!el) return
+      const top = el.getBoundingClientRect().top + window.scrollY
+      setMaxHeight(Math.max(320, window.innerHeight - top - 16))
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [])
+  return { ref, maxHeight }
+}
+
+function PlanGrid(p: PlanGridProps) {
+  const days = useMemo(() => shownDates(p.rows, p.dates, p.condensed), [p.rows, p.dates, p.condensed])
+  const who = useMemo(() => { const names = new Map(p.people.map(x => [x.userId, x.name])); return (u: string) => personName(u, names) }, [p.people])
+  const fit = useFitToWindow()
   return (
-    <div className="planner-grid-scroll max-h-[calc(100vh-120px)] overflow-auto overscroll-contain rounded-b-2xl border border-line bg-surface shadow-sm backdrop-blur-lg">
+    // Opaque, not glass: a backdrop blur under a large scrolling table repaints on every scroll frame.
+    // overscroll-x only: at the bottom of the grid, the wheel carries on and scrolls the page.
+    <div ref={fit.ref} style={{ maxHeight: fit.maxHeight }} className="planner-grid-scroll overflow-auto overscroll-x-contain rounded-b-2xl border border-line bg-surface-solid shadow-sm">
       <table className="planner-table w-full min-w-[1180px] border-separate border-spacing-0 text-[13px] tabular-nums">
         <thead>
           <tr>
@@ -43,7 +66,11 @@ export default function PlanGrid(p: PlanGridProps) {
             ))}
           </tr>
         </thead>
-        {p.rows.map(r => <ProductBody key={r.ourSku} r={r} days={days} open={p.isOpen(r.ourSku)} who={who} {...p} />)}
+        {p.rows.map(r => (
+          <ProductBody key={r.ourSku} r={r} days={days} open={p.isOpen(r.ourSku)} who={who} today={p.today} condensed={p.condensed}
+            pulse={p.pulse === r.ourSku} selected={selKeysOf(p.selected, r.ourSku)}
+            onToggleOpen={p.onToggleOpen} onToggleStep={p.onToggleStep} onCellClick={p.onCellClick} onCellOpen={p.onCellOpen} />
+        ))}
         {!p.rows.length && (
           <tbody><tr><td colSpan={days.length + 1} className="p-6 text-ink-soft">No products match.</td></tr></tbody>
         )}
@@ -51,14 +78,31 @@ export default function PlanGrid(p: PlanGridProps) {
     </div>
   )
 }
+export default memo(PlanGrid)
 
-function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerRow; days: string[]; open: boolean; who: (u: string) => string }) {
+// This product's selected cells as one string, so a product whose selection did not change skips its re-render.
+function selKeysOf(selected: Set<string>, ourSku: string): string {
+  const pre = `${ourSku}|`
+  let out = ''
+  for (const k of selected) if (k.startsWith(pre) && k.indexOf('|', pre.length) === k.length - 11) out += k + '\n'
+  return out
+}
+
+interface BodyProps {
+  r: PlannerRow; days: string[]; open: boolean; who: (u: string) => string; today: string; condensed: boolean; pulse: boolean
+  selected: string   // this product's selected cell keys, newline-separated
+  onToggleOpen: PlanGridProps['onToggleOpen']; onToggleStep: PlanGridProps['onToggleStep']
+  onCellClick: PlanGridProps['onCellClick']; onCellOpen: PlanGridProps['onCellOpen']
+}
+
+const ProductBody = memo(function ProductBody({ r, days, open, who, selected, ...p }: BodyProps) {
+  const sel = useMemo(() => new Set(selected.split('\n')), [selected])
   const steps = shownSteps(r, open, p.condensed, days)
   const shortList = r.shortSteps.map(s => STEP_LABEL[s].toLowerCase()).join(', ')
   return (
     // One <tbody> per product so print can keep a product on one page (break-inside: avoid).
     <tbody id={`p-${r.ourSku}`} className="planner-product">
-      <tr className={p.pulse === r.ourSku ? 'planner-pulse' : ''}>
+      <tr className={p.pulse ? 'planner-pulse' : ''}>
         <td className="planner-head sticky left-0 z-10 border-r border-t border-line px-3 py-2 align-top">
           <div className="flex gap-1.5">
             {r.inCatalog && !p.condensed && (
@@ -117,31 +161,42 @@ function ProductBody({ r, days, open, who, ...p }: PlanGridProps & { r: PlannerR
       {steps.map(s => (
         <tr key={s.step}>
           <td className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid py-1.5 pl-10 pr-2 align-middle text-xs font-bold text-ink-soft">{STEP_LABEL[s.step]}</td>
-          {days.map(d => <GridCell key={d} r={r} step={s.step} date={d} who={who} {...p} />)}
+          {days.map(d => {
+            const key = cellKey(r.ourSku, s.step, d)
+            return (
+              <GridCell key={d} cellId={key} c={cellOf(r, s.step, d)} step={s.step} date={d} who={who} today={p.today}
+                isSel={sel.has(key)} isTarget={r.sos.some(x => x.target === d)} lastTarget={r.lastTarget}
+                packSizeGrams={r.packSizeGrams} label={`${r.displayName}, ${STEP_LABEL[s.step]}, ${fmtDay(d)}`}
+                onCellClick={p.onCellClick} onCellOpen={p.onCellOpen} />
+            )
+          })}
         </tr>
       ))}
     </tbody>
   )
+})
+
+interface CellProps {
+  cellId: string; c: Cell | undefined; step: Step; date: string; who: (u: string) => string; today: string
+  isSel: boolean; isTarget: boolean; lastTarget: string | null; packSizeGrams: number | null; label: string
+  onCellClick: PlanGridProps['onCellClick']; onCellOpen: PlanGridProps['onCellOpen']
 }
 
-function GridCell({ r, step, date, who, today, selected, onCellClick, onCellOpen }: PlanGridProps & { r: PlannerRow; step: Step; date: string; who: (u: string) => string }) {
-  const c = cellOf(r, step, date)
+// Memoised on plain values: a click or an edit re-renders only the cells it changed.
+const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today, isSel, isTarget, lastTarget, packSizeGrams, label, onCellClick, onCellOpen }: CellProps) {
   const tone = cellTone(c, today)
-  const key = cellKey(r.ourSku, step, date)
-  const isSel = selected.has(key)
-  const late = hasWork(c) && !!r.lastTarget && date > r.lastTarget
-  const isTarget = r.sos.some(s => s.target === date)
+  const late = hasWork(c) && !!lastTarget && date > lastTarget
   const small = (t: ReactNode) => <small className="ml-0.5 text-[10px] font-medium opacity-75">{t}</small>
   let q: ReactNode = null
   if (c && tone !== 'empty') {
     q = date <= today && c.doneUnits != null ? <>{c.doneUnits}{small(`/ ${c.plannedUnits} done`)}</>
       : date < today ? <>{c.plannedUnits}{small('done?')}</>
-      : <>{c.plannedUnits || '—'}{(step === 'mixing' || step === 'grinding') && r.packSizeGrams ? small(`${(c.plannedUnits * r.packSizeGrams / 1000).toLocaleString('en-IN')} kg`) : null}</>
+      : <>{c.plannedUnits || '—'}{(step === 'mixing' || step === 'grinding') && packSizeGrams ? small(`${(c.plannedUnits * packSizeGrams / 1000).toLocaleString('en-IN')} kg`) : null}</>
   }
   return (
     <td className={`border-b border-r border-line-soft p-[3px] ${date === today ? todayBg : ''} ${isTarget ? 'shadow-[inset_-2px_0_0_var(--color-ink-faint)]' : ''}`}>
       <button type="button" data-cell={key} aria-pressed={isSel}
-        aria-label={`${r.displayName}, ${STEP_LABEL[step]}, ${fmtDay(date)}`}
+        aria-label={label}
         onClick={e => onCellClick(key, e)}
         onDoubleClick={e => onCellOpen?.(key, e.currentTarget.getBoundingClientRect())}
         className={`planner-slot flex min-h-[50px] w-full flex-col justify-center gap-0.5 rounded-xl px-1.5 py-1 text-left text-xs ${TONE_CLASS[tone]} ${tone === 'empty' ? 'items-center' : ''} ${late ? 'shadow-[inset_0_0_0_2px_var(--color-bad)]' : ''} ${isSel ? 'outline-2 outline-offset-0 outline-accent' : ''}`}>
@@ -158,4 +213,4 @@ function GridCell({ r, step, date, who, today, selected, onCellClick, onCellOpen
       </button>
     </td>
   )
-}
+})

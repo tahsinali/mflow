@@ -59,3 +59,37 @@ export function errorText(e: unknown): string {
   try { const code = JSON.parse((e as Error).message)?.error; if (ERRORS[code]) return ERRORS[code] } catch { /* non-JSON */ }
   return 'Could not save. Check the connection and try again.'
 }
+
+/** A cell change as the server will apply it — a field left out keeps its value; addAssignees adds to the
+ *  people already there. Used to show an edit at once, before the save and reload come back. */
+export interface LocalPatch { ourSku: string; step: Step; date: string; plannedUnits?: number; doneUnits?: number | null; assignees?: string[]; addAssignees?: boolean }
+
+/** The plan with these patches applied. Untouched products keep their identity, so the grid skips them. */
+export function withPatches(data: PlannerResponse, patches: LocalPatch[]): PlannerResponse {
+  const bySku = new Map<string, LocalPatch[]>()
+  for (const p of patches) bySku.set(p.ourSku, [...(bySku.get(p.ourSku) ?? []), p])
+  return {
+    ...data,
+    products: data.products.map(r => {
+      const mine = bySku.get(r.ourSku)
+      if (!mine) return r
+      return {
+        ...r,
+        steps: r.steps.map(s => {
+          const here = mine.filter(p => p.step === s.step)
+          if (!here.length) return s
+          const cells = [...s.cells]
+          for (const p of here) {
+            const i = cells.findIndex(c => c.date === p.date)
+            const old: Cell = i >= 0 ? cells[i] : { date: p.date, plannedUnits: 0, doneUnits: null, assignees: [] }
+            const assignees = p.assignees === undefined ? old.assignees
+              : p.addAssignees ? [...old.assignees, ...p.assignees.filter(u => !old.assignees.includes(u))] : p.assignees
+            const next: Cell = { date: p.date, plannedUnits: p.plannedUnits ?? old.plannedUnits, doneUnits: p.doneUnits === undefined ? old.doneUnits : p.doneUnits, assignees }
+            if (i >= 0) cells[i] = next; else cells.push(next)
+          }
+          return { ...s, cells }
+        }),
+      }
+    }),
+  }
+}

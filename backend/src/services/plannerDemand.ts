@@ -41,7 +41,10 @@ export interface ProductDemand {
 
 export async function openDemand(orgId: string, tz: string, now: Date = new Date()): Promise<ProductDemand[]> {
   const today = localDateKey(now, tz)
-  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null } })
+  // Past-due orders are dropped below anyway; leaving them out of the query skips loading them and their
+  // challans (most open orders are past due). The bound is a day early so no time zone can cut today off.
+  const notBefore = new Date(Date.parse(`${today}T00:00:00Z`) - 24 * 60 * 60 * 1000)
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null, $gte: notBefore } })
   if (!drafts.length) return []
   const members = drafts.flatMap(d => memberPosFromDraft(d).map(m => ({ draft: d, poNumber: m.poNumber, clientGstin: m.clientGstin })))
   const skus = new Set<string>()
