@@ -4,6 +4,7 @@ import Invoice from '../models/Invoice'
 import AccountEntry from '../models/AccountEntry'
 import { draftForMemberPo, dispatchedToPo } from './dispatchOps'
 import { startOfTodayIST } from './poExpiry'
+import { skuName } from './skuName'
 
 // Dispatch reads the ORDER, not production. One line per SKU on the PO: what was ordered, what has
 // already gone out, what is still owed. The operator types how many are going out now (a part
@@ -172,7 +173,7 @@ export async function getPoDispatchLines(orgId: string, poNumber: string, client
     const dispatchedUnits = dispatched.get(sku) ?? 0
     const remainingUnits = Math.max(0, o.qty - dispatchedUnits)
     lines.push({
-      clientSku: sku, productLabel: o.productLabel ?? sku,
+      clientSku: sku, productLabel: skuName(o.productLabel, o.packSizeGrams) ?? sku,
       orderedUnits: o.qty, dispatchedUnits, remainingUnits,
       suggestedUnits: remainingUnits,
       receivedUnits: anyGrn ? (receivedBySku.get(sku) ?? 0) : null,

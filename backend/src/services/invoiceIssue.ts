@@ -7,6 +7,7 @@ import { assignMsInvoiceNo } from './challanNumber'
 import { draftForMemberPo } from './dispatchOps'
 import { gstMode } from './gst'
 import { invoiceTotals, InvoiceLine, InvoiceSnapshot } from './invoicePdf'
+import { skuName } from './skuName'
 
 // Issue the tax invoice for one dispatch. Everything the document will ever show is captured HERE, at
 // the moment of issue, and stored — the PDF is a pure render of that snapshot. Nothing downstream
@@ -35,7 +36,7 @@ export interface IssueInput {
   // use the PO's (which is what an older PO, or a missed parse, does not have — hence the box).
   shipTo?: string | null
   // The dispatched lines, as written on the challan.
-  lines: { clientSku: string; productLabel?: string | null; dispatchedUnits: number; unitSellPrice?: number | null; hsn?: string | null; gstRate?: number | null }[]
+  lines: { clientSku: string; productLabel?: string | null; dispatchedUnits: number; packSizeGrams?: number | null; unitSellPrice?: number | null; hsn?: string | null; gstRate?: number | null }[]
 }
 
 export async function buildInvoiceSnapshot(input: IssueInput): Promise<Omit<InvoiceSnapshot, 'invoiceNo'>> {
@@ -63,7 +64,7 @@ export async function buildInvoiceSnapshot(input: IssueInput): Promise<Omit<Invo
       const unit = Number(l.unitSellPrice) || 0
       const m = mapBySku.get(l.clientSku)
       return {
-        itemName: l.productLabel ?? m?.productLabel ?? l.clientSku,
+        itemName: skuName(l.productLabel ?? m?.productLabel, l.packSizeGrams ?? m?.packSizeGrams) ?? l.clientSku,
         quantity: qty,
         hsn: l.hsn ?? null,
         // The UPC is the client's own code for the item, which IS the clientSku for the clients that

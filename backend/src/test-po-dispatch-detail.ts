@@ -41,7 +41,7 @@ describe('GET /api/challans/po-dispatch-lines', () => {
     expect(s1.dispatchedUnits).toBe(0)
     expect(s1.remainingUnits).toBe(100)
     expect(s1.suggestedUnits).toBe(100)   // pre-fill the whole balance; the operator edits it down
-    expect(s1.productLabel).toBe('Label S1')
+    expect(s1.productLabel).toBe('Label S1 1Kg')   // product + pack size: the SKU's name, not the bare product
     expect(s1.unitSellPrice).toBe(50)     // price comes off the PO, not a job
     expect(s1.hsn).toBe('1101')
     expect(s1.packSizeGrams).toBe(1000)
