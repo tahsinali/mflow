@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { STEP_LABEL, type Person, type PlannerRow, type Step } from './types'
 import { fmtDayMonth } from './dates'
 import { cellOf } from './view'
-import { btn, btnPrimary, eyebrow, field, numField, personChip, popover } from './ui'
+import { btn, btnPrimary, eyebrow, numField, popover } from './ui'
+import PersonPicker from './PersonPicker'
 
 interface Props {
-  row: PlannerRow; step: Step; date: string; today: string; people: Person[]; anchor: DOMRect; saving: boolean
+  row: PlannerRow; step: Step; date: string; today: string; people: Person[]; guests: string[]; anchor: DOMRect; saving: boolean
   seed?: string   // a digit typed on the selected cell: Planned starts with it, ready to keep typing
   onSave: (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }) => void
   onClose: () => void
@@ -13,14 +14,13 @@ interface Props {
 
 const digits = (s: string) => s.replace(/\D/g, '')
 
-export default function CellEditor({ row, step, date, today, people, anchor, saving, seed, onSave, onClose }: Props) {
+export default function CellEditor({ row, step, date, today, people, guests, anchor, saving, seed, onSave, onClose }: Props) {
   const c = cellOf(row, step, date)
   const [planned, setPlanned] = useState(seed ?? (c?.plannedUnits ? String(c.plannedUnits) : ''))
   const [done, setDone] = useState(c?.doneUnits == null ? '' : String(c.doneUnits))
   const [who, setWho] = useState<string[]>(c?.assignees ?? [])
   const ref = useRef<HTMLFormElement>(null)
   const [pos, setPos] = useState({ left: anchor.left, top: anchor.bottom + 6 })
-  const names = new Map(people.map(p => [p.userId, p.name]))
 
   // Open under the cell, or above it when there is no room; never off-screen.
   useLayoutEffect(() => {
@@ -67,19 +67,7 @@ export default function CellEditor({ row, step, date, today, people, anchor, sav
         </label>
       )}
       <div className={eyebrow}>Assigned to</div>
-      <select className={field} aria-label="Add a person" value=""
-        onChange={e => e.target.value && setWho(w => [...w, e.target.value])}>
-        <option value="">{who.length ? 'Add another person…' : 'Choose a person…'}</option>
-        {people.filter(p => !who.includes(p.userId)).map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}
-      </select>
-      {who.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {who.map(u => (
-            <button key={u} type="button" onClick={() => setWho(w => w.filter(x => x !== u))} aria-label={`Remove ${names.get(u) ?? 'person'}`}
-              className={personChip}>{names.get(u) ?? 'Former employee'} ×</button>
-          ))}
-        </div>
-      )}
+      <PersonPicker people={people} guests={guests} value={who} onChange={setWho} />
       <div className="flex justify-end gap-2">
         {/* Clear removes the plan and the people but KEEPS an entered actual, exactly like bulk Clear
             (Task 12). An actual is history; to correct one, edit the "Actually done" box instead. */}

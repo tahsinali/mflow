@@ -45,7 +45,7 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
         {people?.map(p => (
           <div key={p.userId} className={`day-card flex min-w-0 flex-col gap-2 rounded-2xl border border-line bg-surface p-3.5 shadow-sm backdrop-blur-lg ${p.tasks.length ? '' : 'empty text-ink-faint'}`}>
             <h3 className="m-0 flex justify-between gap-2 font-display text-base font-bold">
-              {p.name} <small className="font-sans text-xs font-medium text-ink-soft print:text-black">{p.tasks.length ? `${p.tasks.length} task${p.tasks.length > 1 ? 's' : ''}` : 'no work planned'}</small>
+              <span>{p.name}{p.guest && <span className="ml-1.5 font-sans text-[10px] font-medium text-ink-faint print:text-black">not in MFlow</span>}</span> <small className="font-sans text-xs font-medium text-ink-soft print:text-black">{p.tasks.length ? `${p.tasks.length} task${p.tasks.length > 1 ? 's' : ''}` : 'no work planned'}</small>
             </h3>
             {p.tasks.length > 0 && <ol className="m-0 flex list-decimal flex-col gap-1.5 pl-[18px] text-[13px]">{p.tasks.map((t, i) => <TaskLine key={i} t={t} />)}</ol>}
           </div>

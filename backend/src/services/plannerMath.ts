@@ -2,12 +2,12 @@ import { shiftDate } from './attendanceCalendar'
 
 // Pure arithmetic for the Task Planner. No I/O — everything here is unit-tested directly.
 
-export const STEPS = ['mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'] as const
+export const STEPS = ['grinding', 'mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'] as const
 export type Step = typeof STEPS[number]
-export const OPTIONAL_STEPS: readonly Step[] = ['mixing', 'batch_coding', 'stickering']
+export const OPTIONAL_STEPS: readonly Step[] = ['grinding', 'mixing', 'batch_coding', 'stickering']
 export const ALWAYS_STEPS: readonly Step[] = ['filling_casing', 'dispatch']
 export const STEP_LABEL: Record<Step, string> = {
-  mixing: 'Mixing', batch_coding: 'Batch-coding', stickering: 'Stickering',
+  grinding: 'Grinding', mixing: 'Mixing', batch_coding: 'Batch-coding', stickering: 'Stickering',
   filling_casing: 'Filling/Casing', dispatch: 'Dispatch',
 }
 
@@ -16,6 +16,18 @@ export const isOptionalStep = (s: unknown): s is Step => typeof s === 'string' &
 export const isDateKey = (s: unknown): s is string =>
   typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) &&
   !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s
+
+// People who are not MFlow users (temporary / contract labour) are assigned by name: stored in
+// PlanCell.assignees as 'name:<Name>' next to Firebase uids, so every copy / paste / undo path carries
+// them unchanged. They are never checked against the roster and have no My Day page (no login).
+export const GUEST_PREFIX = 'name:'
+export const isGuest = (u: string): boolean => u.startsWith(GUEST_PREFIX)
+export const guestName = (u: string): string => u.slice(GUEST_PREFIX.length)
+/** 'name:  ravi  kumar ' → 'name:ravi kumar'; null when empty or over 40 characters. */
+export function normalizeGuest(u: string): string | null {
+  const n = guestName(u).replace(/\s+/g, ' ').trim()
+  return n && n.length <= 40 ? GUEST_PREFIX + n : null
+}
 
 export const windowDates = (start: string, n = 7): string[] => Array.from({ length: n }, (_, i) => shiftDate(start, i))
 export const fmtDay = (key: string): string =>

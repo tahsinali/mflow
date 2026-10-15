@@ -9,7 +9,7 @@ const k = (r: number, c: number) => cellKey(rows[r].ourSku, rows[r].step, D[c])
 const product = (ourSku: string, cells: Partial<Record<Step, { date: string; plannedUnits: number; doneUnits?: number | null; assignees?: string[] }[]>>): PlannerRow => ({
   ourSku, displayName: ourSku, inCatalog: true, packSizeGrams: null, requiredUnits: 0, requiredKg: null, sos: [], shortSteps: [],
   firstTarget: null, lastTarget: null, behind: false,
-  steps: (['mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'] as Step[]).map(step => ({
+  steps: (['grinding', 'mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'] as Step[]).map(step => ({
     step, on: step === 'filling_casing' || step === 'dispatch', short: false, behindUnits: 0, missingActuals: 0,
     cells: (cells[step] ?? []).map(c => ({ doneUnits: null, assignees: [], ...c })),
   })),

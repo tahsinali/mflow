@@ -7,10 +7,10 @@ import mongoose from 'mongoose'
 const PlanCellSchema = new mongoose.Schema({
   orgId: { type: String, required: true },
   ourSku: { type: String, required: true },
-  step: { type: String, enum: ['mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'], required: true },
+  step: { type: String, enum: ['grinding', 'mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'], required: true },
   date: { type: String, required: true },          // local 'YYYY-MM-DD'
   plannedUnits: { type: Number, default: 0, min: 0 },
-  assignees: { type: [String], default: [] },       // Firebase uids (User.firebaseUid)
+  assignees: { type: [String], default: [] },       // Firebase uids (User.firebaseUid), or 'name:<Name>' for people not in MFlow
   doneUnits: { type: Number, default: null, min: 0 },
   updatedBy: { type: String, required: true },
 }, { timestamps: true })

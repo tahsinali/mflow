@@ -272,7 +272,7 @@ export default function TaskPlannerPage() {
               <span className="text-xs text-ink-faint">{data.products.length} products · {shortCount} still short · showing {rows.length}</span>
               <details className="relative">
                 <summary className="cursor-pointer list-none text-xs font-bold text-accent-ink underline decoration-line underline-offset-2">ⓘ Colours</summary>
-                <div className={`${popover} absolute right-0 top-[calc(100%+6px)] z-40 flex w-64 flex-col gap-2 p-3 text-xs`}>
+                <div className={`${popover} absolute right-0 top-[calc(100%+6px)] z-50 flex w-64 flex-col gap-2 p-3 text-xs`}>
                   {[['bg-accent-soft', 'Planned'], ['bg-good-soft', 'Done in full'], ['bg-warn-soft', 'Partly done'], ['bg-bad-soft', 'Nothing done'],
                     ['border border-dashed border-ink-faint', 'Past day, actual not entered'], ['shadow-[inset_0_0_0_2px_var(--color-bad)]', 'After the last dispatch target']]
                     .map(([cls, label]) => <span key={label} className="inline-flex items-center gap-1.5"><i className={`inline-block h-3.5 w-3.5 rounded ${cls}`} />{label}</span>)}
@@ -284,18 +284,22 @@ export default function TaskPlannerPage() {
           <h2 className="mb-2 hidden font-display text-lg font-bold print:block">Task plan · {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} {data.dates[6].slice(0, 4)}</h2>
 
           {windowEmpty && data.lastWeekHasPlan && (
-            <Card className="mb-2.5 flex flex-wrap items-center gap-3 px-4 py-3 print:hidden">
+            // relative z-40: Card's backdrop blur makes its own layer; without lifting it the options box opens UNDER the grid.
+          <Card className="relative z-40 mb-2.5 flex flex-wrap items-center gap-3 px-4 py-3 print:hidden">
               <span className="text-sm">
                 <b>Nothing planned for {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} yet.</b>{' '}
                 <span className="text-ink-faint">Start from last week's plan and edit what changed.</span>
               </span>
-              <button type="button" className={`${btnPrimary} ml-auto`} onClick={() => void copyWeek(true, false)}>Copy last week's plan</button>
+              <span className="ml-auto"><CopyWeek key={data.start} primary start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} /></span>
             </Card>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 rounded-t-2xl border border-b-0 border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Dates shown">
+          {/* relative z-40: the bar's backdrop blur makes its own layer, and the grid (also blurred) comes later
+            on the page — without this the Copy last week options open BEHIND the grid and the button looks dead. */}
+        <div className="relative z-40 flex flex-wrap items-center gap-2 rounded-t-2xl border border-b-0 border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Dates shown">
             <span className={`mr-auto ${eyebrow}`}>Showing 7 days</span>
-            <CopyWeek key={data.start} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />
+            {/* One copy control at a time: the banner above offers it while this week is empty. */}
+          {!(windowEmpty && data.lastWeekHasPlan) && <CopyWeek key={data.start} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />}
             <button type="button" className={btn} aria-label="Previous 7 days" onClick={() => load(addDays(data.start, -7))}>‹</button>
             <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>
               Start <input type="date" className={field} aria-label="Plan start date" value={data.start} onChange={e => e.target.value && load(e.target.value)} />
@@ -324,13 +328,13 @@ export default function TaskPlannerPage() {
         const { ourSku, step, date } = parseCellKey(editing.key)
         const row = data.products.find(r => r.ourSku === ourSku)
         return row ? (
-          <CellEditor key={editing.key} row={row} step={step} date={date} today={data.today} people={data.people}
+          <CellEditor key={editing.key} row={row} step={step} date={date} today={data.today} people={data.people} guests={data.guests}
             anchor={editing.rect} seed={editing.seed} saving={saving} onSave={saveCell} onClose={closeEditor} />
         ) : null
       })()}
 
       {tab === 'grid' && selected.size > 0 && !editing && (
-        <SelectionBar count={selected.size} people={data.people}
+        <SelectionBar count={selected.size} people={data.people} guests={data.guests}
           onEdit={() => openEditor([...selected][0])} onCopy={copySel} onCut={cutSel}
           onPaste={() => clip.current ? paste(clip.current.block, true) : say('Copy some cells first, or press Ctrl+V to paste from Excel')}
           onClear={clearSel} onDone={() => setSelected(new Set())}

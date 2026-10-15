@@ -3,7 +3,7 @@ import PlannerProduct from '../models/PlannerProduct'
 import User from '../models/User'
 import { attendanceSettings, localDateKey } from './attendance'
 import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
-import { STEPS, ALWAYS_STEPS, stepCoverage, behindUnits, missingActuals, windowDates, type Step } from './plannerMath'
+import { STEPS, ALWAYS_STEPS, stepCoverage, behindUnits, missingActuals, windowDates, isGuest, guestName, type Step } from './plannerMath'
 import { openDemand, ensurePlannerProducts, mostCommon, type ProductDemand } from './plannerDemand'
 
 export interface Person { userId: string; name: string }
@@ -15,9 +15,10 @@ export interface PlannerRowDto {
   requiredUnits: number; requiredKg: number | null; sos: SoChipDto[]; steps: StepDto[]
   shortSteps: Step[]; firstTarget: string | null; lastTarget: string | null; behind: boolean
 }
-export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRowDto[]; lastWeekHasPlan: boolean }
+// guests = 'name:<Name>' assignees (people not in MFlow) used in the last 60 days, so the picker offers them again.
+export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRowDto[]; lastWeekHasPlan: boolean }
 export interface DayTask { ourSku: string; displayName: string; step: Step; plannedUnits: number; with: string[] }
-export interface DaySheetPerson { userId: string; name: string; tasks: DayTask[] }
+export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[] }
 
 export async function plannerToday(orgId: string, now: Date = new Date()) {
   const tz = (await attendanceSettings(orgId)).timezone
@@ -44,11 +45,13 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   const skus = [...products.keys()]
   // Coverage credits past work back to the earliest open SO's arrival, so load from there (or the window start).
   const lowerBound = [from, today, ...demand.flatMap(r => r.sos.map(s => s.receivedOn))].sort()[0]
-  const [cells, people, lastWeek] = await Promise.all([
+  const [cells, people, lastWeek, recent] = await Promise.all([
     skus.length ? PlanCell.find({ orgId, ourSku: { $in: skus }, date: { $gte: lowerBound } }).lean() : Promise.resolve([] as any[]),
     plannerRoster(orgId, dates),
     PlanCell.exists({ orgId, date: { $gte: shiftDate(from, -7), $lt: from } }),
+    PlanCell.distinct('assignees', { orgId, date: { $gte: shiftDate(today, -60) }, assignees: { $regex: '^name:' } }),
   ])
+  const guests = (recent as string[]).filter(isGuest).sort((a, b) => guestName(a).localeCompare(guestName(b)))
 
   const cellsOf = new Map<string, CellDto[]>()
   for (const c of cells as any[]) {
@@ -89,7 +92,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   })
   rows.sort((a, b) => b.requiredUnits - a.requiredUnits || a.displayName.localeCompare(b.displayName))
 
-  return { today, start: from, dates, people, products: rows, lastWeekHasPlan: !!lastWeek }
+  return { today, start: from, dates, people, guests, products: rows, lastWeekHasPlan: !!lastWeek }
 }
 
 // One card per person for a date. Everyone on the roster appears (on screen); onlyUid = a worker's own sheet.
@@ -99,14 +102,14 @@ export async function buildDaySheet(orgId: string, date: string, onlyUid?: strin
     plannerRoster(orgId, [date]),
   ])
   const names = new Map(roster.map(p => [p.userId, p.name]))
-  const unknown = [...new Set(cells.flatMap(c => c.assignees as string[]))].filter(u => !names.has(u))
+  const unknown = [...new Set(cells.flatMap(c => c.assignees as string[]))].filter(u => !names.has(u) && !isGuest(u))
   const [extra, prods] = await Promise.all([
     unknown.length ? User.find({ orgId, firebaseUid: { $in: unknown } }).select('firebaseUid displayName').lean() : Promise.resolve([] as any[]),
     PlannerProduct.find({ orgId, ourSku: { $in: [...new Set(cells.map(c => c.ourSku))] } }).select('ourSku displayName').lean(),
   ])
   for (const u of extra as any[]) names.set(u.firebaseUid, u.displayName)
   const label = new Map((prods as any[]).map(p => [p.ourSku, p.displayName]))
-  const nm = (u: string) => names.get(u) ?? 'Former employee'
+  const nm = (u: string) => (isGuest(u) ? guestName(u) : names.get(u) ?? 'Former employee')
 
   const byPerson = new Map<string, DayTask[]>()
   const ordered = [...cells].sort((a, b) => STEPS.indexOf(a.step) - STEPS.indexOf(b.step) || String(label.get(a.ourSku) ?? a.ourSku).localeCompare(String(label.get(b.ourSku) ?? b.ourSku)))
@@ -117,6 +120,6 @@ export async function buildDaySheet(orgId: string, date: string, onlyUid?: strin
     byPerson.set(u, list)
   }
   const ids = onlyUid ? [onlyUid] : [...new Set([...roster.map(p => p.userId), ...byPerson.keys()])]
-  const people = ids.map(id => ({ userId: id, name: nm(id), tasks: byPerson.get(id) ?? [] })).sort((a, b) => a.name.localeCompare(b.name))
+  const people = ids.map(id => ({ userId: id, name: nm(id), guest: isGuest(id), tasks: byPerson.get(id) ?? [] })).sort((a, b) => a.name.localeCompare(b.name))
   return { date, people }
 }

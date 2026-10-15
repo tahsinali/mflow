@@ -1,9 +1,9 @@
 // Mirrors backend/src/services/plannerBoard.ts response shapes. Keep in step.
-export const STEPS = ['mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'] as const
+export const STEPS = ['grinding', 'mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'] as const
 export type Step = typeof STEPS[number]
-export const OPTIONAL_STEPS: Step[] = ['mixing', 'batch_coding', 'stickering']
+export const OPTIONAL_STEPS: Step[] = ['grinding', 'mixing', 'batch_coding', 'stickering']
 export const STEP_LABEL: Record<Step, string> = {
-  mixing: 'Mixing', batch_coding: 'Batch-coding', stickering: 'Stickering',
+  grinding: 'Grinding', mixing: 'Mixing', batch_coding: 'Batch-coding', stickering: 'Stickering',
   filling_casing: 'Filling/Casing', dispatch: 'Dispatch',
 }
 
@@ -16,7 +16,7 @@ export interface PlannerRow {
   shortSteps: Step[]; firstTarget: string | null; lastTarget: string | null; behind: boolean
 }
 export interface Person { userId: string; name: string }
-export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; products: PlannerRow[]; lastWeekHasPlan: boolean }
+export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRow[]; lastWeekHasPlan: boolean }
 export interface DayTask { ourSku: string; displayName: string; step: Step; plannedUnits: number; with: string[] }
-export interface DaySheetPerson { userId: string; name: string; tasks: DayTask[] }
+export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[] }
 export interface CopyWeekResult { applied: number; skipped: { index: number; error: string }[]; kept: number; past: number; notInPlan: number }

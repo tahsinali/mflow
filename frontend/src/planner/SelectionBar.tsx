@@ -1,33 +1,26 @@
 import { useState } from 'react'
 import type { Person } from './types'
-import { btn as b, btnPrimary, field, personChip, popover } from './ui'
+import { btn as b, btnPrimary, popover } from './ui'
+import PersonPicker from './PersonPicker'
 
 interface Props {
-  count: number; people: Person[]
+  count: number; people: Person[]; guests: string[]
   onEdit: () => void; onCopy: () => void; onCut: () => void; onPaste: () => void; onClear: () => void; onDone: () => void
   onAssign: (userIds: string[], replace: boolean) => void
 }
 
 // Fixed bottom bar while cells are selected. Assign opens a small picker: people → chips, replace by default.
-export default function SelectionBar({ count, people, onEdit, onCopy, onCut, onPaste, onClear, onDone, onAssign }: Props) {
+export default function SelectionBar({ count, people, guests, onEdit, onCopy, onCut, onPaste, onClear, onDone, onAssign }: Props) {
   const [assigning, setAssigning] = useState(false)
   const [who, setWho] = useState<string[]>([])
   const [replace, setReplace] = useState(true)
-  const names = new Map(people.map(p => [p.userId, p.name]))
   return (
     <>
       {assigning && (
         <div role="dialog" aria-label="Assign people to selected cells"
           className={`${popover} fixed bottom-20 left-1/2 z-50 flex w-[260px] -translate-x-1/2 flex-col gap-2.5 p-3.5 print:hidden`}>
           <div className="font-display text-sm font-bold">Assign people to {count} cell{count === 1 ? '' : 's'}</div>
-          <select className={field} aria-label="Add a person" value=""
-            onChange={e => e.target.value && setWho(w => [...w, e.target.value])}>
-            <option value="">{who.length ? 'Add another person…' : 'Choose a person…'}</option>
-            {people.filter(p => !who.includes(p.userId)).map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}
-          </select>
-          <div className="flex flex-wrap gap-1.5">
-            {who.map(u => <button key={u} type="button" onClick={() => setWho(w => w.filter(x => x !== u))} className={personChip}>{names.get(u)} ×</button>)}
-          </div>
+          <PersonPicker people={people} guests={guests} value={who} onChange={setWho} />
           <label className="flex items-center gap-1.5 text-xs font-bold text-ink-soft">
             <input type="checkbox" className="accent-accent" checked={replace} onChange={e => setReplace(e.target.checked)} /> Replace people already assigned
           </label>

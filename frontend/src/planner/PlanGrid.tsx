@@ -5,7 +5,7 @@ import Badge from '../ui/Badge'
 import { OPTIONAL_STEPS, STEP_LABEL, type Person, type PlannerRow, type Step } from './types'
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
 import { cellTone, TONE_CLASS } from './cellTone'
-import { cellKey, cellOf, hasWork, shownDates, shownSteps } from './view'
+import { cellKey, cellOf, hasWork, personName, shownDates, shownSteps } from './view'
 import { btn, chip, eyebrow } from './ui'
 
 export interface PlanGridProps {
@@ -24,7 +24,7 @@ const todayBg = 'bg-warn-soft/40'
 export default function PlanGrid(p: PlanGridProps) {
   const days = shownDates(p.rows, p.dates, p.condensed)
   const names = new Map(p.people.map(x => [x.userId, x.name]))
-  const who = (u: string) => names.get(u) ?? 'Former employee'
+  const who = (u: string) => personName(u, names)
   return (
     <div className="planner-grid-scroll max-h-[calc(100vh-120px)] overflow-auto overscroll-contain rounded-b-2xl border border-line bg-surface shadow-sm backdrop-blur-lg">
       <table className="planner-table w-full min-w-[1180px] border-separate border-spacing-0 text-[13px] tabular-nums">
@@ -143,7 +143,7 @@ function GridCell({ r, step, date, who, today, selected, onCellClick, onCellOpen
   if (c && tone !== 'empty') {
     q = date <= today && c.doneUnits != null ? <>{c.doneUnits}{small(`/ ${c.plannedUnits} done`)}</>
       : date < today ? <>{c.plannedUnits}{small('done?')}</>
-      : <>{c.plannedUnits || '—'}{step === 'mixing' && r.packSizeGrams ? small(`${(c.plannedUnits * r.packSizeGrams / 1000).toLocaleString('en-IN')} kg`) : null}</>
+      : <>{c.plannedUnits || '—'}{(step === 'mixing' || step === 'grinding') && r.packSizeGrams ? small(`${(c.plannedUnits * r.packSizeGrams / 1000).toLocaleString('en-IN')} kg`) : null}</>
   }
   return (
     <td className={`border-b border-r border-line-soft p-[3px] ${date === today ? todayBg : ''} ${isTarget ? 'shadow-[inset_-2px_0_0_var(--color-ink-faint)]' : ''}`}>

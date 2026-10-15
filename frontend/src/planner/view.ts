@@ -5,6 +5,13 @@ import { addDays } from './dates'
 // bulk actions address (visible row × visible day), so unticked steps and collapsed products are never written.
 export type Filter = 'all' | 'short' | 'soon' | 'behind'
 
+// People not in MFlow are assigned by name, stored as 'name:<Name>' (mirrors backend plannerMath).
+export const GUEST_PREFIX = 'name:'
+export const isGuest = (u: string) => u.startsWith(GUEST_PREFIX)
+/** An assignee's display name: the employee's name, the typed name, or 'Former employee'. */
+export const personName = (u: string, names: Map<string, string>) =>
+  names.get(u) ?? (isGuest(u) ? u.slice(GUEST_PREFIX.length) : 'Former employee')
+
 export const cellKey = (ourSku: string, step: Step, date: string) => `${ourSku}|${step}|${date}`
 export function parseCellKey(key: string): { ourSku: string; step: Step; date: string } {
   const date = key.slice(-10), rest = key.slice(0, -11), i = rest.lastIndexOf('|')

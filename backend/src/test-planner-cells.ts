@@ -100,3 +100,12 @@ test('weekCopyPatches: same weekday a week on; counts optional; keeps planned ce
     kept: 0, past: 1, notInPlan: 0,
   })
 })
+
+test('people not in MFlow: assigned by name, never roster-checked; a blank name is malformed', async () => {
+  const { a } = await setup()
+  expect(parsePatch({ ...base, date: '2026-10-16', assignees: ['name:  Ravi   K '] }, false)).toMatchObject({ assignees: ['name:Ravi K'] })
+  expect(parsePatch({ ...base, date: '2026-10-16', assignees: ['name:   '] }, false)).toBeNull()
+  const r = await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-16', plannedUnits: 10, assignees: [a, 'name:Ravi K'] }], NOW)
+  expect(r).toEqual({ applied: 1, skipped: [] })
+  expect((await get('2026-10-16')).assignees).toEqual([a, 'name:Ravi K'])
+})

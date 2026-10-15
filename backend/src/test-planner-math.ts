@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest'
-import { stepCoverage, behindUnits, missingActuals, isDateKey, windowDates, fmtDay, isOptionalStep, daysBetween } from './services/plannerMath'
+import { stepCoverage, behindUnits, missingActuals, isDateKey, windowDates, fmtDay, isOptionalStep, daysBetween, normalizeGuest } from './services/plannerMath'
 
 const T = '2026-10-15'
 const cell = (date: string, plannedUnits: number, doneUnits: number | null = null) => ({ date, plannedUnits, doneUnits })
@@ -48,5 +48,9 @@ test('date keys and helpers', () => {
   expect(daysBetween('2026-10-26', '2026-11-02')).toBe(7)
   expect(daysBetween('2026-10-15', '2026-10-08')).toBe(-7)
   expect(isOptionalStep('mixing')).toBe(true)
+  expect(isOptionalStep('grinding')).toBe(true)
+  expect(normalizeGuest('name:  ravi   kumar ')).toBe('name:ravi kumar')
+  expect(normalizeGuest('name:  ')).toBeNull()
+  expect(normalizeGuest('name:' + 'x'.repeat(41))).toBeNull()
   expect(isOptionalStep('dispatch')).toBe(false)
 })

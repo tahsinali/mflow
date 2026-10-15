@@ -34,7 +34,7 @@ test('builds rows with coverage, kg, people', async () => {
   expect(r1.people.map(p => p.name)).toEqual(['Ramesh', 'Sunita'])
   const p = r1.products[0]
   expect(p).toMatchObject({ ourSku: 'MS-A', displayName: 'Sharbati Atta 1kg', inCatalog: true, requiredUnits: 100, requiredKg: 100, firstTarget: '2026-10-16', lastTarget: '2026-10-16', behind: false })
-  expect(p.steps.map(s => [s.step, s.on])).toEqual([['mixing', false], ['batch_coding', false], ['stickering', false], ['filling_casing', true], ['dispatch', true]])
+  expect(p.steps.map(s => [s.step, s.on])).toEqual([['grinding', false], ['mixing', false], ['batch_coding', false], ['stickering', false], ['filling_casing', true], ['dispatch', true]])
   expect(p.shortSteps).toEqual(['filling_casing', 'dispatch'])
 
   await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', plannedUnits: 100, assignees: [ramesh], updatedBy: 'mgr' })
@@ -42,7 +42,7 @@ test('builds rows with coverage, kg, people', async () => {
   await PlannerProduct.updateOne({ orgId: ORG, ourSku: 'MS-A' }, { optionalSteps: ['mixing'] })
   const r2 = await buildPlanner(ORG, undefined, NOW)
   expect(r2.products[0].shortSteps).toEqual(['mixing'])
-  expect(r2.products[0].steps[3].cells).toEqual([{ date: '2026-10-15', plannedUnits: 100, doneUnits: null, assignees: [ramesh] }])
+  expect(r2.products[0].steps[4].cells).toEqual([{ date: '2026-10-15', plannedUnits: 100, doneUnits: null, assignees: [ramesh] }])
   expect(r2.lastWeekHasPlan).toBe(false)
   expect((await buildPlanner(ORG, '2026-10-22', NOW)).lastWeekHasPlan).toBe(true)   // the 15th–16th are "last week" from the 22nd
 })
@@ -65,4 +65,15 @@ test('day sheet: everyone on the roster, tasks with co-workers; onlyUid narrows'
   const mine = await buildDaySheet(ORG, '2026-10-15', sunita)
   expect(mine.people).toHaveLength(1)
   expect(mine.people[0].tasks).toHaveLength(1)
+})
+
+test('people not in MFlow get their own day-sheet card and come back in the picker list', async () => {
+  const { ramesh } = await seed()
+  await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'dispatch', date: '2026-10-15', plannedUnits: 40, assignees: [ramesh, 'name:Ravi K'], updatedBy: 'mgr' })
+  const sheet = await buildDaySheet(ORG, '2026-10-15')
+  const ravi = sheet.people.find(p => p.userId === 'name:Ravi K')!
+  expect(ravi).toMatchObject({ name: 'Ravi K', guest: true })
+  expect(ravi.tasks[0].with).toEqual(['Ramesh'])
+  expect(sheet.people.find(p => p.name === 'Ramesh')!.tasks[0].with).toEqual(['Ravi K'])
+  expect((await buildPlanner(ORG, undefined, NOW)).guests).toEqual(['name:Ravi K'])
 })

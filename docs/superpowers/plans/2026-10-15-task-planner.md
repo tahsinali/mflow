@@ -39,6 +39,10 @@
    - Undo overwrites: if someone else changed the same cell in between, their change is replaced. Acceptable for a small team; not worth versioning cells for.
    - Typing in an input keeps the browser's own Ctrl+Z. Ticking or unticking a step is not undoable (it already asks for confirmation).
 
+10. **Grinding** (added 2026-10-15, built directly — code is the reference). A fourth optional step, first in the fixed order: grinding → mixing → batch-coding → stickering → filling/casing → dispatch. Ticked per product like the others; its cells show kg like mixing.
+11. **People not in MFlow** (added 2026-10-15, built directly — code is the reference). Temporary / contract labour is assigned by typed name, stored in `PlanCell.assignees` as `name:<Name>` next to uids, so copy / paste / undo / copy-week carry it unchanged. Never roster-checked; normalised (spaces collapsed, ≤ 40 chars); a typed name equal to an employee's picks the employee. The GET returns `guests` (such names used in the last 60 days) so the picker offers them again; the day sheet gives each a card marked "not in MFlow". No My Day page (no login). Shared `planner/PersonPicker.tsx` in the editor and Assign people….
+12. **One copy control at a time.** While the week is empty the banner's "Copy last week's plan…" opens the same options box as the date bar's (counts, overwrite), and the date-bar button is hidden. Both containers are `relative z-40`: their backdrop blur creates a stacking context, and without it the options box opened under the grid.
+
 ## Global Constraints
 
 - `orgId` from `res.locals.orgId`, `updatedBy` from `res.locals.uid`, never from the body. Explicit field allowlists, no `...req.body`.

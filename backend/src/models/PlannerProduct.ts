@@ -9,7 +9,7 @@ const PlannerProductSchema = new mongoose.Schema({
   ourSku: { type: String, required: true },
   displayName: { type: String, required: true },
   packSizeGrams: { type: Number, default: null },
-  optionalSteps: { type: [{ type: String, enum: ['mixing', 'batch_coding', 'stickering'] }], default: [] },
+  optionalSteps: { type: [{ type: String, enum: ['grinding', 'mixing', 'batch_coding', 'stickering'] }], default: [] },
 }, { timestamps: true })
 
 PlannerProductSchema.index({ orgId: 1, ourSku: 1 }, { unique: true })

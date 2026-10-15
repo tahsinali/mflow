@@ -2,19 +2,21 @@ import { useState } from 'react'
 import { addDays, fmtDayMonth } from './dates'
 import { btn, btnPrimary, popover } from './ui'
 
-interface Props { start: string; dates: string[]; onCopy: (withCounts: boolean, replace: boolean) => void }
+interface Props { start: string; dates: string[]; onCopy: (withCounts: boolean, replace: boolean) => void; primary?: boolean }
 
 // "Copy last week": the 7 days before the window → the window, same weekday to same weekday, on the
 // server (Decision 7). Counts default ON: the point is to start from last week's plan and only edit it.
 // Actuals are never copied.
-export default function CopyWeek({ start, dates, onCopy }: Props) {
+export default function CopyWeek({ start, dates, onCopy, primary = false }: Props) {
   const [open, setOpen] = useState(false)
   const [counts, setCounts] = useState(true)
   const [replace, setReplace] = useState(false)
   const box = 'flex items-center gap-1.5 text-xs font-bold text-ink-soft'
   return (
     <span className="relative">
-      <button type="button" className={btn} aria-expanded={open} onClick={() => setOpen(o => !o)}>⧉ Copy last week…</button>
+      <button type="button" className={primary ? btnPrimary : btn} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        {primary ? 'Copy last week’s plan…' : '⧉ Copy last week…'}
+      </button>
       {open && (
         <span role="dialog" aria-label="Copy last week" className={`${popover} absolute right-0 top-[calc(100%+6px)] z-50 flex w-[300px] flex-col gap-2.5 p-3.5`}>
           <span className="text-xs leading-relaxed text-ink-soft">

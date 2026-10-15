@@ -1,7 +1,7 @@
 import PlanCell from '../models/PlanCell'
 import PlannerProduct from '../models/PlannerProduct'
 import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
-import { isStep, isOptionalStep, isDateKey, windowDates, daysBetween, type Step } from './plannerMath'
+import { isStep, isOptionalStep, isDateKey, windowDates, daysBetween, isGuest, normalizeGuest, type Step } from './plannerMath'
 import { openDemand } from './plannerDemand'
 import { plannerToday } from './plannerBoard'
 
@@ -34,7 +34,9 @@ export function parsePatch(raw: unknown, allowDone: boolean): CellPatch | null {
   }
   if (b.assignees !== undefined) {
     if (!Array.isArray(b.assignees) || !b.assignees.every(a => typeof a === 'string' && a.length > 0)) return null
-    p.assignees = [...new Set(b.assignees as string[])]
+    const list = (b.assignees as string[]).map(a => (isGuest(a) ? normalizeGuest(a) : a))
+    if (list.some(a => a === null)) return null                 // a blank or over-long typed name
+    p.assignees = [...new Set(list as string[])]
   }
   if (b.addAssignees !== undefined) { if (typeof b.addAssignees !== 'boolean') return null; p.addAssignees = b.addAssignees }
   return p
@@ -46,7 +48,7 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
   const [{ today }, products, workers, existing] = await Promise.all([
     plannerToday(orgId, now),
     PlannerProduct.find({ orgId, ourSku: { $in: [...new Set(patches.map(p => p.ourSku))] } }).select('ourSku optionalSteps').lean(),
-    patches.some(p => p.assignees?.length) ? enrolledWorkers(orgId) : Promise.resolve([]),
+    patches.some(p => p.assignees?.some(u => !isGuest(u))) ? enrolledWorkers(orgId) : Promise.resolve([]),
     PlanCell.find({ orgId, $or: patches.map(p => ({ ourSku: p.ourSku, step: p.step, date: p.date })) }).lean(),
   ])
   const prod = new Map((products as any[]).map(p => [p.ourSku as string, p]))
@@ -62,7 +64,7 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
       !product ? 'unknown_product'
       : isOptionalStep(p.step) && !((product.optionalSteps as string[]) ?? []).includes(p.step) ? 'step_off'
       : p.doneUnits != null && p.date > today ? 'done_in_future'
-      : (p.assignees ?? []).some(u => { const w = worker.get(u); return !w || !employedOn(w, p.date) }) ? 'unknown_assignee'
+      : (p.assignees ?? []).some(u => { if (isGuest(u)) return false; const w = worker.get(u); return !w || !employedOn(w, p.date) }) ? 'unknown_assignee'
       : touched.has(k) ? 'duplicate_cell'
       : null
     if (error) { skipped.push({ index, error }); return }
