@@ -85,11 +85,11 @@ export default function ClientSetupPage() {
                     className="w-16 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" /> days
                 </label>
                 <label className="text-[11px] text-ink-soft flex items-center gap-1"
-                  title="Every new Sales Order from this client gets its dispatch date AND PO expiry = the PO's own date (as printed on the PDF) + this many days — the dates printed on the PO are then ignored. Blank = no rule (dates are read from the PO / entered in review).">
-                  Dispatch
+                  title="Every new Sales Order from this client EXPIRES this many days after the PO's own date (as printed on the PDF), and is due for dispatch the same day — the dates printed on the PO are then ignored. Blank = no rule (dates are read from the PO / entered in review).">
+                  PO expiry
                   <input type="number" min={0} max={60} value={c.dispatchDaysFromPoDate ?? ''} placeholder="—"
                     onChange={e => updateClientTerm(c.clientGstin, { dispatchDaysFromPoDate: e.target.value === '' ? null : Number(e.target.value) })}
-                    className="w-14 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" /> days after PO date
+                    className="w-14 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" /> days after PO date (dispatch same day)
                 </label>
                 <input type="email" value={c.billingEmail} placeholder="billing email"
                   onChange={e => updateClientTerm(c.clientGstin, { billingEmail: e.target.value })}
