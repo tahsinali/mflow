@@ -1,0 +1,68 @@
+import { test, expect } from 'vitest'
+import { connectDB } from './db'
+import PoDraft from './models/PoDraft'
+import ClientSkuMapping from './models/ClientSkuMapping'
+import PlannerProduct from './models/PlannerProduct'
+import PlanCell from './models/PlanCell'
+import WorkerWage from './models/WorkerWage'
+import { makeUser } from './test/http'
+import { buildPlanner, buildDaySheet, plannerToday } from './services/plannerBoard'
+
+const ORG = 'planner-board'
+const NOW = new Date('2026-10-15T06:00:00Z')   // 11:30 IST, Thu 15 Oct
+
+async function worker(name: string) {
+  const u = await makeUser(ORG, { displayName: name, joinedOn: new Date('2026-01-01') })
+  // Copy any further required WorkerWage fields from test-employee-master.ts if this create fails validation.
+  await WorkerWage.create({ orgId: ORG, userId: u.get('firebaseUid'), effectiveMonth: '2026-01', createdBy: 'seed' })
+  return String(u.get('firebaseUid'))
+}
+async function seed() {
+  await connectDB()
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'G1', clientSku: 'S1', ourSku: 'MS-A', productLabel: 'Sharbati Atta 1kg', packSizeGrams: 1000, status: 'confirmed' })
+  await PoDraft.create({ orgId: ORG, clientName: 'Blinkit', clientGstin: 'G1', status: 'review', createdBy: 'seed', poNumber: 'PO-1',
+    dispatchTargetDate: new Date('2026-10-16T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 100, productLabel: 'Sharbati Atta 1kg', packSizeGrams: 1000 }] })
+  const ramesh = await worker('Ramesh'); const sunita = await worker('Sunita')
+  return { ramesh, sunita }
+}
+
+test('builds rows with coverage, kg, people', async () => {
+  const { ramesh } = await seed()
+  const r1 = await buildPlanner(ORG, undefined, NOW)
+  expect(r1.today).toBe('2026-10-15')
+  expect(r1.dates).toHaveLength(7)
+  expect(r1.people.map(p => p.name)).toEqual(['Ramesh', 'Sunita'])
+  const p = r1.products[0]
+  expect(p).toMatchObject({ ourSku: 'MS-A', displayName: 'Sharbati Atta 1kg', inCatalog: true, requiredUnits: 100, requiredKg: 100, firstTarget: '2026-10-16', lastTarget: '2026-10-16', behind: false })
+  expect(p.steps.map(s => [s.step, s.on])).toEqual([['mixing', false], ['batch_coding', false], ['stickering', false], ['filling_casing', true], ['dispatch', true]])
+  expect(p.shortSteps).toEqual(['filling_casing', 'dispatch'])
+
+  await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', plannedUnits: 100, assignees: [ramesh], updatedBy: 'mgr' })
+  await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'dispatch', date: '2026-10-16', plannedUnits: 100, assignees: [], updatedBy: 'mgr' })
+  await PlannerProduct.updateOne({ orgId: ORG, ourSku: 'MS-A' }, { optionalSteps: ['mixing'] })
+  const r2 = await buildPlanner(ORG, undefined, NOW)
+  expect(r2.products[0].shortSteps).toEqual(['mixing'])
+  expect(r2.products[0].steps[3].cells).toEqual([{ date: '2026-10-15', plannedUnits: 100, doneUnits: null, assignees: [ramesh] }])
+  expect(r2.lastWeekHasPlan).toBe(false)
+  expect((await buildPlanner(ORG, '2026-10-22', NOW)).lastWeekHasPlan).toBe(true)   // the 15th–16th are "last week" from the 22nd
+})
+
+test('now just after IST midnight is the IST date', async () => {
+  await connectDB()
+  expect((await plannerToday(ORG, new Date('2026-10-15T18:45:00Z'))).today).toBe('2026-10-16')
+})
+
+test('day sheet: everyone on the roster, tasks with co-workers; onlyUid narrows', async () => {
+  const { ramesh, sunita } = await seed()
+  await buildPlanner(ORG, undefined, NOW)   // creates the PlannerProduct (display name)
+  await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'dispatch', date: '2026-10-15', plannedUnits: 40, assignees: [ramesh, sunita], updatedBy: 'mgr' })
+  await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', plannedUnits: 60, assignees: [ramesh], updatedBy: 'mgr' })
+  const sheet = await buildDaySheet(ORG, '2026-10-15')
+  expect(sheet.people.map(p => [p.name, p.tasks.map(t => `${t.plannedUnits} ${t.step} ${t.displayName} [${t.with.join(',')}]`)])).toEqual([
+    ['Ramesh', ['60 filling_casing Sharbati Atta 1kg []', '40 dispatch Sharbati Atta 1kg [Sunita]']],
+    ['Sunita', ['40 dispatch Sharbati Atta 1kg [Ramesh]']],
+  ])
+  const mine = await buildDaySheet(ORG, '2026-10-15', sunita)
+  expect(mine.people).toHaveLength(1)
+  expect(mine.people[0].tasks).toHaveLength(1)
+})
