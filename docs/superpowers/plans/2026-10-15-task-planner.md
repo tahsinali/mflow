@@ -61,7 +61,8 @@
    - Single-cell checks: `doneUnits` on a future date → `done_in_future`; an assignee not on that date's roster → `unknown_assignee`; an `orgId` in the body is ignored; another org's product → 404.
    - A paste from Excel with thousands separators, blank cells or text must write counts only, skip the holes, never touch actuals, and report what ran off the visible grid.
    - Tests: Tasks 7, 8 (`PUT /cells`, `batch`) and Task 12 (`bulk.test.ts`).
-6. **Opening a product, changing a filter, or moving the window while cells are selected.** Selected keys that are no longer visible must never be written. Task 12 notes the guard (`box()` ignores keys outside `vRows`) and clears the selection on a window change. Checked in the browser in Task 18, step 5.
+6. **Arrow keys** move across visible rows × days only (collapsed products and unticked steps are skipped), stop at the edges, and Shift+arrows grow a block; a selection that went out of view restarts at the top-left. Test: Task 12 `stepKey`.
+6b. **Opening a product, changing a filter, or moving the window while cells are selected.** Selected keys that are no longer visible must never be written. Task 12 notes the guard (`box()` ignores keys outside `vRows`) and clears the selection on a window change. Checked in the browser in Task 18, step 5.
 7. **Copy last week.** Expected: same weekday → same weekday; actuals never copied; already-planned cells kept unless "Overwrite"; past days, products with no open orders, unticked steps and departed people skipped and counted; a window start that is not a whole number of weeks after the source is refused. Tests: Task 7 `weekCopyPatches`, Task 8 `POST /copy-week`.
 8. **Undo.** Paste, clear, assign, copy last week and a cell edit each undo exactly what they changed and nothing else; cells the change did not touch stay as they are; the history clears when the window moves. Test: Task 12 `undoPatches`; Task 18, step 4.6.
 9. **Theme.** No translucent `bg-surface` on a sticky or floating element; the page reads correctly in dark mode. Checked in Task 18, step 4.12.
@@ -2435,7 +2436,7 @@ git add frontend/src/planner
 git commit -m "feat(planner): cell editor — planned, actual, people; dblclick/Enter opens"
 ```
 
-### Task 12: Bulk entry: select, copy/paste (incl. Excel), assign to selection, clear, copy last week, undo
+### Task 12: Bulk entry: select (mouse + arrow keys), copy/paste (incl. Excel), assign to selection, clear, copy last week, undo
 
 All the selection and clipboard arithmetic lives in a pure `bulk.ts`. It is the riskiest client logic: an off-by-one pastes a week of counts into the wrong product. So this task adds **vitest to the frontend** (devDependency only, node environment, no DOM) and tests it, and it backfills tests for `view.ts`.
 
@@ -2450,6 +2451,7 @@ All the selection and clipboard arithmetic lives in a pure `bulk.ts`. It is the 
   - `type GridPos = { ourSku: string; step: Step }`, `type ClipCell = { plannedUnits: number; assignees: string[] }`, `type Block = (ClipCell | null)[][]`
   - `interface BatchPatch { ourSku: string; step: Step; date: string; plannedUnits?: number; assignees?: string[]; addAssignees?: boolean }`
   - `rectKeys(rows: GridPos[], days: string[], a: string, b: string): Set<string>`
+  - `stepKey(rows: GridPos[], days: string[], from: string | null, dRow: number, dCol: number): string | null` (arrow keys: one step in visible space, clamped at the edges; the first visible cell when `from` is null or no longer visible)
   - `copyBlock(products: PlannerRow[], rows: GridPos[], days: string[], sel: Set<string>): { block: Block; tsv: string; count: number } | null`
   - `parseTsv(text: string): Block` (counts only)
   - `pastePatches(rows: GridPos[], days: string[], sel: Set<string>, block: Block, withPeople: boolean): { patches: BatchPatch[]; skipped: number }`
@@ -2467,7 +2469,7 @@ Then add `"test": "vitest run"` to `scripts` in `frontend/package.json`. Vitest 
 ```ts
 // frontend/src/planner/bulk.test.ts
 import { describe, expect, test } from 'vitest'
-import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, undoPatches } from './bulk'
+import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches } from './bulk'
 import { cellKey } from './view'
 import type { PlannerRow, Step } from './types'
 
@@ -2481,6 +2483,16 @@ const product = (ourSku: string, cells: Partial<Record<Step, { date: string; pla
     step, on: step === 'filling_casing' || step === 'dispatch', short: false, behindUnits: 0, missingActuals: 0,
     cells: (cells[step] ?? []).map(c => ({ doneUnits: null, assignees: [], ...c })),
   })),
+})
+
+test('arrow keys: one step in visible space, clamped at the edges; first cell when nothing is selected', () => {
+  expect(stepKey(rows, D, k(0, 0), 1, 0)).toBe(k(1, 0))
+  expect(stepKey(rows, D, k(0, 0), 0, 1)).toBe(k(0, 1))
+  expect(stepKey(rows, D, k(0, 0), -1, -1)).toBe(k(0, 0))
+  expect(stepKey(rows, D, k(2, 2), 1, 1)).toBe(k(2, 2))
+  expect(stepKey(rows, D, null, 1, 0)).toBe(k(0, 0))
+  expect(stepKey(rows, D, cellKey('GONE', 'dispatch', D[0]), 1, 0)).toBe(k(0, 0))   // collapsed / filtered away
+  expect(stepKey([], D, null, 1, 0)).toBeNull()
 })
 
 test('rectKeys spans visible rows × days between two corners, either direction', () => {
@@ -2600,6 +2612,16 @@ export function rectKeys(rows: GridPos[], days: string[], a: string, b: string):
   for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++)
     for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) out.add(cellKey(rows[r].ourSku, rows[r].step, days[c]))
   return out
+}
+
+/** Arrow keys: the cell one step from `from` in (visible row × visible day) space, clamped at the edges.
+ *  The first visible cell when nothing is selected, or the selection is no longer visible. */
+export function stepKey(rows: GridPos[], days: string[], from: string | null, dRow: number, dCol: number): string | null {
+  if (!rows.length || !days.length) return null
+  const r = from ? rowIndex(rows, from) : -1, c = from ? days.indexOf(parseCellKey(from).date) : -1
+  if (r < 0 || c < 0) return cellKey(rows[0].ourSku, rows[0].step, days[0])
+  const nr = Math.min(rows.length - 1, Math.max(0, r + dRow)), nc = Math.min(days.length - 1, Math.max(0, c + dCol))
+  return cellKey(rows[nr].ourSku, rows[nr].step, days[nc])
 }
 
 function box(rows: GridPos[], days: string[], sel: Set<string>) {
@@ -2865,12 +2887,14 @@ Task 11's `saveCell` now remembers the cell before saving it:
 State, derived rows, and actions (after `rows` is computed):
 
 ```tsx
-  const anchor = useRef<string | null>(null)
+  const anchor = useRef<string | null>(null)   // fixed corner of a Shift selection
+  const cursor = useRef<string | null>(null)   // the cell the arrow keys move from
   const clip = useRef<{ block: Block; tsv: string } | null>(null)
   const isOpen = useCallback((s: string) => open.has(s), [open])
   const vRows = useMemo(() => gridRows(rows, isOpen, false, data?.dates ?? []), [rows, isOpen, data?.dates])
 
   const onCellClick = (key: string, e: MouseEvent<HTMLButtonElement>) => {
+    cursor.current = key
     if (e.shiftKey && anchor.current) { setSelected(rectKeys(vRows, data!.dates, anchor.current, key)); return }
     anchor.current = key
     if (e.ctrlKey || e.metaKey) setSelected(s => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n })
@@ -2929,7 +2953,19 @@ State, derived rows, and actions (after `rows` is computed):
   const windowEmpty = !!data && !data.products.some(r => r.steps.some(s => s.on && s.cells.some(hasWork)))
 ```
 
-Replace the keyboard effect with one that also handles Ctrl/Cmd+C and Delete/Backspace, plus a `paste` listener. The page cannot read the clipboard on its own, so paste arrives as an event. If the text is exactly what MFlow copied, paste with people; anything else is a spreadsheet block, counts only.
+Replace the keyboard effect with one that also handles Ctrl/Cmd+C, Delete/Backspace and the arrow keys, plus a `paste` listener. Add at module level:
+
+```tsx
+const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
+```
+
+and to `planner.css`, so an arrow-scrolled cell lands clear of the sticky header row and product column:
+
+```css
+.planner-slot { scroll-margin: 76px 8px 8px 250px; }
+```
+
+The rest of this effect: The page cannot read the clipboard on its own, so paste arrives as an event. If the text is exactly what MFlow copied, paste with people; anything else is a spreadsheet block, counts only.
 
 ```tsx
   useEffect(() => {
@@ -2940,6 +2976,18 @@ Replace the keyboard effect with one that also handles Ctrl/Cmd+C and Delete/Bac
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); void undo() }   // inputs keep their own undo (typing() above)
       else if (mod && e.key.toLowerCase() === 'c' && selected.size) { e.preventDefault(); copySel() }
       else if (e.key === 'Escape') setSelected(new Set())
+      else if (ARROWS[e.key] && data) {
+        // Spreadsheet movement: arrows move the selection, Shift+arrows grow a block from the anchor.
+        e.preventDefault()
+        const next = stepKey(vRows, data.dates, cursor.current ?? anchor.current, ...ARROWS[e.key])
+        if (!next) return
+        cursor.current = next
+        if (e.shiftKey && anchor.current) setSelected(rectKeys(vRows, data.dates, anchor.current, next))
+        else { anchor.current = next; setSelected(new Set([next])) }
+        const el = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(next)}"]`)
+        el?.focus({ preventScroll: true })
+        el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) { e.preventDefault(); clearSel() }
       else if (e.key === 'Enter' && selected.size === 1) { e.preventDefault(); openEditor([...selected][0]) }
     }
@@ -3772,7 +3820,7 @@ Expected: tests PASS, build succeeds.
   2. Start-date picker + ‹ › move the 7-day window. The header shows today highlighted.
   3. Tick Mixing on a product: a row appears. Untick it after planning a future cell: a confirm appears, the future cell goes, and a past cell with an actual stays.
   4. Single click selects a cell. Double-click opens the editor. Planned + people + Done saves, and the cell colours green/yellow/red/dashed as the spec says. A future cell's editor has no "Actually done".
-  5. Shift+click a 2×3 rectangle, Ctrl+C, click a cell elsewhere, Ctrl+V: cells paste with people, and the toast counts. Paste `10⇥20⏎30` (copy it from a text editor) at a cell: counts only. Paste onto the bottom-right cell: the toast says "didn't fit".
+  5. Arrow keys from a selected cell move it one cell at a time and stop at the grid edges; Shift+arrows grow a block; a cell near the bottom-right scrolls into view without hiding under the sticky header or product column; arrows inside the cell editor move the text cursor, not the selection. Shift+click a 2×3 rectangle, Ctrl+C, click a cell elsewhere, Ctrl+V: cells paste with people, and the toast counts. Paste `10⇥20⏎30` (copy it from a text editor) at a cell: counts only. Paste onto the bottom-right cell: the toast says "didn't fit".
   6. Assign people… to 3 selected cells (replace on, then off). Clear on a selection containing a past cell with an actual: the toast says "kept 1". The editor's Clear on a past cell with an actual also keeps the actual. **Undo:** after each of paste, clear, assign and a cell edit, Ctrl+Z puts exactly those cells back (others untouched) and the message's Undo button does the same; three Ctrl+Z in a row walk back three changes; Ctrl+Z inside the Planned box undoes typing only; moving the window then Ctrl+Z says "Nothing to undo".
   7. Needs Attention is NOT on the page (deferred). The "Still short", "Due in next 3 days" and "Behind or missing actuals" filters each narrow the grid; the overdue SO's flag reads "· missed".
   8. Day sheet tab: one card per demo worker, with "with X" for shared cells. Print preview (`emulateMedia print`) hides empty cards and shows the sign lines.
