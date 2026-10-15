@@ -7,7 +7,7 @@ import SelectionBar from './SelectionBar'
 import CopyWeek from './CopyWeek'
 import DaySheet from './DaySheet'
 import { STEP_LABEL, type CopyWeekResult, type PlannerResponse, type Step } from './types'
-import { addDays, fmtDayMonth } from './dates'
+import { addDays, fmtDateMonth, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
 import { cellOf, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
@@ -85,7 +85,14 @@ export default function TaskPlannerPage() {
     window.addEventListener('afterprint', after)
     return () => window.removeEventListener('afterprint', after)
   }, [])
-  const printPlan = () => { setEditing(null); setSelected(new Set()); setCondensed(true); requestAnimationFrame(() => requestAnimationFrame(() => window.print())) }
+  // The browser names the saved PDF after the page title, so the title carries the dates while printing.
+  const printPlan = () => {
+    if (!data) return
+    const title = document.title
+    document.title = `MFlow Task Plan ${fmtDateMonth(data.dates[0])} - ${fmtDateMonth(data.dates[6])} ${data.dates[6].slice(0, 4)}`
+    window.addEventListener('afterprint', () => { document.title = title }, { once: true })
+    setEditing(null); setSelected(new Set()); setCondensed(true); requestAnimationFrame(() => requestAnimationFrame(() => window.print()))
+  }
 
   const rows = useMemo(() => (data ? visibleProducts(data, { query, filter, only: null, condensed }) : []), [data, query, filter, condensed])
   const isOpen = useCallback((s: string) => condensed || open.has(s), [open, condensed])
