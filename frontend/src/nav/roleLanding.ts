@@ -3,12 +3,12 @@ import type { Role } from '../auth/AuthContext'
 // Best existing landing page per role for the empty-role-landing redirects.
 // Sensible defaults, trivially changed later. See M1 spec.
 export const ROLE_LANDING: Record<Role, string> = {
-  // Managers open on the Demand dashboard — order fill-rate is the first thing
-  // they need each day, not the retrospective Daily Review standup.
-  plant_manager: '/demand',
-  ops_manager: '/demand',
-  // Supervisor's day is getting orders out the door — land them on the Dispatcher.
-  supervisor: '/sales-order-dispatcher',
+  // The three roles that plan the floor open on the Task Planner: who does what today is the
+  // first decision of their day (Tahsin, 2026-10-15). Demand and the Dispatcher stay one tap away in
+  // the menu. Mirrors PLANNER_ROLES in nav/navItems.ts.
+  plant_manager: '/task-planner',
+  ops_manager: '/task-planner',
+  supervisor: '/task-planner',
   // The books role lives in the money surface — land them on the cash-flow overview.
   accountant: '/accounts',
   analyst: '/tasks',
