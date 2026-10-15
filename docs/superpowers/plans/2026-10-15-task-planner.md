@@ -2473,7 +2473,7 @@ All the selection and clipboard arithmetic lives in a pure `bulk.ts`. It is the 
   - `type GridPos = { ourSku: string; step: Step }`, `type ClipCell = { plannedUnits: number; assignees: string[] }`, `type Block = (ClipCell | null)[][]`
   - `interface BatchPatch { ourSku: string; step: Step; date: string; plannedUnits?: number; assignees?: string[]; addAssignees?: boolean }`
   - `rectKeys(rows: GridPos[], days: string[], a: string, b: string): Set<string>`
-  - `stepKey(rows: GridPos[], days: string[], from: string | null, dRow: number, dCol: number): string | null` (arrow keys: one step in visible space, clamped at the edges; the first visible cell when `from` is null or no longer visible)
+  - `stepKey(rows: GridPos[], days: string[], from: string | null, dRow: number, dCol: number): string | null` (arrow keys: one step in visible space, clamped at the edges; the first visible cell when `from` is null or no longer visible). The page only acts on arrows while something is selected, so they still scroll the page otherwise.
   - `copyBlock(products: PlannerRow[], rows: GridPos[], days: string[], sel: Set<string>): { block: Block; tsv: string; count: number } | null`
   - `parseTsv(text: string): Block` (counts only)
   - `pastePatches(rows: GridPos[], days: string[], sel: Set<string>, block: Block, withPeople: boolean): { patches: BatchPatch[]; skipped: number }`
@@ -3010,8 +3010,9 @@ The rest of this effect: The page cannot read the clipboard on its own, so paste
       else if (mod && e.key.toLowerCase() === 'c' && selected.size) { e.preventDefault(); copySel() }
       else if (mod && e.key.toLowerCase() === 'x' && selected.size) { e.preventDefault(); cutSel() }
       else if (e.key === 'Escape') setSelected(new Set())
-      else if (ARROWS[e.key] && data) {
+      else if (ARROWS[e.key] && !mod && selected.size && data) {
         // Spreadsheet movement: arrows move the selection, Shift+arrows grow a block from the anchor.
+        // Only while something is selected, so arrows still scroll the page otherwise.
         e.preventDefault()
         const next = stepKey(vRows, data.dates, cursor.current ?? anchor.current, ...ARROWS[e.key])
         if (!next) return

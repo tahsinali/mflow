@@ -1,13 +1,29 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { apiGet, apiPatch } from '../api/client'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { apiGet, apiPatch, apiPost, apiPut } from '../api/client'
+import Card from '../ui/Card'
 import PlanGrid from './PlanGrid'
-import { STEP_LABEL, type PlannerResponse, type Step } from './types'
+import CellEditor from './CellEditor'
+import SelectionBar from './SelectionBar'
+import CopyWeek from './CopyWeek'
+import { STEP_LABEL, type CopyWeekResult, type PlannerResponse, type Step } from './types'
 import { addDays, fmtDayMonth } from './dates'
-import { errorText, hasWork, visibleProducts, type Filter } from './view'
-import { btn, eyebrow, field, popover } from './ui'
+import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
+import { cellOf, errorText, gridRows, hasWork, parseCellKey, visibleProducts, type Filter } from './view'
+import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import './planner.css'
 
 const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still short'], ['soon', 'Due in next 3 days'], ['behind', 'Behind or missing actuals']]
+const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
+
+type CellBody = { ourSku: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; assignees: string[] }
+// What a change overwrote (Decision 9). A bulk change keeps the plan + people of the cells it changed;
+// a cell edit keeps the whole cell, actual included.
+type UndoEntry = { label: string; patches: BatchPatch[] } | { label: string; cell: CellBody }
+
+const typing = () => {
+  const t = document.activeElement as HTMLElement | null
+  return !!t && ['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName)
+}
 
 export default function TaskPlannerPage() {
   const [data, setData] = useState<PlannerResponse | null>(null)
@@ -17,8 +33,15 @@ export default function TaskPlannerPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<string | null>(null)
+  const [toastUndo, setToastUndo] = useState(false)
+  const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
+  const [saving, setSaving] = useState(false)
+  const anchor = useRef<string | null>(null)   // fixed corner of a Shift selection
+  const cursor = useRef<string | null>(null)   // the cell the arrow keys move from
+  const clip = useRef<{ block: Block; tsv: string } | null>(null)
+  const undoStack = useRef<UndoEntry[]>([])
 
-  // Returns what it loaded (or null), so a change can compare the grid before and after itself (undo, Task 12).
+  // Returns what it loaded (or null), so a change can compare the grid before and after itself (undo).
   const load = useCallback(async (start?: string): Promise<PlannerResponse | null> => {
     try {
       const r = await apiGet<PlannerResponse>(`/planner${start ? `?start=${start}` : ''}`)
@@ -29,19 +52,173 @@ export default function TaskPlannerPage() {
   useEffect(() => { void load() }, [load])
   const reload = useCallback(() => load(data?.start), [load, data?.start])
 
+  const say = (text: string, undoable = false) => { setToast(text); setToastUndo(undoable) }
   useEffect(() => {
     if (!toast) return
-    const t = setTimeout(() => setToast(null), 2600)
+    const t = setTimeout(() => setToast(null), toastUndo ? 6000 : 2600)
     return () => clearTimeout(t)
-  }, [toast])
+  }, [toast, toastUndo])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSelected(new Set()) }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  // Moving the window drops the selection and the undo history: undo only ever touches what is on screen.
+  useEffect(() => { setSelected(new Set()); undoStack.current = [] }, [data?.start])
 
   const rows = useMemo(() => (data ? visibleProducts(data, { query, filter, only: null, condensed: false }) : []), [data, query, filter])
+  const isOpen = useCallback((s: string) => open.has(s), [open])
+  // The visible sub-task rows: every bulk action and arrow move addresses (vRows × visible days) only.
+  const vRows = useMemo(() => gridRows(rows, isOpen, false, data?.dates ?? []), [rows, isOpen, data?.dates])
+
+  // ---- cell editor -------------------------------------------------------------------------------
+  const openEditor = useCallback((key: string, rect?: DOMRect, seed?: string) => {
+    const r = rect ?? document.querySelector(`[data-cell="${CSS.escape(key)}"]`)?.getBoundingClientRect()
+    if (r) setEditing({ key, rect: r, seed })
+  }, [])
+  // Hand the keyboard back to the grid: focus the cell again, so arrows / digits / Ctrl+C carry on.
+  const closeEditor = useCallback(() => {
+    const k = editing?.key
+    setEditing(null)
+    if (k) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(k)}"]`)?.focus({ preventScroll: true }))
+  }, [editing?.key])
+
+  // ---- undo --------------------------------------------------------------------------------------
+  const remember = (e: UndoEntry) => { undoStack.current = [...undoStack.current.slice(-19), e] }
+  const rememberDiff = (label: string, before: PlannerResponse, after: PlannerResponse | null) => {
+    const patches = after ? undoPatches(before.products, after.products) : []
+    if (patches.length) remember({ label, patches })
+    return patches.length > 0
+  }
+  const undo = async () => {
+    const e = undoStack.current.pop()
+    if (!e) { say('Nothing to undo'); return }
+    try {
+      if ('cell' in e) await apiPut('/planner/cells', e.cell)
+      else for (let i = 0; i < e.patches.length; i += 500) await apiPost('/planner/cells/batch', { cells: e.patches.slice(i, i + 500) })
+      await reload()
+      say(`Undid ${e.label}${undoStack.current.length ? ` · ${undoStack.current.length} more to undo` : ''}`)
+    } catch (err) { setErr(errorText(err)) }
+  }
+
+  const saveCell = async (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }) => {
+    if (!editing || !data) return
+    const at = parseCellKey(editing.key)
+    const row = data.products.find(r => r.ourSku === at.ourSku)
+    const c = row && cellOf(row, at.step, at.date)
+    setSaving(true)
+    try {
+      await apiPut('/planner/cells', { ...at, ...v })
+      remember({ label: 'the cell edit', cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] } })
+      await reload()
+      closeEditor()
+    } catch (e) { setErr(errorText(e)) } finally { setSaving(false) }
+  }
+
+  // ---- selection + bulk entry --------------------------------------------------------------------
+  const onCellClick = (key: string, e: MouseEvent<HTMLButtonElement>) => {
+    // A second plain click on the one selected cell opens it (also a phone's second tap).
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey && selected.size === 1 && selected.has(key)) { openEditor(key, e.currentTarget.getBoundingClientRect()); return }
+    cursor.current = key
+    if (e.shiftKey && anchor.current && data) { setSelected(rectKeys(vRows, data.dates, anchor.current, key)); return }
+    anchor.current = key
+    if (e.ctrlKey || e.metaKey) setSelected(s => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n })
+    else setSelected(new Set([key]))
+  }
+
+  // One request per ≤500 cells; the server reports any cell it refused (unticked step, off-roster person…).
+  const runBatch = async (patches: BatchPatch[], done: string, label: string) => {
+    if (!patches.length || !data) { say(done); return }
+    const before = data
+    try {
+      let rejected = 0
+      for (let i = 0; i < patches.length; i += 500) {
+        const r = await apiPost<{ applied: number; skipped: unknown[] }>('/planner/cells/batch', { cells: patches.slice(i, i + 500) })
+        rejected += r.skipped.length
+      }
+      const undoable = rememberDiff(label, before, await reload())
+      say(`${done}${rejected ? ` · ${rejected} refused` : ''}`, undoable)
+    } catch (e) { setErr(errorText(e)) }
+  }
+  const plural = (n: number) => `${n} cell${n === 1 ? '' : 's'}`
+  const copySel = () => {
+    const r = data && copyBlock(data.products, vRows, data.dates, selected)
+    if (!r) return
+    clip.current = { block: r.block, tsv: r.tsv }
+    navigator.clipboard?.writeText(r.tsv).catch(() => { /* blocked: the in-page copy still works */ })
+    say(`Copied ${plural(r.count)} — counts and people`)
+  }
+  const paste = (block: Block, withPeople: boolean) => {
+    if (!data || !selected.size) { say('Select where to paste first'); return }
+    const { patches, skipped } = pastePatches(vRows, data.dates, selected, block, withPeople)
+    void runBatch(patches, `Pasted ${plural(patches.length)}${withPeople ? ' with people' : ' (counts only)'}${skipped ? ` · ${skipped} didn't fit the visible grid` : ''}`, 'the paste')
+  }
+  const clearSel = () => {
+    if (!data) return
+    const { patches, kept } = clearPatches(data.products, selected)
+    void runBatch(patches, `Cleared ${plural(patches.length)}${kept ? ` · kept the actual count on ${kept}` : ''}`, 'the clear')
+  }
+  // Cut = copy, then clear straight away (actuals stay, as with Clear). Ctrl/Cmd+V puts it wherever it
+  // goes; Undo brings it back. Cut and paste are separate changes, so each undoes on its own.
+  const cutSel = () => {
+    if (!data || !copyBlock(data.products, vRows, data.dates, selected)) return
+    copySel()
+    const { patches, kept } = clearPatches(data.products, selected)
+    void runBatch(patches, `Cut ${plural(patches.length)} — select where they go and press Ctrl/Cmd+V${kept ? ` · kept the actual count on ${kept}` : ''}`, 'the cut')
+  }
+  // Last week's plan → this window (Decision 7). The server builds and checks the patches; the toast
+  // says what it left alone, so a partial copy never looks like a complete one.
+  const copyWeek = async (withCounts: boolean, replace: boolean) => {
+    if (!data) return
+    const before = data
+    try {
+      const r = await apiPost<CopyWeekResult>('/planner/copy-week', { from: addDays(data.start, -7), to: data.start, withCounts, replace })
+      const undoable = rememberDiff('the copy from last week', before, await reload())
+      const notes = [
+        r.kept ? `${r.kept} already planned, left as is` : '',
+        r.past ? `${r.past} on past days skipped` : '',
+        r.notInPlan ? `${r.notInPlan} for products with no open orders skipped` : '',
+        r.skipped.length ? `${r.skipped.length} refused (person left or step unticked)` : '',
+      ].filter(Boolean)
+      say(`Copied ${plural(r.applied)} from last week${notes.length ? ` · ${notes.join(' · ')}` : ''}`, undoable)
+    } catch (e) { setErr(errorText(e)) }
+  }
+
+  // Keyboard + clipboard. The page cannot read the clipboard on its own, so paste arrives as an event:
+  // text that is exactly what MFlow copied pastes with people; anything else is a spreadsheet block,
+  // counts only. Re-binds each render so the handlers see current state.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (editing || typing()) return               // the editor and inputs keep their own keys (incl. undo)
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); void undo() }
+      else if (mod && e.key.toLowerCase() === 'c' && selected.size) { e.preventDefault(); copySel() }
+      else if (mod && e.key.toLowerCase() === 'x' && selected.size) { e.preventDefault(); cutSel() }
+      else if (e.key === 'Escape') setSelected(new Set())
+      else if (ARROWS[e.key] && !mod && selected.size && data) {
+        // Spreadsheet movement: arrows move the selection, Shift+arrows grow a block from the anchor.
+        // Only while something is selected, so arrows still scroll the page otherwise.
+        e.preventDefault()
+        const next = stepKey(vRows, data.dates, cursor.current ?? anchor.current, ...ARROWS[e.key])
+        if (!next) return
+        cursor.current = next
+        if (e.shiftKey && anchor.current) setSelected(rectKeys(vRows, data.dates, anchor.current, next))
+        else { anchor.current = next; setSelected(new Set([next])) }
+        const el = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(next)}"]`)
+        el?.focus({ preventScroll: true })
+        el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) { e.preventDefault(); clearSel() }
+      else if (e.key === 'Enter' && selected.size === 1) { e.preventDefault(); openEditor([...selected][0]) }
+      else if (/^[0-9]$/.test(e.key) && !mod && !e.altKey && selected.size === 1) { e.preventDefault(); openEditor([...selected][0], undefined, e.key) }
+    }
+    const onPaste = (e: ClipboardEvent) => {
+      if (editing || typing() || !selected.size) return
+      const text = e.clipboardData?.getData('text/plain') ?? ''
+      e.preventDefault()
+      if (clip.current && text.trim() === clip.current.tsv.trim()) paste(clip.current.block, true)
+      else if (text.trim()) paste(parseTsv(text), false)
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('paste', onPaste)
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste) }
+  })
 
   const toggleStep = async (ourSku: string, step: Step, on: boolean) => {
     const planned = data?.products.find(r => r.ourSku === ourSku)?.steps.find(s => s.step === step)?.cells
@@ -55,6 +232,7 @@ export default function TaskPlannerPage() {
 
   if (!data) return <div className="p-4 text-sm text-ink-soft">{err ?? 'Loading the plan…'}</div>
   const shortCount = data.products.filter(r => r.shortSteps.length).length
+  const windowEmpty = !data.products.some(r => r.steps.some(s => s.on && s.cells.some(hasWork)))
 
   return (
     <div className="mx-auto flex min-h-screen max-w-[1600px] flex-col gap-4 p-4 text-ink">
@@ -87,8 +265,19 @@ export default function TaskPlannerPage() {
           </div>
         </div>
 
+        {windowEmpty && data.lastWeekHasPlan && (
+          <Card className="mb-2.5 flex flex-wrap items-center gap-3 px-4 py-3 print:hidden">
+            <span className="text-sm">
+              <b>Nothing planned for {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} yet.</b>{' '}
+              <span className="text-ink-faint">Start from last week's plan and edit what changed.</span>
+            </span>
+            <button type="button" className={`${btnPrimary} ml-auto`} onClick={() => void copyWeek(true, false)}>Copy last week's plan</button>
+          </Card>
+        )}
+
         <div className="flex flex-wrap items-center gap-2 rounded-t-2xl border border-b-0 border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Dates shown">
           <span className={`mr-auto ${eyebrow}`}>Showing 7 days</span>
+          <CopyWeek key={data.start} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />
           <button type="button" className={btn} aria-label="Previous 7 days" onClick={() => load(addDays(data.start, -7))}>‹</button>
           <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>
             Start <input type="date" className={field} aria-label="Plan start date" value={data.start} onChange={e => e.target.value && load(e.target.value)} />
@@ -99,15 +288,36 @@ export default function TaskPlannerPage() {
 
         <PlanGrid
           rows={rows} dates={data.dates} today={data.today} people={data.people}
-          isOpen={s => open.has(s)} condensed={false} pulse={null} selected={selected}
+          isOpen={isOpen} condensed={false} pulse={null} selected={selected}
           onToggleOpen={s => setOpen(o => { const n = new Set(o); if (n.has(s)) n.delete(s); else n.add(s); return n })}
           onToggleStep={toggleStep}
-          onCellClick={key => setSelected(new Set([key]))}
+          onCellClick={onCellClick}
+          onCellOpen={openEditor}
         />
       </section>
 
+      {editing && (() => {
+        const { ourSku, step, date } = parseCellKey(editing.key)
+        const row = data.products.find(r => r.ourSku === ourSku)
+        return row ? (
+          <CellEditor key={editing.key} row={row} step={step} date={date} today={data.today} people={data.people}
+            anchor={editing.rect} seed={editing.seed} saving={saving} onSave={saveCell} onClose={closeEditor} />
+        ) : null
+      })()}
+
+      {selected.size > 0 && !editing && (
+        <SelectionBar count={selected.size} people={data.people}
+          onEdit={() => openEditor([...selected][0])} onCopy={copySel} onCut={cutSel}
+          onPaste={() => clip.current ? paste(clip.current.block, true) : say('Copy some cells first, or press Ctrl+V to paste from Excel')}
+          onClear={clearSel} onDone={() => setSelected(new Set())}
+          onAssign={(who, replace) => void runBatch(assignPatches(selected, who, replace), `${replace ? 'Set' : 'Added'} ${who.length ? `${who.length} ${who.length === 1 ? 'person' : 'people'}` : 'nobody'} on ${plural(selected.size)}`, 'the assignment')} />
+      )}
+
       {toast && (
-        <div role="status" aria-live="polite" className="fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-xs font-bold text-canvas shadow-xl print:hidden">{toast}</div>
+        <div role="status" aria-live="polite" className="fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2.5 rounded-full bg-ink py-2 pl-4 pr-2 text-xs font-bold text-canvas shadow-xl print:hidden">
+          <span>{toast}</span>
+          {toastUndo && <button type="button" className="rounded-full px-2.5 py-1 text-accent-soft hover:bg-canvas/15" onClick={() => { setToast(null); void undo() }}>Undo</button>}
+        </div>
       )}
     </div>
   )

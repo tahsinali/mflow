@@ -770,7 +770,7 @@ let cursor = null;          // { ti, si, d } — the cell the arrow keys move fr
 
 // Arrow keys move the selection one cell across the VISIBLE grid (expanded rows × shown days), stopping
 // at the edges; Shift+arrow grows a block from the anchor, ready to copy or paste into. With nothing
-// selected yet, the first press selects the top-left cell.
+// selected, arrows are left to scroll the page.
 const ARROWS = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
 function moveSel(dr, dc, extend) {
   if (!ROWS.length || !VDAYS.length) return;
@@ -906,7 +906,7 @@ document.addEventListener('keydown', e => {
   if (mod && e.key.toLowerCase() === 'c' && SEL.size) { e.preventDefault(); copySel(); }
   else if (mod && e.key.toLowerCase() === 'x' && SEL.size) { e.preventDefault(); cutSel(); }
   else if (e.key === 'Escape' && SEL.size) { SEL.clear(); applySel(); }
-  else if (ARROWS[e.key]) { e.preventDefault(); moveSel(...ARROWS[e.key], e.shiftKey); }
+  else if (ARROWS[e.key] && !mod && SEL.size) { e.preventDefault(); moveSel(...ARROWS[e.key], e.shiftKey); }   // only with a selection: otherwise arrows scroll the page
   else if ((e.key === 'Delete' || e.key === 'Backspace') && SEL.size) { e.preventDefault(); clearSel(); }
   else if (e.key === 'Enter' && SEL.size === 1) { e.preventDefault(); const p = unkey([...SEL][0]); openEditor(p.ti, p.si, p.d); }
   else if (!mod && /^[0-9]$/.test(e.key) && SEL.size === 1) { e.preventDefault(); const p = unkey([...SEL][0]); openEditor(p.ti, p.si, p.d, e.key); }

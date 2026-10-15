@@ -8,3 +8,6 @@
 .planner-pulse > td { background: var(--color-accent-soft); }
 .planner-pulse > td:first-child { background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-solid)); }
 .planner-flag.missed { background: repeating-linear-gradient(135deg, var(--color-bad) 0 6px, color-mix(in srgb, var(--color-bad) 70%, #000) 6px 12px); outline: 2px solid color-mix(in srgb, var(--color-bad) 60%, #000); }
+
+/* Arrow keys scroll a cell into view clear of the sticky header row and product column. */
+.planner-slot { scroll-margin: 76px 8px 8px 250px; }
