@@ -1,0 +1,102 @@
+import { test, expect } from 'vitest'
+import { connectDB } from './db'
+import PlannerProduct from './models/PlannerProduct'
+import PlanCell from './models/PlanCell'
+import WorkerWage from './models/WorkerWage'
+import { makeUser } from './test/http'
+import { parsePatch, applyPatches, weekCopyPatches } from './services/plannerCells'
+import type { Step } from './services/plannerMath'
+
+const ORG = 'planner-cells'
+const NOW = new Date('2026-10-15T06:00:00Z')   // today = 2026-10-15 IST
+const base = { ourSku: 'MS-A', step: 'filling_casing' as const }
+
+async function setup() {
+  await connectDB()
+  await PlannerProduct.create({ orgId: ORG, ourSku: 'MS-A', displayName: 'A', optionalSteps: ['mixing'] })
+  const mk = async (name: string, leftOn?: string) => {
+    const u = await makeUser(ORG, { displayName: name, joinedOn: new Date('2026-01-01'), ...(leftOn ? { leftOn: new Date(leftOn) } : {}) })
+    await WorkerWage.create({ orgId: ORG, userId: u.get('firebaseUid'), effectiveMonth: '2026-01', createdBy: 'seed' })
+    return String(u.get('firebaseUid'))
+  }
+  return { a: await mk('A'), b: await mk('B'), gone: await mk('Gone', '2026-10-10') }
+}
+const get = (date: string, step: Step = 'filling_casing') => PlanCell.findOne({ orgId: ORG, ourSku: 'MS-A', step, date }).lean() as Promise<any>
+
+test('parsePatch allowlist', () => {
+  expect(parsePatch({ ...base, date: '2026-10-15', plannedUnits: 5, orgId: 'evil', updatedBy: 'x' }, false)).toEqual({ ...base, date: '2026-10-15', plannedUnits: 5 })
+  expect(parsePatch({ ...base, date: '2026-10-15', doneUnits: 3 }, false)).toBeNull()       // bulk never writes actuals
+  expect(parsePatch({ ...base, date: '2026-10-15', doneUnits: 3 }, true)).toMatchObject({ doneUnits: 3 })
+  expect(parsePatch({ ...base, date: '2026-10-15', plannedUnits: -1 }, true)).toBeNull()
+  expect(parsePatch({ ...base, date: '2026-10-15', plannedUnits: 1.5 }, true)).toBeNull()
+  expect(parsePatch({ ...base, step: 'milling', date: '2026-10-15' }, true)).toBeNull()
+  expect(parsePatch({ ...base, date: '15/10/2026' }, true)).toBeNull()
+  expect(parsePatch({ ...base, date: '2026-10-15', assignees: ['u', 'u'] }, true)).toMatchObject({ assignees: ['u'] })
+})
+
+test('partial patches keep untouched fields; clear keeps a cell with an actual; empty cells are deleted', async () => {
+  const { a, b } = await setup()
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-14', plannedUnits: 100, assignees: [a], doneUnits: 80 }], NOW)
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-14', plannedUnits: 120 }], NOW)                        // Excel paste: counts only
+  expect(await get('2026-10-14')).toMatchObject({ plannedUnits: 120, assignees: [a], doneUnits: 80, updatedBy: 'mgr' })
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-14', assignees: [b], addAssignees: true }], NOW)
+  expect((await get('2026-10-14')).assignees).toEqual([a, b])
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-14', assignees: [b] }], NOW)                           // replace
+  expect((await get('2026-10-14')).assignees).toEqual([b])
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-14', plannedUnits: 0, assignees: [] }], NOW)            // clear
+  expect(await get('2026-10-14')).toMatchObject({ plannedUnits: 0, assignees: [], doneUnits: 80 })
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-16', plannedUnits: 10 }], NOW)
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-16', plannedUnits: 0, assignees: [] }], NOW)
+  expect(await get('2026-10-16')).toBeNull()
+})
+
+test('per-cell rejections are reported, the rest still apply', async () => {
+  const { a, gone } = await setup()
+  const r = await applyPatches(ORG, 'mgr', [
+    { ...base, date: '2026-10-16', plannedUnits: 50 },                        // ok
+    { ourSku: 'MS-NOPE', step: 'dispatch', date: '2026-10-16', plannedUnits: 1 },
+    { ourSku: 'MS-A', step: 'stickering', date: '2026-10-16', plannedUnits: 1 },  // optional, not ticked
+    { ourSku: 'MS-A', step: 'mixing', date: '2026-10-16', plannedUnits: 1 },      // optional, ticked → ok
+    { ...base, date: '2026-10-16', doneUnits: 5 },                            // future actual
+    { ...base, date: '2026-10-17', assignees: ['not-a-worker'] },
+    { ...base, date: '2026-10-17', assignees: [gone] },                       // left 10 Oct
+    { ...base, date: '2026-10-09', assignees: [gone, a] },                    // still employed on the 9th → ok
+    { ...base, date: '2026-10-16', plannedUnits: 60 },                        // same cell twice in one batch
+  ], NOW)
+  expect(r.applied).toBe(3)
+  expect(r.skipped).toEqual([
+    { index: 1, error: 'unknown_product' }, { index: 2, error: 'step_off' }, { index: 4, error: 'done_in_future' },
+    { index: 5, error: 'unknown_assignee' }, { index: 6, error: 'unknown_assignee' }, { index: 8, error: 'duplicate_cell' },
+  ])
+  expect((await get('2026-10-16')).plannedUnits).toBe(50)
+  expect(await applyPatches(ORG, 'mgr', [], NOW)).toEqual({ applied: 0, skipped: [] })
+})
+
+test('weekCopyPatches: same weekday a week on; counts optional; keeps planned cells unless replace; skips past days and products with no open orders', () => {
+  const w = (ourSku: string, step: any, date: string, plannedUnits: number, assignees: string[] = []) => ({ ourSku, step, date, plannedUnits, assignees })
+  // Window Mon 12 → Sun 18, today Thu 15; source = Mon 5 → Sun 11.
+  const source = [
+    w('MS-A', 'filling_casing', '2026-10-08', 100, ['u1']),   // → Thu 15 (today)
+    w('MS-A', 'dispatch', '2026-10-09', 50),                   // → Fri 16, no people
+    w('MS-A', 'filling_casing', '2026-10-10', 70, ['u2']),    // → Sat 17, already planned there
+    w('MS-A', 'filling_casing', '2026-10-05', 10, ['u1']),    // → Mon 12, before today
+    w('MS-GONE', 'dispatch', '2026-10-09', 5),                 // no open orders now
+  ]
+  const target = [w('MS-A', 'filling_casing', '2026-10-17', 30, ['u3'])]
+  const o = { from: '2026-10-05', to: '2026-10-12', today: '2026-10-15', inPlan: new Set(['MS-A']) }
+  expect(weekCopyPatches(source, target, { ...o, withCounts: true, replace: false })).toEqual({
+    patches: [
+      { ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', plannedUnits: 100, assignees: ['u1'] },
+      { ourSku: 'MS-A', step: 'dispatch', date: '2026-10-16', plannedUnits: 50, assignees: [] },
+    ],
+    kept: 1, past: 1, notInPlan: 1,
+  })
+  // People only + overwrite: a cell with no people has nothing to copy; the planned Sat 17 is replaced.
+  expect(weekCopyPatches(source, target, { ...o, withCounts: false, replace: true })).toEqual({
+    patches: [
+      { ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', assignees: ['u1'] },
+      { ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-17', assignees: ['u2'] },
+    ],
+    kept: 0, past: 1, notInPlan: 0,
+  })
+})

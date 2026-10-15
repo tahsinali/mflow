@@ -1211,6 +1211,7 @@ import PlanCell from './models/PlanCell'
 import WorkerWage from './models/WorkerWage'
 import { makeUser } from './test/http'
 import { parsePatch, applyPatches, weekCopyPatches } from './services/plannerCells'
+import type { Step } from './services/plannerMath'
 
 const ORG = 'planner-cells'
 const NOW = new Date('2026-10-15T06:00:00Z')   // today = 2026-10-15 IST
@@ -1226,7 +1227,7 @@ async function setup() {
   }
   return { a: await mk('A'), b: await mk('B'), gone: await mk('Gone', '2026-10-10') }
 }
-const get = (date: string, step = 'filling_casing') => PlanCell.findOne({ orgId: ORG, ourSku: 'MS-A', step, date }).lean() as Promise<any>
+const get = (date: string, step: Step = 'filling_casing') => PlanCell.findOne({ orgId: ORG, ourSku: 'MS-A', step, date }).lean() as Promise<any>
 
 test('parsePatch allowlist', () => {
   expect(parsePatch({ ...base, date: '2026-10-15', plannedUnits: 5, orgId: 'evil', updatedBy: 'x' }, false)).toEqual({ ...base, date: '2026-10-15', plannedUnits: 5 })
