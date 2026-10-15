@@ -32,6 +32,12 @@
    - No hard-coded colours. Use tokens so dark mode works. The exceptions are white text on a solid red or accent fill (the target flags, as `buttonClasses('primary')` already does) and print CSS, which forces black on white.
    - Type and controls follow the Dispatcher: `font-display text-xl font-bold tracking-tight` page title, `text-xs text-ink-faint` intro, uppercase `text-[11px]` eyebrow labels, pill buttons from `buttonClasses`, `rounded-lg text-xs` selects and inputs, `Card` for panels, `Badge` for status.
 
+9. **Undo** (added on request). **Ctrl/Cmd+Z**, or the **Undo** button in the confirmation message, reverses the last plan change: a cell edit, paste, clear, assign, copy a day or copy last week. Up to 20 steps; the history is dropped when the 7-day window moves, so undo only ever touches what is on screen. It is **client-side, no new endpoint**:
+   - A bulk change remembers the plan + people of every cell it changed: `undoPatches(before, after)` diffs the grid as loaded before the change against the reload after it, and undo sends those back through `POST /cells/batch`. Bulk changes never write actuals, so there is nothing else to restore.
+   - A cell edit remembers the whole cell (planned, actual, people) and undo `PUT`s it back, so an actual typed by mistake is undone too.
+   - Undo overwrites: if someone else changed the same cell in between, their change is replaced. Acceptable for a small team; not worth versioning cells for.
+   - Typing in an input keeps the browser's own Ctrl+Z. Ticking or unticking a step is not undoable (it already asks for confirmation).
+
 ## Global Constraints
 
 - `orgId` from `res.locals.orgId`, `updatedBy` from `res.locals.uid`, never from the body. Explicit field allowlists, no `...req.body`.
@@ -56,7 +62,8 @@
    - Tests: Tasks 7, 8 (`PUT /cells`, `batch`) and Task 12 (`bulk.test.ts`).
 6. **Opening a product, changing a filter, or moving the window while cells are selected.** Selected keys that are no longer visible must never be written. Task 12 notes the guard (`box()` ignores keys outside `vRows`) and clears the selection on a window change. Checked in the browser in Task 18, step 5.
 7. **Copy last week.** Expected: same weekday → same weekday; actuals never copied; already-planned cells kept unless "Overwrite"; past days, products with no open orders, unticked steps and departed people skipped and counted; a window start that is not a whole number of weeks after the source is refused. Tests: Task 7 `weekCopyPatches`, Task 8 `POST /copy-week`.
-8. **Theme.** No translucent `bg-surface` on a sticky or floating element; the page reads correctly in dark mode. Checked in Task 18, step 4.12.
+8. **Undo.** Paste, clear, assign, copy a day, copy last week and a cell edit each undo exactly what they changed and nothing else; cells the change did not touch stay as they are; the history clears when the window moves. Test: Task 12 `undoPatches`; Task 18, step 4.6.
+9. **Theme.** No translucent `bg-surface` on a sticky or floating element; the page reads correctly in dark mode. Checked in Task 18, step 4.12.
 
 ## File Map
 
@@ -2135,11 +2142,13 @@ export default function TaskPlannerPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<string | null>(null)
 
-  const load = useCallback(async (start?: string) => {
+  // Returns what it loaded (or null), so a change can compare the grid before and after itself (undo, Task 12).
+  const load = useCallback(async (start?: string): Promise<PlannerResponse | null> => {
     try {
-      setData(await apiGet<PlannerResponse>(`/planner${start ? `?start=${start}` : ''}`))
-      setErr(null)
-    } catch { setErr('Could not load the plan. Check the connection and reload.') }
+      const r = await apiGet<PlannerResponse>(`/planner${start ? `?start=${start}` : ''}`)
+      setData(r); setErr(null)
+      return r
+    } catch { setErr('Could not load the plan. Check the connection and reload.'); return null }
   }, [])
   useEffect(() => { void load() }, [load])
   const reload = useCallback(() => load(data?.start), [load, data?.start])
@@ -2427,7 +2436,7 @@ git add frontend/src/planner
 git commit -m "feat(planner): cell editor — planned, actual, people; dblclick/Enter opens"
 ```
 
-### Task 12: Bulk entry: select, copy/paste (incl. Excel), assign to selection, clear, copy a day, copy last week
+### Task 12: Bulk entry: select, copy/paste (incl. Excel), assign to selection, clear, copy a day, copy last week, undo
 
 All the selection and clipboard arithmetic lives in a pure `bulk.ts`. It is the riskiest client logic: an off-by-one pastes a week of counts into the wrong product. So this task adds **vitest to the frontend** (devDependency only, node environment, no DOM) and tests it, and it backfills tests for `view.ts`.
 
@@ -2448,6 +2457,7 @@ All the selection and clipboard arithmetic lives in a pure `bulk.ts`. It is the 
   - `clearPatches(products: PlannerRow[], sel: Set<string>): { patches: BatchPatch[]; kept: number }`
   - `assignPatches(sel: Set<string>, people: string[], replace: boolean): BatchPatch[]`
   - `copyDayPatches(products: PlannerRow[], from: string, to: string, withCounts: boolean): BatchPatch[]`
+  - `undoPatches(before: PlannerRow[], after: PlannerRow[]): BatchPatch[]` (Decision 9: every cell whose plan or people differ → its earlier plan + people; sorted by cell key)
 
 - [ ] **Step 1: Add vitest to the frontend**
 
@@ -2459,7 +2469,7 @@ Then add `"test": "vitest run"` to `scripts` in `frontend/package.json`. Vitest 
 ```ts
 // frontend/src/planner/bulk.test.ts
 import { describe, expect, test } from 'vitest'
-import { assignPatches, clearPatches, copyBlock, copyDayPatches, parseTsv, pastePatches, rectKeys } from './bulk'
+import { assignPatches, clearPatches, copyBlock, copyDayPatches, parseTsv, pastePatches, rectKeys, undoPatches } from './bulk'
 import { cellKey } from './view'
 import type { PlannerRow, Step } from './types'
 
@@ -2528,6 +2538,19 @@ test('copy a day: steps with people only, counts optional, never actuals', () =>
   const products = [product('A', { filling_casing: [{ date: D[0], plannedUnits: 10, doneUnits: 9, assignees: ['u1'] }], dispatch: [{ date: D[0], plannedUnits: 5 }] })]
   expect(copyDayPatches(products, D[0], D[1], false)).toEqual([{ ourSku: 'A', step: 'filling_casing', date: D[1], assignees: ['u1'] }])
   expect(copyDayPatches(products, D[0], D[1], true)[0]).toEqual({ ourSku: 'A', step: 'filling_casing', date: D[1], assignees: ['u1'], plannedUnits: 10 })
+})
+
+test('undo: every changed cell back to its earlier plan + people; untouched cells and actuals left alone', () => {
+  const before = [product('A', { filling_casing: [{ date: D[0], plannedUnits: 10, assignees: ['u1'] }, { date: D[1], plannedUnits: 5, doneUnits: 5 }] })]
+  const after = [product('A', {
+    filling_casing: [{ date: D[0], plannedUnits: 20, assignees: ['u1'] }, { date: D[1], plannedUnits: 5, doneUnits: 5 }],   // D[0] pasted over, D[1] untouched
+    dispatch: [{ date: D[2], plannedUnits: 7, assignees: ['u2'] }],                                                       // new cell
+  })]
+  expect(undoPatches(before, after)).toEqual([
+    { ourSku: 'A', step: 'dispatch', date: D[2], plannedUnits: 0, assignees: [] },
+    { ourSku: 'A', step: 'filling_casing', date: D[0], plannedUnits: 10, assignees: ['u1'] },
+  ])
+  expect(undoPatches(before, before)).toEqual([])
 })
 ```
 
@@ -2657,6 +2680,25 @@ export function clearPatches(products: PlannerRow[], sel: Set<string>) {
 
 export const assignPatches = (sel: Set<string>, people: string[], replace: boolean): BatchPatch[] =>
   [...sel].map(k => (replace ? { ...parseCellKey(k), assignees: people } : { ...parseCellKey(k), assignees: people, addAssignees: true }))
+
+/** Undo (Decision 9): diff two loads of the same window. Each cell whose plan or people changed goes
+ *  back to its earlier plan + people (a cell that did not exist → 0 and nobody, which the server deletes
+ *  unless it carries an actual). Actuals are not compared: bulk changes never write them. */
+export function undoPatches(before: PlannerRow[], after: PlannerRow[]): BatchPatch[] {
+  const index = (rows: PlannerRow[]) => {
+    const m = new Map<string, { plannedUnits: number; assignees: string[] }>()
+    for (const r of rows) for (const s of r.steps) for (const c of s.cells) m.set(cellKey(r.ourSku, s.step, c.date), c)
+    return m
+  }
+  const was = index(before), now = index(after)
+  const out: BatchPatch[] = []
+  for (const key of [...new Set([...was.keys(), ...now.keys()])].sort()) {
+    const b = was.get(key), a = now.get(key)
+    if ((b?.plannedUnits ?? 0) === (a?.plannedUnits ?? 0) && (b?.assignees ?? []).join('\n') === (a?.assignees ?? []).join('\n')) continue
+    out.push({ ...parseCellKey(key), plannedUnits: b?.plannedUnits ?? 0, assignees: [...(b?.assignees ?? [])] })
+  }
+  return out
+}
 
 export function copyDayPatches(products: PlannerRow[], from: string, to: string, withCounts: boolean): BatchPatch[] {
   const out: BatchPatch[] = []
@@ -2812,7 +2854,55 @@ import CopyPlan from './CopyPlan'
 import { assignPatches, clearPatches, copyBlock, copyDayPatches, parseTsv, pastePatches, rectKeys, type BatchPatch, type Block } from './bulk'
 import { errorText, gridRows, hasWork, parseCellKey, visibleProducts, type Filter } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'   // replaces Task 10's './ui' import (adds btnPrimary)
-import type { CopyWeekResult } from './types'
+import type { CopyWeekResult, Step } from './types'
+```
+(also add `undoPatches` to the `./bulk` import and `cellOf` to the `./view` import.)
+
+**Undo + the confirmation message** (Decision 9). The toast gains an Undo button, so the page's `setToast(x)` calls from Tasks 10–11 become `say(x)` (plain) or `say(x, true)` (undoable):
+
+```tsx
+  const [toastUndo, setToastUndo] = useState(false)
+  const say = (text: string, undoable = false) => { setToast(text); setToastUndo(undoable) }
+
+  // What each change overwrote, newest last. A bulk change keeps the plan + people of the cells it
+  // changed; a cell edit keeps the whole cell (actual included). Dropped when the window moves.
+  type CellBody = { ourSku: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; assignees: string[] }
+  type UndoEntry = { label: string; patches: BatchPatch[] } | { label: string; cell: CellBody }
+  const undoStack = useRef<UndoEntry[]>([])
+  const remember = (e: UndoEntry) => { undoStack.current = [...undoStack.current.slice(-19), e] }
+  const rememberDiff = (label: string, before: PlannerResponse, after: PlannerResponse | null) => {
+    const patches = after ? undoPatches(before.products, after.products) : []
+    if (patches.length) remember({ label, patches })
+    return patches.length > 0
+  }
+  const undo = async () => {
+    const e = undoStack.current.pop()
+    if (!e) { say('Nothing to undo'); return }
+    try {
+      if ('cell' in e) await apiPut('/planner/cells', e.cell)
+      else for (let i = 0; i < e.patches.length; i += 500) await apiPost('/planner/cells/batch', { cells: e.patches.slice(i, i + 500) })
+      await reload()
+      say(`Undid ${e.label}${undoStack.current.length ? ` · ${undoStack.current.length} more to undo` : ''}`)
+    } catch (err) { setErr(errorText(err)) }
+  }
+```
+
+Task 11's `saveCell` now remembers the cell before saving it:
+
+```tsx
+  const saveCell = async (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }) => {
+    if (!editing || !data) return
+    const at = parseCellKey(editing.key)
+    const row = data.products.find(r => r.ourSku === at.ourSku)
+    const c = row && cellOf(row, at.step, at.date)
+    setSaving(true)
+    try {
+      await apiPut('/planner/cells', { ...at, ...v })
+      remember({ label: 'the cell edit', cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] } })
+      setEditing(null)
+      await reload()
+    } catch (e) { setErr(errorText(e)) } finally { setSaving(false) }
+  }
 ```
 
 State, derived rows, and actions (after `rows` is computed):
@@ -2831,16 +2921,17 @@ State, derived rows, and actions (after `rows` is computed):
   }
 
   // One request per ≤500 cells; the server reports any cell it refused (unticked step, off-roster person…).
-  const runBatch = async (patches: BatchPatch[], done: string) => {
-    if (!patches.length) { setToast(done); return }
+  const runBatch = async (patches: BatchPatch[], done: string, label: string) => {
+    if (!patches.length || !data) { say(done); return }
+    const before = data
     try {
       let rejected = 0
       for (let i = 0; i < patches.length; i += 500) {
         const r = await apiPost<{ applied: number; skipped: unknown[] }>('/planner/cells/batch', { cells: patches.slice(i, i + 500) })
         rejected += r.skipped.length
       }
-      await reload()
-      setToast(`${done}${rejected ? ` · ${rejected} refused` : ''}`)
+      const undoable = rememberDiff(label, before, await reload())
+      say(`${done}${rejected ? ` · ${rejected} refused` : ''}`, undoable)
     } catch (e) { setErr(errorText(e)) }
   }
   const plural = (n: number) => `${n} cell${n === 1 ? '' : 's'}`
@@ -2849,32 +2940,33 @@ State, derived rows, and actions (after `rows` is computed):
     if (!r) return
     clip.current = { block: r.block, tsv: r.tsv }
     navigator.clipboard?.writeText(r.tsv).catch(() => { /* blocked: the in-page copy still works */ })
-    setToast(`Copied ${plural(r.count)} — counts and people`)
+    say(`Copied ${plural(r.count)} — counts and people`)
   }
   const paste = (block: Block, withPeople: boolean) => {
-    if (!data || !selected.size) { setToast('Select where to paste first'); return }
+    if (!data || !selected.size) { say('Select where to paste first'); return }
     const { patches, skipped } = pastePatches(vRows, data.dates, selected, block, withPeople)
-    void runBatch(patches, `Pasted ${plural(patches.length)}${withPeople ? ' with people' : ' (counts only)'}${skipped ? ` · ${skipped} didn't fit the visible grid` : ''}`)
+    void runBatch(patches, `Pasted ${plural(patches.length)}${withPeople ? ' with people' : ' (counts only)'}${skipped ? ` · ${skipped} didn't fit the visible grid` : ''}`, 'the paste')
   }
   const clearSel = () => {
     if (!data) return
     const { patches, kept } = clearPatches(data.products, selected)
-    void runBatch(patches, `Cleared ${plural(patches.length - kept)}${kept ? ` · kept ${kept} with an actual count` : ''}`)
+    void runBatch(patches, `Cleared ${plural(patches.length)}${kept ? ` · kept the actual count on ${kept}` : ''}`, 'the clear')
   }
   // Last week's plan → this window (Decision 7). The server builds and checks the patches; the toast
   // says what it left alone, so a partial copy never looks like a complete one.
   const copyWeek = async (withCounts: boolean, replace: boolean) => {
     if (!data) return
+    const before = data
     try {
       const r = await apiPost<CopyWeekResult>('/planner/copy-week', { from: addDays(data.start, -7), to: data.start, withCounts, replace })
-      await reload()
+      const undoable = rememberDiff('the copy from last week', before, await reload())
       const notes = [
         r.kept ? `${r.kept} already planned, left as is` : '',
         r.past ? `${r.past} on past days skipped` : '',
         r.notInPlan ? `${r.notInPlan} for products with no open orders skipped` : '',
         r.skipped.length ? `${r.skipped.length} refused (person left or step unticked)` : '',
       ].filter(Boolean)
-      setToast(`Copied ${plural(r.applied)} from last week${notes.length ? ` · ${notes.join(' · ')}` : ''}`)
+      say(`Copied ${plural(r.applied)} from last week${notes.length ? ` · ${notes.join(' · ')}` : ''}`, undoable)
     } catch (e) { setErr(errorText(e)) }
   }
   const windowEmpty = !!data && !data.products.some(r => r.steps.some(s => s.on && s.cells.some(hasWork)))
@@ -2888,7 +2980,8 @@ Replace the keyboard effect with one that also handles Ctrl/Cmd+C and Delete/Bac
     const onKey = (e: KeyboardEvent) => {
       if (editing || typing()) return
       const mod = e.ctrlKey || e.metaKey
-      if (mod && e.key.toLowerCase() === 'c' && selected.size) { e.preventDefault(); copySel() }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); void undo() }   // inputs keep their own undo (typing() above)
+      else if (mod && e.key.toLowerCase() === 'c' && selected.size) { e.preventDefault(); copySel() }
       else if (e.key === 'Escape') setSelected(new Set())
       else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) { e.preventDefault(); clearSel() }
       else if (e.key === 'Enter' && selected.size === 1) { e.preventDefault(); openEditor([...selected][0]) }
@@ -2908,7 +3001,7 @@ Replace the keyboard effect with one that also handles Ctrl/Cmd+C and Delete/Bac
 
 JSX changes:
 - `onCellClick={onCellClick}` on `<PlanGrid>`.
-- In the date bar, before the "‹" button: `<CopyPlan key={data.start} start={data.start} dates={data.dates} today={data.today} onCopyWeek={(c, r) => void copyWeek(c, r)} onCopyDay={(f, t, c) => f === t ? setToast('Pick two different days') : void runBatch(copyDayPatches(data.products, f, t, c), \`Copied assignments from ${fmtDayMonth(f)} to ${fmtDayMonth(t)}${c ? ' with counts' : ' (people only)'}\`)} />`
+- In the date bar, before the "‹" button: `<CopyPlan key={data.start} start={data.start} dates={data.dates} today={data.today} onCopyWeek={(c, r) => void copyWeek(c, r)} onCopyDay={(f, t, c) => f === t ? say('Pick two different days') : void runBatch(copyDayPatches(data.products, f, t, c), \`Copied assignments from ${fmtDayMonth(f)} to ${fmtDayMonth(t)}${c ? ' with counts' : ' (people only)'}\`, 'the day copy')} />`
 - Directly above the date bar, the weekly starting point. It shows only when nothing is planned in this window yet and last week had a plan, so it disappears as soon as the copy (or any typing) lands:
 
 ```tsx
@@ -2928,13 +3021,32 @@ JSX changes:
       {selected.size > 0 && !editing && (
         <SelectionBar count={selected.size} people={data.people}
           onEdit={() => openEditor([...selected][0])} onCopy={copySel}
-          onPaste={() => clip.current ? paste(clip.current.block, true) : setToast('Copy some cells first, or press Ctrl+V to paste from Excel')}
+          onPaste={() => clip.current ? paste(clip.current.block, true) : say('Copy some cells first, or press Ctrl+V to paste from Excel')}
           onClear={clearSel} onDone={() => setSelected(new Set())}
-          onAssign={(who, replace) => void runBatch(assignPatches(selected, who, replace), `${replace ? 'Set' : 'Added'} ${who.length ? `${who.length} ${who.length === 1 ? 'person' : 'people'}` : 'nobody'} on ${plural(selected.size)}`)} />
+          onAssign={(who, replace) => void runBatch(assignPatches(selected, who, replace), `${replace ? 'Set' : 'Added'} ${who.length ? `${who.length} ${who.length === 1 ? 'person' : 'people'}` : 'nobody'} on ${plural(selected.size)}`, 'the assignment')} />
       )}
 ```
 
-Collapsing a product or changing filters can leave keys selected that are no longer visible. `box()` ignores keys that aren't in `vRows`, so they are never written. Also add `useEffect(() => setSelected(new Set()), [data?.start])` so moving the window drops the selection.
+Collapsing a product or changing filters can leave keys selected that are no longer visible. `box()` ignores keys that aren't in `vRows`, so they are never written. Also add `useEffect(() => { setSelected(new Set()); undoStack.current = [] }, [data?.start])` so moving the window drops the selection and the undo history (undo only touches what is on screen).
+
+The toast (from Task 10) gets the Undo button and stays up longer when it has one. Replace its effect and JSX:
+
+```tsx
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), toastUndo ? 6000 : 2600)
+    return () => clearTimeout(t)
+  }, [toast, toastUndo])
+```
+
+```tsx
+      {toast && (
+        <div role="status" aria-live="polite" className="fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2.5 rounded-full bg-ink py-2 pl-4 pr-2 text-xs font-bold text-canvas shadow-xl print:hidden">
+          <span>{toast}</span>
+          {toastUndo && <button type="button" className="rounded-full px-2.5 py-1 text-accent-soft hover:bg-canvas/15" onClick={() => { setToast(null); void undo() }}>Undo</button>}
+        </div>
+      )}
+```
 
 - [ ] **Step 9: Build + tests**
 
@@ -2945,7 +3057,7 @@ Expected: tests PASS, build succeeds.
 
 ```bash
 git add frontend/package.json frontend/package-lock.json frontend/src/planner
-git commit -m "feat(planner): spreadsheet bulk entry — select, copy/paste (Excel), assign, clear, copy a day, copy last week"
+git commit -m "feat(planner): spreadsheet bulk entry — select, copy/paste (Excel), assign, clear, copy a day, copy last week, undo"
 ```
 
 ---
@@ -3703,12 +3815,12 @@ Expected: tests PASS, build succeeds.
   3. Tick Mixing on a product: a row appears. Untick it after planning a future cell: a confirm appears, the future cell goes, and a past cell with an actual stays.
   4. Single click selects a cell. Double-click opens the editor. Planned + people + Done saves, and the cell colours green/yellow/red/dashed as the spec says. A future cell's editor has no "Actually done".
   5. Shift+click a 2×3 rectangle, Ctrl+C, click a cell elsewhere, Ctrl+V: cells paste with people, and the toast counts. Paste `10⇥20⏎30` (copy it from a text editor) at a cell: counts only. Paste onto the bottom-right cell: the toast says "didn't fit".
-  6. Assign people… to 3 selected cells (replace on, then off). Clear on a selection containing a past cell with an actual: the toast says "kept 1". The editor's Clear on a past cell with an actual also keeps the actual. Copy… → One day, from yesterday to today, people only.
+  6. Assign people… to 3 selected cells (replace on, then off). Clear on a selection containing a past cell with an actual: the toast says "kept 1". The editor's Clear on a past cell with an actual also keeps the actual. Copy… → One day, from yesterday to today, people only. **Undo:** after each of paste, clear, assign, copy a day and a cell edit, Ctrl+Z puts exactly those cells back (others untouched) and the message's Undo button does the same; three Ctrl+Z in a row walk back three changes; Ctrl+Z inside the Planned box undoes typing only; moving the window then Ctrl+Z says "Nothing to undo".
   7. Needs Attention is NOT on the page (deferred). The "Still short", "Due in next 3 days" and "Behind or missing actuals" filters each narrow the grid; the overdue SO's flag reads "· missed".
   8. Day sheet tab: one card per demo worker, with "with X" for shared cells. Print preview (`emulateMedia print`) hides empty cards and shows the sign lines.
   9. Print plan (print preview): only assigned days/steps/products, black and white, no app chrome.
   10. As `packer` (a demo worker cannot log in, so assign a real local packer to one cell first): `/task-planner` is not in the nav and the API returns 403. `/my-day` lists exactly their task.
-  11. Copy last week: move the window one week ahead (›). The "Nothing planned … yet" banner appears. "Copy last week's plan" fills the same weekdays with last week's counts and people, never actuals, and the banner goes. Run Copy… → Last week again: the toast says "N already planned, left as is". Tick "Overwrite cells already planned" after editing one cell: it is restored. With the window starting before today, the toast reports the past days skipped.
+  11. Copy last week: move the window one week ahead (›). The "Nothing planned … yet" banner appears. "Copy last week's plan" fills the same weekdays with last week's counts and people, never actuals, and the banner goes. Undo puts the week back to empty and the banner returns. Run Copy… → Last week again: the toast says "N already planned, left as is". Tick "Overwrite cells already planned" after editing one cell: it is restored. With the window starting before today, the toast reports the past days skipped.
   12. Theme, in light **and** dark (toggle in the app header): the page matches the Dispatcher's title, pill buttons, inputs and cards. Scroll the grid both ways: the sticky header row and product column are opaque, no rows show through. The cell editor, Copy… menu, Colours legend and selection bar are opaque too.
   13. SKU Catalog: the card's Our SKU field is a dropdown. "Add a new code…" with `ms ragi 500g` normalises to `MS-RAGI-500G` and saves. Typing an unknown code through the API is refused.
 
