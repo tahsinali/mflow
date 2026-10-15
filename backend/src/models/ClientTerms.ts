@@ -21,6 +21,9 @@ const ClientTermsSchema = new mongoose.Schema({
   // B2B sales channel this client bills under (B2B Billing register). Brand, not legal entity: Moksh → noice,
   // Zomato Hyperpure → blinkit. null = untagged, shown as "Untagged" so it can't silently drop out of a total.
   channel: { type: String, enum: [...CLIENT_CHANNELS, null], default: null },
+  // Dispatch (and PO expiry) = the PO's own date + this many days, ALWAYS, for this client's new Sales
+  // Orders; null = no rule (parsed / hand-entered dates). See services/clientPoDates.
+  dispatchDaysFromPoDate: { type: Number, default: null, min: 0, max: 60 },
   // Registered address, printed on credit notes we issue to this client (D19). Captured from their first debit
   // note at confirmation; a human may correct it. Also the FALLBACK buyer address on our tax invoices — the
   // billing address printed on the PO itself wins (sourcePos.billingAddress, services/invoiceIssue.ts).

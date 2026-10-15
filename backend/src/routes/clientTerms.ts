@@ -41,6 +41,7 @@ router.get('/', requireAuth, async (_req, res) => {
         billingEmail: c?.billingEmail ?? '',
         sendReminders: c?.sendReminders ?? false,
         channel: c?.channel ?? null,
+        dispatchDaysFromPoDate: c?.dispatchDaysFromPoDate ?? null,
       }
     })
     .sort((a, b) => (a.clientName || '').localeCompare(b.clientName || ''))
@@ -75,6 +76,15 @@ router.put('/', requireAuth, async (req, res) => {
     const d = Number(b.paymentTermsDays)
     if (!Number.isInteger(d) || d < 0 || d > 365) return res.status(400).json({ error: 'invalid_terms' })
     set.paymentTermsDays = d
+  }
+  if (b.dispatchDaysFromPoDate !== undefined) {
+    const raw = b.dispatchDaysFromPoDate
+    if (raw === null || raw === '') set.dispatchDaysFromPoDate = null      // blank = no rule
+    else {
+      const d = Number(raw)
+      if (!Number.isInteger(d) || d < 0 || d > 60) return res.status(400).json({ error: 'invalid_dispatch_days' })
+      set.dispatchDaysFromPoDate = d
+    }
   }
   if (b.billingEmail !== undefined) {
     const e = String(b.billingEmail ?? '').trim().toLowerCase()

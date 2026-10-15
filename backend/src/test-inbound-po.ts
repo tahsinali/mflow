@@ -74,10 +74,10 @@ test('when the PO carries its own expiry date, dispatchTargetDate is one day bef
   expect(new Date(draft.poExpiryDate).toISOString().slice(0, 10)).toBe('2026-08-20')
 })
 
-test('FirstClub (ClientTerms channel firstclub): dispatch target = expiry = received IST day + 6, ignoring the printed dates', async () => {
+test('client with "6 days after PO date" (Client Setup): dispatch target = expiry = received IST day + 6 when the PO shows no date, ignoring the printed dates', async () => {
   await connectDB(); await seedOrgP()
   await ClientTerms.deleteMany({ orgId: 'P' })
-  await ClientTerms.create({ orgId: 'P', clientGstin: 'GFC', clientName: 'Firstclub', channel: 'firstclub' })
+  await ClientTerms.create({ orgId: 'P', clientGstin: 'GFC', clientName: 'Firstclub', channel: 'firstclub', dispatchDaysFromPoDate: 6 })
   const out = await processInboundPo({ emailId: 'e1', from, to },
     deps(po({ clientGstin: 'GFC', clientName: 'Firstclub', dispatchDate: '2026-08-10', expiryDate: '2026-09-10' })), NOW)
   expect(out.status).toBe('buffered')
@@ -85,6 +85,31 @@ test('FirstClub (ClientTerms channel firstclub): dispatch target = expiry = rece
   // NOW = 2026-08-10 11:30 IST → 2026-08-16, 1 PM IST, for both dates.
   expect(new Date(draft.dispatchTargetDate).toISOString()).toBe('2026-08-16T07:30:00.000Z')
   expect(new Date(draft.poExpiryDate).toISOString()).toBe('2026-08-16T07:30:00.000Z')
+  await ClientTerms.deleteMany({ orgId: 'P' })
+})
+
+test('the PO date printed on the PDF is the base, not when MFlow received it (buffering lag)', async () => {
+  await connectDB(); await seedOrgP()
+  await ClientTerms.deleteMany({ orgId: 'P' })
+  await ClientTerms.create({ orgId: 'P', clientGstin: 'GSW', clientName: 'Swiggy', dispatchDaysFromPoDate: 3 })
+  const out = await processInboundPo({ emailId: 'e1', from, to },
+    deps(po({ clientGstin: 'GSW', clientName: 'Swiggy', poDate: '2026-08-08', dispatchDate: '2026-08-20', expiryDate: '2026-09-10' })), NOW)
+  const draft = await PoDraft.findById(out.draftId).lean() as any
+  // PO dated 8 Aug (received 10 Aug) → 8 + 3 = 11 Aug, 1 PM IST.
+  expect(new Date(draft.dispatchTargetDate).toISOString()).toBe('2026-08-11T07:30:00.000Z')
+  expect(draft.parsedPoDate).toBe('2026-08-08')
+  expect(draft.sourcePos[0].parsedPoDate).toBe('2026-08-08')
+  await ClientTerms.deleteMany({ orgId: 'P' })
+})
+
+test('a client without a rule (channel tag alone) keeps the parsed dates', async () => {
+  await connectDB(); await seedOrgP()
+  await ClientTerms.deleteMany({ orgId: 'P' })
+  await ClientTerms.create({ orgId: 'P', clientGstin: 'GFC', clientName: 'Firstclub', channel: 'firstclub' })
+  const out = await processInboundPo({ emailId: 'e1', from, to },
+    deps(po({ clientGstin: 'GFC', clientName: 'Firstclub', dispatchDate: '2026-08-12', expiryDate: '2026-08-20' })), NOW)
+  const draft = await PoDraft.findById(out.draftId).lean() as any
+  expect(new Date(draft.dispatchTargetDate).toISOString().slice(0, 10)).toBe('2026-08-19')   // one day before the printed expiry
   await ClientTerms.deleteMany({ orgId: 'P' })
 })
 

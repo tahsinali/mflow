@@ -5,7 +5,7 @@ import { fetchInboundPdfBase64, fetchInboundEmailText, senderAllowed, extractEma
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from './poRun'
 import { parseDispatchTarget, isRush, dispatchDayKey, dueDateFromParsed } from './poDates'
-import { fixedPoDate, FIRSTCLUB_EXPIRY_DAYS } from './clientPoDates'
+import { fixedPoDate } from './clientPoDates'
 import {
   applyPoRevision, diffPoDates, diffPoLines, findMember, hasLineChanges, mentionsRevision,
   summarizeLineDiff, type RevisedPo,
@@ -153,17 +153,21 @@ export async function processInboundPo(
     // the emailed explanation differ.
     const weak = !goodParse(parsed)
     const priceGap = !weak && pricesUnverified(parsed)
-    // FirstClub: dispatch target = expiry = created day + 6 (services/clientPoDates). Overrides the parse.
-    const fixedDate = await fixedPoDate(org.orgId, parsed.clientGstin, now)
+    // A client with a "N days after PO date" rule: dispatch target = expiry = the PO's own (printed) date + N
+    // (services/clientPoDates). Overrides the parsed dates.
+    const fixed = await fixedPoDate(org.orgId, parsed.clientGstin, parsed.poDate, now)
+    const fixedDate = fixed?.date ?? null
+    const fixedNote = fixed ? ` (expires the same day — ${fixed.days} days after ${fixed.basis === 'po_pdf' ? 'the PO date' : 'receipt, as the PO shows no date'})` : ''
     if (weak || priceGap) {
       const draft = await PoDraft.create({
         orgId: org.orgId, source: 'inbound_email', status: 'review',
         poNumber: parsed.poNumber || undefined, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
         parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : undefined,
         parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : undefined,
+        parsedPoDate: parsed.poDate ?? undefined,
         sourcePos: [{ poNumber: parsed.poNumber || undefined, clientGstin: parsed.clientGstin,
           parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : null,
-          parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
+          parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null, parsedPoDate: parsed.poDate ?? undefined, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
           lines: (parsed.lines ?? []).map(rawLine) }],
         lines: parsed.lines?.length ? await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines([{ lines: parsed.lines.map(rawLine) }])) : [],
         ...(fixedDate ? { dispatchTargetDate: fixedDate, poExpiryDate: fixedDate, rush: isRush(fixedDate, now) } : {}),
@@ -211,7 +215,7 @@ export async function processInboundPo(
         const sourcePos = (run.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
         sourcePos.push({
           poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-          parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
+          parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, parsedPoDate: parsed.poDate ?? undefined, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
           lines: parsed.lines.map(rawLine),
         })
         const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
@@ -232,7 +236,7 @@ export async function processInboundPo(
     // human to set the date anyway, so it goes straight to review.
     const sourcePos = [{
       poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-      parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
+      parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, parsedPoDate: parsed.poDate ?? undefined, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
       lines: parsed.lines.map(rawLine),
     }]
     const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines(sourcePos.map(s => ({ lines: s.lines }))))
@@ -242,12 +246,12 @@ export async function processInboundPo(
       const draft = await PoDraft.create({
         orgId: org.orgId, source: 'inbound_email', status: 'buffering', bufferUntil,
         poNumber: runPoNumber(sourcePos), clientName: parsed.clientName, clientGstin: parsed.clientGstin,
-        parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry,
+        parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, parsedPoDate: parsed.poDate ?? undefined,
         dispatchTargetDate: effectiveDate, poExpiryDate: expiryDate ?? undefined, rush: isRush(effectiveDate, now),
         sourcePos, lines, createdBy: 'inbound-email',
       })
       await notify(org.settings, `PO received — ${parsed.clientName || 'client'} (${parsed.poNumber})`, [
-        `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} for delivery ${fmtDate(effectiveDate)}${fixedDate ? ` (expires the same day — ${FIRSTCLUB_EXPIRY_DAYS} days after receipt)` : parsedExpiry ? ` (one day before its ${fmtDate(parsedExpiry)} expiry)` : ''}.`,
+        `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} for delivery ${fmtDate(effectiveDate)}${fixed ? fixedNote : parsedExpiry ? ` (one day before its ${fmtDate(parsedExpiry)} expiry)` : ''}.`,
         `Holding it until ${fmtTime(bufferUntil)} to group any same-day POs from this client, then jobs will be created automatically. No action needed unless a SKU needs confirming.`,
       ], `/po/review/${draft._id}`)
       return { status: 'buffered', reason: 'window_open', poNumber: parsed.poNumber, draftId: String(draft._id) }

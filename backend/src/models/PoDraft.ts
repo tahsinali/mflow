@@ -29,6 +29,7 @@ const SourcePoSchema = new mongoose.Schema({
   clientGstin: { type: String },
   parsedDispatchDate: { type: Date }, // untrusted date parsed from this PO's PDF (the run guard signal)
   parsedExpiryDate: { type: Date }, // this PO's own printed expiry/validity date, when shown — see poDates.dueDateFromParsed
+  parsedPoDate: { type: String },   // the date printed on this PO as its creation date ('YYYY-MM-DD') — base of the client "N days after PO date" rule
   billingAddress: { type: String },  // this PO's buyer "Bill To" / registered address, parsed from the PDF — the invoice's buyer address (Client Setup is the fallback)
   deliveryAddress: { type: String }, // this PO's "Ship To" block, parsed from the PDF — the invoice's ship-to (per member: NOICE's warehouses differ)
   lines: [{
@@ -72,6 +73,7 @@ const PoDraftSchema = new mongoose.Schema({
   clientGstin: { type: String },
   parsedDispatchDate: { type: Date }, // untrusted date parsed from the PDF — run guard signal + review pre-fill, NOT scheduling
   parsedExpiryDate: { type: Date },   // untrusted PO-expiry date parsed from the PDF — see poDates.dueDateFromParsed
+  parsedPoDate: { type: String },     // the PO's own printed creation date ('YYYY-MM-DD'), first member's — see services/clientPoDates
   sourcePos: { type: [SourcePoSchema], default: undefined }, // the run's member POs (≥1 once populated); undefined on legacy single-PO drafts
   revisions: { type: [PoRevisionSchema], default: undefined }, // superseded member-PO versions, newest last (append-only audit of client amendments)
   dispatchTargetDate: { type: Date }, // user-entered in review (or, for inbound-auto POs, derived from the PO's own expiry

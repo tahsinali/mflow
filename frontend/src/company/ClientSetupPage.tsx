@@ -3,7 +3,7 @@ import { apiGet, apiPut } from '../api/client'
 
 type ClientFmt = { clientGstin: string; clientName: string; format: 'millstory' | 'noice' }
 type ClientChannel = 'firstclub' | 'noice' | 'blinkit'
-type ClientTerm = { clientGstin: string; clientName: string; shortName: string; customerCode: string; address: string; placeOfSupply: string; stateName: string; pin: string; paymentTermsDays: number; billingEmail: string; sendReminders: boolean; channel: ClientChannel | null }
+type ClientTerm = { clientGstin: string; clientName: string; shortName: string; customerCode: string; address: string; placeOfSupply: string; stateName: string; pin: string; paymentTermsDays: number; billingEmail: string; sendReminders: boolean; channel: ClientChannel | null; dispatchDaysFromPoDate: number | null }
 
 // Client master — the sell-side counterpart to Vendors. Pulled out of Company Admin so client
 // payment terms (AR) and per-client batch-code format live in one place. Managers only
@@ -28,7 +28,7 @@ export default function ClientSetupPage() {
   const saveClientTerm = async (c: ClientTerm) => {
     setSavingClient(c.clientGstin)
     try {
-      await apiPut('/client-terms', { clientGstin: c.clientGstin, clientName: c.clientName, shortName: c.shortName, customerCode: c.customerCode, address: c.address, placeOfSupply: c.placeOfSupply, stateName: c.stateName, pin: c.pin, paymentTermsDays: c.paymentTermsDays, billingEmail: c.billingEmail, sendReminders: c.sendReminders, channel: c.channel })
+      await apiPut('/client-terms', { clientGstin: c.clientGstin, clientName: c.clientName, shortName: c.shortName, customerCode: c.customerCode, address: c.address, placeOfSupply: c.placeOfSupply, stateName: c.stateName, pin: c.pin, paymentTermsDays: c.paymentTermsDays, billingEmail: c.billingEmail, sendReminders: c.sendReminders, channel: c.channel, dispatchDaysFromPoDate: c.dispatchDaysFromPoDate })
       setDirtyClients(prev => { const n = new Set(prev); n.delete(c.clientGstin); return n })
     } catch { await load() }
     finally { setSavingClient(null) }
@@ -83,6 +83,13 @@ export default function ClientSetupPage() {
                   <input type="number" min={0} max={365} value={c.paymentTermsDays}
                     onChange={e => updateClientTerm(c.clientGstin, { paymentTermsDays: Number(e.target.value) })}
                     className="w-16 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" /> days
+                </label>
+                <label className="text-[11px] text-ink-soft flex items-center gap-1"
+                  title="Every new Sales Order from this client gets its dispatch date AND PO expiry = the PO's own date (as printed on the PDF) + this many days — the dates printed on the PO are then ignored. Blank = no rule (dates are read from the PO / entered in review).">
+                  Dispatch
+                  <input type="number" min={0} max={60} value={c.dispatchDaysFromPoDate ?? ''} placeholder="—"
+                    onChange={e => updateClientTerm(c.clientGstin, { dispatchDaysFromPoDate: e.target.value === '' ? null : Number(e.target.value) })}
+                    className="w-14 border border-line rounded px-2 py-1 text-sm text-right tabular-nums" /> days after PO date
                 </label>
                 <input type="email" value={c.billingEmail} placeholder="billing email"
                   onChange={e => updateClientTerm(c.clientGstin, { billingEmail: e.target.value })}

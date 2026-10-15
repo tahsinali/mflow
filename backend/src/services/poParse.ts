@@ -48,6 +48,10 @@ export interface ParsedPo {
   // dispatchDate for scheduling (services/poDates.ts dueDateFromParsed): one day before this date,
   // not dispatchDate itself.
   expiryDate: string | null
+  // The date the PO was raised/issued, as PRINTED on the PO ("PO Date", "Order Date", "PO Created On"),
+  // ISO 'YYYY-MM-DD' or null. The base of a client's "dispatch N days after PO date" rule
+  // (services/clientPoDates) — read from the PDF because MFlow's own created date can lag (buffering).
+  poDate?: string | null
   // Where the buyer wants the goods delivered — the "Ship To" / "Delivery Address" / warehouse block,
   // multi-line, or null when the PO prints none. NOT the buyer's billing/registered address. Printed as
   // the ship-to on the invoice raised against this PO; a NOICE run's member POs each carry their own.
@@ -72,6 +76,7 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
  "clientGstin": string,       // the BUYER's GSTIN
  "dispatchDate": string|null, // the delivery / dispatch / "deliver by" date as ISO 'YYYY-MM-DD'; null if no such date is present
  "expiryDate": string|null,   // the PO's own "PO Expiry Date" / "Valid Until" / "PO Validity" date as ISO 'YYYY-MM-DD' — a date the PO document prints for itself, separate from the delivery date; null if no such date is shown
+ "poDate": string|null,       // the date the PO was raised / issued ("PO Date", "Order Date", "PO Created On") as ISO 'YYYY-MM-DD'; null if not shown
  "deliveryAddress": string|null, // the "Ship To" / "Deliver To" / "Delivery Address" / warehouse address the goods must be delivered to, verbatim, with line breaks as \\n; NOT the buyer's billing/registered address and NOT the vendor's address; null if no delivery address is shown
  "billingAddress": string|null,  // the BUYER's "Bill To" / "Billing Address" / registered address printed with the buyer's name and GSTIN, verbatim, with line breaks as \\n — the company name line itself is NOT part of it; NOT the ship-to/delivery address and NOT the vendor's (supplier's) address; null if the PO shows no buyer billing address
  "lines": [{"clientSku": string,      // the "SKU Code" or "Item Code" column
@@ -81,7 +86,7 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
             "hsn": string|null,
             "gstRate": number|null,   // the line's GST rate as a percent (e.g. 5, 12, 18) — sum of CGST%+SGST%, or the IGST%; null if absent
             "lineTotal": number|null}]} // the line's printed NET/taxable amount for the WHOLE line (i.e. qty × unit rate), EXCLUSIVE of tax; read the printed figure verbatim, do NOT compute or infer it; null if the PO shows no per-line amount. This is used only to sanity-check unitPrice.
-Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ignore PO/order/invoice dates and use null if none is shown. Separately, extract the PO's own expiry/validity date (a date the PO document prints for how long the order itself is valid — distinct from the delivery date) into expiryDate; null if no such date is shown. Extract unitPrice and lineTotal as plain numbers (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`
+Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); do not put the PO/order date there, and use null if none is shown. Put the date the PO itself was raised/issued ("PO Date", "Order Date", "PO Created On") into poDate (ISO 'YYYY-MM-DD'); null if not shown; never an invoice date. Separately, extract the PO's own expiry/validity date (a date the PO document prints for how long the order itself is valid — distinct from the delivery date) into expiryDate; null if no such date is shown. Extract unitPrice and lineTotal as plain numbers (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`
 
   const resp = await client.messages.create({
     model: 'claude-haiku-4-5',
@@ -102,6 +107,8 @@ Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ig
     ? parsed.dispatchDate : null
   parsed.expiryDate = typeof parsed.expiryDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.expiryDate)
     ? parsed.expiryDate : null
+  parsed.poDate = typeof parsed.poDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.poDate)
+    ? parsed.poDate : null
   parsed.deliveryAddress = typeof parsed.deliveryAddress === 'string' && parsed.deliveryAddress.trim()
     ? parsed.deliveryAddress.trim() : null
   parsed.billingAddress = typeof parsed.billingAddress === 'string' && parsed.billingAddress.trim()

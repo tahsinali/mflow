@@ -1,29 +1,50 @@
 import ClientTerms from '../models/ClientTerms'
 import { parseDispatchTarget, dispatchDayKey } from './poDates'
 
-// Per-client fixed PO dates. FirstClub's printed dates are not real commitments (its "delivery date" is
-// the release date and its expiry sits ~a month out), so a FirstClub Sales Order instead EXPIRES exactly
-// six days after the IST day it was created in MFlow, and its dispatch target is that SAME day — not
-// one day before, as dueDateFromParsed does for other clients. Tahsin's call, 2026-10-14.
+// Per-client fixed PO dates — Client Setup → "Dispatch: N days after PO date" (ClientTerms.
+// dispatchDaysFromPoDate). When a client has N set, a new Sales Order's dispatch target AND its expiry are
+// fixed at the PO's own date + N days, ALWAYS — the dates the PO prints are ignored for that client
+// (Tahsin, 2026-10-15; generalises the earlier FirstClub-only "created + 6" rule, whose printed
+// "delivery date" is just the release date). Defaults set 2026-10-15: FirstClub 6, Blinkit 7,
+// Hyperpure 7, Swiggy 3 (no Swiggy client yet), NOICE / Moksh 3. Blank = no rule: parsed / hand-entered dates as before.
 //
-// Keyed off ClientTerms.channel === 'firstclub' (every FirstClub GSTIN — Bangalore, Hyderabad — carries
-// it), so a new FirstClub entity is covered the moment its terms are tagged.
-export const FIRSTCLUB_EXPIRY_DAYS = 6
+// "The PO's own date" is the creation date printed on the PO PDF, NOT the day MFlow created the order —
+// an emailed PO can sit in the inbound buffer, so MFlow's date lags. MFlow's created day is the fallback
+// only when the PDF shows no date (or the order was keyed in by hand), and a PDF date implausibly far
+// from MFlow's (a misread year, say) is not trusted either.
 
-// Pure: created-day (IST) + 6 days, at the 1:00 PM IST convention every bare PO date uses.
-export function firstClubPoDate(createdAt: Date): Date {
-  const [y, m, d] = dispatchDayKey(createdAt).split('-').map(Number)
-  const day = new Date(Date.UTC(y, m - 1, d + FIRSTCLUB_EXPIRY_DAYS))
-  return parseDispatchTarget(day.toISOString().slice(0, 10))
+export type PoDateBasis = 'po_pdf' | 'mflow_created'
+export interface FixedPoDate { date: Date; days: number; basis: PoDateBasis }
+
+const DAY_MS = 24 * 60 * 60 * 1000
+// A PO printed more than this before it reached MFlow (or after) is a misread, not a real PO date.
+const MAX_PO_DATE_LAG_DAYS = 30
+
+/** Pure: (the PO PDF's date, else the IST day the order was created in MFlow) + days, at 1:00 PM IST. */
+export function poDatePlusDays(days: number, poDate: string | null | undefined, createdAt: Date): FixedPoDate {
+  const created = dispatchDayKey(createdAt)
+  const lag = poDate ? (Date.parse(`${created}T00:00:00Z`) - Date.parse(`${poDate}T00:00:00Z`)) / DAY_MS : NaN
+  const usePdf = !!poDate && /^\d{4}-\d{2}-\d{2}$/.test(poDate) && lag >= -1 && lag <= MAX_PO_DATE_LAG_DAYS
+  const [y, m, d] = (usePdf ? poDate! : created).split('-').map(Number)
+  const day = new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
+  return { date: parseDispatchTarget(day), days, basis: usePdf ? 'po_pdf' : 'mflow_created' }
 }
 
-export async function isFirstClubClient(orgId: string, clientGstin: string | null | undefined): Promise<boolean> {
-  if (!clientGstin) return false
-  return !!(await ClientTerms.exists({ orgId, clientGstin, channel: 'firstclub' }))
+/** The client's "N days after PO date", or null when it has none. */
+export async function clientDispatchDays(orgId: string, clientGstin: string | null | undefined): Promise<number | null> {
+  if (!clientGstin) return null
+  const t = await ClientTerms.findOne({ orgId, clientGstin }).select('dispatchDaysFromPoDate').lean() as any
+  const n = t?.dispatchDaysFromPoDate
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : null
+}
+
+export async function hasFixedPoDate(orgId: string, clientGstin: string | null | undefined): Promise<boolean> {
+  return (await clientDispatchDays(orgId, clientGstin)) != null
 }
 
 // The fixed date (dispatch target AND expiry) for this client's new Sales Order, or null when the client
-// has no fixed rule and the parsed/human-entered dates apply as before.
-export async function fixedPoDate(orgId: string, clientGstin: string | null | undefined, createdAt: Date): Promise<Date | null> {
-  return (await isFirstClubClient(orgId, clientGstin)) ? firstClubPoDate(createdAt) : null
+// has no rule and the parsed / human-entered dates apply as before.
+export async function fixedPoDate(orgId: string, clientGstin: string | null | undefined, poDate: string | null | undefined, createdAt: Date): Promise<FixedPoDate | null> {
+  const days = await clientDispatchDays(orgId, clientGstin)
+  return days == null ? null : poDatePlusDays(days, poDate, createdAt)
 }

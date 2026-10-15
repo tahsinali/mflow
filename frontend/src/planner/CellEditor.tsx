@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { STEP_LABEL, type Person, type PlannerRow, type Step } from './types'
-import { fmtDayMonth } from './dates'
+import { fmtDay, fmtDayMonth } from './dates'
 import { cellOf } from './view'
 import { btn, btnPrimary, eyebrow, numField, popover } from './ui'
 import PersonPicker from './PersonPicker'
@@ -50,6 +50,7 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
     onSave({ plannedUnits: Number(planned) || 0, doneUnits: done === '' ? null : Number(done), assignees: who })
   }
   const after = !!row.lastTarget && date > row.lastTarget
+  const targets = row.sos.filter(s => s.target).sort((a, b) => a.target!.localeCompare(b.target!))
 
   return (
     <form ref={ref} onSubmit={submit} role="dialog" aria-label="Edit assignment" style={{ left: pos.left, top: pos.top }}
@@ -58,6 +59,17 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
         <div className="font-display text-sm font-bold">{STEP_LABEL[step]} · {fmtDayMonth(date)}</div>
         <div className="text-xs text-ink-faint">{row.displayName}{after ? ' · after every dispatch target' : ''}</div>
       </div>
+      {/* The product's dispatch targets, as the same red flags the grid shows — the editor covers the row,
+          so without these you'd set a day's plan blind. The flag on this cell's own day is ringed. */}
+      {targets.length > 0 && (
+        <div className="flex flex-wrap gap-0.5" aria-label="Dispatch targets for this product">
+          {targets.map(s => (
+            <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''} ${s.target === date ? 'ring-2 ring-ink ring-offset-1 ring-offset-surface-solid' : ''}`}>
+              ⚑ {s.brand} · {s.units} · {fmtDay(s.target!)}{s.missed ? ' · missed' : ''}
+            </span>
+          ))}
+        </div>
+      )}
       <label className={`flex flex-col gap-1 ${eyebrow}`}>Planned (units)
         <input className={numField} inputMode="numeric" placeholder="0" value={planned} onChange={e => setPlanned(digits(e.target.value))} />
       </label>

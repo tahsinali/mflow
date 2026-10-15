@@ -9,7 +9,7 @@ import { ensureProductConfig } from '../services/skuDetermination'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from '../services/poRun'
 import { createJobsFromDraft } from '../services/poCreate'
 import { parseDispatchTarget, isRush, dueDateFromParsed } from '../services/poDates'
-import { fixedPoDate, isFirstClubClient } from '../services/clientPoDates'
+import { fixedPoDate, hasFixedPoDate } from '../services/clientPoDates'
 import { promoteBufferedPos, promoteBufferedPosAllOrgs } from '../services/inboundPoPromote'
 import { rescheduleJobTasks } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
@@ -75,8 +75,8 @@ router.post('/upload', requireAuth, async (req, res) => {
       // review. "Effective" = one day before a member's own PO-expiry date when it has one, else its
       // raw parsed dispatch date — see poDates.dueDateFromParsed for why the raw date alone isn't
       // trusted (FirstClub notably prints it the same as the PO release date).
-      // FirstClub runs keep their fixed created+6 date (services/clientPoDates) — a joining PO never moves it.
-      const fixedRun = await isFirstClubClient(orgId, run.get('clientGstin') as string)
+      // A client with a fixed "N days after PO date" rule (services/clientPoDates) keeps the run's date — a joining PO never moves it.
+      const fixedRun = await hasFixedPoDate(orgId, run.get('clientGstin') as string)
       const runDate = dueDateFromParsed(run.get('parsedDispatchDate') as Date | null, run.get('parsedExpiryDate') as Date | null)
       const newDate = parsed.dispatchDate ? new Date(parsed.dispatchDate) : null
       const newExpiry = parsed.expiryDate ? new Date(parsed.expiryDate) : null
@@ -89,7 +89,8 @@ router.post('/upload', requireAuth, async (req, res) => {
       if (parsed.poNumber && sourcePos.some(s => s.poNumber === parsed.poNumber)) return res.status(409).json({ error: 'duplicate_po' })
       sourcePos.push({
         poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-        parsedDispatchDate: newDate, parsedExpiryDate: newExpiry, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
+        parsedDispatchDate: newDate, parsedExpiryDate: newExpiry, parsedPoDate: parsed.poDate ?? undefined,
+        deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
         lines: parsed.lines.map(rawLine),
       })
       const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
@@ -141,6 +142,7 @@ router.post('/upload', requireAuth, async (req, res) => {
       poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
       parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : null,
       parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null,
+      parsedPoDate: parsed.poDate ?? undefined,
       deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
       lines: parsed.lines.map(rawLine),
     }]
@@ -159,14 +161,15 @@ router.post('/upload', requireAuth, async (req, res) => {
 
     // Dates are no longer parsed — the manager enters PO-expiry + dispatch-target in review.
     // Rush is unknown until then, so it stays false here and is recomputed on the date PATCH.
-    // Exception: FirstClub's dates are fixed at created day + 6 (services/clientPoDates), so they're set here.
-    const fixedDate = await fixedPoDate(orgId, parsed.clientGstin, new Date())
+    // Exception: a client with a fixed "N days after PO date" rule (services/clientPoDates) gets them here.
+    const fixedDate = (await fixedPoDate(orgId, parsed.clientGstin, parsed.poDate, new Date()))?.date ?? null
     let draft
     try {
       draft = await PoDraft.create({
         orgId, contentHash, poNumber: runPoNumber(sourcePos), clientName: parsed.clientName, clientGstin: parsed.clientGstin,
         parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : undefined,
         parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : undefined,
+        parsedPoDate: parsed.poDate ?? undefined,
         sourcePos, rush: fixedDate ? isRush(fixedDate) : false, lines, createdBy: res.locals.uid,
         ...(fixedDate ? { dispatchTargetDate: fixedDate, poExpiryDate: fixedDate } : {}),
       })
@@ -208,7 +211,7 @@ router.post('/manual', requireAuth, async (req, res) => {
     const clientName = typeof b.clientName === 'string' ? b.clientName.trim() : ''
     const clientGstin = typeof b.clientGstin === 'string' ? b.clientGstin.trim() : ''
     const poNumber = typeof b.poNumber === 'string' && b.poNumber.trim() ? b.poNumber.trim() : undefined
-    const fixedDate = await fixedPoDate(res.locals.orgId, clientGstin, new Date())
+    const fixedDate = (await fixedPoDate(res.locals.orgId, clientGstin, null, new Date()))?.date ?? null   // no PDF → MFlow's created day
     const draft = await PoDraft.create({
       orgId: res.locals.orgId, source: 'manual', status: 'review',
       poNumber, clientName, clientGstin,

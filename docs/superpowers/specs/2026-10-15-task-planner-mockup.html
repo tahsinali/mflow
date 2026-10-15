@@ -351,6 +351,7 @@ body.printing .flag { background: #000; }
 <div class="pop" id="pop" hidden role="dialog" aria-label="Edit assignment">
   <div class="t" id="popT"></div>
   <div class="s" id="popS"></div>
+  <div id="popFlags" style="display:flex;flex-wrap:wrap;gap:2px"></div>
   <label class="f">Planned (units)<input type="text" id="popQ" inputmode="numeric" placeholder="0"></label>
   <label class="f" id="popDoneWrap">Actually done<input type="text" id="popA" inputmode="numeric" placeholder="not entered yet"></label>
   <div class="f" style="font-size:12px;font-weight:600;color:var(--ink-soft)">Assigned to</div>
@@ -707,6 +708,9 @@ function openEditor(t, s, d, seed = null) {
   document.getElementById('popA').value = draft.done ?? '';
   document.getElementById('popT').textContent = `${TASKS[t].subs[s].n} · ${labM(d)}`;
   document.getElementById('popS').textContent = TASKS[t].name + (d > lastTarget(TASKS[t]) ? ' · after every dispatch target' : '');
+  // The product's dispatch targets as the grid's red flags — the editor covers the row. This day's flag is ringed.
+  document.getElementById('popFlags').innerHTML = [...TASKS[t].sos].sort((a, b) => a[3] - b[3]).map(x =>
+    `<span class="flag${missed(TASKS[t], x) ? ' missed' : ''}" style="${x[3] === d ? 'box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--ink)' : ''}">⚑ ${esc(x[0])} · ${x[2]} · ${lab(x[3])}${missed(TASKS[t], x) ? ' · missed' : ''}</span>`).join('');
   document.getElementById('popQ').value = draft.q || '';
   document.getElementById('popGuest').hidden = true;
   renderPeople();
