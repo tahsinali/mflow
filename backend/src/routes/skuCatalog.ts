@@ -12,6 +12,21 @@ const MANAGER_ROLES = ['plant_manager', 'ops_manager']
 const MODES = ['in_house', 'outsourced', 'repack']
 const FORMS = ['pouch', 'jar', 'carton']
 
+// Our catalog code (ourSku) is what the Task Planner and reporting group by: two spellings of one
+// product are two products. So codes are normalised, must look like MS-SHARBATI-1KG, and a code that
+// does not exist yet is refused unless the caller explicitly says it is new (the picker's "Add new").
+const OUR_SKU_RE = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
+export function normalizeOurSku(raw: unknown): string | null {
+  const s = String(raw ?? '').toUpperCase().replace(/\s+/g, '')
+  return s || null
+}
+export async function checkOurSku(orgId: string, code: string | null, isNew: boolean): Promise<null | 'invalid_our_sku' | 'unknown_our_sku'> {
+  if (!code) return null
+  if (!OUR_SKU_RE.test(code)) return 'invalid_our_sku'
+  if (isNew) return null
+  return (await ClientSkuMapping.exists({ orgId, ourSku: code })) ? null : 'unknown_our_sku'
+}
+
 // List mappings (optionally filter by status / client). Pending ones surface first.
 router.get('/', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
@@ -23,6 +38,17 @@ router.get('/', requireAuth, async (req, res) => {
     shortNameMap(res.locals.orgId),
   ])
   res.json(items.map(it => ({ ...it.toObject(), clientShortName: shortNames.get(it.get('clientGstin')) ?? null })))
+})
+
+// The picker's options: every catalog code in use, with a representative label and how many client SKUs share it.
+router.get('/our-skus', requireAuth, async (_req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const rows = await ClientSkuMapping.aggregate([
+    { $match: { orgId: res.locals.orgId, ourSku: { $nin: [null, ''] } } },
+    { $group: { _id: '$ourSku', label: { $first: '$productLabel' }, count: { $sum: 1 } } },
+    { $sort: { _id: 1 } },
+  ])
+  res.json(rows.map(r => ({ code: r._id, label: r.label ?? '', count: r.count })))
 })
 
 // Narrow read for receipt roles — returns ONLY outsourced SKUs with no pricing fields.
@@ -45,9 +71,11 @@ router.post('/', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const b = req.body ?? {}
   const productLabel = String(b.productLabel ?? '').trim()
-  const ourSku = String(b.ourSku ?? '').trim()
+  const ourSku = normalizeOurSku(b.ourSku) ?? ''
   const clientSku = String(b.clientSku ?? '').trim() || ourSku    // house SKU ⇒ clientSku = ourSku
   if (!productLabel || !clientSku) return res.status(400).json({ error: 'invalid_value' })
+  const skuErr = await checkOurSku(res.locals.orgId, ourSku || null, b.newOurSku === true)
+  if (skuErr) return res.status(skuErr === 'unknown_our_sku' ? 409 : 400).json({ error: skuErr })
   const clientGstin = String(b.clientGstin ?? '').trim() || 'INTERNAL'
   const psgNum = Number(b.packSizeGrams)
   const hasPsg = Number.isFinite(psgNum) && psgNum > 0
@@ -107,7 +135,12 @@ router.patch('/:id', requireAuth, async (req, res) => {
   if (typeof b.grainVariety === 'string' || b.grainVariety === null) set.grainVariety = b.grainVariety
   if (typeof b.productLabel === 'string' && b.productLabel.trim()) set.productLabel = b.productLabel.trim()
   if (typeof b.shortLabel === 'string') set.shortLabel = b.shortLabel.trim()   // '' clears it
-  if (typeof b.ourSku === 'string') set.ourSku = b.ourSku.trim() || null       // '' clears the alias
+  if (typeof b.ourSku === 'string') {
+    const code = normalizeOurSku(b.ourSku)                 // '' clears the alias
+    const skuErr = await checkOurSku(res.locals.orgId, code, b.newOurSku === true)
+    if (skuErr) return res.status(skuErr === 'unknown_our_sku' ? 409 : 400).json({ error: skuErr })
+    set.ourSku = code
+  }
   if (b.packSizeGrams !== undefined) { const n = Number(b.packSizeGrams); if (Number.isFinite(n) && n > 0) set.packSizeGrams = n }
   if (FORMS.includes(b.packForm)) set.packForm = b.packForm
   if (MODES.includes(b.productionMode)) set.productionMode = b.productionMode

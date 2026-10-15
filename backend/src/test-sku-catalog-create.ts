@@ -12,7 +12,7 @@ beforeAll(async () => { await connectDB(); await ClientSkuMapping.syncIndexes() 
 
 describe('POST /sku-catalog (manual add)', () => {
   it('creates a house SKU with no client → clientSku falls back to ourSku, confirmed', async () => {
-    const res = await as(pm).post('/api/sku-catalog').send({ productLabel: 'Sharbati Atta 1kg', ourSku: 'MS-SHA-1KG', productionMode: 'in_house' })
+    const res = await as(pm).post('/api/sku-catalog').send({ productLabel: 'Sharbati Atta 1kg', ourSku: 'MS-SHA-1KG', productionMode: 'in_house', newOurSku: true })
     expect(res.status).toBe(200)
     expect(res.body.ourSku).toBe('MS-SHA-1KG')
     expect(res.body.clientSku).toBe('MS-SHA-1KG')   // house SKU: clientSku = ourSku
@@ -21,7 +21,7 @@ describe('POST /sku-catalog (manual add)', () => {
   })
 
   it('two client SKUs can share one ourSku (own-brand across channels)', async () => {
-    await as(pm).post('/api/sku-catalog').send({ productLabel: 'Sharbati 1kg', ourSku: 'MS-SHA-1KG', clientName: 'FirstClub', clientGstin: 'G-FC', clientSku: 'FC-777' })
+    await as(pm).post('/api/sku-catalog').send({ productLabel: 'Sharbati 1kg', ourSku: 'MS-SHA-1KG', clientName: 'FirstClub', clientGstin: 'G-FC', clientSku: 'FC-777', newOurSku: true })
     const r2 = await as(pm).post('/api/sku-catalog').send({ productLabel: 'Sharbati 1kg', ourSku: 'MS-SHA-1KG', clientName: 'Blinkit', clientGstin: 'G-BK', clientSku: 'BK-888' })
     expect(r2.status).toBe(200)
     const grouped = await ClientSkuMapping.find({ orgId: ORG, ourSku: 'MS-SHA-1KG' })

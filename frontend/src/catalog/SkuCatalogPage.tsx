@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPatch, apiPost, apiPut, apiDelete } from '../api/client'
 import { MaterialCombobox } from '../materials/MaterialCombobox'
+import OurSkuPicker, { type OurSkuOption } from './OurSkuPicker'
 
 interface Mapping {
   _id: string
@@ -10,6 +11,7 @@ interface Mapping {
   clientGstin: string
   clientSku: string
   ourSku?: string | null
+  newOurSku?: boolean   // draft-only: the picker's "Add a new code" (the server refuses unknown codes without it)
   grainVariety: string | null
   productLabel: string
   shortLabel?: string
@@ -63,6 +65,15 @@ const bomErrText = (raw: string): string => {
   return "Couldn't save the BOM — check the connection."
 }
 
+// The Our SKU code guard (routes/skuCatalog checkOurSku). null = not one of its codes.
+const ourSkuErrText = (e: unknown): string | null => {
+  let code = ''
+  try { code = JSON.parse((e as Error).message)?.error ?? '' } catch { /* non-JSON */ }
+  if (code === 'unknown_our_sku') return "That Our SKU code doesn't exist. Pick it from the list, or choose “Add a new code”."
+  if (code === 'invalid_our_sku') return 'Our SKU codes are letters, digits and dashes, e.g. MS-RAGI-500G.'
+  return null
+}
+
 export default function SkuCatalogPage() {
   const nav = useNavigate()
   const [items, setItems] = useState<Mapping[]>([])
@@ -79,6 +90,7 @@ export default function SkuCatalogPage() {
   const [adding, setAdding] = useState(false)
   const [addBusy, setAddBusy] = useState(false)
   const [newSku, setNewSku] = useState<Record<string, string>>({})
+  const [codes, setCodes] = useState<OurSkuOption[]>([])
   const nf = (k: string) => (e: { target: { value: string } }) => setNewSku(s => ({ ...s, [k]: e.target.value }))
 
   // BOM editor (one open at a time, keyed by the card's clientSku)
@@ -121,15 +133,17 @@ export default function SkuCatalogPage() {
   }
 
   const load = async () => {
-    const [cat, mism, mat, boms, cfgs, raws] = await Promise.all([
+    const [cat, mism, mat, boms, cfgs, raws, ourSkus] = await Promise.all([
       apiGet<Mapping[]>('/sku-catalog'),
       apiGet<{ rows: PriceMismatch[] }>('/price-discrepancies').catch(() => ({ rows: [] as PriceMismatch[] })),
       apiGet<{ items: Material[] }>('/materials'),
       apiGet<{ items: { productSku: string; lineCount: number }[] }>('/materials/boms'),
       apiGet<{ productKey: string }[]>('/product-config'),
       apiGet<{ items: { varietyKey: string; category: string }[] }>('/raw-materials'),
+      apiGet<OurSkuOption[]>('/sku-catalog/our-skus').catch(() => [] as OurSkuOption[]),
     ])
     setItems(cat)
+    setCodes(ourSkus)
     setMismatches(Object.fromEntries(mism.rows.map(r => [`${r.clientGstin}::${r.clientSku}`, r])))
     setMaterials(mat.items)
     setProductKeys(cfgs.map(c => c.productKey))
@@ -172,8 +186,8 @@ export default function SkuCatalogPage() {
     try {
       await apiPatch(`/sku-catalog/${m._id}`, d); await load()
       setSavedId(m._id)
-    } catch {
-      setErr(`Couldn't save ${m.clientSku} — check the backend connection.`)
+    } catch (e) {
+      setErr(ourSkuErrText(e) ?? `Couldn't save ${m.clientSku} — check the backend connection.`)
     } finally {
       setBusy(null)
     }
@@ -201,8 +215,8 @@ export default function SkuCatalogPage() {
     try {
       if (draft[m._id]) await apiPatch(`/sku-catalog/${m._id}`, draft[m._id])
       await apiPost(`/sku-catalog/${m._id}/confirm`); await load()
-    } catch {
-      setErr(`Couldn't confirm ${m.clientSku} — check the backend connection.`)
+    } catch (e) {
+      setErr(ourSkuErrText(e) ?? `Couldn't confirm ${m.clientSku} — check the backend connection.`)
     } finally {
       setBusy(null)
     }
@@ -215,7 +229,7 @@ export default function SkuCatalogPage() {
     if (!productLabel || !(ourSku || clientSku)) { setErr('Give a product label and an “Our SKU” code (or a client SKU).'); return }
     setAddBusy(true); setErr(null)
     const body: Record<string, unknown> = {
-      productLabel, ourSku: ourSku || undefined, clientSku: clientSku || undefined,
+      productLabel, ourSku: ourSku || undefined, clientSku: clientSku || undefined, newOurSku: newSku.newOurSku === '1',
       clientName: (newSku.clientName ?? '').trim() || undefined,
       clientGstin: (newSku.clientGstin ?? '').trim() || undefined,
       grainVariety: (newSku.grainVariety ?? '').trim() || undefined,
@@ -241,7 +255,7 @@ export default function SkuCatalogPage() {
       setAdding(false); setNewSku({}); await load()
     } catch (e) {
       let code = ''; try { code = JSON.parse((e as Error).message)?.error ?? '' } catch { /* non-JSON */ }
-      setErr(code === 'duplicate_sku' ? 'A SKU with that client + code already exists.' : "Couldn't create the SKU — check the connection.")
+      setErr(code === 'duplicate_sku' ? 'A SKU with that client + code already exists.' : ourSkuErrText(e) ?? "Couldn't create the SKU — check the connection.")
     } finally { setAddBusy(false) }
   }
 
@@ -329,7 +343,9 @@ export default function SkuCatalogPage() {
         </div>
         <input className={`${inp} w-full mt-2`} value={v.productLabel ?? ''} onChange={e => edit(m._id, { productLabel: e.target.value })} placeholder="Product label" />
         <input className={`${inp} w-full mt-2`} value={v.shortLabel ?? ''} onChange={e => edit(m._id, { shortLabel: e.target.value })} placeholder="Short label for task cards (e.g. Sharb 1kg)" />
-        <input className={`${inp} w-full mt-2`} value={v.ourSku ?? ''} onChange={e => edit(m._id, { ourSku: e.target.value || null })} placeholder="Our SKU code — groups own-branded sold via multiple clients (optional)" />
+        <div className="mt-2">
+          <OurSkuPicker className={`${inp} w-full`} value={v.ourSku ?? null} codes={codes} onChange={(code, isNew) => edit(m._id, { ourSku: code ?? '', newOurSku: isNew })} />
+        </div>
         <div className="grid grid-cols-2 gap-2 mt-2">
           <select className={inp} value={v.grainVariety ?? ''} onChange={e => edit(m._id, { grainVariety: e.target.value || null })}
             title="The material this SKU is made from. In-house = a milled product (Product Config); repack = a bulk/intermediate material; outsourced = none (drawn from finished-goods at dispatch).">
@@ -445,7 +461,7 @@ export default function SkuCatalogPage() {
           <div className="bg-surface rounded-lg p-3 shadow-sm space-y-2 border-l-4 border-l-accent">
             <p className="text-xs font-medium text-ink-soft">New finished-goods SKU</p>
             <input className={`${inp} w-full`} value={newSku.productLabel ?? ''} onChange={nf('productLabel')} placeholder="Product label (e.g. Sharbati Atta 1kg)" />
-            <input className={`${inp} w-full`} value={newSku.ourSku ?? ''} onChange={nf('ourSku')} placeholder="Our SKU code (own-brand identity)" />
+            <OurSkuPicker className={`${inp} w-full`} value={newSku.ourSku || null} codes={codes} onChange={(code, isNew) => setNewSku(s => ({ ...s, ourSku: code ?? '', newOurSku: isNew ? '1' : '' }))} />
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[11px] text-ink-soft flex flex-col">{varietyLabel(newSku.productionMode)}
                 <select className={inp} value={newSku.grainVariety ?? ''} onChange={nf('grainVariety')}>{varietyOptions(newSku.grainVariety, newSku.productionMode)}</select></label>
