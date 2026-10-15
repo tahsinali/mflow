@@ -3690,7 +3690,7 @@ git commit -m "feat(ingestion): new GSTIN of a known company inherits the confir
 - Create: `backend/src/seed-task-planner-demo.ts`
 - Test: everything below
 
-- [ ] **Step 1: Seed script.** It is local only and refuses to run unless `MONGODB_URI` contains `mflow_dev`. Everything it creates is tagged, so `--purge` removes exactly that.
+- [ ] **Step 1: Seed script.** It is local only: after connecting it refuses unless the connected database is `mflow_dev` (local `.env` selects it with `MONGODB_DB`; the URI itself names prod's `mflow`). Everything it creates is tagged, so `--purge` removes exactly that.
 
 ```ts
 // Local demo data for the Task Planner (verifier-ui). Refuses anything but the local dev DB.
@@ -3713,8 +3713,9 @@ const TAG = 'TP-DEMO'
 const at13IST = (date: string) => new Date(`${date}T07:30:00Z`)
 
 async function main() {
-  if (!/mflow_dev/.test(process.env.MONGODB_URI ?? '')) throw new Error('refusing: MONGODB_URI is not the local mflow_dev database')
   await connectDB()
+  // Check the database actually connected to: local .env names it via MONGODB_DB, not the URI.
+  if (mongoose.connection.name !== 'mflow_dev') throw new Error(`refusing: connected to "${mongoose.connection.name}", not the local mflow_dev database`)
   const uids = (await User.find({ orgId: ORG, email: /@tp-demo\.local$/ }).select('firebaseUid').lean()).map(u => u.firebaseUid)
   const skus = ['MS-TPDEMO-RAGI-PANCAKE-250G', 'MS-TPDEMO-SHARBATI-1KG', 'MS-TPDEMO-JOWAR-500G']
   await Promise.all([
