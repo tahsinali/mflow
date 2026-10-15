@@ -2102,6 +2102,7 @@ function GridCell({ r, step, date, who, today, selected, onCellClick, onCellOpen
         aria-label={`${r.displayName}, ${STEP_LABEL[step]}, ${fmtDay(date)}`}
         onClick={e => onCellClick(key, e)}
         onDoubleClick={e => onCellOpen?.(key, e.currentTarget.getBoundingClientRect())}
+        title={tone === 'empty' ? 'Click again or type a number to plan' : undefined}
         className={`planner-slot flex min-h-[50px] w-full flex-col justify-center gap-0.5 rounded-xl px-1.5 py-1 text-left text-xs ${TONE_CLASS[tone]} ${tone === 'empty' ? 'items-center' : ''} ${late ? 'shadow-[inset_0_0_0_2px_var(--color-bad)]' : ''} ${isSel ? 'outline-2 outline-offset-0 outline-accent' : ''}`}>
         {tone === 'empty' ? '+' : (
           <>
@@ -2256,7 +2257,7 @@ git commit -m "feat(planner): grid page — products, SO chips, target flags, ti
 
 ### Task 11: Cell editor popover
 
-Single click selects a cell. **Double-click, Enter, or the selection bar's Edit** opens the editor. Fields: Planned, "Actually done" (today and past only), and an "Assigned to" dropdown that adds removable chips. Buttons: Clear and Done. **Clear removes the plan and the people but keeps an entered actual**, the same as bulk Clear in Task 12 (agreed 2026-10-15).
+Single click selects a cell (so it can be a copy/paste target). The editor opens on **a second click on the selected cell, double-click, Enter, typing a digit, or the selection bar's Edit** (decided 2026-10-15: a lone single click on "+" doing nothing visible read as broken). A typed digit opens the editor with that digit in Planned, so the keyboard flow is arrow → type 200 → Enter → arrow. Closing the editor (save, Escape, click outside) puts focus back on the cell so the keyboard carries straight on. Fields: Planned, "Actually done" (today and past only), and an "Assigned to" dropdown that adds removable chips. Buttons: Clear and Done. **Clear removes the plan and the people but keeps an entered actual**, the same as bulk Clear in Task 12 (agreed 2026-10-15).
 
 **Files:**
 - Create: `frontend/src/planner/CellEditor.tsx`
@@ -2265,7 +2266,7 @@ Single click selects a cell. **Double-click, Enter, or the selection bar's Edit*
 
 **Interfaces:**
 - Consumes: `PUT /api/planner/cells` (Task 8); `parseCellKey`, `cellOf`, `errorText` (Task 9).
-- Produces: `CellEditor` props `{ row: PlannerRow; step: Step; date: string; today: string; people: Person[]; anchor: DOMRect; saving: boolean; onSave(v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }): void; onClose(): void }`. In the page: `openEditor(key: string, rect?: DOMRect)`, which Task 12's selection bar uses.
+- Produces: `CellEditor` props `{ row: PlannerRow; step: Step; date: string; today: string; people: Person[]; anchor: DOMRect; saving: boolean; seed?: string; onSave(v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }): void; onClose(): void }`. In the page: `openEditor(key: string, rect?: DOMRect)`, which Task 12's selection bar uses.
 
 - [ ] **Step 1: `CellEditor.tsx`**
 
@@ -2278,15 +2279,16 @@ import { btn, btnPrimary, eyebrow, field, numField, personChip, popover } from '
 
 interface Props {
   row: PlannerRow; step: Step; date: string; today: string; people: Person[]; anchor: DOMRect; saving: boolean
+  seed?: string   // a digit typed on the selected cell: Planned starts with it, ready to keep typing
   onSave: (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }) => void
   onClose: () => void
 }
 
 const digits = (s: string) => s.replace(/\D/g, '')
 
-export default function CellEditor({ row, step, date, today, people, anchor, saving, onSave, onClose }: Props) {
+export default function CellEditor({ row, step, date, today, people, anchor, saving, seed, onSave, onClose }: Props) {
   const c = cellOf(row, step, date)
-  const [planned, setPlanned] = useState(c?.plannedUnits ? String(c.plannedUnits) : '')
+  const [planned, setPlanned] = useState(seed ?? (c?.plannedUnits ? String(c.plannedUnits) : ''))
   const [done, setDone] = useState(c?.doneUnits == null ? '' : String(c.doneUnits))
   const [who, setWho] = useState<string[]>(c?.assignees ?? [])
   const ref = useRef<HTMLFormElement>(null)
@@ -2302,7 +2304,10 @@ export default function CellEditor({ row, step, date, today, people, anchor, sav
       left: Math.min(window.innerWidth - w - 12, Math.max(12, anchor.left)),
       top: anchor.bottom + 6 + h > window.innerHeight ? Math.max(12, anchor.top - h - 6) : anchor.bottom + 6,
     })
-    el.querySelector<HTMLInputElement>('input')?.focus()
+    const first = el.querySelector<HTMLInputElement>('input')
+    first?.focus()
+    // A typed digit keeps going (caret at the end); otherwise select the count so typing replaces it.
+    if (first && seed != null) first.setSelectionRange(first.value.length, first.value.length); else first?.select()
   }, [anchor])
 
   useEffect(() => {
@@ -2377,21 +2382,32 @@ import { errorText, hasWork, parseCellKey, visibleProducts, type Filter } from '
 Add state and handlers after the `toast` state:
 
 ```tsx
-  const [editing, setEditing] = useState<{ key: string; rect: DOMRect } | null>(null)
+  const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
   const [saving, setSaving] = useState(false)
 
-  const openEditor = useCallback((key: string, rect?: DOMRect) => {
+  const openEditor = useCallback((key: string, rect?: DOMRect, seed?: string) => {
     const r = rect ?? document.querySelector(`[data-cell="${CSS.escape(key)}"]`)?.getBoundingClientRect()
-    if (r) setEditing({ key, rect: r })
+    if (r) setEditing({ key, rect: r, seed })
   }, [])
+  // Hand the keyboard back to the grid: focus the cell again, so arrows / digits / Ctrl+C carry on.
+  const closeEditor = useCallback(() => {
+    const k = editing?.key
+    setEditing(null)
+    if (k) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(k)}"]`)?.focus({ preventScroll: true }))
+  }, [editing?.key])
+  // A second click on the one selected cell opens it (also a phone's second tap).
+  const onCellClick = (key: string, e: MouseEvent<HTMLButtonElement>) => {
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey && selected.size === 1 && selected.has(key)) { openEditor(key, e.currentTarget.getBoundingClientRect()); return }
+    setSelected(new Set([key]))
+  }
 
   const saveCell = async (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }) => {
     if (!editing) return
     setSaving(true)
     try {
       await apiPut('/planner/cells', { ...parseCellKey(editing.key), ...v })
-      setEditing(null)
       await reload()
+      closeEditor()
     } catch (e) { setErr(errorText(e)) } finally { setSaving(false) }
   }
 ```
@@ -2405,13 +2421,14 @@ Replace the Escape-only keydown effect with one that also opens the editor on En
       if (editing || (t && ['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName))) return
       if (e.key === 'Escape') setSelected(new Set())
       else if (e.key === 'Enter' && selected.size === 1) { e.preventDefault(); openEditor([...selected][0]) }
+      else if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && selected.size === 1) { e.preventDefault(); openEditor([...selected][0], undefined, e.key) }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [editing, selected, openEditor])
 ```
 
-Pass `onCellOpen={openEditor}` to `<PlanGrid>`. Render the editor just before the toast:
+Pass `onCellOpen={openEditor}` and `onCellClick={onCellClick}` to `<PlanGrid>` (replacing Task 10's select-only `onCellClick`). Render the editor just before the toast:
 
 ```tsx
       {editing && (() => {
@@ -2419,7 +2436,7 @@ Pass `onCellOpen={openEditor}` to `<PlanGrid>`. Render the editor just before th
         const row = data.products.find(r => r.ourSku === ourSku)
         return row ? (
           <CellEditor key={editing.key} row={row} step={step} date={date} today={data.today} people={data.people}
-            anchor={editing.rect} saving={saving} onSave={saveCell} onClose={() => setEditing(null)} />
+            anchor={editing.rect} seed={editing.seed} saving={saving} onSave={saveCell} onClose={closeEditor} />
         ) : null
       })()}
 ```
@@ -2879,8 +2896,8 @@ Task 11's `saveCell` now remembers the cell before saving it:
     try {
       await apiPut('/planner/cells', { ...at, ...v })
       remember({ label: 'the cell edit', cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] } })
-      setEditing(null)
       await reload()
+      closeEditor()
     } catch (e) { setErr(errorText(e)) } finally { setSaving(false) }
   }
 ```
@@ -2895,6 +2912,8 @@ State, derived rows, and actions (after `rows` is computed):
   const vRows = useMemo(() => gridRows(rows, isOpen, false, data?.dates ?? []), [rows, isOpen, data?.dates])
 
   const onCellClick = (key: string, e: MouseEvent<HTMLButtonElement>) => {
+    // A second plain click on the one selected cell opens it (Task 11).
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey && selected.size === 1 && selected.has(key)) { openEditor(key, e.currentTarget.getBoundingClientRect()); return }
     cursor.current = key
     if (e.shiftKey && anchor.current) { setSelected(rectKeys(vRows, data!.dates, anchor.current, key)); return }
     anchor.current = key
@@ -3000,6 +3019,7 @@ The rest of this effect: The page cannot read the clipboard on its own, so paste
       }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) { e.preventDefault(); clearSel() }
       else if (e.key === 'Enter' && selected.size === 1) { e.preventDefault(); openEditor([...selected][0]) }
+      else if (/^[0-9]$/.test(e.key) && !mod && !e.altKey && selected.size === 1) { e.preventDefault(); openEditor([...selected][0], undefined, e.key) }
     }
     const onPaste = (e: ClipboardEvent) => {
       if (editing || typing() || !selected.size) return
@@ -3829,7 +3849,7 @@ Expected: tests PASS, build succeeds.
   1. Grid loads. Products are sorted by units. Collapsed rows show "N planned". SO chips read "Blinkit · 200 · due …". The overdue SO's flag is striped "· missed". The unmapped row is marked "not in catalog" and links to SKU Catalog.
   2. Start-date picker + ‹ › move the 7-day window. The header shows today highlighted.
   3. Tick Mixing on a product: a row appears. Untick it after planning a future cell: a confirm appears, the future cell goes, and a past cell with an actual stays.
-  4. Single click selects a cell. Double-click opens the editor. Planned + people + Done saves, and the cell colours green/yellow/red/dashed as the spec says. A future cell's editor has no "Actually done".
+  4. Single click selects a cell; a second click on it, double-click, Enter, or typing a digit opens the editor (a typed digit lands in Planned; Enter saves; focus returns to the cell so an arrow + digit carries on to the next one). Planned + people + Done saves, and the cell colours green/yellow/red/dashed as the spec says. A future cell's editor has no "Actually done".
   5. Arrow keys from a selected cell move it one cell at a time and stop at the grid edges; Shift+arrows grow a block; a cell near the bottom-right scrolls into view without hiding under the sticky header or product column; arrows inside the cell editor move the text cursor, not the selection. Ctrl+X on a block empties it (an actual stays) and Ctrl+V elsewhere puts it there with its people; Ctrl+Z twice puts both back. Shift+click a 2×3 rectangle, Ctrl+C, click a cell elsewhere, Ctrl+V: cells paste with people, and the toast counts. Paste `10⇥20⏎30` (copy it from a text editor) at a cell: counts only. Paste onto the bottom-right cell: the toast says "didn't fit".
   6. Assign people… to 3 selected cells (replace on, then off). Clear on a selection containing a past cell with an actual: the toast says "kept 1". The editor's Clear on a past cell with an actual also keeps the actual. **Undo:** after each of paste, clear, assign and a cell edit, Ctrl+Z puts exactly those cells back (others untouched) and the message's Undo button does the same; three Ctrl+Z in a row walk back three changes; Ctrl+Z inside the Planned box undoes typing only; moving the window then Ctrl+Z says "Nothing to undo".
   7. Needs Attention is NOT on the page (deferred). The "Still short", "Due in next 3 days" and "Behind or missing actuals" filters each narrow the grid; the overdue SO's flag reads "· missed".

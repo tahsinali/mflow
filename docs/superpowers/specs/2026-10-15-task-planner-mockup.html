@@ -242,7 +242,7 @@ body.printing .flag { background: #000; }
 </style>
 
 <div class="wrap">
-  <div class="mock-note no-print">Mockup with example data. Products, Sales Orders and worker names are placeholders, not real records. Today is Thu 15; Tue and Wed are past. Any day, past or future, can be edited, and nothing has to be fully planned to save. On past days, enter what was actually done: anything short shows as ↻ behind and is counted against the dispatch targets, so you can re-plan it on today or later. Products are sorted by total units ordered, largest first, and start collapsed. Expand one to plan it. Filling/casing and dispatch are always on; tick mixing, batch-coding or stickering under a product only when it needs them (some example assignments appear when you tick). Click a cell to select it (Shift+click for a block, Ctrl/Cmd+click to add cells); double-click or Enter to edit. Arrow keys move the selection (Shift+arrows grow a block). Ctrl/Cmd+C, Ctrl/Cmd+X and Ctrl/Cmd+V copy, cut and paste counts with people, and a block copied from Excel pastes as counts. Use the bar at the bottom to assign people to every selected cell. <b>⧉ Copy last week…</b> copies the 7 days before the window into it, same weekday to same weekday (people + counts, never actuals; already-planned cells are kept unless you tick Overwrite; days before today are skipped). To try it fresh, press › to go to next week: it is empty, so a banner offers last week's plan. This week also works: a few example cells sit in last week (Tue 6 – Mon 12), so you see the skipped-past-days and already-planned counts. In next week the copied cells carry a red outline only because no example order is due that week. To repeat one day inside the week, select its cells, Ctrl/Cmd+C, select the target day, Ctrl/Cmd+V. <b>Ctrl/Cmd+Z</b> (or Undo in the message at the bottom) reverses the last change: a cell edit, paste, clear, assign or copy last week, up to 20 steps back.</div>
+  <div class="mock-note no-print">Mockup with example data. Products, Sales Orders and worker names are placeholders, not real records. Today is Thu 15; Tue and Wed are past. Any day, past or future, can be edited, and nothing has to be fully planned to save. On past days, enter what was actually done: anything short shows as ↻ behind and is counted against the dispatch targets, so you can re-plan it on today or later. Products are sorted by total units ordered, largest first, and start collapsed. Expand one to plan it. Filling/casing and dispatch are always on; tick mixing, batch-coding or stickering under a product only when it needs them (some example assignments appear when you tick). Click a cell to select it (Shift+click for a block, Ctrl/Cmd+click to add cells). To edit: click it again, double-click, press Enter, or just type a number. Arrow keys move the selection (Shift+arrows grow a block). Ctrl/Cmd+C, Ctrl/Cmd+X and Ctrl/Cmd+V copy, cut and paste counts with people, and a block copied from Excel pastes as counts. Use the bar at the bottom to assign people to every selected cell. <b>⧉ Copy last week…</b> copies the 7 days before the window into it, same weekday to same weekday (people + counts, never actuals; already-planned cells are kept unless you tick Overwrite; days before today are skipped). To try it fresh, press › to go to next week: it is empty, so a banner offers last week's plan. This week also works: a few example cells sit in last week (Tue 6 – Mon 12), so you see the skipped-past-days and already-planned counts. In next week the copied cells carry a red outline only because no example order is due that week. To repeat one day inside the week, select its cells, Ctrl/Cmd+C, select the target day, Ctrl/Cmd+V. <b>Ctrl/Cmd+Z</b> (or Undo in the message at the bottom) reverses the last change: a cell edit, paste, clear, assign or copy last week, up to 20 steps back.</div>
 
   <header class="top no-print">
     <div>
@@ -580,7 +580,7 @@ function renderGrid(condensed = false) {
           } else if (past) { st = ' nodone'; q = `${c.q} <small>done?</small>`; }
           b += `<td class="${tdc}"><button class="slot filled${late ? ' late' : ''}${past ? ' past' : ''}${st}" data-t="${ti}" data-s="${si}" data-d="${di}" aria-label="${esc(label)}"><span class="q">${q}</span><span class="who">${c.w.map(w => `<span>${esc(w)}</span>`).join('') || '<span>Unassigned</span>'}</span></button></td>`;
         } else {
-          b += `<td class="${tdc}"><button class="slot empty${past ? ' past' : ''}" data-t="${ti}" data-s="${si}" data-d="${di}" aria-label="${esc(label)}">+</button></td>`;
+          b += `<td class="${tdc}"><button class="slot empty${past ? ' past' : ''}" data-t="${ti}" data-s="${si}" data-d="${di}" aria-label="${esc(label)}" title="Click again or type a number to plan">+</button></td>`;
         }
       });
       b += '</tr>';
@@ -694,7 +694,9 @@ document.getElementById('collapseAll').addEventListener('click', () => { open.cl
 // ---- cell editor
 const pop = document.getElementById('pop');
 let cur = null, draft = null;
-function openEditor(t, s, d) {
+// seed = a digit typed on a selected cell: the editor opens with it in Planned, ready to keep typing.
+function openEditor(t, s, d, seed = null) {
+  t = +t; s = +s; d = +d;   // callers pass data-* strings; '13' + 6 would be '136' days, not 19
   const btn = document.querySelector(`.slot[data-t="${t}"][data-s="${s}"][data-d="${d}"]`); if (!btn) return;
   cur = { t: +t, s: +s, d: +d };
   const c = TASKS[t].subs[s].cells[d] || { q: 0, w: [] };
@@ -710,7 +712,10 @@ function openEditor(t, s, d) {
   const x = Math.min(window.innerWidth - pop.offsetWidth - 12, Math.max(12, r.left));
   const y = r.bottom + 6 + pop.offsetHeight > window.innerHeight ? Math.max(12, r.top - pop.offsetHeight - 6) : r.bottom + 6;
   pop.style.left = x + 'px'; pop.style.top = y + 'px';
-  document.getElementById('popQ').focus();
+  const q = document.getElementById('popQ');
+  if (seed != null) { q.value = seed; draft.q = Number(seed); }
+  q.focus();
+  if (seed != null) q.setSelectionRange(q.value.length, q.value.length); else q.select();   // typing replaces the old count
 }
 // Dropdown adds a person; each chosen person shows as a chip with × to remove.
 function renderPeople() {
@@ -734,12 +739,23 @@ function save(clear) {
   // Clear removes the plan and the people but keeps an entered actual (same as clearing a selection).
   if (clear) draft = { q: 0, w: [], done: cells[cur.d]?.done ?? null };
   if (!draft.q && !draft.w.length && draft.done == null) delete cells[cur.d]; else cells[cur.d] = draft;
-  pop.hidden = true; renderGrid(); renderSheet();
+  pop.hidden = true; renderGrid(); renderSheet(); applySel(); refocus();
+}
+// Closing the editor hands the keyboard back to the grid: focus returns to the cell, so arrows,
+// typing a number and Ctrl+C/V carry straight on.
+function closeEditor() { if (pop.hidden) return; pop.hidden = true; refocus(); }
+function refocus() {
+  if (!cur) return;
+  document.querySelector(`.slot[data-t="${cur.t}"][data-s="${cur.s}"][data-d="${cur.d}"]`)?.focus({ preventScroll: true });
 }
 document.getElementById('popDone').addEventListener('click', () => save(false));
 document.getElementById('popClear').addEventListener('click', () => save(true));
-document.addEventListener('keydown', e => { if (e.key === 'Escape') pop.hidden = true; if (e.key === 'Enter' && !pop.hidden && e.target.id !== 'popSel') save(false); });
-document.addEventListener('mousedown', e => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('.slot')) pop.hidden = true; });
+document.addEventListener('keydown', e => {
+  if (pop.hidden) return;
+  if (e.key === 'Escape') { e.stopImmediatePropagation(); closeEditor(); }
+  else if (e.key === 'Enter' && e.target.id !== 'popSel') { e.preventDefault(); e.stopImmediatePropagation(); save(false); }
+});
+document.addEventListener('mousedown', e => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('.slot')) closeEditor(); });
 
 // ---- spreadsheet-style editing --------------------------------------------------------------------
 // Click selects a cell; Shift+click selects a rectangle; Ctrl/Cmd+click adds or removes one cell.
@@ -820,6 +836,8 @@ function selectRect(a, b) {
 document.getElementById('body').addEventListener('click', e => {
   const btn = e.target.closest('.slot'); if (!btn) return;
   const here = { ti: +btn.dataset.t, si: +btn.dataset.s, d: +btn.dataset.d }, k = key(here.ti, here.si, here.d);
+  // Clicking the one cell that is already selected opens the editor (a second tap on a phone does too).
+  if (!e.shiftKey && !e.ctrlKey && !e.metaKey && SEL.size === 1 && SEL.has(k)) { openEditor(here.ti, here.si, here.d); return; }
   cursor = here;
   if (e.shiftKey && anchor) selectRect(anchor, here)
   else if (e.ctrlKey || e.metaKey) { SEL.has(k) ? SEL.delete(k) : SEL.add(k); anchor = here }
@@ -891,6 +909,7 @@ document.addEventListener('keydown', e => {
   else if (ARROWS[e.key]) { e.preventDefault(); moveSel(...ARROWS[e.key], e.shiftKey); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && SEL.size) { e.preventDefault(); clearSel(); }
   else if (e.key === 'Enter' && SEL.size === 1) { e.preventDefault(); const p = unkey([...SEL][0]); openEditor(p.ti, p.si, p.d); }
+  else if (!mod && /^[0-9]$/.test(e.key) && SEL.size === 1) { e.preventDefault(); const p = unkey([...SEL][0]); openEditor(p.ti, p.si, p.d, e.key); }
 });
 // Paste arrives as a paste event (the page can't read the clipboard on its own). If it is exactly what we
 // copied, paste the MFlow cells (with people); otherwise treat it as a spreadsheet block (counts only).
