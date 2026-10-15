@@ -7,7 +7,7 @@
 // this sits behind dense operational tables and must never compete with them for attention.
 export default function AmbientBlobs() {
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden print:hidden">
       <div className="absolute -top-36 -right-16 h-[420px] w-[420px] rounded-full bg-blob-a opacity-30 blur-[70px]" />
       <div className="absolute top-64 -left-28 h-[340px] w-[340px] rounded-full bg-blob-b opacity-25 blur-[70px]" />
     </div>

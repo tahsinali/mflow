@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { apiGet, apiPatch, apiPost, apiPut } from '../api/client'
 import Card from '../ui/Card'
+import SegmentedControl from '../ui/SegmentedControl'
 import PlanGrid from './PlanGrid'
 import CellEditor from './CellEditor'
 import SelectionBar from './SelectionBar'
 import CopyWeek from './CopyWeek'
+import DaySheet from './DaySheet'
 import { STEP_LABEL, type CopyWeekResult, type PlannerResponse, type Step } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
@@ -36,6 +38,9 @@ export default function TaskPlannerPage() {
   const [toastUndo, setToastUndo] = useState(false)
   const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
   const [saving, setSaving] = useState(false)
+  const [tab, setTab] = useState<'grid' | 'sheet'>('grid')
+  const [sheetDate, setSheetDate] = useState<string | null>(null)
+  const [condensed, setCondensed] = useState(false)   // print view of the grid
   const anchor = useRef<string | null>(null)   // fixed corner of a Shift selection
   const cursor = useRef<string | null>(null)   // the cell the arrow keys move from
   const clip = useRef<{ block: Block; tsv: string } | null>(null)
@@ -62,8 +67,16 @@ export default function TaskPlannerPage() {
   // Moving the window drops the selection and the undo history: undo only ever touches what is on screen.
   useEffect(() => { setSelected(new Set()); undoStack.current = [] }, [data?.start])
 
-  const rows = useMemo(() => (data ? visibleProducts(data, { query, filter, only: null, condensed: false }) : []), [data, query, filter])
-  const isOpen = useCallback((s: string) => open.has(s), [open])
+  // Print = the condensed grid: drops days, steps and products with no assignment. Render it, then print.
+  useEffect(() => {
+    const after = () => setCondensed(false)
+    window.addEventListener('afterprint', after)
+    return () => window.removeEventListener('afterprint', after)
+  }, [])
+  const printPlan = () => { setEditing(null); setSelected(new Set()); setCondensed(true); requestAnimationFrame(() => requestAnimationFrame(() => window.print())) }
+
+  const rows = useMemo(() => (data ? visibleProducts(data, { query, filter, only: null, condensed }) : []), [data, query, filter, condensed])
+  const isOpen = useCallback((s: string) => condensed || open.has(s), [open, condensed])
   // The visible sub-task rows: every bulk action and arrow move addresses (vRows × visible days) only.
   const vRows = useMemo(() => gridRows(rows, isOpen, false, data?.dates ?? []), [rows, isOpen, data?.dates])
 
@@ -185,7 +198,7 @@ export default function TaskPlannerPage() {
   // counts only. Re-binds each render so the handlers see current state.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (editing || typing()) return               // the editor and inputs keep their own keys (incl. undo)
+      if (tab !== 'grid' || editing || typing()) return   // the editor and inputs keep their own keys (incl. undo)
       const mod = e.ctrlKey || e.metaKey
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); void undo() }
       else if (mod && e.key.toLowerCase() === 'c' && selected.size) { e.preventDefault(); copySel() }
@@ -209,7 +222,7 @@ export default function TaskPlannerPage() {
       else if (/^[0-9]$/.test(e.key) && !mod && !e.altKey && selected.size === 1) { e.preventDefault(); openEditor([...selected][0], undefined, e.key) }
     }
     const onPaste = (e: ClipboardEvent) => {
-      if (editing || typing() || !selected.size) return
+      if (tab !== 'grid' || editing || typing() || !selected.size) return
       const text = e.clipboardData?.getData('text/plain') ?? ''
       e.preventDefault()
       if (clip.current && text.trim() === clip.current.tsv.trim()) paste(clip.current.block, true)
@@ -241,60 +254,71 @@ export default function TaskPlannerPage() {
           <h1 className="font-display text-xl font-bold tracking-tight">Task Planner</h1>
           <p className="text-xs leading-relaxed text-ink-faint">Who does what, each day · milling is planned in the Milling Planner</p>
         </div>
+        <SegmentedControl options={[{ value: 'grid', label: 'Plan grid' }, { value: 'sheet', label: 'Day sheet' }]} value={tab}
+          onChange={v => { setTab(v); setEditing(null); setSelected(new Set()) }} />
       </header>
       {err && <p role="alert" className="text-xs text-bad">{err}</p>}
 
-      <section>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 print:hidden">
-            <input type="search" className={`${field} w-44`} placeholder="Find a product" aria-label="Find a product" value={query} onChange={e => setQuery(e.target.value)} />
-            <select className={field} aria-label="Show" value={filter} onChange={e => setFilter(e.target.value as Filter)}>
-              {FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-            <button type="button" className={btn} onClick={() => setOpen(new Set(data.products.map(r => r.ourSku)))}>Expand all</button>
-            <button type="button" className={btn} onClick={() => setOpen(new Set())}>Collapse all</button>
-            <span className="text-xs text-ink-faint">{data.products.length} products · {shortCount} still short · showing {rows.length}</span>
-            <details className="relative">
-              <summary className="cursor-pointer list-none text-xs font-bold text-accent-ink underline decoration-line underline-offset-2">ⓘ Colours</summary>
-              <div className={`${popover} absolute right-0 top-[calc(100%+6px)] z-40 flex w-64 flex-col gap-2 p-3 text-xs`}>
-                {[['bg-accent-soft', 'Planned'], ['bg-good-soft', 'Done in full'], ['bg-warn-soft', 'Partly done'], ['bg-bad-soft', 'Nothing done'],
-                  ['border border-dashed border-ink-faint', 'Past day, actual not entered'], ['shadow-[inset_0_0_0_2px_var(--color-bad)]', 'After the last dispatch target']]
-                  .map(([cls, label]) => <span key={label} className="inline-flex items-center gap-1.5"><i className={`inline-block h-3.5 w-3.5 rounded ${cls}`} />{label}</span>)}
-              </div>
-            </details>
+      {tab === 'grid' && (
+        <section>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <input type="search" className={`${field} w-44`} placeholder="Find a product" aria-label="Find a product" value={query} onChange={e => setQuery(e.target.value)} />
+              <select className={field} aria-label="Show" value={filter} onChange={e => setFilter(e.target.value as Filter)}>
+                {FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+              <button type="button" className={btn} onClick={() => setOpen(new Set(data.products.map(r => r.ourSku)))}>Expand all</button>
+              <button type="button" className={btn} onClick={() => setOpen(new Set())}>Collapse all</button>
+              <span className="text-xs text-ink-faint">{data.products.length} products · {shortCount} still short · showing {rows.length}</span>
+              <details className="relative">
+                <summary className="cursor-pointer list-none text-xs font-bold text-accent-ink underline decoration-line underline-offset-2">ⓘ Colours</summary>
+                <div className={`${popover} absolute right-0 top-[calc(100%+6px)] z-40 flex w-64 flex-col gap-2 p-3 text-xs`}>
+                  {[['bg-accent-soft', 'Planned'], ['bg-good-soft', 'Done in full'], ['bg-warn-soft', 'Partly done'], ['bg-bad-soft', 'Nothing done'],
+                    ['border border-dashed border-ink-faint', 'Past day, actual not entered'], ['shadow-[inset_0_0_0_2px_var(--color-bad)]', 'After the last dispatch target']]
+                    .map(([cls, label]) => <span key={label} className="inline-flex items-center gap-1.5"><i className={`inline-block h-3.5 w-3.5 rounded ${cls}`} />{label}</span>)}
+                </div>
+              </details>
+            </div>
+            <button type="button" className={`${btnPrimary} print:hidden`} onClick={printPlan}>Print plan</button>
           </div>
-        </div>
+          <h2 className="mb-2 hidden font-display text-lg font-bold print:block">Task plan · {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} {data.dates[6].slice(0, 4)}</h2>
 
-        {windowEmpty && data.lastWeekHasPlan && (
-          <Card className="mb-2.5 flex flex-wrap items-center gap-3 px-4 py-3 print:hidden">
-            <span className="text-sm">
-              <b>Nothing planned for {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} yet.</b>{' '}
-              <span className="text-ink-faint">Start from last week's plan and edit what changed.</span>
-            </span>
-            <button type="button" className={`${btnPrimary} ml-auto`} onClick={() => void copyWeek(true, false)}>Copy last week's plan</button>
-          </Card>
-        )}
+          {windowEmpty && data.lastWeekHasPlan && (
+            <Card className="mb-2.5 flex flex-wrap items-center gap-3 px-4 py-3 print:hidden">
+              <span className="text-sm">
+                <b>Nothing planned for {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} yet.</b>{' '}
+                <span className="text-ink-faint">Start from last week's plan and edit what changed.</span>
+              </span>
+              <button type="button" className={`${btnPrimary} ml-auto`} onClick={() => void copyWeek(true, false)}>Copy last week's plan</button>
+            </Card>
+          )}
 
-        <div className="flex flex-wrap items-center gap-2 rounded-t-2xl border border-b-0 border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Dates shown">
-          <span className={`mr-auto ${eyebrow}`}>Showing 7 days</span>
-          <CopyWeek key={data.start} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />
-          <button type="button" className={btn} aria-label="Previous 7 days" onClick={() => load(addDays(data.start, -7))}>‹</button>
-          <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>
-            Start <input type="date" className={field} aria-label="Plan start date" value={data.start} onChange={e => e.target.value && load(e.target.value)} />
-          </label>
-          <span className="px-1.5 font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
-          <button type="button" className={btn} aria-label="Next 7 days" onClick={() => load(addDays(data.start, 7))}>›</button>
-        </div>
+          <div className="flex flex-wrap items-center gap-2 rounded-t-2xl border border-b-0 border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Dates shown">
+            <span className={`mr-auto ${eyebrow}`}>Showing 7 days</span>
+            <CopyWeek key={data.start} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />
+            <button type="button" className={btn} aria-label="Previous 7 days" onClick={() => load(addDays(data.start, -7))}>‹</button>
+            <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>
+              Start <input type="date" className={field} aria-label="Plan start date" value={data.start} onChange={e => e.target.value && load(e.target.value)} />
+            </label>
+            <span className="px-1.5 font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
+            <button type="button" className={btn} aria-label="Next 7 days" onClick={() => load(addDays(data.start, 7))}>›</button>
+          </div>
 
-        <PlanGrid
-          rows={rows} dates={data.dates} today={data.today} people={data.people}
-          isOpen={isOpen} condensed={false} pulse={null} selected={selected}
-          onToggleOpen={s => setOpen(o => { const n = new Set(o); if (n.has(s)) n.delete(s); else n.add(s); return n })}
-          onToggleStep={toggleStep}
-          onCellClick={onCellClick}
-          onCellOpen={openEditor}
-        />
-      </section>
+          <PlanGrid
+            rows={rows} dates={data.dates} today={data.today} people={data.people}
+            isOpen={isOpen} condensed={condensed} pulse={null} selected={selected}
+            onToggleOpen={s => setOpen(o => { const n = new Set(o); if (n.has(s)) n.delete(s); else n.add(s); return n })}
+            onToggleStep={toggleStep}
+            onCellClick={onCellClick}
+            onCellOpen={openEditor}
+            onDaySheet={d => { setSheetDate(d); setTab('sheet'); setSelected(new Set()) }}
+          />
+        </section>
+      )}
+
+      {tab === 'sheet' && (
+        <DaySheet dates={data.dates} today={data.today} date={sheetDate ?? (data.dates.includes(data.today) ? data.today : data.dates[0])} onDate={setSheetDate} />
+      )}
 
       {editing && (() => {
         const { ourSku, step, date } = parseCellKey(editing.key)
@@ -305,7 +329,7 @@ export default function TaskPlannerPage() {
         ) : null
       })()}
 
-      {selected.size > 0 && !editing && (
+      {tab === 'grid' && selected.size > 0 && !editing && (
         <SelectionBar count={selected.size} people={data.people}
           onEdit={() => openEditor([...selected][0])} onCopy={copySel} onCut={cutSel}
           onPaste={() => clip.current ? paste(clip.current.block, true) : say('Copy some cells first, or press Ctrl+V to paste from Excel')}

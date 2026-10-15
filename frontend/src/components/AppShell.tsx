@@ -20,7 +20,7 @@ export default function AppShell() {
   return (
     <div className="relative isolate min-h-screen bg-canvas text-ink">
       <AmbientBlobs />
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface px-3 py-2 backdrop-blur-lg">
+      <header className="sticky top-0 z-30 flex print:hidden items-center justify-between border-b border-line bg-surface px-3 py-2 backdrop-blur-lg">
         <div className="flex items-center gap-3">
           <button
             onClick={() => setDrawerOpen(true)}
@@ -48,9 +48,12 @@ export default function AppShell() {
       {/* Below the sticky header so it never covers the menu button, above the page so it is the
           first thing read. Renders nothing — and makes no API call at all — for anyone who isn't
           a floor worker, so the rest of the org never pays for it. */}
-      <PunchNudge />
-      {/* Same placement rule as PunchNudge — renders nothing when there's nothing unseen. */}
-      <UpkeepBanner />
+      {/* print:hidden — printed plans and day sheets carry only the page itself. */}
+      <div className="print:hidden">
+        <PunchNudge />
+        {/* Same placement rule as PunchNudge — renders nothing when there's nothing unseen. */}
+        <UpkeepBanner />
+      </div>
 
       <Outlet />
     </div>

@@ -155,6 +155,8 @@ export const NAV: NavSectionDef[] = [
       // this week. ₹ (selling value) is plant_manager-only — redacted server-side in GET /po/list.
       { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
+      // The worker's own Task Planner assignments for a day (read-only).
+      { label: 'My Day Plan', path: '/my-day', icon: ClipboardCheck, roles: ALL_ROLES },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
       // NPD pipeline: what is in flight before a product exists in config. Managers only —

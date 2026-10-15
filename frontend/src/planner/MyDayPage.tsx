@@ -1,0 +1,36 @@
+import { useEffect, useState } from 'react'
+import { apiGet } from '../api/client'
+import type { DayTask } from './types'
+import { addDays, fmtDayMonth } from './dates'
+import { TaskLine } from './DaySheet'
+import { btn } from './ui'
+
+// A floor worker's own assignments for a day. Read-only; the server only ever returns the caller's.
+export default function MyDayPage() {
+  const [date, setDate] = useState<string | null>(null)
+  const [tasks, setTasks] = useState<DayTask[] | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    apiGet<{ date: string; tasks: DayTask[] }>(`/planner/my-day${date ? `?date=${date}` : ''}`)
+      .then(r => { if (live) { setTasks(r.tasks); setErr(null); if (!date) setDate(r.date) } })
+      .catch(() => { if (live) setErr('Could not load your day.') })
+    return () => { live = false }
+  }, [date])
+  return (
+    <div className="mx-auto flex max-w-md flex-col gap-3 px-4 py-5">
+      <h1 className="font-display text-xl font-bold tracking-tight">My day</h1>
+      {date && (
+        <div className="flex items-center gap-2">
+          <button type="button" className={btn} aria-label="Previous day" onClick={() => setDate(addDays(date, -1))}>‹</button>
+          <span className="flex-1 text-center font-display text-sm font-bold">{fmtDayMonth(date)}</span>
+          <button type="button" className={btn} aria-label="Next day" onClick={() => setDate(addDays(date, 1))}>›</button>
+        </div>
+      )}
+      {err && <p className="text-xs text-bad">{err}</p>}
+      {tasks && (tasks.length
+        ? <ol className="flex list-decimal flex-col gap-2 rounded-2xl border border-line bg-surface p-4 pl-8 text-sm shadow-sm backdrop-blur-lg">{tasks.map((t, i) => <TaskLine key={i} t={t} />)}</ol>
+        : <p className="rounded-2xl border border-line bg-surface p-4 text-sm text-ink-faint shadow-sm backdrop-blur-lg">Nothing planned for you on this day.</p>)}
+    </div>
+  )
+}

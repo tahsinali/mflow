@@ -11,3 +11,17 @@
 
 /* Arrow keys scroll a cell into view clear of the sticky header row and product column. */
 .planner-slot { scroll-margin: 76px 8px 8px 250px; }
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  body { background: #fff !important; color: #000 !important; }
+  .planner-grid-scroll { overflow: visible !important; max-height: none !important; border-radius: 0 !important; border: 0 !important; }
+  .planner-table { min-width: 0 !important; font-size: 11px !important; }
+  .planner-table thead { display: table-header-group; }            /* header row repeats on every page */
+  .planner-product { break-inside: avoid; page-break-inside: avoid; } /* a product never splits across pages */
+  .planner-table th, .planner-table td { position: static !important; background: #fff !important; color: #000 !important; border: 1px solid #999 !important; box-shadow: none !important; }
+  .planner-slot { border: 0 !important; background: none !important; color: #000 !important; min-height: 0 !important; padding: 2px !important; outline: 0 !important; box-shadow: none !important; }
+  .planner-slot span span { background: none !important; border: 1px solid #000; color: #000 !important; }
+  .planner-flag, .planner-flag.missed { background: #000 !important; outline: 0 !important; }
+  .day-card { break-inside: avoid; border: 1px solid #000 !important; border-radius: 0 !important; background: #fff !important; }
+  .day-card.empty { display: none !important; }
+}
