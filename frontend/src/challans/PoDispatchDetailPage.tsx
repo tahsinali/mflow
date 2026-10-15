@@ -147,9 +147,10 @@ export default function PoDispatchDetailPage() {
       // Keep the order the operator selected them in, which is the order the invoices come out in.
       setPos(loaded)
       setShipTo(shipToFromPos(loaded))
-      // Pre-fill the whole outstanding balance — the common case is "send what's left". Editing a
-      // number down is quicker than typing every one from scratch.
-      setShipNow(suggestShipNow(loaded))
+      // Start blank. Pre-filling the whole balance made a part shipment ship everything: any line the
+      // operator didn't clear went onto the invoice. "Fill remaining" below is one click when the
+      // whole balance really is going.
+      setShipNow({})
     } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setLoading(false) }
   }
   useEffect(() => { if (poNumbers.length && clientGstin) load() }, [poNumbers.join(','), clientGstin]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -184,7 +185,7 @@ export default function PoDispatchDetailPage() {
 
   function cancelAmend() {
     setAmendPo(''); setErr('')
-    setShipNow(suggestShipNow(pos)); setBatch({}); setDispatchedAt(todayIso); setNotes('')
+    setShipNow({}); setBatch({}); setDispatchedAt(todayIso); setNotes('')
     setShipTo(shipToFromPos(pos))
   }
 
@@ -305,10 +306,17 @@ export default function PoDispatchDetailPage() {
   // Firebase token, so the request is rejected before it reaches the route.
   async function openInvoicePdf() {
     if (!done?.invoices.length) return
+    await openPdf(`/challans/invoices/pdf?ids=${done.invoices.map(i => i.invoiceId).join(',')}`)
+  }
+
+  // Every invoice already raised on this PO — reachable any time, not only from the success banner.
+  const openPoInvoices = (poNumber: string) =>
+    openPdf(`/challans/po-invoices/pdf?poNumber=${encodeURIComponent(poNumber)}&clientGstin=${encodeURIComponent(clientGstin)}`)
+
+  async function openPdf(path: string) {
     setErr('')
-    const ids = done.invoices.map(i => i.invoiceId)
     try {
-      const url = URL.createObjectURL(await apiGetBlob(`/challans/invoices/pdf?ids=${ids.join(',')}`))
+      const url = URL.createObjectURL(await apiGetBlob(path))
       window.open(url, '_blank', 'noopener')
       // Freed on the next tick, not immediately — revoking before the new tab has read it shows a
       // blank viewer.
@@ -395,6 +403,11 @@ export default function PoDispatchDetailPage() {
                 Last dispatch{multi ? ` on ${p.header.poNumber}` : ''}: <b>{last.units.toLocaleString('en-IN')}</b> units
                 {last.invoiceNo ? <> · invoice <b>{last.invoiceNo}</b></> : null}
                 {last.dispatchedAt ? ` · ${fmtDay(last.dispatchedAt)}` : ''}
+                {last.invoiceId && (
+                  <button type="button" onClick={() => openPoInvoices(p.header.poNumber)} className="ml-2 font-semibold text-accent hover:underline">
+                    Invoice PDF →
+                  </button>
+                )}
               </span>
               {last.blockedBy
                 ? <span className="text-ink-faint max-w-[26rem] text-right">Can't be corrected — {blockReason(last.blockedBy)}</span>
@@ -511,7 +524,7 @@ export default function PoDispatchDetailPage() {
             {multi && !amendPo && <> across <b>{totals.posWithQty}</b> of {pos.length} POs</>}
           </div>
           <button type="button" onClick={resetToSuggested} className="text-xs text-accent hover:underline">
-            {amendPo ? 'Reset to what was recorded' : 'Reset to remaining'}
+            {amendPo ? 'Reset to what was recorded' : 'Fill all remaining'}
           </button>
         </div>
         <div className="grid grid-cols-3 gap-3">

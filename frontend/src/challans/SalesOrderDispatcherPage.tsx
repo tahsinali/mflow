@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { apiGet, apiPost, apiDelete } from '../api/client'
+import { apiGet, apiPost, apiDelete, apiGetBlob } from '../api/client'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { useAuth } from '../auth/AuthContext'
 import ThemeToggle from '../ui/ThemeToggle'
@@ -130,6 +130,25 @@ export default function SalesOrderDispatcherPage() {
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
   const [recording, setRecording] = useState<string | null>(null)   // "po|gstin" of the row being recognised
+  const [openingPdf, setOpeningPdf] = useState<string | null>(null)   // "po|gstin" whose invoice PDF is loading
+
+  // Every invoice raised on this PO as one PDF. Fetched as a blob because a plain link carries no
+  // Firebase token. Works on closed POs too — a PO auto-closes on its last shipment, and that is
+  // exactly when the invoice is wanted.
+  async function openPoInvoices(r: OverviewRow) {
+    const key = `${r.poNumber}|${r.clientGstin}`
+    setOpeningPdf(key); setListErr('')
+    try {
+      const url = URL.createObjectURL(await apiGetBlob(
+        `/challans/po-invoices/pdf?poNumber=${encodeURIComponent(r.poNumber)}&clientGstin=${encodeURIComponent(r.clientGstin)}`))
+      window.open(url, '_blank', 'noopener')
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch (e) {
+      setListErr(String((e as Error).message ?? '').includes('no_invoices')
+        ? `${r.poNumber} has no tax invoice in MFlow — it was dispatched before invoices were raised here.`
+        : 'Could not open the invoice PDF.')
+    } finally { setOpeningPdf(null) }
+  }
   const [moveOpen, setMoveOpen] = useState<Record<string, { poNumber: string; clientGstin: string }>>({})   // keyed by `${receiptId}|${fileHash}` — the doc whose "move to different PO" form is open
   const [moving, setMoving] = useState<string | null>(null)   // key of the move in flight
 
@@ -615,7 +634,16 @@ export default function SalesOrderDispatcherPage() {
                     </td>
                   )}
                   <td className={`${td} text-right`}><FillRing pct={fillFrac == null ? null : fillFrac * 100} label={pct(fillFrac)} /></td>
-                  <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.dispatchedAt)}</td>
+                  <td className={`${td} text-right text-ink-faint`}>
+                    {fmtDate(r.dispatchedAt)}
+                    {r.dispatchedAt && (
+                      <button type="button" disabled={openingPdf === `${r.poNumber}|${r.clientGstin}`}
+                        className="block ml-auto mt-0.5 text-[11px] font-semibold text-accent hover:underline disabled:text-ink-faint"
+                        onClick={() => openPoInvoices(r)}>
+                        {openingPdf === `${r.poNumber}|${r.clientGstin}` ? 'opening…' : 'Invoice PDF'}
+                      </button>
+                    )}
+                  </td>
                   <td className={`${td} text-right`}>
                     {r.poStatus === 'open' && (
                       <Link to={`/sales-order-dispatcher/dispatch?po=${encodeURIComponent(r.poNumber)}&gstin=${encodeURIComponent(r.clientGstin)}`}

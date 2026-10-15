@@ -825,6 +825,27 @@ router.get('/invoices/pdf', requireAuth, async (req, res) => {
   res.send(pdf)
 })
 
+// Every invoice raised against ONE PO, as one file, oldest dispatch first. The way back to an
+// invoice after the dispatch screen has been left: the success banner was the only place that
+// offered the PDF, so once the operator navigated away (or the PO auto-closed on its last part
+// shipment) the document was unreachable. Each page is still rendered from its own stored snapshot.
+router.get('/po-invoices/pdf', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const poNumber = String(req.query.poNumber ?? '').trim()
+  const clientGstin = String(req.query.clientGstin ?? '').trim()
+  if (!poNumber || !clientGstin) return res.status(400).json({ error: 'missing_params' })
+  const invs = await Invoice.find({ orgId: res.locals.orgId, poNumber, clientGstin })
+    .sort({ invoiceDate: 1, createdAt: 1 }).limit(50).lean() as any[]
+  if (!invs.length) return res.status(404).json({ error: 'no_invoices' })
+  const orgDoc = await Organization.findOne({ slug: res.locals.orgId }).select('company.logo').lean() as any
+  const logo = orgDoc?.company?.logo ?? null
+  const pdf = await renderInvoicesPdf(invs.map(i => ({ ...snapshotOf(i), logo })))
+  const safePo = poNumber.replace(/[^A-Za-z0-9_-]/g, '_')
+  res.setHeader('Content-Type', 'application/pdf')
+  res.setHeader('Content-Disposition', `inline; filename="Invoices-${safePo}.pdf"`)
+  res.send(pdf)
+})
+
 // Per-PO dispatch events for History expansion.
 router.get('/by-po', requireAuth, async (req, res) => {
   if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
