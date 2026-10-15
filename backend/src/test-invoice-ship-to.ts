@@ -90,3 +90,51 @@ describe('invoice Ship To from the PO delivery address', () => {
     expect((await Invoice.findById(r.body.invoiceId).lean() as any).notes ?? null).toBeNull()
   })
 })
+
+describe('editable Ship To at dispatch', () => {
+  beforeAll(async () => { await connectDB() })
+
+  it('a typed Ship To fills the gap on a PO with none, and is kept on the PO for the next shipment', async () => {
+    const org = await seed()
+    const r = await as(op(org)).post('/api/challans/po-invoice').send({
+      poNumber: 'PO-C', clientGstin: GST, shipTo: '  Moksh DC 4\nHoskote 562114 ', lines: [{ clientSku: '783207', units: 10 }],
+    })
+    expect(r.status).toBe(200)
+    expect((await Invoice.findById(r.body.invoiceId).lean() as any).shipTo.address).toBe('Moksh DC 4\nHoskote 562114')
+    const detail = await as(op(org)).get(`/api/challans/po-dispatch-lines?poNumber=PO-C&clientGstin=${GST}`)
+    expect(detail.body.header.deliveryAddress).toBe('Moksh DC 4\nHoskote 562114')       // next dispatch starts pre-filled
+  })
+
+  it('a typed Ship To overrides the parsed one on THIS invoice only — the PO keeps its parsed address', async () => {
+    const org = await seed()
+    const r = await as(op(org)).post('/api/challans/po-invoice-bulk').send({
+      clientGstin: GST,
+      pos: [{ poNumber: 'PO-A', shipTo: 'Different drop, Gate 9', lines: [{ clientSku: '783207', units: 5 }] },
+            { poNumber: 'PO-B', lines: [{ clientSku: '783207', units: 5 }] }],
+    })
+    expect(r.status).toBe(200)
+    const [a, b] = await Promise.all(r.body.invoiceIds.map((id: string) => Invoice.findById(id).lean())) as any[]
+    expect(a.shipTo.address).toBe('Different drop, Gate 9')
+    expect(b.shipTo.address).toBe('Warehouse B\nNelamangala 562123')                      // per PO, not per batch
+    const detail = await as(op(org)).get(`/api/challans/po-dispatch-lines?poNumber=PO-A&clientGstin=${GST}`)
+    expect(detail.body.header.deliveryAddress).toBe('Warehouse A\nHoskote, Bengaluru 562114')
+  })
+
+  it('a correction keeps the Ship To unless it is edited; blank falls back to the PO address', async () => {
+    const org = await seed()
+    const r = await as(op(org)).post('/api/challans/po-invoice').send({
+      poNumber: 'PO-A', clientGstin: GST, shipTo: 'Gate 9 drop', lines: [{ clientSku: '783207', units: 10 }],
+    })
+    const amend = (body: object) => as(op(org)).post(`/api/challans/po-dispatch/${r.body.challanId}/amend`)
+      .send({ lines: [{ clientSku: '783207', units: 8 }], ...body })
+    const shipTo = async () => (await Invoice.findById(r.body.invoiceId).lean() as any).shipTo.address
+    expect((await amend({})).status).toBe(200)
+    expect(await shipTo()).toBe('Gate 9 drop')
+    expect((await amend({ shipTo: 'Gate 10 drop' })).status).toBe(200)
+    expect(await shipTo()).toBe('Gate 10 drop')
+    expect((await amend({ shipTo: '' })).status).toBe(200)
+    expect(await shipTo()).toBe('Warehouse A\nHoskote, Bengaluru 562114')
+    const detail = await as(op(org)).get(`/api/challans/po-dispatch-lines?poNumber=PO-A&clientGstin=${GST}`)
+    expect(detail.body.header.lastDispatch.shipTo).toBe('Warehouse A\nHoskote, Bengaluru 562114')
+  })
+})

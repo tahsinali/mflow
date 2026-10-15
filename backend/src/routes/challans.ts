@@ -648,6 +648,7 @@ router.post('/po-invoice', requireAuth, async (req, res) => {
   const inLines = Array.isArray(req.body?.lines) ? req.body.lines : []
   const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : ''
   const notes = notesOf(req.body?.notes)
+  const shipTo = shipToOf(req.body?.shipTo)
   if (!poNumber || !clientGstin || !inLines.length) return res.status(400).json({ error: 'invalid_value' })
 
   try {
@@ -655,7 +656,7 @@ router.post('/po-invoice', requireAuth, async (req, res) => {
     const out = await commitPoDispatch(orgId, prepared, {
       uid: res.locals.uid, orgGstin: await orgGstinOf(orgId),
       dispatchedAt: parseDispatchedAt(req.body?.dispatchedAt),
-      ewayBillNo: ewayBillNo || undefined, notes,
+      ewayBillNo: ewayBillNo || undefined, notes, shipTo,
     })
     res.json({ ok: true, ...out })
   } catch (err) {
@@ -689,10 +690,14 @@ router.post('/po-invoice-bulk', requireAuth, async (req, res) => {
   // Normalise + de-duplicate the PO list, dropping any with nothing entered against them: selecting
   // four POs and filling in three is an ordinary way to work, not an error.
   const byPo = new Map<string, unknown[]>()
+  // Ship To is per PO, not per batch: a NOICE batch can hold POs for different warehouses.
+  const shipToByPo = new Map<string, string>()
   for (const p of inPos) {
     const poNumber = typeof p?.poNumber === 'string' ? p.poNumber.trim() : ''
     const lines = Array.isArray(p?.lines) ? p.lines : []
     if (!poNumber) continue
+    const st = shipToOf(p?.shipTo)
+    if (st) shipToByPo.set(poNumber, st)
     const kept = lines.filter((l: any) => (Number(l?.units) || 0) > 0)
     if (!kept.length) continue
     byPo.set(poNumber, [...(byPo.get(poNumber) ?? []), ...kept])
@@ -711,7 +716,7 @@ router.post('/po-invoice-bulk', requireAuth, async (req, res) => {
     const results = []
     for (const p of prepared) {
       try {
-        results.push(await commitPoDispatch(orgId, p, { uid: res.locals.uid, orgGstin, dispatchedAt, ewayBillNo: ewayBillNo || undefined, notes }))
+        results.push(await commitPoDispatch(orgId, p, { uid: res.locals.uid, orgGstin, dispatchedAt, ewayBillNo: ewayBillNo || undefined, notes, shipTo: shipToByPo.get(p.poNumber) }))
       } catch (err) {
         console.error('[po-invoice-bulk] commit failed after', results.length, 'succeeded:', err)
         return res.status(500).json({ error: 'partial_dispatch', committed: results, failedPo: p.poNumber })
@@ -751,6 +756,7 @@ router.post('/po-dispatch/:challanId/amend', requireAuth, async (req, res) => {
       dispatchedAt: req.body?.dispatchedAt != null ? parseDispatchedAt(req.body.dispatchedAt) : undefined,
       ewayBillNo: typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : undefined,
       notes: typeof req.body?.notes === 'string' ? (notesOf(req.body.notes) ?? '') : undefined,
+      shipTo: typeof req.body?.shipTo === 'string' ? (shipToOf(req.body.shipTo) ?? '') : undefined,
     })
     res.json({ ok: true, ...out })
   } catch (err) {
@@ -762,6 +768,12 @@ router.post('/po-dispatch/:challanId/amend', requireAuth, async (req, res) => {
 const NOTES_MAX = 500
 function notesOf(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v.trim().slice(0, NOTES_MAX) : undefined
+}
+
+// Ship To typed on the dispatch screen. Same cap idea as Notes: an address, not an essay.
+const SHIP_TO_MAX = 400
+function shipToOf(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() ? v.trim().slice(0, SHIP_TO_MAX) : undefined
 }
 
 // Shared error mapping for both dispatch routes — the frontend reads these codes by name.

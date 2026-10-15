@@ -31,6 +31,9 @@ export interface IssueInput {
   issuedAt?: Date
   isTest?: boolean
   notes?: string | null
+  // Ship To typed / edited on the dispatch screen. Wins over the PO's parsed delivery address; blank =
+  // use the PO's (which is what an older PO, or a missed parse, does not have — hence the box).
+  shipTo?: string | null
   // The dispatched lines, as written on the challan.
   lines: { clientSku: string; productLabel?: string | null; dispatchedUnits: number; unitSellPrice?: number | null; hsn?: string | null; gstRate?: number | null }[]
 }
@@ -88,7 +91,7 @@ export async function buildInvoiceSnapshot(input: IssueInput): Promise<Omit<Invo
       name: clientName, address: member?.billingAddress ?? terms?.address ?? null, gstin: input.clientGstin,
       stateName: terms?.stateName ?? null, country: 'India', pin: terms?.pin ?? null,
     },
-    shipTo: { address: member?.deliveryAddress ?? null },
+    shipTo: { address: input.shipTo?.trim() || member?.deliveryAddress || null },
     notes: input.notes?.trim() || null,
     stateName: co.stateName ?? null,
     cityName: co.cityName ?? null,

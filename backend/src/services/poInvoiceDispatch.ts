@@ -1,5 +1,6 @@
 import { Types } from 'mongoose'
 import Challan from '../models/Challan'
+import PoDraft from '../models/PoDraft'
 import Organization from '../models/Organization'
 import { assignChallanNo } from './challanNumber'
 import { gstMode } from './gst'
@@ -107,7 +108,7 @@ export interface CommittedDispatch {
 // Writes. Only call with a PreparedDispatch that validate() already returned.
 export async function commitPoDispatch(
   orgId: string, prepared: PreparedDispatch,
-  opts: { uid: string; orgGstin: string | null; dispatchedAt: Date; ewayBillNo?: string; notes?: string },
+  opts: { uid: string; orgGstin: string | null; dispatchedAt: Date; ewayBillNo?: string; notes?: string; shipTo?: string },
 ): Promise<CommittedDispatch> {
   const mode = gstMode(prepared.clientGstin, opts.orgGstin ?? undefined)
   const challan = await Challan.create({
@@ -121,9 +122,18 @@ export async function commitPoDispatch(
   const invoice = await issueInvoice({
     orgId, challanId: challan._id as Types.ObjectId, poNumber: prepared.poNumber,
     clientGstin: prepared.clientGstin, clientName: prepared.clientName,
-    gstMode: mode, issuedBy: opts.uid, issuedAt: opts.dispatchedAt, notes: opts.notes,
+    gstMode: mode, issuedBy: opts.uid, issuedAt: opts.dispatchedAt, notes: opts.notes, shipTo: opts.shipTo,
     lines: prepared.challanLines as any,
   })
+  // A Ship To typed for a PO whose PDF gave none (an older PO, or a missed parse) is kept on the PO, so
+  // the next partial shipment on it starts pre-filled. A parsed address is never overwritten — a
+  // one-off different drop goes on this invoice only.
+  if (opts.shipTo?.trim()) {
+    await PoDraft.updateOne(
+      { orgId, sourcePos: { $elemMatch: { poNumber: prepared.poNumber, clientGstin: prepared.clientGstin, deliveryAddress: { $in: [null, ''] } } } },
+      { $set: { 'sourcePos.$.deliveryAddress': opts.shipTo.trim() } },
+    ).catch(e => console.error('[dispatch] saving ship-to on the PO failed (invoice is fine):', e))
+  }
   // The invoice number IS this consignment's accounting reference — it is what reconciles the
   // receivable and what the client's GRN cites back at us.
   challan.set({
@@ -246,8 +256,9 @@ export async function prepareAmend(orgId: string, challanId: string, inLines: un
 
 export async function commitAmend(
   orgId: string, prepared: { ctx: AmendableContext; challanLines: Record<string, unknown>[]; units: number },
-  // notes: undefined keeps what the invoice already says; a string (even '') replaces it.
-  opts: { uid: string; dispatchedAt?: Date; ewayBillNo?: string; notes?: string },
+  // notes / shipTo: undefined keeps what the invoice already says; a string replaces it (blank Notes
+  // clears them; blank Ship To falls back to the PO's address).
+  opts: { uid: string; dispatchedAt?: Date; ewayBillNo?: string; notes?: string; shipTo?: string },
 ): Promise<CommittedDispatch> {
   const { ctx, challanLines, units } = prepared
   const { challan, invoice, poNumber, clientGstin } = ctx
@@ -267,6 +278,7 @@ export async function commitAmend(
     clientName: challan.get('clientName') ?? null, gstMode: challan.get('gstMode'),
     issuedBy: opts.uid, issuedAt: dispatchedAt, lines: challanLines as any,
     notes: opts.notes !== undefined ? opts.notes : (invoice.get('notes') as string | null),
+    shipTo: opts.shipTo !== undefined ? opts.shipTo : ((invoice.get('shipTo') as any)?.address ?? null),
   })
   const t = invoiceTotals(snap.lines, snap.gstMode)
   invoice.set({
