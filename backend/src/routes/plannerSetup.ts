@@ -281,6 +281,27 @@ router.post('/rhythm', requireAuth, async (req, res) => {
     res.json(slotDto(await RhythmSlot.create({ ...s, orgId, updatedBy: res.locals.uid })))
   } catch (err) { console.error('[planner] slot create failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
 })
+// Copy every slot of one weekday to other weekdays (build Monday once, copy it to the rest of the week).
+// Adds by default; `replace` first clears the target days. Same people, hours, families and steps.
+router.post('/rhythm/copy-day', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const { from, to, replace } = req.body ?? {}
+  const day = (d: unknown) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6
+  if (!day(from) || !Array.isArray(to) || !to.length || to.length > 6 || !to.every(day) || to.includes(from) || typeof replace !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  const orgId = res.locals.orgId as string
+  try {
+    const src = await RhythmSlot.find({ orgId, weekday: from }).lean() as any[]
+    const targets = [...new Set(to as number[])]
+    if (replace) await RhythmSlot.deleteMany({ orgId, weekday: { $in: targets } })
+    const docs = targets.flatMap(weekday => src.map(s => ({
+      orgId, weekday, kind: s.kind, familyId: s.familyId ?? null, step: s.step ?? null, how: s.how ?? 'hand',
+      task: s.task ?? null, assignees: s.assignees ?? [], hours: s.hours, updatedBy: res.locals.uid,
+    })))
+    if (docs.length) await RhythmSlot.insertMany(docs)
+    res.json({ ok: true, copied: docs.length })
+  } catch (err) { console.error('[planner] copy day failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+
 router.put('/rhythm/:id', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   if (!isId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })

@@ -66,6 +66,9 @@ type Draft = Omit<RhythmSlot, 'id'> & { id?: string; team: string | null }
 function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [alsoOn, setAlsoOn] = useState<number[]>([])        // copy the slot being saved to these weekdays too
+  const [copyFrom, setCopyFrom] = useState<number | null>(null)  // the day whose 'Copy day to…' panel is open
+  useEffect(() => { setAlsoOn([]) }, [draft?.id, draft?.kind])
   const fam = (id: string | null) => data.families.find(f => f.id === id)
   const lanes = [...data.teams.map(t => ({ id: t.id as string | null, name: t.name })), ...(data.families.some(f => !f.teamId) ? [{ id: null, name: 'No team' }] : [])]
   const famsOf = (teamId: string | null) => data.families.filter(f => (f.teamId ?? null) === teamId)
@@ -84,7 +87,11 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     if (!draft) return
     const body = { weekday: draft.weekday, kind: draft.kind, familyId: draft.kind === 'work' ? draft.familyId : null, step: draft.kind === 'work' ? draft.step : null,
       how: draft.kind === 'work' ? draft.how : 'hand', task: draft.kind === 'routine' ? draft.task : null, assignees: draft.assignees, hours: draft.hours }
-    if (await run(() => (draft.id ? apiPut(`/planner/rhythm/${draft.id}`, body) : apiPost('/planner/rhythm', body)))) setDraft(null)
+    const copies = alsoOn.filter(d => d !== draft.weekday)
+    if (await run(async () => {
+      await (draft.id ? apiPut(`/planner/rhythm/${draft.id}`, body) : apiPost('/planner/rhythm', body))
+      for (const weekday of copies) await apiPost('/planner/rhythm', { ...body, weekday })
+    })) setDraft(null)
   }
   const remove = async () => { if (draft?.id && await run(() => apiDelete(`/planner/rhythm/${draft.id}`))) setDraft(null) }
 
@@ -108,12 +115,18 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   )
   return (
     <div className="flex flex-col gap-3">
-      {draft && <SlotEditor data={data} draft={draft} setDraft={setDraft} onSave={() => void save()} onRemove={draft.id ? () => void remove() : undefined} onCancel={() => setDraft(null)} />}
+      {draft && <SlotEditor data={data} draft={draft} setDraft={setDraft} alsoOn={alsoOn} setAlsoOn={setAlsoOn} onSave={() => void save()} onRemove={draft.id ? () => void remove() : undefined} onCancel={() => setDraft(null)} />}
       <div className="overflow-x-auto rounded-2xl border border-line bg-surface p-3 backdrop-blur-lg">
         <div className="grid min-w-[1050px] grid-cols-7 gap-2">
           {DAY_ORDER.map(wd => (
             <div key={wd} className="flex min-w-0 flex-col gap-1.5">
-              <h3 className="border-b border-line pb-1 text-center font-display text-sm font-bold">{WEEKDAY[wd]}</h3>
+              <div className="flex items-center justify-between gap-1 border-b border-line pb-1">
+                <h3 className="font-display text-sm font-bold">{WEEKDAY[wd]}</h3>
+                {data.rhythm.some(s => s.weekday === wd) && (
+                  <button type="button" className="text-[11px] font-bold text-accent-ink underline decoration-line underline-offset-2" onClick={() => setCopyFrom(copyFrom === wd ? null : wd)}>Copy day to…</button>
+                )}
+              </div>
+              {copyFrom === wd && <CopyDay from={wd} onDone={() => setCopyFrom(null)} run={run} />}
               {lanes.map(l => {
                 const off = l.id !== null && (data.teams.find(t => t.id === l.id)?.hours[wd] ?? 0) === 0
                 const slots = data.rhythm.filter(s => s.kind === 'work' && s.weekday === wd && (fam(s.familyId)?.teamId ?? null) === l.id)
@@ -149,8 +162,9 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   )
 }
 
-function SlotEditor({ data, draft, setDraft, onSave, onRemove, onCancel }: {
-  data: SetupResponse; draft: Draft; setDraft: (d: Draft) => void; onSave: () => void; onRemove?: () => void; onCancel: () => void
+function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove, onCancel }: {
+  data: SetupResponse; draft: Draft; setDraft: (d: Draft) => void; alsoOn: number[]; setAlsoOn: (d: number[]) => void
+  onSave: () => void; onRemove?: () => void; onCancel: () => void
 }) {
   const f = data.families.find(x => x.id === draft.familyId)
   const steps: Step[] = f ? [...f.steps, 'filling_casing'] : ['filling_casing']
@@ -216,11 +230,44 @@ function SlotEditor({ data, draft, setDraft, onSave, onRemove, onCancel }: {
           : draft.how === 'small' ? 'Machine hours; the people run the machine that long. At most the daily maximum goes on the machine; the rest needs a by-hand filling slot the same day.'
           : 'Machine hours; the people tend the FFS that long. Products packed from film fill at the automatic speed, pre-made pouches at the semi-automatic speed, and each product switch costs the changeover time.'}
       </p>
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+        <span className={eyebrow}>{draft.id ? 'Also copy to' : 'Also add on'}</span>
+        {DAY_ORDER.filter(d => d !== draft.weekday).map(d => (
+          <label key={d} className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 font-bold ${alsoOn.includes(d) ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-ink-soft'}`}>
+            <input type="checkbox" className="accent-accent" checked={alsoOn.includes(d)} onChange={e => setAlsoOn(e.target.checked ? [...alsoOn, d] : alsoOn.filter(x => x !== d))} /> {WEEKDAY[d]}
+          </label>
+        ))}
+        <button type="button" className="ml-1 text-accent-ink underline" onClick={() => setAlsoOn(DAY_ORDER.filter(d => d !== draft.weekday && d !== 0))}>Mon–Sat</button>
+      </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="submit" className={btnPrimary} disabled={draft.kind === 'routine' ? !draft.task?.trim() : !draft.familyId}>{draft.id ? 'Save' : 'Add'}</button>
+        <button type="submit" className={btnPrimary} disabled={draft.kind === 'routine' ? !draft.task?.trim() : !draft.familyId}>{draft.id ? 'Save' : 'Add'}{alsoOn.filter(d => d !== draft.weekday).length ? ` + ${alsoOn.filter(d => d !== draft.weekday).length} cop${alsoOn.filter(d => d !== draft.weekday).length > 1 ? 'ies' : 'y'}` : ''}</button>
         <button type="button" className={btn} onClick={onCancel}>Cancel</button>
         {onRemove && <button type="button" className={`${btn} ml-auto text-bad`} onClick={onRemove}>Remove</button>}
       </div>
     </form>
+  )
+}
+
+// Copy one weekday's whole rhythm to other weekdays. Adds to what is there unless "replace" is ticked.
+function CopyDay({ from, onDone, run }: { from: number; onDone: () => void; run: (fn: () => Promise<unknown>) => Promise<boolean> }) {
+  const [to, setTo] = useState<number[]>([])
+  const [replace, setReplace] = useState(false)
+  return (
+    <div className="flex flex-col gap-1.5 rounded-xl border border-accent bg-surface-solid p-2 text-[11px] shadow-lg">
+      <span className="font-bold">Copy {WEEKDAY[from]} to:</span>
+      <div className="flex flex-wrap gap-1">
+        {DAY_ORDER.filter(d => d !== from).map(d => (
+          <label key={d} className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-1.5 py-0.5 font-bold ${to.includes(d) ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-ink-soft'}`}>
+            <input type="checkbox" className="accent-accent" checked={to.includes(d)} onChange={e => setTo(e.target.checked ? [...to, d] : to.filter(x => x !== d))} /> {WEEKDAY[d]}
+          </label>
+        ))}
+      </div>
+      <label className="inline-flex items-center gap-1 text-ink-soft"><input type="checkbox" className="accent-accent" checked={replace} onChange={e => setReplace(e.target.checked)} /> Replace what those days have</label>
+      <div className="flex gap-1.5">
+        <button type="button" className={`${btnPrimary} px-3 py-1 text-[11px]`} disabled={!to.length}
+          onClick={() => void run(() => apiPost('/planner/rhythm/copy-day', { from, to, replace })).then(ok => { if (ok) onDone() })}>Copy</button>
+        <button type="button" className={`${btn} px-3 py-1 text-[11px]`} onClick={onDone}>Cancel</button>
+      </div>
+    </div>
   )
 }

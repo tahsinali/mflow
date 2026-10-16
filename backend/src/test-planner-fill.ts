@@ -150,3 +150,15 @@ test('packing per client: setup lists it; the planner route flips it like SKU Ca
   expect((await sup.put('/api/planner/products/MS-A/packing').send({ clientGstin: 'NOPE', onRolls: true })).status).toBe(404)
   expectDenied(await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).put('/api/planner/products/MS-A/packing').send({ clientGstin: 'FC', onRolls: false }))
 })
+
+test('rhythm copy-day: adds by default, replace clears the targets first', async () => {
+  await seed()
+  const sup = as({ roles: ['supervisor'], orgId: ORG, uid: 'sup' })
+  // Thu (4) has 2 slots from the seed; Fri (5) has the stock count.
+  expect((await sup.post('/api/planner/rhythm/copy-day').send({ from: 4, to: [5, 6], replace: false })).body.copied).toBe(4)
+  expect(await RhythmSlot.countDocuments({ orgId: ORG, weekday: 5 })).toBe(3)
+  expect((await sup.post('/api/planner/rhythm/copy-day').send({ from: 4, to: [5], replace: true })).body.copied).toBe(2)
+  expect(await RhythmSlot.countDocuments({ orgId: ORG, weekday: 5 })).toBe(2)
+  expect((await sup.post('/api/planner/rhythm/copy-day').send({ from: 4, to: [4], replace: false })).status).toBe(400)
+  expectDenied(await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).post('/api/planner/rhythm/copy-day').send({ from: 4, to: [5], replace: false }))
+})
