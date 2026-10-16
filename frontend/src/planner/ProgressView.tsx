@@ -51,7 +51,7 @@ export default function ProgressView({ today }: { today: string }) {
               <div className={card}><span className={eyebrow}>Lines counted</span><b className="block font-display text-2xl">{data.lines.counted} / {data.lines.total}</b>
                 <span className="text-xs text-ink-faint">{!data.lines.total ? 'nothing was planned' : data.lines.total - data.lines.counted ? `${data.lines.total - data.lines.counted} still to enter on the week board` : 'all in'}</span></div>
               <div className={card}><span className={eyebrow}>Packed vs plan</span><b className="block font-display text-2xl">{counted ? Math.round((packed / counted) * 100) : 0}%</b>
-                <span className="text-xs text-ink-faint">{n(packed)} of {n(counted)} counted ({n(planned)} planned)</span></div>
+                <span className="text-xs text-ink-faint">Filling: {n(packed)} packed of {n(counted)} planned on the lines counted so far{planned - counted > 0 ? ` · ${n(planned - counted)} more planned, not counted yet` : ''}</span></div>
               <div className={card}><span className={eyebrow}>Dispatched</span><b className="block font-display text-2xl">{n(shipped)}</b><span className="text-xs text-ink-faint">packs, from challans</span></div>
               <div className={card}><span className={eyebrow}>Orders at risk</span><b className={`block font-display text-2xl ${risk ? 'text-bad' : ''}`}>{risk}</b><span className="text-xs text-ink-faint">{unknown} can't tell yet</span></div>
             </div>
