@@ -129,3 +129,16 @@ test('hours: small machine limited by its rhythm hours, the rest by hand; prep s
     { ourSku: 'P', step: 'filling_casing', date: WED, plannedUnits: 960, assignees: [] },
   ], new Map([['P', q]]), [B])).toEqual([{ ourSku: 'P', step: 'mixing', units: 160, by: WED }])
 })
+
+test('hours: a machine run is shared by the people on it, changeovers too', async () => {
+  const { planHours } = await import('./services/plannerHours')
+  const F = fam('F', { filling: 'ffs' })
+  const a = { ourSku: 'A', familyId: 'F', packSizeGrams: 1000, onRolls: false }, b = { ourSku: 'B', familyId: 'F', packSizeGrams: 1000, onRolls: true }
+  const h = planHours([WED], [
+    { ourSku: 'A', step: 'filling_casing', date: WED, plannedUnits: 1500, assignees: ['m', 'n'] },   // 1,500 / 250 = 6 h
+    { ourSku: 'B', step: 'filling_casing', date: WED, plannedUnits: 600, assignees: ['m', 'n'] },    // 600 / 600 = 1 h
+  ], new Map([['A', a], ['B', b]]), [F], settings, [])
+  expect(h.ffs.hours[0]).toBe(7.5)                       // 6 + 1 + one 0.5 h changeover
+  expect(h.people.get('m')).toEqual([3.75])              // half of it each
+  expect(h.cells.get(`A|filling_casing|${WED}`)!.byPerson.get('n')).toBe(3)
+})

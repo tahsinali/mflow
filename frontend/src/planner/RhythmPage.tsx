@@ -103,7 +103,8 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   }
   const loadOn = (weekday: number) => {
     const by = new Map<string, number>()
-    for (const s of data.rhythm) if (s.weekday === weekday) for (const a of s.assignees) by.set(a, (by.get(a) ?? 0) + s.hours)
+    // Hand slots: the hours are each person's. Machine slots: machine hours, shared by the people on it.
+    for (const s of data.rhythm) if (s.weekday === weekday) for (const a of s.assignees) by.set(a, (by.get(a) ?? 0) + (s.how === 'hand' ? s.hours : s.hours / s.assignees.length))
     return [...by].sort((a, b) => personName(a[0], names).localeCompare(personName(b[0], names)))
   }
   const SlotButton = ({ s }: { s: RhythmSlot }) => (
@@ -227,8 +228,8 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
       <p className="mt-2 text-xs text-ink-faint">
         {draft.kind === 'routine' ? 'Prints on these people’s day sheets every week.'
           : draft.how === 'hand' ? 'Hours are each person’s. Fill from rhythm puts in as many packs as fit these hours, earliest due first; the rest shows as not filled in time.'
-          : draft.how === 'small' ? 'Machine hours; the people run the machine that long. At most the daily maximum goes on the machine; the rest needs a by-hand filling slot the same day.'
-          : 'Machine hours; the people tend the FFS that long. Products packed from film fill at the automatic speed, pre-made pouches at the semi-automatic speed, and each product switch costs the changeover time.'}
+          : draft.how === 'small' ? 'Machine hours, shared by the people on it (two people on 6 h = 3 h each). At most the daily maximum goes on the machine; the rest needs a by-hand filling slot the same day.'
+          : 'Machine hours, shared by the people on it (two people on 6 h = 3 h each). Products packed from film fill at the automatic speed, pre-made pouches at the semi-automatic speed, and each product switch costs the changeover time.'}
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
         <span className={eyebrow}>{draft.id ? 'Also copy to' : 'Also add on'}</span>

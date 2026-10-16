@@ -224,7 +224,7 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
             {!!c!.hours && date >= today && (
               <span className="text-[10px] font-medium text-ink-soft">
                 {c!.machine === 'small' && c!.handUnits ? `machine ${c!.machineUnits} + ${c!.handUnits} by hand · ` : c!.machine === 'ffs' ? 'FFS · ' : c!.machine === 'small' ? 'machine · ' : ''}
-                {fmtHours(c!.hours)} h{!c!.machine && c!.assignees.length > 1 ? ' each' : ''}
+                {fmtHours(c!.hours)} h{!c!.machine && c!.assignees.length > 1 ? ' each' : c!.machine && c!.assignees.length > 1 ? ` machine, ${fmtHours(c!.hours! / c!.assignees.length)} h each` : ''}
               </span>
             )}
             <span className="flex flex-wrap gap-0.5">
@@ -238,6 +238,10 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
     </td>
   )
 })
+
+// A machine runs as long as someone operates it (Tahsin 2026-10-16), so its day is 24 h; the people on it
+// are what limit it, and their hours are checked in their own rows.
+const MACHINE_DAY = 24
 
 const poTitle = (pos: string[]) => (pos.length ? `PO ${pos.join(', ')}` : 'No PO number')
 
@@ -323,12 +327,12 @@ function HoursBody({ hours, teams, buffers, families, dates, days, today, who }:
       {anyMachine.ffs || anyMachine.small ? head('Machines · one product at a time') : null}
       {anyMachine.ffs && (
         <tr><td className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid py-1.5 pl-6 pr-2 text-xs font-bold text-ink-soft">FFS</td>
-          {days.map(d => bar(at(hours.ffs.hours, d), 8, d,
+          {days.map(d => bar(at(hours.ffs.hours, d), MACHINE_DAY, d,
             at(hours.ffs.runs, d) > 0 && <span className="mt-0.5 block text-[10px] text-ink-faint">{at(hours.ffs.runs, d)} run{at(hours.ffs.runs, d) > 1 ? 's' : ''}{at(hours.ffs.changeovers, d) ? ` · ${at(hours.ffs.changeovers, d)} changeover${at(hours.ffs.changeovers, d) > 1 ? 's' : ''}` : ''}</span>))}</tr>
       )}
       {anyMachine.small && (
         <tr><td className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid py-1.5 pl-6 pr-2 text-xs font-bold text-ink-soft">Small machine</td>
-          {days.map(d => bar(at(hours.small.hours, d), 8, d,
+          {days.map(d => bar(at(hours.small.hours, d), MACHINE_DAY, d,
             at(hours.small.units, d) > 0 && <span className="mt-0.5 block text-[10px] text-ink-faint">{at(hours.small.units, d).toLocaleString('en-IN')} / {hours.small.dailyMax.toLocaleString('en-IN')} packs</span>))}</tr>
       )}
       {groups.map(g => {
