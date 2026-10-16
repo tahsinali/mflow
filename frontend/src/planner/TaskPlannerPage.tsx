@@ -7,7 +7,8 @@ import CellEditor from './CellEditor'
 import SelectionBar from './SelectionBar'
 import CopyWeek from './CopyWeek'
 import DaySheet from './DaySheet'
-import WallChart from './WallChart'
+import WeekBoard, { type DoneEntry } from './WeekBoard'
+import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
 import { STEP_LABEL, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
@@ -40,7 +41,7 @@ export default function TaskPlannerPage() {
   const [toast, setToast] = useState<string | null>(null)
   const [toastUndo, setToastUndo] = useState(false)
   const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
-  const [tab, setTab] = useState<'grid' | 'sheet' | 'wall'>('grid')
+  const [tab, setTab] = useState<'grid' | 'sheet' | 'board' | 'progress'>('grid')
   const [filling, setFilling] = useState(false)
   const [taskEdit, setTaskEdit] = useState<{ date: string; task: PlanTask | null } | null>(null)
   const [sheetDate, setSheetDate] = useState<string | null>(null)
@@ -326,6 +327,19 @@ export default function TaskPlannerPage() {
     setTaskEdit(null)
     try { await apiDelete(`/planner/tasks/${id}`); await reload() } catch (e) { setErr(errorText(e)) }
   }
+  // Counts from the week board: actuals only, same cells as the grid. A refused one (e.g. a step no longer
+  // done) reloads to show what the server kept.
+  const saveDone = async (entries: DoneEntry[]) => {
+    try {
+      showNow(entries.map(e => ({ ...e })))
+      const r = await queueSave(() => apiPost<{ applied: number; skipped: unknown[] }>('/planner/cells/done', { cells: entries }))
+      if (r.skipped.length) say(`${r.skipped.length} count${r.skipped.length > 1 ? 's' : ''} refused`)
+      await reload()
+    } catch (e) { setErr(errorText(e)); void reload() }
+  }
+  const taskDone = async (id: string, done: boolean) => {
+    try { await queueSave(() => apiPatch(`/planner/tasks/${id}/done`, { done })); await reload() } catch (e) { setErr(errorText(e)) }
+  }
   const onTaskOpen = useCallback((date: string, task: PlanTask | null) => setTaskEdit({ date, task }), [])
 
   const stepRef = useRef(toggleStep)
@@ -345,7 +359,7 @@ export default function TaskPlannerPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/task-planner/rhythm" className={btn}>Rhythm &amp; setup</Link>
-          <SegmentedControl options={[{ value: 'grid', label: 'Plan grid' }, { value: 'sheet', label: 'Day sheet' }, { value: 'wall', label: 'Wall chart' }]} value={tab}
+          <SegmentedControl options={[{ value: 'grid', label: 'Plan grid' }, { value: 'board', label: 'Week board' }, { value: 'sheet', label: 'Day sheet' }, { value: 'progress', label: 'Progress' }]} value={tab}
             onChange={v => { setTab(v); setEditing(null); setSelected(new Set()) }} />
         </div>
       </header>
@@ -408,7 +422,8 @@ export default function TaskPlannerPage() {
         </section>
       )}
 
-      {tab === 'wall' && <WallChart data={data} />}
+      {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} />}
+      {tab === 'progress' && <ProgressView today={data.today} />}
 
       {taskEdit && (
         <TaskEditor key={taskEdit.task?.id ?? `new-${taskEdit.date}`} date={taskEdit.date} task={taskEdit.task} people={data.people} guests={data.guests}

@@ -1,0 +1,322 @@
+<title>Planner Progress</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Manrope:wght@400;500;600;700&family=Roboto+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: three tabs over one week. Week board = entry by person (person × day); Plan grid = the same counts by product; Progress = yesterday + orders on track. Tokens mirror frontend/src/index.css. */
+:root {
+  --canvas: #eef0f6; --surface: #ffffff; --surface-alt: #f6f6fb;
+  --ink: #1b1b22; --ink-soft: #6a6b78; --ink-faint: #9a9aa8;
+  --line: rgba(40,40,60,.13); --line-soft: rgba(40,40,60,.07);
+  --accent: #7c4fe0; --accent-2: #d6478c; --accent-soft: #ece3ff; --accent-ink: #4a2e99;
+  --good: #1faa63; --good-soft: #dff5e7; --good-ink: #137346;
+  --warn: #d97a16; --warn-soft: #fcebd2;
+  --bad: #e13f56; --bad-soft: #fbe1e5;
+  --buffer: repeating-linear-gradient(135deg, rgba(124,79,224,.07) 0 8px, transparent 8px 16px);
+  --font-display: 'Outfit', system-ui, sans-serif;
+  --font-sans: 'Manrope', system-ui, sans-serif;
+  --font-mono: 'Roboto Mono', ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --canvas: #0b0b12; --surface: #16161d; --surface-alt: #1c1c25;
+  --ink: #f4f3fa; --ink-soft: #a8a6c0; --ink-faint: #6e6c87;
+  --line: rgba(255,255,255,.1); --line-soft: rgba(255,255,255,.055);
+  --accent: #a45cff; --accent-2: #ec4899; --accent-soft: rgba(164,92,255,.16); --accent-ink: #d7c2ff;
+  --good: #34c77b; --good-soft: rgba(52,199,123,.15); --good-ink: #7fe0ad;
+  --warn: #f0a04b; --warn-soft: rgba(240,160,75,.15);
+  --bad: #ff6b81; --bad-soft: rgba(255,107,129,.15);
+  --buffer: repeating-linear-gradient(135deg, rgba(164,92,255,.12) 0 8px, transparent 8px 16px);
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --canvas: #0b0b12; --surface: #16161d; --surface-alt: #1c1c25;
+  --ink: #f4f3fa; --ink-soft: #a8a6c0; --ink-faint: #6e6c87;
+  --line: rgba(255,255,255,.1); --line-soft: rgba(255,255,255,.055);
+  --accent: #a45cff; --accent-2: #ec4899; --accent-soft: rgba(164,92,255,.16); --accent-ink: #d7c2ff;
+  --good: #34c77b; --good-soft: rgba(52,199,123,.15); --good-ink: #7fe0ad;
+  --warn: #f0a04b; --warn-soft: rgba(240,160,75,.15);
+  --bad: #ff6b81; --bad-soft: rgba(255,107,129,.15);
+  --buffer: repeating-linear-gradient(135deg, rgba(164,92,255,.12) 0 8px, transparent 8px 16px);
+  color-scheme: dark; }
+
+body { background: var(--canvas); color: var(--ink); font-family: var(--font-sans); font-size: 13px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 48px; }
+.wrap { max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.note { font-size: 12px; color: var(--ink-soft); background: var(--surface-alt); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; }
+h1 { font: 700 20px var(--font-display); margin: 0; letter-spacing: -.02em; }
+h2 { font: 600 16px var(--font-display); margin: 0; }
+.sub { color: var(--ink-faint); font-size: 12px; margin-top: 2px; }
+.eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-faint); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+header.top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+.tabs { display: inline-flex; flex-wrap: wrap; background: var(--surface-alt); border-radius: 999px; padding: 4px; gap: 2px; }
+.tabs button { font: 700 12px var(--font-sans); border: 0; background: none; color: var(--ink-soft); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.btn { font: 700 12px var(--font-sans); border-radius: 999px; padding: 6px 14px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-soft); cursor: pointer; }
+.btn.sm { padding: 3px 9px; font-size: 11px; }
+.btn:hover { border-color: var(--accent); color: var(--ink); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+.pad { padding: 14px 16px; }
+.chip { font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 8px; white-space: nowrap; display: inline-block; }
+.chip.good { background: var(--good-soft); color: var(--good-ink); } .chip.warn { background: var(--warn-soft); color: var(--warn); }
+.chip.bad { background: var(--bad-soft); color: var(--bad); } .chip.idle { background: var(--surface-alt); color: var(--ink-soft); border: 1px dashed var(--line); }
+.scroll { overflow-x: auto; border-radius: 16px; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { border-bottom: 1px solid var(--line-soft); border-right: 1px solid var(--line-soft); padding: 6px 8px; text-align: left; vertical-align: top; }
+thead th { background: var(--surface); font-size: 12px; color: var(--ink-soft); font-weight: 600; border-bottom: 1px solid var(--line); }
+th.day { text-align: center; min-width: 190px; } th.day b { display: block; color: var(--ink); font: 600 15px var(--font-display); }
+th.today, td.today { background: color-mix(in srgb, var(--warn-soft) 45%, var(--surface)); }
+td.future { background: var(--surface-alt); }
+.stick { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 120px; }
+tr.team td { background: var(--surface-alt); font: 700 11px var(--font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-faint); border-top: 1px solid var(--line); }
+.pn { font: 600 14px var(--font-display); }
+.pn small { display: block; font: 500 11px var(--font-sans); color: var(--ink-faint); }
+.line { display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; border-radius: 8px; padding: 5px 6px; margin-bottom: 4px; border: 1px solid var(--line-soft); background: var(--surface); }
+.line .t { font-size: 11.5px; line-height: 1.3; }
+.line .t b { font-weight: 700; }
+.line .with { grid-column: 1 / -1; font-size: 10.5px; color: var(--accent-ink); }
+.line .ctl { display: flex; gap: 3px; align-items: center; }
+.line .ctl button { font: 700 11px var(--font-sans); width: 24px; height: 24px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; color: var(--ink-soft); }
+.line .ctl button.ok:hover, .line.s-done .ctl button.ok { background: var(--good); border-color: var(--good); color: #fff; }
+.line .ctl button.no:hover, .line.s-none .ctl button.no { background: var(--bad); border-color: var(--bad); color: #fff; }
+.line .ctl input { width: 52px; font: 500 12px var(--font-mono); border: 1px solid var(--line); border-radius: 7px; padding: 3px 5px; text-align: right; background: var(--surface); color: var(--ink); }
+.line.s-done { background: var(--good-soft); border-color: transparent; }
+.line.s-part { background: var(--warn-soft); border-color: transparent; }
+.line.s-none { background: var(--bad-soft); border-color: transparent; }
+.line.s-missing { border: 1px dashed var(--ink-faint); }
+.line.flash { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow .3s; }
+.line.order .t { font-weight: 700; } .line.routine .t { font-style: italic; }
+.dayfoot { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 2px; font-size: 10.5px; color: var(--ink-faint); }
+.future .line { opacity: .7; }
+.future .ctl { display: none !important; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11.5px; color: var(--ink-soft); }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.stat { padding: 12px 14px; }
+.stat b { display: block; font: 700 22px var(--font-display); }
+.num { text-align: right; font-family: var(--font-mono); }
+.gap.bad { color: var(--bad); font-weight: 700; } .gap.good { color: var(--good-ink); }
+.bar { height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; min-width: 90px; }
+.bar i { display: block; height: 100%; }
+.minicell { border-radius: 10px; padding: 6px 8px; font-size: 12px; background: var(--accent-soft); }
+.minicell b { font: 700 15px var(--font-mono); }
+.minicell.s-done { background: var(--good-soft); } .minicell.s-part { background: var(--warn-soft); } .minicell.s-none { background: var(--bad-soft); }
+.minicell.s-missing { background: var(--surface-alt); border: 1px dashed var(--ink-faint); }
+[hidden] { display: none !important; }
+</style>
+<div class="wrap">
+  <div class="note"><b>Mockup with example data.</b> Today is <b>Fri 16 Oct</b>. Wednesday is fully counted. Thursday (yesterday) is partly counted. Try ✓, ✗ or typing a number: the Plan grid and Progress tabs update from the same counts.</div>
+  <header class="top">
+    <div><h1>Task Planner</h1><div class="sub">Week of Wed 14 – Tue 20 Oct</div></div>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-v="board" aria-selected="true">Week board</button>
+      <button role="tab" data-v="grid" aria-selected="false">Plan grid</button>
+      <button role="tab" data-v="progress" aria-selected="false">Progress</button>
+    </div>
+  </header>
+
+  <section id="v-board" class="wrap" style="gap:12px">
+    <div class="row" style="justify-content:space-between">
+      <div class="sub" style="font-size:13px;color:var(--ink-soft)">Mark off what each person did, from their count sheet. <b>✓</b> = done as planned, a number = partly done, <b>✗</b> = not done. A task two people share is <b>one count</b>: it shows on both rows and updates on both.</div>
+      <div class="legend">
+        <span><i class="sw" style="background:var(--good-soft)"></i>Done</span><span><i class="sw" style="background:var(--warn-soft)"></i>Partly</span>
+        <span><i class="sw" style="background:var(--bad-soft)"></i>Not done</span><span><i class="sw" style="border:1px dashed var(--ink-faint)"></i>Not counted yet</span>
+      </div>
+    </div>
+    <div class="card scroll"><table id="board"></table></div>
+  </section>
+
+  <section id="v-grid" class="wrap" hidden>
+    <div class="sub" style="font-size:13px;color:var(--ink-soft)">The same counts by product: the plan grid's actuals. Nothing is entered twice.</div>
+    <div class="card scroll"><table id="grid"></table></div>
+  </section>
+
+  <section id="v-progress" class="wrap" hidden></section>
+</div>
+<script>
+const DAYS = ['Wed 14', 'Thu 15', 'Fri 16', 'Sat 17', 'Sun 18', 'Mon 19', 'Tue 20']
+const TODAY = 2, YDAY = 1
+const TEAMS = [['Small items', ['Shobha', 'Sangeeta', 'Laxmi']], ['Flours', ['Mithun', 'Bharat']]]
+const OFF = { Shobha: [4], Sangeeta: [4], Laxmi: [4] }   // Sunday off for small items
+// One line per planned cell. done: null = not counted yet; for routine / order tasks done is 1 (✓) or 0 (✗).
+let id = 0
+const L = (day, kind, product, step, planned, people, done = null, extra = '') => ({ id: ++id, day, kind, product, step, planned, people, done, extra })
+const LINES = [
+  L(0, 'work', 'Choco pancake 250 g', 'Filling', 1100, ['Shobha', 'Sangeeta'], 1100),
+  L(0, 'work', 'Classic pancake 250 g', 'Mixing', 800, ['Shobha'], 800),
+  L(0, 'work', 'Classic pancake 250 g', 'Stickering', 1000, ['Laxmi'], 1000),
+  L(0, 'work', 'Classic pancake 250 g', 'Batch-coding', 960, ['Laxmi'], 960),
+  L(0, 'order', null, 'ORDER Blueberry pancake pouches', 0, ['Laxmi'], 1),
+  L(0, 'work', 'Turmeric 100 g', 'Filling', 1500, ['Sangeeta'], 1500, 'small machine'),
+  L(0, 'work', 'Sharbati 5 kg · rolls', 'Filling', 1200, ['Mithun'], 1200, 'FFS · NOICE'),
+  L(0, 'work', 'Ragi 1 kg', 'Stickering', 750, ['Bharat'], 750),
+  L(1, 'work', 'Classic pancake 250 g', 'Filling', 960, ['Shobha', 'Sangeeta'], 820),
+  L(1, 'work', 'Classic pancake 250 g', 'Mixing', 800, ['Shobha'], 800),
+  L(1, 'work', 'Classic pancake 250 g', 'Stickering', 960, ['Laxmi'], null),
+  L(1, 'work', 'Classic pancake 250 g', 'Batch-coding', 960, ['Laxmi'], 900),
+  L(1, 'work', 'Turmeric 100 g', 'Stickering', 1000, ['Laxmi'], 0),
+  L(1, 'work', 'Turmeric 100 g', 'Filling', 1500, ['Sangeeta'], null, 'small machine'),
+  L(1, 'work', 'Sharbati 5 kg · rolls', 'Filling', 1200, ['Mithun'], 1050, 'FFS · NOICE'),
+  L(1, 'work', 'Ragi 1 kg', 'Filling', 750, ['Mithun'], 750, 'FFS · pouches'),
+  L(1, 'routine', null, 'Dispatch NOICE', 0, ['Bharat'], 1),
+  L(2, 'work', 'Classic pancake 250 g', 'Filling', 960, ['Shobha', 'Sangeeta']),
+  L(2, 'work', 'Classic pancake 250 g', 'Mixing', 800, ['Shobha']),
+  L(2, 'work', 'Ragi chilla 250 g', 'Stickering', 900, ['Laxmi']),
+  L(2, 'work', 'Sharbati 5 kg · rolls', 'Filling', 1200, ['Mithun'], null, 'FFS · NOICE'),
+  L(2, 'work', 'Classic pancake 250 g', 'Stickering', 960, ['Bharat']),
+  L(3, 'work', 'Ragi chilla 250 g', 'Filling', 900, ['Sangeeta']),
+  L(3, 'work', 'Turmeric 100 g', 'Filling', 1500, ['Shobha'], null, 'small machine'),
+  L(3, 'work', 'Turmeric 100 g', 'Filling', 600, ['Laxmi'], null, 'by hand'),
+  L(3, 'work', 'Turmeric 100 g', 'Stickering', 2100, ['Laxmi']),
+  L(3, 'routine', null, 'Stock count, small items', 0, ['Sangeeta']),
+  L(4, 'work', 'Sharbati 5 kg · rolls', 'Filling', 1500, ['Mithun'], null, 'FFS · NOICE'),
+  L(4, 'routine', null, 'Dispatch NOICE', 0, ['Bharat']),
+  L(5, 'work', 'Classic pancake 250 g', 'Filling', 960, ['Shobha', 'Sangeeta']),
+  L(6, 'routine', null, 'Dispatch FirstClub', 0, ['Sangeeta', 'Laxmi']),
+]
+// Dispatched per product per day, from challans.
+const SHIPPED = { 'Sharbati 5 kg · rolls': { 1: 1000 }, 'Choco pancake 250 g': {}, 'Classic pancake 250 g': {}, 'Turmeric 100 g': {}, 'Ragi 1 kg': {} }
+const ORDERS = [
+  { po: 'NOI-5521', client: 'NOICE', product: 'Sharbati 5 kg · rolls', due: 3, ordered: 3600 },
+  { po: 'BLK-77140', client: 'Blinkit', product: 'Choco pancake 250 g', due: 3, ordered: 1100 },
+  { po: 'HP-PO-3317', client: 'Hyperpure', product: 'Turmeric 100 g', due: 5, ordered: 4500 },
+  { po: 'FC-PO-24871', client: 'FirstClub', product: 'Classic pancake 250 g', due: 6, ordered: 2700 },
+  { po: 'FC-PO-24871', client: 'FirstClub', product: 'Ragi 1 kg', due: 6, ordered: 750 },
+]
+const fmt = n => n.toLocaleString('en-IN')
+const state = l => l.day > TODAY ? 'future' : l.done == null ? 'missing' : l.kind !== 'work' ? (l.done ? 'done' : 'none') : l.done >= l.planned ? 'done' : l.done === 0 ? 'none' : 'part'
+let flashId = null
+
+function lineHtml(l, who) {
+  const st = state(l)
+  const label = l.kind === 'work' ? `${l.step} · <b>${l.product}</b>${l.extra ? ` <span style="color:var(--ink-faint)">(${l.extra})</span>` : ''}` : l.step
+  const qty = l.kind === 'work' ? `<span class="num" style="font-size:11px">${l.done != null && st !== 'future' ? `${fmt(l.done)} / ` : ''}${fmt(l.planned)}</span>` : ''
+  const ctl = l.day > TODAY ? '' : `<span class="ctl">
+    <button class="ok" data-a="ok" data-id="${l.id}" title="Done${l.kind === 'work' ? ' as planned' : ''}">✓</button>
+    ${l.kind === 'work' ? `<input inputmode="numeric" data-a="n" data-id="${l.id}" placeholder="—" value="${l.done != null && l.done !== l.planned && l.done !== 0 ? l.done : ''}" aria-label="Partly done count">` : ''}
+    <button class="no" data-a="no" data-id="${l.id}" title="Not done">✗</button></span>`
+  const others = l.people.filter(p => p !== who)
+  return `<div class="line ${l.kind} s-${st} ${flashId === l.id ? 'flash' : ''}">
+    <span class="t">${label}<br>${qty}</span>${ctl}
+    ${others.length ? `<span class="with">↔ with ${others.join(', ')} · one count for both</span>` : ''}</div>`
+}
+
+function renderBoard() {
+  let h = `<thead><tr><th class="stick">Person</th>${DAYS.map((d, i) => `<th class="day ${i === TODAY ? 'today' : ''}"><b>${d}</b>${i === TODAY ? 'today' : i === YDAY ? 'yesterday' : i > TODAY ? 'planned' : ''}</th>`).join('')}</tr></thead><tbody>`
+  for (const [team, people] of TEAMS) {
+    h += `<tr class="team"><td class="stick">${team}</td>${DAYS.map(() => '<td></td>').join('')}</tr>`
+    for (const p of people) {
+      h += `<tr><td class="stick"><span class="pn">${p}</span></td>`
+      DAYS.forEach((_, i) => {
+        const ls = LINES.filter(l => l.day === i && l.people.includes(p))
+        const cls = i === TODAY ? 'today' : i > TODAY ? 'future' : ''
+        if (!ls.length) { h += `<td class="${cls}"><span class="sub">${OFF[p]?.includes(i) ? 'Off' : '—'}</span></td>`; return }
+        const open = ls.filter(l => l.done == null).length
+        h += `<td class="${cls}">${ls.map(l => lineHtml(l, p)).join('')}
+          ${i <= TODAY ? `<div class="dayfoot"><span>${open ? `${open} not counted` : 'all counted'}</span>${open ? `<button class="btn sm" data-a="all" data-p="${p}" data-d="${i}">✓ all as planned</button>` : ''}</div>` : ''}</td>`
+      })
+      h += '</tr>'
+    }
+  }
+  document.getElementById('board').innerHTML = h + '</tbody>'
+}
+
+function renderGrid() {
+  const products = [...new Set(LINES.filter(l => l.kind === 'work').map(l => l.product))]
+  let h = `<thead><tr><th class="stick">Product · step</th>${DAYS.slice(0, 4).map((d, i) => `<th class="day ${i === TODAY ? 'today' : ''}"><b>${d}</b></th>`).join('')}</tr></thead><tbody>`
+  for (const pr of products) {
+    h += `<tr class="team"><td class="stick" style="text-transform:none;font:600 14px var(--font-display);color:var(--ink);letter-spacing:0">${pr}</td>${DAYS.slice(0, 4).map(() => '<td></td>').join('')}</tr>`
+    for (const step of [...new Set(LINES.filter(l => l.product === pr).map(l => l.step))]) {
+      h += `<tr><td class="stick" style="padding-left:24px;color:var(--ink-soft)">${step}</td>${DAYS.slice(0, 4).map((_, i) => {
+        const ls = LINES.filter(l => l.product === pr && l.step === step && l.day === i)
+        if (!ls.length) return `<td class="${i === TODAY ? 'today' : ''}"></td>`
+        return `<td class="${i === TODAY ? 'today' : ''}">${ls.map(l => { const st = state(l)
+          return `<div class="minicell s-${st === 'future' ? 'plan' : st}"><b>${l.done != null ? fmt(l.done) : fmt(l.planned)}</b> ${l.done != null ? `/ ${fmt(l.planned)} done` : st === 'missing' ? 'done?' : 'planned'}<br><span style="font-size:11px;color:var(--ink-soft)">${l.people.join(', ')}</span></div>` }).join('')}</td>`
+      }).join('')}</tr>`
+    }
+  }
+  document.getElementById('grid').innerHTML = h + '</tbody>'
+}
+
+function orderStatus(o) {
+  const fills = LINES.filter(l => l.kind === 'work' && l.step === 'Filling' && l.product === o.product)
+  const packed = fills.filter(l => l.day <= TODAY && l.done != null).reduce((a, l) => a + l.done, 0)
+  const missing = fills.filter(l => l.day <= TODAY && l.day < TODAY && l.done == null)
+  const ahead = fills.filter(l => l.day <= o.due && (l.day >= TODAY && l.done == null)).reduce((a, l) => a + l.planned, 0)
+    + missing.reduce((a, l) => a + l.planned, 0)
+  const shipped = Object.values(SHIPPED[o.product] ?? {}).reduce((a, n) => a + n, 0)
+  const toPack = Math.max(0, o.ordered - packed)
+  let st, chip
+  if (toPack === 0) [st, chip] = [shipped >= o.ordered ? 'Dispatched' : 'Packed, ready to dispatch', 'good']
+  else if (missing.length) [st, chip] = [`Can't tell: ${missing.map(l => DAYS[l.day]).join(', ')} not counted`, 'idle']
+  else if (ahead >= toPack) [st, chip] = ['On track', 'good']
+  else [st, chip] = [`Short ${fmt(toPack - ahead)}: plan more before ${DAYS[o.due]}`, 'bad']
+  return { packed, shipped, toPack, ahead, st, chip }
+}
+
+function renderProgress() {
+  const y = LINES.filter(l => l.day === YDAY)
+  const work = y.filter(l => l.kind === 'work')
+  const counted = y.filter(l => l.done != null).length
+  const fillY = work.filter(l => l.step === 'Filling')
+  const plannedF = fillY.reduce((a, l) => a + l.planned, 0), packedF = fillY.filter(l => l.done != null).reduce((a, l) => a + l.done, 0)
+  const countedPlan = fillY.filter(l => l.done != null).reduce((a, l) => a + l.planned, 0)
+  const shippedY = Object.values(SHIPPED).reduce((a, m) => a + (m[YDAY] ?? 0), 0)
+  const products = [...new Set(fillY.map(l => l.product))]
+  const orders = ORDERS.map(o => ({ ...o, ...orderStatus(o) }))
+  document.getElementById('v-progress').innerHTML = `
+    <div class="row" style="justify-content:space-between"><h2>Yesterday · Thu 15 Oct</h2><div class="tabs"><button aria-selected="true">Yesterday</button><button aria-selected="false">Last 7 days</button></div></div>
+    <div class="summary">
+      <div class="card stat"><span class="eyebrow">Lines counted</span><b>${counted} / ${y.length}</b><span class="sub">${y.length - counted ? `${y.length - counted} still to enter` : 'all in'}</span></div>
+      <div class="card stat"><span class="eyebrow">Packed vs plan</span><b>${countedPlan ? Math.round(packedF / countedPlan * 100) : 0}%</b><span class="sub">${fmt(packedF)} of ${fmt(countedPlan)} counted (${fmt(plannedF)} planned)</span></div>
+      <div class="card stat"><span class="eyebrow">Dispatched</span><b>${fmt(shippedY)}</b><span class="sub">packs, from challans</span></div>
+      <div class="card stat"><span class="eyebrow">Orders at risk</span><b>${orders.filter(o => o.chip === 'bad').length}</b><span class="sub">${orders.filter(o => o.chip === 'idle').length} can't tell yet</span></div>
+    </div>
+    <div class="card pad">
+      <h2>Packed and dispatched yesterday</h2>
+      <div class="sub">Packed = filling counts from the week board. Dispatched = challans. NOICE is its own row because it is packed from rolls; pouch products are shared by clients, so dispatch shows the client.</div>
+      <div class="scroll" style="margin-top:8px"><table>
+        <thead><tr><th>Product</th><th class="num">Planned</th><th class="num">Packed</th><th class="num">Gap</th><th></th><th class="num">Dispatched</th></tr></thead>
+        <tbody>${products.map(pr => {
+          const ls = fillY.filter(l => l.product === pr), pl = ls.reduce((a, l) => a + l.planned, 0)
+          const notCounted = ls.some(l => l.done == null), pk = ls.reduce((a, l) => a + (l.done ?? 0), 0), gap = pk - pl
+          const ship = SHIPPED[pr]?.[YDAY] ?? 0
+          return `<tr><td><b>${pr}</b></td><td class="num">${fmt(pl)}</td><td class="num">${notCounted ? '<span class="chip idle">not counted</span>' : fmt(pk)}</td>
+            <td class="num gap ${notCounted ? '' : gap < 0 ? 'bad' : 'good'}">${notCounted ? '' : gap < 0 ? fmt(gap) : '✓'}</td>
+            <td><div class="bar"><i style="width:${notCounted ? 0 : Math.min(100, pk / pl * 100)}%;background:${gap < 0 ? 'var(--warn)' : 'var(--good)'}"></i></div></td>
+            <td class="num">${ship ? `${fmt(ship)} <span class="sub">${pr.includes('rolls') ? 'NOICE' : ''}</span>` : '—'}</td></tr>`
+        }).join('')}</tbody></table></div>
+    </div>
+    <div class="card pad">
+      <h2>Open orders: on track?</h2>
+      <div class="sub">Still to pack vs what is planned before the due date. A day with no counts makes the answer unknown, so it says so instead of guessing.</div>
+      <div class="scroll" style="margin-top:8px"><table>
+        <thead><tr><th>PO</th><th>Client</th><th>Product</th><th>Due</th><th class="num">Ordered</th><th class="num">Packed</th><th class="num">Dispatched</th><th class="num">Still to pack</th><th class="num">Planned before due</th><th>Status</th></tr></thead>
+        <tbody>${orders.map(o => `<tr><td class="mono" style="font-family:var(--font-mono)">${o.po}</td><td>${o.client}</td><td>${o.product}</td><td>${DAYS[o.due]}</td>
+          <td class="num">${fmt(o.ordered)}</td><td class="num">${fmt(o.packed)}</td><td class="num">${fmt(o.shipped)}</td><td class="num">${fmt(o.toPack)}</td><td class="num">${fmt(o.ahead)}</td>
+          <td><span class="chip ${o.chip}">${o.st}</span></td></tr>`).join('')}</tbody></table></div>
+    </div>`
+}
+
+function renderAll() { renderBoard(); renderGrid(); renderProgress() }
+function setDone(lid, v) { const l = LINES.find(x => x.id === lid); l.done = v; flashId = lid; renderAll(); setTimeout(() => { flashId = null; document.querySelectorAll('.flash').forEach(e => e.classList.remove('flash')) }, 900) }
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]')
+  if (b && b.tagName === 'BUTTON') {
+    const l = LINES.find(x => x.id === +b.dataset.id)
+    if (b.dataset.a === 'ok') setDone(l.id, l.kind === 'work' ? l.planned : 1)
+    if (b.dataset.a === 'no') setDone(l.id, 0)
+    if (b.dataset.a === 'all') { for (const x of LINES) if (x.day === +b.dataset.d && x.people.includes(b.dataset.p) && x.done == null) x.done = x.kind === 'work' ? x.planned : 1; renderAll() }
+  }
+  const tab = e.target.closest('[role=tab]')
+  if (tab) {
+    document.querySelectorAll('[role=tab]').forEach(t => t.setAttribute('aria-selected', t === tab))
+    for (const v of ['board', 'grid', 'progress']) document.getElementById('v-' + v).hidden = v !== tab.dataset.v
+  }
+})
+document.addEventListener('change', e => {
+  if (e.target.dataset?.a !== 'n') return
+  const n = Math.max(0, Math.round(Number(e.target.value.replace(/,/g, '')) || 0))
+  if (e.target.value.trim() !== '') setDone(+e.target.dataset.id, n)
+})
+renderAll()
+</script>

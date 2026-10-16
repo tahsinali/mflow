@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPatch, apiPost } from '../api/client'
+import { apiGet, apiPatch } from '../api/client'
 import { STEP_LABEL, type DaySheetPerson, type DayTask } from './types'
 import { fmtDayMonth } from './dates'
 import { errorText, fmtHours } from './view'
@@ -17,15 +17,12 @@ const cellId = (t: DayTask) => `${t.ourSku}|${t.step}|${t.date}`
 // The same plan read by person, printed as the daily count sheet: each line has a tick box, the planned count,
 // a blank for the count done and the estimated hours; routine tasks and material orders follow. Everyone shows
 // on screen; people with no work don't print, and neither do people unticked here.
-// "Enter counts" turns the Done blanks into inputs, to type back what came in on paper at the end of the shift.
+// Counts come back on the week board, not here.
 export default function DaySheet({ dates, today, date, onDate }: Props) {
   const [people, setPeople] = useState<DaySheetPerson[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [msg, setMsg] = useState<string | null>(null)
   // Kept as the people LEFT OUT, so a new day (or a newly planned person) prints by default.
   const [skipped, setSkipped] = useState<Set<string>>(new Set())
-  const [entering, setEntering] = useState(false)
-  const [counts, setCounts] = useState<Record<string, string>>({})
   const [n, setN] = useState(0)   // reload trigger
   useEffect(() => {
     let live = true
@@ -35,27 +32,12 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
       .catch(() => { if (live) setErr('Could not load the day sheet.') })
     return () => { live = false }
   }, [date, n])
-  useEffect(() => { setEntering(false); setCounts({}) }, [date])
   const options = dates.includes(date) ? dates : [date, ...dates]
   const has = (p: DaySheetPerson) => p.tasks.length + p.other.length > 0
   const working = people?.filter(has) ?? []
   const printing = working.filter(p => !skipped.has(p.userId)).length
   const toggle = (id: string, on: boolean) => setSkipped(s => { const x = new Set(s); if (on) x.delete(id); else x.add(id); return x })
-  const canCount = date <= today
 
-  const saveCounts = async () => {
-    const seen = new Set<string>()
-    const cells = Object.entries(counts).filter(([k, v]) => v.trim() !== '' && !seen.has(k) && seen.add(k)).map(([k, v]) => {
-      const [ourSku, step, d] = [k.slice(0, k.indexOf('|')), k.slice(k.indexOf('|') + 1, k.lastIndexOf('|')), k.slice(k.lastIndexOf('|') + 1)]
-      return { ourSku, step, date: d, doneUnits: Math.max(0, Math.round(Number(v.replace(/,/g, '')) || 0)) }
-    })
-    if (!cells.length) { setEntering(false); return }
-    try {
-      const r = await apiPost<{ applied: number; skipped: unknown[] }>('/planner/cells/done', { cells })
-      setMsg(`Saved ${r.applied} count${r.applied === 1 ? '' : 's'}${r.skipped.length ? ` · ${r.skipped.length} refused` : ''}`)
-      setEntering(false); setCounts({}); setN(x => x + 1)
-    } catch (e) { setErr(errorText(e)) }
-  }
   const tickTask = async (id: string, done: boolean) => {
     try { await apiPatch(`/planner/tasks/${id}/done`, { done }); setN(x => x + 1) } catch (e) { setErr(errorText(e)) }
   }
@@ -78,14 +60,10 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
           <select className={field} aria-label="Day" value={date} onChange={e => onDate(e.target.value)}>
             {options.map(d => <option key={d} value={d}>{fmtDayMonth(d)}{d === today ? ' (today)' : ''}</option>)}
           </select>
-          {canCount && (entering
-            ? <><button type="button" className={btnPrimary} onClick={() => void saveCounts()}>Save counts</button><button type="button" className={btn} onClick={() => { setEntering(false); setCounts({}) }}>Cancel</button></>
-            : <button type="button" className={btn} onClick={() => setEntering(true)}>Enter counts</button>)}
           <button type="button" className={btnPrimary} disabled={working.length > 0 && printing === 0} onClick={() => window.print()}>Print day sheet</button>
         </div>
       </div>
       {err && <p className="mt-2 text-xs text-bad">{err}</p>}
-      {msg && <p role="status" className="mt-2 text-xs text-good-ink">{msg}</p>}
       {!people && !err && <p className="mt-3 text-sm text-ink-soft">Loading…</p>}
       <div className="mt-3.5 grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3.5">
         {people?.map(p => {
@@ -112,10 +90,7 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
                       <td className="py-1 pr-1">{STEP_LABEL[t.step]} · <b>{t.displayName}</b>{t.with.length ? <span className="block text-[11px] text-ink-soft print:text-black">with {t.with.join(', ')}</span> : null}</td>
                       <td className="py-1 text-right font-mono font-bold">{t.plannedUnits.toLocaleString('en-IN')}</td>
                       <td className="py-1 pl-1 text-right">
-                        {entering
-                          ? <input inputMode="numeric" aria-label={`Done, ${t.displayName} ${STEP_LABEL[t.step]}`} className={`${field} w-16 px-1.5 text-right font-mono`}
-                              value={counts[cellId(t)] ?? (t.doneUnits != null ? String(t.doneUnits) : '')} onChange={e => setCounts(c => ({ ...c, [cellId(t)]: e.target.value }))} />
-                          : t.doneUnits != null ? <span className="font-mono">{t.doneUnits.toLocaleString('en-IN')}</span>
+                        {t.doneUnits != null ? <span className="font-mono">{t.doneUnits.toLocaleString('en-IN')}</span>
                           : <span className="inline-block h-4 w-14 border-b border-ink print:border-black" />}
                       </td>
                       <td className="w-9 py-1 pl-1.5 text-right font-mono text-ink-soft print:text-black">{t.hours ? fmtHours(t.hours) : ''}</td>

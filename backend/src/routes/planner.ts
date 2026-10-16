@@ -7,6 +7,7 @@ import { shiftDate } from '../services/attendanceCalendar'
 import { buildPlanner, buildDaySheet, plannerToday } from '../services/plannerBoard'
 import { parsePatch, applyPatches, copyWeek, MAX_BATCH, type PatchError } from '../services/plannerCells'
 import { runFill } from '../services/plannerFill'
+import { buildProgress } from '../services/plannerProgress'
 import PlanTask from '../models/PlanTask'
 import PlannerFamily from '../models/PlannerFamily'
 import mongoose from 'mongoose'
@@ -216,6 +217,19 @@ router.post('/families/:id/material', requireAuth, async (req, res) => {
     const t = await PlanTask.create({ ...key, date: today, task: label, assignees: buyer ? [buyer] : [], hours: 0.5, neededBy, updatedBy: res.locals.uid })
     res.json({ ok: true, task: taskDto(t) })
   } catch (err) { console.error('[planner] material box failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
+})
+
+// Progress: packed vs planned and dispatched over [from, to] (default yesterday), and open orders on track.
+router.get('/progress', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const { from, to } = req.query
+  if ((from !== undefined && !isDateKey(from)) || (to !== undefined && !isDateKey(to))) return res.status(400).json({ error: 'invalid_date' })
+  try {
+    const { today } = await plannerToday(res.locals.orgId)
+    const f = (from as string | undefined) ?? shiftDate(today, -1), t = (to as string | undefined) ?? f
+    if (t < f || daysBetween(f, t) > 31) return res.status(400).json({ error: 'invalid_date' })
+    res.json(await buildProgress(res.locals.orgId, f, t))
+  } catch (err) { console.error('[planner] progress failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 
 router.get('/day-sheet', requireAuth, async (req, res) => {

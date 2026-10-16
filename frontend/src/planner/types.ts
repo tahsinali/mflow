@@ -57,3 +57,9 @@ export interface SetupProduct { ourSku: string; displayName: string; familyId: s
 export interface SetupResponse { families: Family[]; teams: Team[]; settings: PlannerSettings; rhythm: RhythmSlot[]; products: SetupProduct[]; people: Person[]; guests: string[]; hr: Record<string, { dailyHours: number; weeklyOffDay: number | null }> }
 export const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const FILLING_LABEL: Record<Filling, string> = { hand: 'By hand', ffs: 'FFS machine', small: 'Small machine' }
+
+// ---- Progress (backend services/plannerProgress.ts) ---------------------------------------------------
+export type OrderStatus = 'ready' | 'unknown' | 'on_track' | 'short'
+export interface ProgressProduct { ourSku: string; displayName: string; familyId: string | null; planned: number; packed: number; notCounted: number; dispatched: { brand: string; units: number }[] }
+export interface ProgressOrder { key: string; due: string; remaining: number; dispatched: number; packed: number; toPack: number; plannedAhead: number; status: OrderStatus; short: number; missing: string[]; ourSku: string; displayName: string; brand: string; poNumbers: string[] }
+export interface ProgressResponse { from: string; to: string; today: string; lines: { total: number; counted: number }; products: ProgressProduct[]; orders: ProgressOrder[] }

@@ -1,0 +1,155 @@
+import { useMemo, useState } from 'react'
+import { STEP_LABEL, type PlannerResponse, type Step } from './types'
+import { fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
+import { fmtHours, personName } from './view'
+import { btn, btnPrimary } from './ui'
+
+// The week by person: on screen, where the day sheets' counts are ticked off; printed, the wall chart.
+// Each line is one planned cell or task. A cell two people share is ONE count — it shows on both rows and a
+// change on either updates both, and the plan grid's actual (it is the same PlanCell).
+//   ✓ = done as planned · a number = partly done · ✗ = not done. Today and earlier only.
+export interface DoneEntry { ourSku: string; step: Step; date: string; doneUnits: number }
+type Line =
+  | { kind: 'work'; key: string; ourSku: string; step: Step; date: string; label: string; planned: number; done: number | null; people: string[]; hours: number }
+  | { kind: 'routine' | 'order'; key: string; id: string; date: string; label: string; done: boolean; people: string[]; hours: number }
+
+export default function WeekBoard({ data, onDone, onTaskDone }: {
+  data: PlannerResponse
+  onDone: (entries: DoneEntry[]) => Promise<void>
+  onTaskDone: (id: string, done: boolean) => Promise<void>
+}) {
+  const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
+  const who = (u: string) => personName(u, names)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [typed, setTyped] = useState<Record<string, string>>({})
+
+  const lines = useMemo(() => {
+    const out: Line[] = []
+    for (const r of data.products) for (const s of r.steps) if (s.on) for (const c of s.cells)
+      if (c.plannedUnits > 0 && c.assignees.length)
+        out.push({ kind: 'work', key: `${r.ourSku}|${s.step}|${c.date}`, ourSku: r.ourSku, step: s.step, date: c.date, label: `${STEP_LABEL[s.step]} · ${r.displayName}`, planned: c.plannedUnits, done: c.doneUnits, people: c.assignees, hours: c.hours ?? 0 })
+    for (const t of data.tasks) if (t.assignees.length)
+      out.push({ kind: t.kind, key: t.id, id: t.id, date: t.date, label: t.task, done: t.done, people: t.assignees, hours: t.hours })
+    return out
+  }, [data])
+  const of = (person: string, d: string) => lines.filter(l => l.date === d && l.people.includes(person))
+  const busyPeople = new Set(lines.flatMap(l => l.people))
+  const groups = [
+    ...data.teams.map(t => ({ id: t.id as string | null, name: t.name, ids: t.members })),
+    { id: null, name: 'Others', ids: [...busyPeople].filter(u => !data.teams.some(t => t.members.includes(u))) },
+  ].filter(g => g.ids.length)
+  const capOf = (id: string, d: string) => data.hours.people.find(p => p.id === id)?.cap[data.dates.indexOf(d)] ?? 8
+  const hoursOf = (id: string, d: string) => data.hours.people.find(p => p.id === id)?.hours[data.dates.indexOf(d)] ?? 0
+  const isBuffer = (teamId: string | null, d: string) => !!teamId && data.buffer.teamId === teamId && data.buffer.weekday === new Date(`${d}T00:00:00Z`).getUTCDay()
+
+  const run = async (key: string, fn: () => Promise<void>) => { setBusy(key); try { await fn() } finally { setBusy(null) } }
+  const setWork = (l: Extract<Line, { kind: 'work' }>, doneUnits: number) => run(l.key, async () => {
+    await onDone([{ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits }])
+    setTyped(t => { const n = { ...t }; delete n[l.key]; return n })
+  })
+  const allAsPlanned = (person: string, d: string) => run(`${person}|${d}`, async () => {
+    const open = of(person, d).filter(l => (l.kind === 'work' ? l.done == null : !l.done))
+    const work = open.filter((l): l is Extract<Line, { kind: 'work' }> => l.kind === 'work')
+    if (work.length) await onDone(work.map(l => ({ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits: l.planned })))
+    for (const t of open) if (t.kind !== 'work') await onTaskDone(t.id, true)
+  })
+  const tone = (l: Line) => {
+    if (l.date > data.today) return 'border-line bg-surface-solid'
+    if (l.kind === 'work') return l.done == null ? 'border-dashed border-ink-faint bg-surface-solid' : l.done >= l.planned ? 'border-transparent bg-good-soft' : l.done === 0 ? 'border-transparent bg-bad-soft' : 'border-transparent bg-warn-soft'
+    return l.done ? 'border-transparent bg-good-soft' : 'border-dashed border-ink-faint bg-surface-solid'
+  }
+  const ctl = 'h-6 w-6 rounded-md border border-line text-[11px] font-bold disabled:opacity-40'
+
+  return (
+    <section>
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-2 print:hidden">
+        <p className="max-w-3xl text-xs text-ink-faint">
+          Tick off each person’s day from their count sheet: <b>✓</b> done as planned, a number if partly done, <b>✗</b> not done.
+          A task two people share is one count: it shows on both rows. Counts go straight into the plan grid. Printed, this is the wall chart.
+        </p>
+        <button type="button" className={btnPrimary} onClick={() => window.print()}>Print wall chart</button>
+      </div>
+      <div className="overflow-x-auto rounded-2xl border border-line bg-surface-solid print:overflow-visible print:rounded-none print:border-0">
+        <div className="hidden items-baseline justify-between gap-2 border-b-2 border-black pb-1.5 print:flex">
+          <h2 className="font-display text-lg font-bold">Week plan · {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} {data.dates[6].slice(0, 4)}</h2>
+          <span className="text-[11px]">Bold = place an order that day · italic = routine task · numbers are packs</span>
+        </div>
+        <table className="w-full min-w-[1100px] table-fixed border-separate border-spacing-0 text-[11.5px] leading-snug print:min-w-0 print:border-collapse print:text-[10px]">
+          <thead><tr>
+            <th className="sticky left-0 z-10 w-28 border-b border-r border-line bg-surface-solid p-2 text-left text-[11px] font-bold uppercase tracking-wide text-ink-faint print:static print:border-neutral-400 print:bg-neutral-100">Person</th>
+            {data.dates.map(d => (
+              <th key={d} className={`border-b border-r border-line bg-surface-solid p-2 text-center print:border-neutral-400 print:bg-neutral-100 ${d === data.today ? 'text-warn' : 'text-ink'}`}>
+                <span className="text-[11px] font-bold uppercase tracking-wide">{fmtWeekday(d)}{d === data.today ? ' · today' : ''}</span>
+                <b className="block font-display text-sm">{fmtDateMonth(d)}</b>
+              </th>
+            ))}
+          </tr></thead>
+          <tbody>
+            {groups.map(g => [
+              <tr key={`g-${g.name}`}><td colSpan={8} className="border-b border-line bg-surface-alt px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-faint print:border-neutral-400 print:bg-neutral-200 print:text-black">{g.name}</td></tr>,
+              ...g.ids.map(id => (
+                <tr key={id}>
+                  <td className="sticky left-0 z-10 border-b border-r border-line bg-surface-solid p-2 align-top font-display text-[13px] font-bold print:static print:border-neutral-400">{who(id)}</td>
+                  {data.dates.map(d => {
+                    const ls = of(id, d)
+                    const off = !capOf(id, d) && !ls.length
+                    const open = ls.filter(l => (l.kind === 'work' ? l.done == null : !l.done)).length
+                    return (
+                      <td key={d} className={`border-b border-r border-line p-1.5 align-top print:border-neutral-400 ${off ? 'bg-surface-alt text-ink-faint' : d === data.today ? 'bg-warn-soft/30' : ''}`}>
+                        {off ? 'Off' : (
+                          <div className="flex flex-col gap-1">
+                            {ls.map(l => {
+                              const others = l.people.filter(p => p !== id)
+                              const past = l.date <= data.today
+                              return (
+                                <div key={l.key} className={`rounded-lg border px-1.5 py-1 ${tone(l)} print:border-0 print:bg-transparent print:p-0`}>
+                                  <div className={`${l.kind === 'order' ? 'font-bold' : l.kind === 'routine' ? 'italic' : ''}`}>
+                                    {l.label}
+                                    {l.kind === 'work' && <b className="font-mono"> {l.done != null && past ? `${l.done.toLocaleString('en-IN')} / ` : ''}{l.planned.toLocaleString('en-IN')}</b>}
+                                  </div>
+                                  {others.length > 0 && <div className="text-[10px] text-accent-ink print:text-black">↔ with {others.map(who).join(', ')}{l.kind === 'work' ? ' · one count' : ''}</div>}
+                                  {past && (
+                                    <div className="mt-1 flex items-center gap-1 print:hidden">
+                                      <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
+                                        disabled={busy === l.key} aria-label={`Done: ${l.label}`} title="Done as planned"
+                                        onClick={() => void (l.kind === 'work' ? setWork(l, l.planned) : run(l.key, () => onTaskDone(l.id, true)))}>✓</button>
+                                      {l.kind === 'work' && (
+                                        <input inputMode="numeric" aria-label={`Partly done: ${l.label}`} placeholder="part"
+                                          className="h-6 w-14 rounded-md border border-line bg-surface-solid px-1 text-right font-mono text-[11px] text-ink"
+                                          value={typed[l.key] ?? (l.done != null && l.done > 0 && l.done < l.planned ? String(l.done) : '')}
+                                          onChange={e => setTyped(t => ({ ...t, [l.key]: e.target.value }))}
+                                          onBlur={e => { const v = e.target.value.replace(/,/g, '').trim(); if (v !== '' && Number(v) !== l.done) void setWork(l, Math.max(0, Math.round(Number(v) || 0))) }}
+                                          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+                                      )}
+                                      <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done === 0 : false) ? 'border-bad bg-bad text-white' : 'bg-surface-solid text-ink-soft hover:border-bad'}`}
+                                        disabled={busy === l.key} aria-label={`Not done: ${l.label}`} title="Not done"
+                                        onClick={() => void (l.kind === 'work' ? setWork(l, 0) : run(l.key, () => onTaskDone(l.id, false)))}>✗</button>
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
+                            {isBuffer(g.id, d) && <span className="rounded-md border border-dashed border-line px-1 text-[10px] text-ink-soft print:border-neutral-500 print:text-black">+ {fmtHours(data.buffer.hours)} h buffer: ask the supervisor</span>}
+                            {ls.length > 0 && (
+                              <div className="flex items-center justify-between gap-1 text-[10px] text-ink-faint print:text-neutral-600">
+                                <span>~{fmtHours(hoursOf(id, d))} h{d <= data.today ? ` · ${open ? `${open} not counted` : 'all counted'}` : ''}</span>
+                                {d <= data.today && open > 0 && (
+                                  <button type="button" className={`${btn} px-2 py-0.5 text-[10px] print:hidden`} disabled={busy === `${id}|${d}`} onClick={() => void allAsPlanned(id, d)}>✓ all</button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    )
+                  })}
+                </tr>
+              )),
+            ])}
+            {!groups.length && <tr><td colSpan={8} className="p-4 text-center text-ink-faint">No one has work on these days yet.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}

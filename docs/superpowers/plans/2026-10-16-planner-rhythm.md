@@ -38,6 +38,14 @@ Design decisions with Tahsin are in memory `mflow_planner_weekly_rhythm.md`; thi
 11. **Hours are computed server-side** for every cell (units ÷ rate ÷ people; machine cells = machine hours) and
     summed per person per day and per machine per day.
 12. **PO hover:** target flags carry PO numbers only.
+13. **Counts are entered by person on the Week board** (it is also the printed wall chart). A cell two people share is
+    one count, shown on both rows; ✓ = as planned, a number = partly, ✗ = not done. Same PlanCell, so the grid's
+    actual updates. The day sheet is the printed handout only. Tasks with no product live as the grid's last row.
+14. **Progress** (`GET /api/planner/progress`): packed (filling counts) vs planned and dispatched (challans, by
+    client; rolls on their own row) over yesterday / 7 days, and every open order's status — ready, on track,
+    short X, or can't tell (a past day with a plan and no count; never guessed). `orderProgress` is pure + tested.
+15. **Capacity from HR**: an employee's day = WorkerWage shift length, 0 on their weekly off day; team hours are
+    only for people not in MFlow.
 
 ## Slices (commit each)
 
