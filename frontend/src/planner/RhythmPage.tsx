@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiDelete, apiGet, apiPost, apiPut } from '../api/client'
 import SegmentedControl from '../ui/SegmentedControl'
-import { STEP_LABEL, WEEKDAY, FILLING_LABEL, type RhythmSlot, type SetupResponse, type SlotHow, type Step } from './types'
+import { STEPS, STEP_LABEL, WEEKDAY, FILLING_LABEL, type RhythmSlot, type SetupResponse, type SlotHow, type Step } from './types'
 import { errorText, fmtHours, personName } from './view'
 import PersonPicker from './PersonPicker'
 import SetupFamilies from './SetupFamilies'
@@ -218,7 +218,10 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
               {lanes.map(l => {
                 const members = data.teams.find(t => t.id === l.id)?.members ?? []
                 const allOff = l.id !== null && members.length > 0 && members.every(m => cap(m, wd) === 0)
+                // Family order (Families tab ↑ ↓), then work order (stickering … filling), then as added.
+                const famIdx = (id: string | null) => data.families.findIndex(f => f.id === id)
                 const slots = data.rhythm.filter(s => s.kind === 'work' && s.weekday === wd && (fam(s.familyId)?.teamId ?? null) === l.id)
+                  .map((s, i) => ({ s, i })).sort((a, b) => famIdx(a.s.familyId) - famIdx(b.s.familyId) || STEPS.indexOf(a.s.step as Step) - STEPS.indexOf(b.s.step as Step) || a.i - b.i).map(x => x.s)
                 return (
                   <div key={String(l.id)} data-day="1" className="flex flex-col gap-1">
                     <span data-day="1" className={eyebrow}>{l.name}{allOff ? ' · everyone off' : ''}</span>

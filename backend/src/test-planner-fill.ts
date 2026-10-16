@@ -176,3 +176,12 @@ test('rhythm batch paste + multi-delete, tenant-scoped', async () => {
   expect(del.body.deleted).toHaveLength(2)
   expect(await RhythmSlot.countDocuments({ orgId: ORG, weekday: { $in: [0, 1] } })).toBe(0)
 })
+
+test('family order: ↑ / ↓ sets sort, setup returns families in that order', async () => {
+  const { famId } = await seed()
+  const sup = as({ roles: ['supervisor'], orgId: ORG, uid: 'sup' })
+  const b = await PlannerFamily.create({ orgId: ORG, name: 'A first', steps: [], filling: 'hand' })
+  expect((await sup.get('/api/planner/setup')).body.families.map((f: any) => f.name)).toEqual(['A first', 'Flours'])
+  expect((await sup.post('/api/planner/families/order').send({ ids: [famId, String(b._id)] })).status).toBe(200)
+  expect((await sup.get('/api/planner/setup')).body.families.map((f: any) => f.name)).toEqual(['Flours', 'A first'])
+})

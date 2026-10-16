@@ -27,11 +27,17 @@ export default function SetupTeams({ data, run }: { data: SetupResponse; run: Ru
     if (!h) return 'no hours in HR yet · team hours'
     return `${h.dailyHours} h a day${h.weeklyOffDay != null ? `, off ${WEEKDAY[h.weeklyOffDay]}` : ', no weekly off day set in HR'} (from HR)`
   }
+  const move = async (i: number, by: -1 | 1) => {
+    const ids = data.teams.map(t => t.id)
+    ;[ids[i], ids[i + by]] = [ids[i + by], ids[i]]
+    await run(() => apiPost('/planner/teams/order', { ids }))
+  }
   const remove = async (id: string) => { if (window.confirm('Remove this team? Its families stay, with no team.')) await run(() => apiDelete(`/planner/teams/${id}`)) }
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-ink-faint">Each employee’s working hours come from HR (their shift length and weekly off day). The hours here are for people not in MFlow on that team.</p>
-      {data.teams.map(t => (
+      {data.teams.length > 1 && <p className="text-xs text-ink-faint">The order here is the order of the team lanes on each day of the rhythm. Use ↑ ↓ to move a team.</p>}
+      {data.teams.map((t, i) => (
         <div key={t.id} className="flex flex-wrap items-start justify-between gap-2 rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
           <div className="min-w-0">
             <h3 className="font-display text-base font-bold">{t.name}</h3>
@@ -46,6 +52,8 @@ export default function SetupTeams({ data, run }: { data: SetupResponse; run: Ru
             )}
           </div>
           <div className="flex gap-2">
+            <button type="button" className={`${btn} px-2.5`} aria-label={`Move ${t.name} up`} disabled={i === 0} onClick={() => void move(i, -1)}>↑</button>
+            <button type="button" className={`${btn} px-2.5`} aria-label={`Move ${t.name} down`} disabled={i === data.teams.length - 1} onClick={() => void move(i, 1)}>↓</button>
             <button type="button" className={btn} onClick={() => setDraft({ ...t })}>Edit</button>
             <button type="button" className={`${btn} text-bad`} onClick={() => void remove(t.id)}>Remove</button>
           </div>

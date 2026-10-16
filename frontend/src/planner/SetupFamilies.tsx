@@ -24,6 +24,11 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
     const body = { name: draft.name, teamId: draft.teamId, steps: draft.steps, filling: draft.filling, rates: draft.rates, buyers: draft.buyers, sort: draft.sort }
     if (await run(() => (draft.id ? apiPut(`/planner/families/${draft.id}`, body) : apiPost('/planner/families', body)))) setDraft(null)
   }
+  const move = async (i: number, by: -1 | 1) => {
+    const ids = data.families.map(f => f.id)
+    ;[ids[i], ids[i + by]] = [ids[i + by], ids[i]]
+    await run(() => apiPost('/planner/families/order', { ids }))
+  }
   const remove = async (f: Family) => {
     if (window.confirm(`Remove ${f.name}? Its products keep their plan but leave the family, and its rhythm slots are removed.`)) await run(() => apiDelete(`/planner/families/${f.id}`))
   }
@@ -38,7 +43,8 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
   )
   return (
     <div className="flex flex-col gap-3">
-      {data.families.map(f => (
+      {data.families.length > 1 && <p className="text-xs text-ink-faint">The order here is the order slots are listed in on each day of the rhythm (and the families’ colours). Use ↑ ↓ to move a family.</p>}
+      {data.families.map((f, i) => (
         <div key={f.id} className="flex flex-wrap items-start justify-between gap-2 rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
           <div className="min-w-0 text-sm">
             <h3 className="font-display text-base font-bold">{f.name}</h3>
@@ -46,6 +52,8 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
             <p className="text-xs text-ink-soft">{(n => `${n} product${n === 1 ? '' : 's'}`)(data.products.filter(p => p.familyId === f.id && !p.ourSku.endsWith('~roll')).length)} · orders: raw by {f.buyers.raw ? personName(f.buyers.raw, names) : 'nobody'}, packing by {f.buyers.pack ? personName(f.buyers.pack, names) : 'nobody'}</p>
           </div>
           <div className="flex gap-2">
+            <button type="button" className={`${btn} px-2.5`} aria-label={`Move ${f.name} up`} disabled={i === 0} onClick={() => void move(i, -1)}>↑</button>
+            <button type="button" className={`${btn} px-2.5`} aria-label={`Move ${f.name} down`} disabled={i === data.families.length - 1} onClick={() => void move(i, 1)}>↓</button>
             <button type="button" className={btn} onClick={() => setDraft({ ...f })}>Edit</button>
             <button type="button" className={`${btn} text-bad`} onClick={() => void remove(f)}>Remove</button>
           </div>

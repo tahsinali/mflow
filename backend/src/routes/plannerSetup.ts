@@ -125,6 +125,17 @@ router.put('/families/:id', requireAuth, async (req, res) => {
   }
 })
 
+// The families' order (Families tab ↑ / ↓): sort = position. It orders the rhythm's slots within each day.
+router.post('/families/order', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const ids = req.body?.ids
+  if (!Array.isArray(ids) || !ids.length || ids.length > 100 || !ids.every(isId)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    await PlannerFamily.bulkWrite(ids.map((id: string, i: number) => ({ updateOne: { filter: { orgId: res.locals.orgId, _id: id }, update: { $set: { sort: i } } } })))
+    res.json({ ok: true })
+  } catch (err) { console.error('[planner] family order failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+
 // Deleting a family leaves its products unassigned (they keep their plan) and drops its rhythm slots.
 router.delete('/families/:id', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
@@ -211,6 +222,16 @@ router.put('/teams/:id', requireAuth, async (req, res) => {
     if (err?.code === 11000) return res.status(409).json({ error: 'duplicate_name' })
     console.error('[planner] team save failed', err); res.status(500).json({ error: 'planner_setup_failed' })
   }
+})
+// The teams' order (Teams tab ↑ / ↓): the order of the lanes on each day of the rhythm.
+router.post('/teams/order', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const ids = req.body?.ids
+  if (!Array.isArray(ids) || !ids.length || ids.length > 100 || !ids.every(isId)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    await PlannerTeam.bulkWrite(ids.map((id: string, i: number) => ({ updateOne: { filter: { orgId: res.locals.orgId, _id: id }, update: { $set: { sort: i } } } })))
+    res.json({ ok: true })
+  } catch (err) { console.error('[planner] team order failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
 })
 router.delete('/teams/:id', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
