@@ -1,0 +1,67 @@
+import { useState } from 'react'
+import { apiDelete, apiPost, apiPut } from '../api/client'
+import { WEEKDAY, type SetupResponse, type Team } from './types'
+import { personName } from './view'
+import PersonPicker from './PersonPicker'
+import { btn, btnPrimary, eyebrow, field } from './ui'
+
+type Run = (fn: () => Promise<unknown>) => Promise<boolean>
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
+const blank = (): Omit<Team, 'id'> & { id?: string } => ({ name: '', members: [], hours: [0, 8, 8, 8, 8, 8, 8], sort: 0 })
+
+// Crews: who is in each, and the hours used for people NOT in MFlow (employees' hours come from HR: their
+// own shift length and weekly off day).
+export default function SetupTeams({ data, run }: { data: SetupResponse; run: Run }) {
+  const names = new Map(data.people.map(p => [p.userId, p.name]))
+  const [draft, setDraft] = useState<(Omit<Team, 'id'> & { id?: string }) | null>(null)
+  const save = async () => {
+    if (!draft) return
+    const body = { name: draft.name, members: draft.members, hours: draft.hours, sort: draft.sort }
+    if (await run(() => (draft.id ? apiPut(`/planner/teams/${draft.id}`, body) : apiPost('/planner/teams', body)))) setDraft(null)
+  }
+  const remove = async (id: string) => { if (window.confirm('Remove this team? Its families stay, with no team.')) await run(() => apiDelete(`/planner/teams/${id}`)) }
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-xs text-ink-faint">Each employee’s working hours come from HR (their shift length and weekly off day). The hours here are for people not in MFlow on that team.</p>
+      {data.teams.map(t => (
+        <div key={t.id} className="flex flex-wrap items-start justify-between gap-2 rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
+          <div className="min-w-0">
+            <h3 className="font-display text-base font-bold">{t.name}</h3>
+            <p className="text-sm">{t.members.length ? t.members.map(m => personName(m, names)).join(', ') : <span className="text-ink-faint">Nobody yet</span>}</p>
+            <p className="mt-1 text-xs text-ink-soft">{DAY_ORDER.map(d => `${WEEKDAY[d]} ${t.hours[d] ? `${t.hours[d]} h` : 'off'}`).join(' · ')}</p>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" className={btn} onClick={() => setDraft({ ...t })}>Edit</button>
+            <button type="button" className={`${btn} text-bad`} onClick={() => void remove(t.id)}>Remove</button>
+          </div>
+        </div>
+      ))}
+      {!draft && <button type="button" className={`${btn} self-start`} onClick={() => setDraft(blank())}>+ Add a team</button>}
+      {draft && (
+        <form className="flex flex-col gap-3 rounded-2xl border border-accent bg-surface-solid p-3.5" onSubmit={e => { e.preventDefault(); void save() }}>
+          <h3 className="font-display text-base font-bold">{draft.id ? 'Edit team' : 'New team'}</h3>
+          <label className={`flex max-w-xs flex-col gap-1 ${eyebrow}`}>Name
+            <input className={field} value={draft.name} maxLength={40} placeholder="e.g. Small items" onChange={e => setDraft({ ...draft, name: e.target.value })} />
+          </label>
+          <div className="flex max-w-xl flex-col gap-1.5"><span className={eyebrow}>Members</span>
+            <PersonPicker people={data.people} guests={data.guests} value={draft.members} onChange={m => setDraft({ ...draft, members: m })} />
+          </div>
+          <div className="flex flex-col gap-1.5"><span className={eyebrow}>Hours for people not in MFlow (0 = off)</span>
+            <div className="flex flex-wrap gap-2">
+              {DAY_ORDER.map(d => (
+                <label key={d} className="flex flex-col items-center gap-1 text-xs font-bold text-ink-soft">{WEEKDAY[d]}
+                  <input type="number" min={0} max={24} step={0.5} className={`${field} w-16 text-center`} value={draft.hours[d]}
+                    onChange={e => { const h = [...draft.hours]; h[d] = Math.max(0, Math.min(24, Number(e.target.value) || 0)); setDraft({ ...draft, hours: h }) }} />
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button type="submit" className={btnPrimary} disabled={!draft.name.trim()}>{draft.id ? 'Save' : 'Add team'}</button>
+            <button type="button" className={btn} onClick={() => setDraft(null)}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </div>
+  )
+}

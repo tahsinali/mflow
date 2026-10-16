@@ -1,0 +1,128 @@
+import { useMemo, useState } from 'react'
+import { apiDelete, apiPost, apiPut } from '../api/client'
+import { FILLING_LABEL, OPTIONAL_STEPS, STEP_LABEL, type Family, type Filling, type SetupResponse } from './types'
+import { personName } from './view'
+import { btn, btnPrimary, eyebrow, field } from './ui'
+
+type Run = (fn: () => Promise<unknown>) => Promise<boolean>
+type Draft = Omit<Family, 'id'> & { id?: string }
+const blank = (): Draft => ({ name: '', teamId: null, steps: [], filling: 'hand', buyers: { raw: null, pack: null }, sort: 0,
+  rates: { stickering: 500, batch_coding: 800, grinding: 200, mixing: 200, hand_filling: 120 } })
+const RATE_LABEL: [keyof Family['rates'], string][] = [
+  ['stickering', 'Stickering, packs/h'], ['batch_coding', 'Batch-coding, packs/h'], ['grinding', 'Grinding, kg/h'], ['mixing', 'Mixing, kg/h'], ['hand_filling', 'Filling by hand, packs/h'],
+]
+
+// Families: products planned together — one team, the same steps, filled the same way, at the same speeds —
+// and which products belong to each. A product's rolls version follows it automatically.
+export default function SetupFamilies({ data, run }: { data: SetupResponse; run: Run }) {
+  const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [q, setQ] = useState('')
+  const save = async () => {
+    if (!draft) return
+    const body = { name: draft.name, teamId: draft.teamId, steps: draft.steps, filling: draft.filling, rates: draft.rates, buyers: draft.buyers, sort: draft.sort }
+    if (await run(() => (draft.id ? apiPut(`/planner/families/${draft.id}`, body) : apiPost('/planner/families', body)))) setDraft(null)
+  }
+  const remove = async (f: Family) => {
+    if (window.confirm(`Remove ${f.name}? Its products keep their plan but leave the family, and its rhythm slots are removed.`)) await run(() => apiDelete(`/planner/families/${f.id}`))
+  }
+  const rollTwins = new Set(data.products.filter(p => p.ourSku.endsWith('~roll')).map(p => p.ourSku.slice(0, -5)))
+  const products = data.products.filter(p => !p.ourSku.endsWith('~roll') && (!q || p.displayName.toLowerCase().includes(q.toLowerCase())))
+  const teamName = (id: string | null) => data.teams.find(t => t.id === id)?.name ?? 'no team'
+  const buyerSelect = (k: 'raw' | 'pack') => (
+    <select className={field} value={draft!.buyers[k] ?? ''} onChange={e => setDraft({ ...draft!, buyers: { ...draft!.buyers, [k]: e.target.value || null } })}>
+      <option value="">Nobody</option>
+      {data.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}
+      {data.guests.map(g => <option key={g} value={g}>{personName(g, names)} (not in MFlow)</option>)}
+    </select>
+  )
+  return (
+    <div className="flex flex-col gap-3">
+      {data.families.map(f => (
+        <div key={f.id} className="flex flex-wrap items-start justify-between gap-2 rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
+          <div className="min-w-0 text-sm">
+            <h3 className="font-display text-base font-bold">{f.name}</h3>
+            <p>{teamName(f.teamId)} · {FILLING_LABEL[f.filling]} · steps: {[...f.steps.map(s => STEP_LABEL[s]), 'Filling'].join(' → ')}</p>
+            <p className="text-xs text-ink-soft">{data.products.filter(p => p.familyId === f.id && !p.ourSku.endsWith('~roll')).length} products · orders: raw by {f.buyers.raw ? personName(f.buyers.raw, names) : 'nobody'}, packing by {f.buyers.pack ? personName(f.buyers.pack, names) : 'nobody'}</p>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" className={btn} onClick={() => setDraft({ ...f })}>Edit</button>
+            <button type="button" className={`${btn} text-bad`} onClick={() => void remove(f)}>Remove</button>
+          </div>
+        </div>
+      ))}
+      {!draft && <button type="button" className={`${btn} self-start`} onClick={() => setDraft(blank())}>+ Add a family</button>}
+      {draft && (
+        <form className="flex flex-col gap-3 rounded-2xl border border-accent bg-surface-solid p-3.5" onSubmit={e => { e.preventDefault(); void save() }}>
+          <h3 className="font-display text-base font-bold">{draft.id ? 'Edit family' : 'New family'}</h3>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
+            <label className={`flex flex-col gap-1 ${eyebrow}`}>Name<input className={field} value={draft.name} maxLength={40} placeholder="e.g. Breakfast" onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+            <label className={`flex flex-col gap-1 ${eyebrow}`}>Team
+              <select className={field} value={draft.teamId ?? ''} onChange={e => setDraft({ ...draft, teamId: e.target.value || null })}>
+                <option value="">No team</option>{data.teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </label>
+            <label className={`flex flex-col gap-1 ${eyebrow}`}>Filled
+              <select className={field} value={draft.filling} onChange={e => setDraft({ ...draft, filling: e.target.value as Filling })}>
+                {(['hand', 'ffs', 'small'] as Filling[]).map(f => <option key={f} value={f}>{f === 'hand' ? 'By hand' : f === 'ffs' ? 'On the FFS' : 'On the small machine (rest by hand)'}</option>)}
+              </select>
+            </label>
+            <label className={`flex flex-col gap-1 ${eyebrow}`}>Raw material ordered by{buyerSelect('raw')}</label>
+            <label className={`flex flex-col gap-1 ${eyebrow}`}>Packing material ordered by{buyerSelect('pack')}</label>
+          </div>
+          <div className="flex flex-col gap-1.5"><span className={eyebrow}>Steps before filling</span>
+            <div className="flex flex-wrap gap-1.5">
+              {OPTIONAL_STEPS.map(s => {
+                const on = draft.steps.includes(s)
+                return (
+                  <label key={s} className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold ${on ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-ink-soft'}`}>
+                    <input type="checkbox" className="accent-accent" checked={on} onChange={e => setDraft({ ...draft, steps: e.target.checked ? [...draft.steps, s] : draft.steps.filter(x => x !== s) })} /> {STEP_LABEL[s]}
+                  </label>
+                )
+              })}
+            </div>
+            <span className="text-[11px] text-ink-faint">Stickering and batch-coding are done on empty pouches, so products packed from rolls skip them.</span>
+          </div>
+          <div className="flex flex-col gap-1.5"><span className={eyebrow}>Speeds, one person</span>
+            <div className="flex flex-wrap gap-3">
+              {RATE_LABEL.map(([k, l]) => (
+                <label key={k} className="flex flex-col gap-1 text-xs font-bold text-ink-soft">{l}
+                  <input type="number" min={1} className={`${field} w-28`} value={draft.rates[k]} onChange={e => setDraft({ ...draft, rates: { ...draft.rates, [k]: Math.max(1, Number(e.target.value) || 1) } })} />
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button type="submit" className={btnPrimary} disabled={!draft.name.trim()}>{draft.id ? 'Save' : 'Add family'}</button>
+            <button type="button" className={btn} onClick={() => setDraft(null)}>Cancel</button>
+          </div>
+        </form>
+      )}
+      <section className="rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-display text-base font-bold">Products</h3>
+          <input type="search" className={`${field} w-48`} placeholder="Find a product" aria-label="Find a product" value={q} onChange={e => setQ(e.target.value)} />
+        </div>
+        <p className="text-xs text-ink-faint">Products appear here once they have had an open order. A product on rolls for some clients moves with it.</p>
+        <div className="mt-2 max-h-[60vh] overflow-y-auto">
+          <table className="w-full text-sm">
+            <tbody>
+              {products.map(p => (
+                <tr key={p.ourSku} className="border-t border-line-soft">
+                  <td className="py-1.5 pr-2">{p.displayName}{rollTwins.has(p.ourSku) && <span className="ml-1.5 rounded-full border border-line px-1.5 text-[10px] text-ink-soft">also on rolls</span>}</td>
+                  <td className="pr-2 text-xs text-ink-faint">{p.packSizeGrams ? `${p.packSizeGrams >= 1000 ? `${p.packSizeGrams / 1000} kg` : `${p.packSizeGrams} g`}` : ''}</td>
+                  <td className="py-1 text-right">
+                    <select className={field} aria-label={`Family of ${p.displayName}`} value={p.familyId ?? ''}
+                      onChange={e => void run(() => apiPut(`/planner/products/${encodeURIComponent(p.ourSku)}/family`, { familyId: e.target.value || null }))}>
+                      <option value="">No family</option>{data.families.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  )
+}

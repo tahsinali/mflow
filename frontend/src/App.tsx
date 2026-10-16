@@ -21,6 +21,7 @@ const MaterialsAnalyticsPage = lazy(() => import('./materials/MaterialsAnalytics
 const ChannelSalesPage = lazy(() => import('./channelsales/ChannelSalesPage'))
 const TaskPlannerPage = lazy(() => import('./planner/TaskPlannerPage'))
 const MyDayPage = lazy(() => import('./planner/MyDayPage'))
+const RhythmPage = lazy(() => import('./planner/RhythmPage'))
 import MaterialsView from './materials/MaterialsView'
 import MaterialsConfigPage from './materials/MaterialsConfigPage'
 import RaiseApprovePoPage from './po/RaiseApprovePoPage'
@@ -224,6 +225,7 @@ export default function App() {
             <Route path="/hr/leave" element={<LeavePage />} />
             <Route path="/plan" element={<MillingPlanPage />} />
             <Route path="/task-planner" element={<Suspense fallback={<div className="p-4 text-sm text-ink-soft">Loading…</div>}><TaskPlannerPage /></Suspense>} />
+            <Route path="/task-planner/rhythm" element={<Suspense fallback={<div className="p-4 text-sm text-ink-soft">Loading…</div>}><RhythmPage /></Suspense>} />
             <Route path="/my-day" element={<Suspense fallback={<div className="p-4 text-sm text-ink-soft">Loading…</div>}><MyDayPage /></Suspense>} />
             <Route path="/production/run" element={<ProductionRun />} />
             <Route path="/production/qc-queue" element={<FlourQcQueue />} />

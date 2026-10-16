@@ -18,6 +18,7 @@ interface Mapping {
   packSizeGrams?: number
   packForm: 'pouch' | 'jar' | 'carton'
   productionMode: 'in_house' | 'outsourced' | 'repack'
+  onRolls?: boolean   // packed from film rolls on the FFS (Task Planner plans it as its own row)
   nlc?: number | null
   mrp?: number | null
   sellingPrice?: number | null
@@ -355,6 +356,17 @@ export default function SkuCatalogPage() {
           <select className={inp} value={v.productionMode} onChange={e => edit(m._id, { productionMode: e.target.value as Mapping['productionMode'] })}>
             {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
           </select>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <label className="inline-flex items-center gap-1.5 text-ink-soft" title="Packed from film rolls on the FFS (fully automatic). The Task Planner plans it separately, with no stickering or batch-coding.">
+            <input type="checkbox" className="accent-accent" checked={!!v.onRolls} onChange={e => edit(m._id, { onRolls: e.target.checked })} /> Packed from rolls (FFS)
+          </label>
+          <button type="button" className="text-accent-ink underline decoration-line underline-offset-2"
+            onClick={async () => {
+              const who = m.clientShortName || m.clientName || m.clientGstin
+              if (!window.confirm(`Mark every ${who} product as packed from rolls?`)) return
+              try { await apiPost(`/sku-catalog/client/${encodeURIComponent(m.clientGstin)}/rolls`, { onRolls: true }); window.location.reload() } catch { window.alert('Could not save. Try again.') }
+            }}>All {m.clientShortName || m.clientName || 'this client'}'s products on rolls</button>
         </div>
         {(() => {
           const mm = mismatches[`${m.clientGstin}::${m.clientSku}`]

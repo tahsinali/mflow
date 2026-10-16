@@ -2,10 +2,10 @@ import { memo, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react'
 import Badge from '../ui/Badge'
-import { OPTIONAL_STEPS, STEP_LABEL, type Person, type PlannerRow, type Step } from './types'
+import { OPTIONAL_STEPS, STEP_LABEL, FILLING_LABEL, type FamilyLite, type Person, type PlannerResponse, type PlannerRow, type Step } from './types'
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
 import { cellTone, TONE_CLASS } from './cellTone'
-import { cellKey, cellOf, hasWork, personName, shownDates, shownSteps } from './view'
+import { cellKey, cellOf, fmtHours, hasWork, personName, shownDates, shownSteps } from './view'
 import type { Cell } from './types'
 import { btn, eyebrow } from './ui'
 
@@ -18,6 +18,14 @@ export interface PlanGridProps {
   onCellClick: (key: string, e: MouseEvent<HTMLButtonElement>) => void
   onCellOpen?: (key: string, rect: DOMRect) => void
   onDaySheet?: (date: string) => void
+  // Weekly-rhythm additions (all optional, so the print view can leave them out).
+  families?: FamilyLite[]
+  start?: string
+  tasks?: PlannerResponse['tasks']
+  hours?: PlannerResponse['hours']
+  teams?: PlannerResponse['teams']
+  buffer?: PlannerResponse['buffer']
+  onMaterial?: (familyId: string, material: 'raw' | 'pack', on: boolean) => void
 }
 
 const todayBg = 'bg-warn-soft/40'
@@ -66,11 +74,18 @@ function PlanGrid(p: PlanGridProps) {
             ))}
           </tr>
         </thead>
-        {p.rows.map(r => (
-          <ProductBody key={r.ourSku} r={r} days={days} open={p.isOpen(r.ourSku)} who={who} today={p.today} condensed={p.condensed}
-            pulse={p.pulse === r.ourSku} selected={selKeysOf(p.selected, r.ourSku)}
-            onToggleOpen={p.onToggleOpen} onToggleStep={p.onToggleStep} onCellClick={p.onCellClick} onCellOpen={p.onCellOpen} />
-        ))}
+        {p.rows.map((r, i) => {
+          const fam = p.families?.find(f => f.id === r.familyId) ?? null
+          const newGroup = !!p.families?.length && (i === 0 || p.rows[i - 1].familyId !== r.familyId)
+          return [
+            newGroup && <FamilyHead key={`fam-${r.familyId ?? 'none'}`} fam={fam} rows={p.rows.filter(x => x.familyId === r.familyId)} days={days} today={p.today}
+              start={p.start} tasks={p.tasks} condensed={p.condensed} onMaterial={p.onMaterial} />,
+            <ProductBody key={r.ourSku} r={r} days={days} open={p.isOpen(r.ourSku)} who={who} today={p.today} condensed={p.condensed}
+              pulse={p.pulse === r.ourSku} selected={selKeysOf(p.selected, r.ourSku)} inFamily={!!fam}
+              onToggleOpen={p.onToggleOpen} onToggleStep={p.onToggleStep} onCellClick={p.onCellClick} onCellOpen={p.onCellOpen} />,
+          ]
+        })}
+        {p.hours && !p.condensed && <HoursBody hours={p.hours} teams={p.teams ?? []} buffer={p.buffer} families={p.families ?? []} dates={p.dates} days={days} today={p.today} who={who} />}
         {!p.rows.length && (
           <tbody><tr><td colSpan={days.length + 1} className="p-6 text-ink-soft">No products match.</td></tr></tbody>
         )}
@@ -91,11 +106,12 @@ function selKeysOf(selected: Set<string>, ourSku: string): string {
 interface BodyProps {
   r: PlannerRow; days: string[]; open: boolean; who: (u: string) => string; today: string; condensed: boolean; pulse: boolean
   selected: string   // this product's selected cell keys, newline-separated
+  inFamily: boolean  // its steps come from the family (set on the Rhythm page), so no ticks here
   onToggleOpen: PlanGridProps['onToggleOpen']; onToggleStep: PlanGridProps['onToggleStep']
   onCellClick: PlanGridProps['onCellClick']; onCellOpen: PlanGridProps['onCellOpen']
 }
 
-const ProductBody = memo(function ProductBody({ r, days, open, who, selected, ...p }: BodyProps) {
+const ProductBody = memo(function ProductBody({ r, days, open, who, selected, inFamily, ...p }: BodyProps) {
   const sel = useMemo(() => new Set(selected.split('\n')), [selected])
   const steps = shownSteps(r, open, p.condensed, days)
   const shortList = r.shortSteps.map(s => STEP_LABEL[s].toLowerCase()).join(', ')
@@ -125,7 +141,7 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, ..
                   </span>
                 )}
               </div>
-              {open && r.inCatalog && !p.condensed && (
+              {open && r.inCatalog && !p.condensed && !inFamily && (
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-soft print:hidden">
                   <span>Also needs:</span>
                   {OPTIONAL_STEPS.map(step => {
@@ -149,7 +165,7 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, ..
           return (
             <td key={d} className={`border-r border-t border-line px-1 py-1.5 text-center align-middle ${d === p.today ? todayBg : 'planner-head'}`}>
               {r.sos.filter(s => s.target === d).map(s => (
-                <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''}`} title={s.missed ? 'Dispatch target missed' : undefined}>
+                <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''}`} title={`${s.missed ? 'Dispatch target missed · ' : ''}${poTitle(s.poNumbers)}`}>
                   ⚑ {s.brand} · {s.units}{s.missed ? ' · missed' : ''}
                 </span>
               ))}
@@ -203,6 +219,12 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
         {tone === 'empty' ? '+' : (
           <>
             <span className="font-mono text-[15px] font-bold">{q}</span>
+            {!!c!.hours && date >= today && (
+              <span className="text-[10px] font-medium text-ink-soft">
+                {c!.machine === 'small' && c!.handUnits ? `machine ${c!.machineUnits} + ${c!.handUnits} by hand · ` : c!.machine === 'ffs' ? 'FFS · ' : c!.machine === 'small' ? 'machine · ' : ''}
+                {fmtHours(c!.hours)} h{!c!.machine && c!.assignees.length > 1 ? ' each' : ''}
+              </span>
+            )}
             <span className="flex flex-wrap gap-0.5">
               {(c!.assignees.length ? c!.assignees.map(who) : ['Unassigned']).map((n, i) => (
                 <span key={i} className="rounded-full bg-surface-solid px-1.5 text-[11px] font-bold text-ink">{n}</span>
@@ -214,3 +236,114 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
     </td>
   )
 })
+
+const poTitle = (pos: string[]) => (pos.length ? `PO ${pos.join(', ')}` : 'No PO number')
+
+// A family's header: name, how it is filled, its Raw / Pack order boxes, and per day the filling planned and
+// the orders due (one flag per client; hover lists the PO numbers).
+function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMaterial }: {
+  fam: FamilyLite | null; rows: PlannerRow[]; days: string[]; today: string; start?: string
+  tasks?: PlannerResponse['tasks']; condensed: boolean; onMaterial?: PlanGridProps['onMaterial']
+}) {
+  const box = (m: 'raw' | 'pack') => !!tasks?.some(t => t.kind === 'order' && t.familyId === fam?.id && t.material === m && t.forStart === start)
+  return (
+    <tbody className="planner-family">
+      <tr>
+        <td className="sticky left-0 z-10 border-r border-t-2 border-line bg-surface-solid px-3 py-2 align-top">
+          <div className="font-display text-base font-bold tracking-tight">{fam ? fam.name : 'Not in a family'}</div>
+          {fam ? (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="rounded-full border border-line px-2 py-0.5 font-bold text-ink-soft">{FILLING_LABEL[fam.filling]}</span>
+              {!condensed && onMaterial && (['raw', 'pack'] as const).map(m => (
+                <label key={m} className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-0.5 font-bold print:hidden ${box(m) ? 'border-warn bg-warn-soft text-warn' : 'border-line text-ink-soft'}`}
+                  title={box(m) ? 'An order task is on the buyer’s day sheet. Untick to remove it.' : `Tick if ${m === 'raw' ? 'raw material' : 'packing material'} must be ordered for this week`}>
+                  <input type="checkbox" className="accent-warn" checked={box(m)} onChange={e => onMaterial(fam.id, m, e.target.checked)} />
+                  {m === 'raw' ? 'Raw' : 'Pack'}: {box(m) ? 'order' : 'in stock'}
+                </label>
+              ))}
+            </div>
+          ) : <div className="mt-1 text-[11px] text-ink-faint">Put these in a family on the Rhythm page to plan them from the rhythm.</div>}
+        </td>
+        {days.map(d => {
+          const filled = rows.reduce((a, r) => a + (cellOf(r, 'filling_casing', d)?.plannedUnits ?? 0), 0)
+          const due = new Map<string, { units: number; pos: Set<string> }>()
+          for (const r of rows) for (const s of r.sos) if (s.target === d) {
+            const x = due.get(s.brand) ?? { units: 0, pos: new Set<string>() }
+            x.units += s.units; s.poNumbers.forEach(n => x.pos.add(n)); due.set(s.brand, x)
+          }
+          return (
+            <td key={d} className={`border-r border-t-2 border-line bg-surface-solid px-1 py-1.5 text-center align-top ${d === today ? todayBg : ''}`}>
+              {filled > 0 && <span className="block text-[11px] font-bold text-ink-soft">Filling {filled.toLocaleString('en-IN')}</span>}
+              {[...due].map(([brand, x]) => (
+                <span key={brand} className="planner-flag" title={poTitle([...x.pos])}>⚑ {brand} · {x.units.toLocaleString('en-IN')}</span>
+              ))}
+            </td>
+          )
+        })}
+      </tr>
+    </tbody>
+  )
+}
+
+// Hours per person (by team) and per machine, under the grid in the same day columns.
+function HoursBody({ hours, teams, buffer, families, dates, days, today, who }: {
+  hours: PlannerResponse['hours']; teams: PlannerResponse['teams']; buffer?: PlannerResponse['buffer']; families: FamilyLite[]
+  dates: string[]; days: string[]; today: string; who: (u: string) => string
+}) {
+  const at = (arr: number[], d: string) => arr[dates.indexOf(d)] ?? 0
+  const head = (label: string) => (
+    <tr><td className={`sticky left-0 z-10 border-r border-t-2 border-line bg-surface-solid px-3 py-2 ${eyebrow}`}>{label}</td>
+      {days.map(d => <td key={d} className={`border-r border-t-2 border-line bg-surface-solid ${d === today ? todayBg : ''}`} />)}</tr>
+  )
+  const bar = (h: number, cap: number, d: string, extra?: ReactNode) => {
+    const over = h > cap + 1e-9, cls = over ? 'bg-bad' : cap && h > cap * 0.9 ? 'bg-warn' : 'bg-good'
+    return (
+      <td key={d} className={`border-b border-r border-line-soft px-2 py-1.5 align-top ${d === today ? todayBg : ''}`}>
+        {!cap && !h ? <span className="text-[11px] text-ink-faint">off</span> : (
+          <>
+            <div className="flex items-center justify-between gap-1 text-[11px]">
+              <span className={`font-mono ${over ? 'font-bold text-bad' : 'text-ink-soft'}`}>{fmtHours(h)} / {fmtHours(cap)} h</span>
+              {over && <Badge tone="bad">over</Badge>}
+            </div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded bg-line-soft"><i className={`block h-full ${cls}`} style={{ width: `${cap ? Math.min(100, (h / cap) * 100) : 100}%` }} /></div>
+          </>
+        )}
+        {extra}
+      </td>
+    )
+  }
+  const weekday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay()
+  const groups = [...teams.map(t => ({ id: t.id as string | null, name: t.name })), { id: null, name: 'Not on a team' }]
+  const anyMachine = { ffs: families.some(f => f.filling === 'ffs'), small: families.some(f => f.filling === 'small') }
+  return (
+    <tbody className="planner-hours print:hidden">
+      {anyMachine.ffs || anyMachine.small ? head('Machines · one product at a time') : null}
+      {anyMachine.ffs && (
+        <tr><td className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid py-1.5 pl-6 pr-2 text-xs font-bold text-ink-soft">FFS</td>
+          {days.map(d => bar(at(hours.ffs.hours, d), 8, d,
+            at(hours.ffs.runs, d) > 0 && <span className="mt-0.5 block text-[10px] text-ink-faint">{at(hours.ffs.runs, d)} run{at(hours.ffs.runs, d) > 1 ? 's' : ''}{at(hours.ffs.changeovers, d) ? ` · ${at(hours.ffs.changeovers, d)} changeover${at(hours.ffs.changeovers, d) > 1 ? 's' : ''}` : ''}</span>))}</tr>
+      )}
+      {anyMachine.small && (
+        <tr><td className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid py-1.5 pl-6 pr-2 text-xs font-bold text-ink-soft">Small machine</td>
+          {days.map(d => bar(at(hours.small.hours, d), 8, d,
+            at(hours.small.units, d) > 0 && <span className="mt-0.5 block text-[10px] text-ink-faint">{at(hours.small.units, d).toLocaleString('en-IN')} / {hours.small.dailyMax.toLocaleString('en-IN')} packs</span>))}</tr>
+      )}
+      {groups.map(g => {
+        const ppl = hours.people.filter(p => p.teamId === g.id && (g.id !== null || p.hours.some(h => h > 0)))
+        if (!ppl.length) return null
+        return [
+          <tr key={`h-${g.id}`}><td className={`sticky left-0 z-10 border-r border-t-2 border-line bg-surface-solid px-3 py-2 ${eyebrow}`}>Hours · {g.name}</td>
+            {days.map(d => (
+              <td key={d} className={`border-r border-t-2 border-line bg-surface-solid px-2 text-[10px] font-bold text-accent-ink ${d === today ? todayBg : ''}`}>
+                {buffer && buffer.teamId === g.id && g.id !== null && buffer.weekday === weekday(d) ? `+ ${fmtHours(buffer.hours)} h buffer, kept free` : ''}
+              </td>
+            ))}</tr>,
+          ...ppl.map(p => (
+            <tr key={p.id}><td className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid py-1.5 pl-6 pr-2 text-xs font-bold text-ink">{who(p.id)}</td>
+              {days.map(d => bar(at(p.hours, d), at(p.cap, d), d))}</tr>
+          )),
+        ]
+      })}
+    </tbody>
+  )
+}

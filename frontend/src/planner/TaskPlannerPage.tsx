@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { apiGet, apiPatch, apiPost, apiPut } from '../api/client'
+import { Link } from 'react-router-dom'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '../api/client'
 import SegmentedControl from '../ui/SegmentedControl'
 import PlanGrid from './PlanGrid'
 import CellEditor from './CellEditor'
 import SelectionBar from './SelectionBar'
 import CopyWeek from './CopyWeek'
 import DaySheet from './DaySheet'
-import { STEP_LABEL, type CopyWeekResult, type PlannerResponse, type Step } from './types'
+import WallChart from './WallChart'
+import OverflowPanel from './OverflowPanel'
+import OtherTasks from './OtherTasks'
+import { STEP_LABEL, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
-import { cellOf, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
+import { byFamily, cellOf, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import './planner.css'
 
@@ -36,7 +40,8 @@ export default function TaskPlannerPage() {
   const [toast, setToast] = useState<string | null>(null)
   const [toastUndo, setToastUndo] = useState(false)
   const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
-  const [tab, setTab] = useState<'grid' | 'sheet'>('grid')
+  const [tab, setTab] = useState<'grid' | 'sheet' | 'wall'>('grid')
+  const [filling, setFilling] = useState(false)
   const [sheetDate, setSheetDate] = useState<string | null>(null)
   const [condensed, setCondensed] = useState(false)   // print view of the grid
   const anchor = useRef<string | null>(null)   // fixed corner of a Shift selection
@@ -94,7 +99,7 @@ export default function TaskPlannerPage() {
     setEditing(null); setSelected(new Set()); setCondensed(true); requestAnimationFrame(() => requestAnimationFrame(() => window.print()))
   }
 
-  const rows = useMemo(() => (data ? visibleProducts(data, { query, filter, only: null, condensed }) : []), [data, query, filter, condensed])
+  const rows = useMemo(() => (data ? byFamily(visibleProducts(data, { query, filter, only: null, condensed }), data.families.map(f => f.id)) : []), [data, query, filter, condensed])
   const isOpen = useCallback((s: string) => condensed || open.has(s), [open, condensed])
   // The visible sub-task rows: every bulk action and arrow move addresses (vRows × visible days) only.
   const vRows = useMemo(() => gridRows(rows, isOpen, false, data?.dates ?? []), [rows, isOpen, data?.dates])
@@ -283,6 +288,39 @@ export default function TaskPlannerPage() {
     } catch (e) { setErr(errorText(e)); void reload() }
   }
 
+  // Fill from rhythm (rhythm plan, decision 5): the server rebuilds the rhythm's part of these 7 days; hand
+  // edits stay. Undo puts the grid back as it was, through the same batch path as any bulk change.
+  const fillFromRhythm = async () => {
+    if (!data) return
+    const before = data
+    setFilling(true)
+    try {
+      await saves.current.catch(() => undefined)
+      const r = await apiPost<FillResult>('/planner/fill', { start: data.start })
+      const undoable = rememberDiff('the fill from rhythm', before, await reload())
+      const short = r.overflow.filter(o => o.step === 'filling_casing').reduce((a, o) => a + o.units, 0)
+      say(r.days ? `Filled ${r.days} day${r.days > 1 ? 's' : ''} from the rhythm · ${r.cells} cells${r.kept ? ` · ${r.kept} edited by hand kept` : ''}${short ? ` · ${short.toLocaleString('en-IN')} units don't fit` : ''}` : 'These days are all in the past. Nothing to fill.', undoable)
+    } catch (e) { setErr(errorText(e)) }
+    finally { setFilling(false) }
+  }
+  const material = async (familyId: string, m: 'raw' | 'pack', on: boolean) => {
+    if (!data) return
+    try { await queueSave(() => apiPost(`/planner/families/${familyId}/material`, { material: m, start: data.start, on })); await reload(); say(on ? 'Order task added to the buyer’s day sheet' : 'Order task removed') }
+    catch (e) { setErr(errorText(e)) }
+  }
+  const materialRef = useRef(material)
+  materialRef.current = material
+  const onMaterial = useCallback((f: string, m: 'raw' | 'pack', on: boolean) => void materialRef.current(f, m, on), [])
+  const addTask = async (t: { date: string; task: string; assignees: string[]; hours: number }) => {
+    try { await apiPost('/planner/tasks', t); await reload() } catch (e) { setErr(errorText(e)) }
+  }
+  const saveTask = async (t: PlanTask) => {
+    try { await apiPut(`/planner/tasks/${t.id}`, { task: t.task, assignees: t.assignees, hours: t.hours, done: t.done }); await reload() } catch (e) { setErr(errorText(e)) }
+  }
+  const deleteTask = async (id: string) => {
+    try { await apiDelete(`/planner/tasks/${id}`); await reload() } catch (e) { setErr(errorText(e)) }
+  }
+
   const stepRef = useRef(toggleStep)
   stepRef.current = toggleStep
   const onToggleStep = useCallback((ourSku: string, step: Step, on: boolean) => void stepRef.current(ourSku, step, on), [])
@@ -298,8 +336,11 @@ export default function TaskPlannerPage() {
           <h1 className="font-display text-xl font-bold tracking-tight">Task Planner</h1>
           <p className="text-xs leading-relaxed text-ink-faint">Who does what, each day · milling is planned in the Milling Planner</p>
         </div>
-        <SegmentedControl options={[{ value: 'grid', label: 'Plan grid' }, { value: 'sheet', label: 'Day sheet' }]} value={tab}
-          onChange={v => { setTab(v); setEditing(null); setSelected(new Set()) }} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/task-planner/rhythm" className={btn}>Rhythm &amp; setup</Link>
+          <SegmentedControl options={[{ value: 'grid', label: 'Plan grid' }, { value: 'sheet', label: 'Day sheet' }, { value: 'wall', label: 'Wall chart' }]} value={tab}
+            onChange={v => { setTab(v); setEditing(null); setSelected(new Set()) }} />
+        </div>
       </header>
       {err && <p role="alert" className="text-xs text-bad">{err}</p>}
 
@@ -332,8 +373,12 @@ export default function TaskPlannerPage() {
             on the page — without this the Copy last week options open BEHIND the grid and the button looks dead. */}
         <div className="relative z-40 flex flex-wrap items-center gap-2 rounded-t-2xl border border-b-0 border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Dates shown">
             <span className={`mr-auto ${eyebrow}`}>Showing 7 days</span>
+            {data.hasRhythm
+              ? <button type="button" className={btnPrimary} disabled={filling} onClick={() => void fillFromRhythm()}
+                  title="Plan these days from the weekly rhythm and the open orders. Cells you edited by hand are kept.">{filling ? 'Filling…' : '↻ Fill from rhythm'}</button>
+              : <Link to="/task-planner/rhythm" className={btn}>Set up the weekly rhythm</Link>}
             {/* The one place to copy last week's plan. Highlighted while this week is still empty and last week has a plan. */}
-          <CopyWeek key={data.start} primary={windowEmpty && data.lastWeekHasPlan} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />
+          <CopyWeek key={data.start} primary={windowEmpty && data.lastWeekHasPlan && !data.hasRhythm} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />
             <button type="button" className={btn} aria-label="Previous 7 days" onClick={() => load(addDays(data.start, -7))}>‹</button>
             <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>
               Start <input type="date" className={field} aria-label="Plan start date" value={data.start} onChange={e => e.target.value && load(e.target.value)} />
@@ -342,8 +387,10 @@ export default function TaskPlannerPage() {
             <button type="button" className={btn} aria-label="Next 7 days" onClick={() => load(addDays(data.start, 7))}>›</button>
           </div>
 
+          <div className="mb-3"><OverflowPanel data={data} /></div>
           <PlanGrid
             rows={rows} dates={data.dates} today={data.today} people={data.people}
+            families={data.families} start={data.start} tasks={data.tasks} hours={data.hours} teams={data.teams} buffer={data.buffer} onMaterial={onMaterial}
             isOpen={isOpen} condensed={condensed} pulse={null} selected={selected}
             onToggleOpen={onToggleOpen}
             onToggleStep={onToggleStep}
@@ -351,8 +398,11 @@ export default function TaskPlannerPage() {
             onCellOpen={openEditor}
             onDaySheet={onDaySheet}
           />
+          <div className="mt-4"><OtherTasks data={data} onAdd={t => void addTask(t)} onSave={t => void saveTask(t)} onDelete={id => void deleteTask(id)} /></div>
         </section>
       )}
+
+      {tab === 'wall' && <WallChart data={data} />}
 
       {tab === 'sheet' && (
         <DaySheet dates={data.dates} today={data.today} date={sheetDate ?? (data.dates.includes(data.today) ? data.today : data.dates[0])} onDate={setSheetDate} />

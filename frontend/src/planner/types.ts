@@ -1,22 +1,58 @@
 // Mirrors backend/src/services/plannerBoard.ts response shapes. Keep in step.
-export const STEPS = ['grinding', 'mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'] as const
+// Work order: pouch prep first, then grinding / mixing, then filling (backend plannerMath STEPS).
+export const STEPS = ['stickering', 'batch_coding', 'grinding', 'mixing', 'filling_casing', 'dispatch'] as const
 export type Step = typeof STEPS[number]
-export const OPTIONAL_STEPS: Step[] = ['grinding', 'mixing', 'batch_coding', 'stickering']
+export const OPTIONAL_STEPS: Step[] = ['stickering', 'batch_coding', 'grinding', 'mixing']
 export const STEP_LABEL: Record<Step, string> = {
   grinding: 'Grinding', mixing: 'Mixing', batch_coding: 'Batch-coding', stickering: 'Stickering',
   filling_casing: 'Filling/Casing', dispatch: 'Dispatch',
 }
 
-export interface Cell { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[] }
+// hours: per person for hand work, machine hours for a machine fill (server-computed; absent on a cell edited
+// locally until the reload lands). fromRhythm: written by Fill from rhythm and not edited since.
+export interface Cell {
+  date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]
+  hours?: number; machine?: 'ffs' | 'small' | null; machineUnits?: number; handUnits?: number; fromRhythm?: boolean
+}
 export interface StepRow { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: Cell[] }
-export interface SoChip { key: string; brand: string; soCode: string; units: number; target: string | null; missed: boolean }
+export interface SoChip { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean }
 export interface PlannerRow {
   ourSku: string; displayName: string; inCatalog: boolean; packSizeGrams: number | null
   requiredUnits: number; requiredKg: number | null; sos: SoChip[]; steps: StepRow[]
   shortSteps: Step[]; firstTarget: string | null; lastTarget: string | null; behind: boolean
+  familyId: string | null; onRolls: boolean
 }
 export interface Person { userId: string; name: string }
-export interface PlannerResponse { today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRow[]; lastWeekHasPlan: boolean }
-export interface DayTask { ourSku: string; displayName: string; step: Step; plannedUnits: number; with: string[] }
-export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[] }
+export type Filling = 'hand' | 'ffs' | 'small'
+export interface FamilyLite { id: string; name: string; teamId: string | null; filling: Filling; steps: Step[]; buyers: { raw: string | null; pack: string | null } }
+export interface Team { id: string; name: string; members: string[]; hours: number[]; sort: number }
+export interface PlanTask { id: string; date: string; kind: 'routine' | 'order'; task: string; assignees: string[]; hours: number; familyId: string | null; material: 'raw' | 'pack' | null; neededBy: string | null; forStart: string | null; fromRhythm: boolean; done: boolean }
+export interface PersonHours { id: string; hours: number[]; cap: number[]; teamId: string | null }
+export interface Short { ourSku: string; displayName: string; familyId: string | null; target: string; units: number; brand: string; poNumbers: string[] }
+export interface PlannerResponse {
+  today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRow[]; lastWeekHasPlan: boolean
+  families: FamilyLite[]; teams: Team[]; buffer: { teamId: string | null; weekday: number; hours: number }; hasRhythm: boolean
+  hours: { people: PersonHours[]; ffs: { hours: number[]; runs: number[]; changeovers: number[] }; small: { hours: number[]; units: number[]; dailyMax: number } }
+  tasks: PlanTask[]; short: Short[]
+}
+export interface FillResult { days: number; cells: number; tasks: number; kept: number; overflow: { familyId: string; ourSku: string; displayName: string; step: Step; units: number; by: string; brand: string | null; poNumbers: string[] }[] }
+export interface DayTask { ourSku: string; displayName: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; hours: number; with: string[] }
+export interface DayOtherTask { id: string; kind: 'routine' | 'order'; task: string; hours: number; neededBy: string | null; done: boolean; with: string[] }
+export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[]; other: DayOtherTask[] }
 export interface CopyWeekResult { applied: number; skipped: { index: number; error: string }[]; kept: number; past: number; notInPlan: number }
+
+// ---- Rhythm & setup page (backend routes/plannerSetup.ts) ----------------------------------------------
+export interface FamilyRates { stickering: number; batch_coding: number; grinding: number; mixing: number; hand_filling: number }
+export interface Family extends FamilyLite { rates: FamilyRates; sort: number }
+export interface RateRow { packSizeGrams: number; roll?: number; pouch?: number; rate?: number }
+export interface PlannerSettings {
+  ffs: { rates: RateRow[]; changeoverHours: number }
+  small: { rates: RateRow[]; dailyMax: number }
+  buffer: { teamId: string | null; weekday: number; hours: number }
+}
+export type SlotHow = 'hand' | 'ffs' | 'small'
+export interface RhythmSlot { id: string; weekday: number; kind: 'work' | 'routine'; familyId: string | null; step: Step | null; how: SlotHow; task: string | null; assignees: string[]; hours: number }
+export interface SetupProduct { ourSku: string; displayName: string; familyId: string | null; onRolls: boolean; packSizeGrams: number | null }
+export interface SetupResponse { families: Family[]; teams: Team[]; settings: PlannerSettings; rhythm: RhythmSlot[]; products: SetupProduct[]; people: Person[]; guests: string[]; hr: Record<string, { dailyHours: number; weeklyOffDay: number | null }> }
+export const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+export const FILLING_LABEL: Record<Filling, string> = { hand: 'By hand', ffs: 'FFS machine', small: 'Small machine' }

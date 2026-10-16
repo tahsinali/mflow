@@ -18,9 +18,9 @@ const ORG = 'planner-fill'
 const NOW = new Date('2026-10-15T06:00:00Z')   // Thu 15 Oct, 11:30 IST
 const THU = '2026-10-15', FRI = '2026-10-16'
 
-async function worker(orgId: string, name: string) {
+async function worker(orgId: string, name: string, wage: Record<string, unknown> = {}) {
   const u = await makeUser(orgId, { displayName: name, joinedOn: new Date('2026-01-01') })
-  await WorkerWage.create({ orgId, userId: u.get('firebaseUid'), effectiveMonth: '2026-01', createdBy: 'seed' })
+  await WorkerWage.create({ orgId, userId: u.get('firebaseUid'), effectiveMonth: '2026-01', createdBy: 'seed', ...wage })
   return String(u.get('firebaseUid'))
 }
 
@@ -32,7 +32,7 @@ async function seed() {
   const due = new Date('2026-10-17T07:30:00Z')
   await PoDraft.create({ orgId: ORG, clientName: 'FirstClub', clientGstin: 'FC', status: 'review', createdBy: 'seed', poNumber: 'FC-1', dispatchTargetDate: due, lines: [{ clientSku: 'S1', qty: 500, productLabel: 'Sharbati 1kg', packSizeGrams: 1000 }] })
   await PoDraft.create({ orgId: ORG, clientName: 'NOICE', clientGstin: 'NOICE', status: 'review', createdBy: 'seed', poNumber: 'NOI-1', dispatchTargetDate: due, lines: [{ clientSku: 'N1', qty: 300, productLabel: 'Sharbati 1kg', packSizeGrams: 1000 }] })
-  const ramesh = await worker(ORG, 'Ramesh'), bharat = await worker(ORG, 'Bharat')
+  const ramesh = await worker(ORG, 'Ramesh', { dailyHours: 6, weeklyOffDay: 5 }), bharat = await worker(ORG, 'Bharat')
   await buildPlanner(ORG, undefined, NOW)                    // creates the planner rows (MS-A and MS-A~roll)
   const team = await PlannerTeam.create({ orgId: ORG, name: 'Flours', members: [ramesh, bharat], hours: [8, 8, 8, 8, 8, 8, 8] })
   const fam = await PlannerFamily.create({ orgId: ORG, name: 'Flours', teamId: String(team._id), steps: ['stickering'], filling: 'ffs' })
@@ -62,6 +62,9 @@ test('fill: rolls row is separate and skips pouch prep; FFS hours, changeover; r
   const board = await buildPlanner(ORG, THU, NOW)
   expect(board.hours.ffs.hours[0]).toBe(2)
   expect(board.hours.people.find(p => p.id === ramesh)!.hours[0]).toBe(2)
+  // Capacity comes from HR: Ramesh works 6 h and is off on Fridays; Bharat has the 8 h default.
+  expect(board.hours.people.find(p => p.id === ramesh)!.cap.slice(0, 2)).toEqual([6, 0])
+  expect(board.hours.people.find(p => p.id === bharat)!.cap[0]).toBe(8)
   expect(board.hours.people.find(p => p.id === bharat)!.hours.slice(0, 2)).toEqual([1, 1])     // stickering Thu, stock count Fri
   expect(board.short).toEqual([expect.objectContaining({ ourSku: 'MS-A~roll', units: 300, poNumbers: ['NOI-1'] })])
   expect(board.products.find(p => p.ourSku === 'MS-A')!.sos[0].poNumbers).toEqual(['FC-1'])

@@ -93,3 +93,12 @@ export function withPatches(data: PlannerResponse, patches: LocalPatch[]): Plann
     }),
   }
 }
+
+/** Products grouped by family, in the families' order; products in no family last. Order inside a family is
+ *  the server's (required units desc), so the grid still never re-sorts while editing. */
+export function byFamily(rows: PlannerRow[], familyIds: string[]): PlannerRow[] {
+  const rank = (r: PlannerRow) => { const i = r.familyId ? familyIds.indexOf(r.familyId) : -1; return i < 0 ? familyIds.length : i }
+  return rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map(x => x.r)
+}
+
+export const fmtHours = (h: number) => (Math.round(h * 10) / 10).toLocaleString('en-IN', { minimumFractionDigits: h < 10 ? 1 : 0, maximumFractionDigits: 1 })

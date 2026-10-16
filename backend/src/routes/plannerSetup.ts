@@ -7,7 +7,7 @@ import PlannerProduct from '../models/PlannerProduct'
 import RhythmSlot from '../models/RhythmSlot'
 import PlanCell from '../models/PlanCell'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { loadPlannerConfig, familyDto, teamDto, settingsDto, plannerSettings } from '../services/plannerConfig'
+import { loadPlannerConfig, familyDto, teamDto, settingsDto, plannerSettings, hrHours } from '../services/plannerConfig'
 import { plannerRoster, plannerToday } from '../services/plannerBoard'
 import { OPTIONAL_STEPS, ROLL_SUFFIX, baseSku, isGuest, normalizeGuest } from '../services/plannerMath'
 import { shiftDate } from '../services/attendanceCalendar'
@@ -40,14 +40,17 @@ router.get('/setup', requireAuth, async (_req, res) => {
   const orgId = res.locals.orgId as string
   try {
     const { today } = await plannerToday(orgId)
-    const [cfg, slots, products, roster, recent] = await Promise.all([
+    const [cfg, slots, products, roster, recent, hr] = await Promise.all([
       loadPlannerConfig(orgId),
       RhythmSlot.find({ orgId }).sort({ weekday: 1, createdAt: 1 }).lean(),
       PlannerProduct.find({ orgId }).select('ourSku displayName familyId onRolls packSizeGrams').sort({ displayName: 1 }).lean(),
       plannerRoster(orgId, [today]),
       PlanCell.distinct('assignees', { orgId, date: { $gte: shiftDate(today, -60) }, assignees: { $regex: '^name:' } }),
+      hrHours(orgId, [today]),
     ])
     res.json({
+      // Each employee's shift length and weekly off day from HR, for the rhythm's per-day totals.
+      hr: Object.fromEntries([...(hr.get(today.slice(0, 7)) ?? new Map())]),
       ...cfg,
       rhythm: slots.map(slotDto),
       products: (products as any[]).map(p => ({ ourSku: p.ourSku, displayName: p.displayName, familyId: p.familyId ?? null, onRolls: !!p.onRolls, packSizeGrams: p.packSizeGrams ?? null })),

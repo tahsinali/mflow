@@ -67,6 +67,20 @@ router.post('/cells/batch', requireAuth, async (req, res) => {
   }
 })
 
+// Done counts from the printed day sheet: actuals only, nothing else on the cell changes.
+router.post('/cells/done', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const raw = req.body?.cells
+  if (!Array.isArray(raw) || raw.length > MAX_BATCH) return res.status(400).json({ error: 'invalid_value' })
+  const patches = raw.map(c => {
+    const p = parsePatch(c, true)
+    return p && p.doneUnits !== undefined && p.plannedUnits === undefined && p.assignees === undefined ? p : null
+  })
+  if (patches.some(p => p === null)) return res.status(400).json({ error: 'invalid_value' })
+  try { res.json(await applyPatches(res.locals.orgId, res.locals.uid, patches as NonNullable<typeof patches[number]>[])) }
+  catch (err) { console.error('[planner] done counts failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
+})
+
 // Copy a whole week's plan forward (Decision 7). Whole weeks only, so Monday lands on Monday.
 router.post('/copy-week', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
@@ -155,6 +169,16 @@ router.put('/tasks/:id', requireAuth, async (req, res) => {
     if (!t) return res.status(404).json({ error: 'not_found' })
     res.json(taskDto(t))
   } catch (err) { console.error('[planner] task save failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
+})
+
+router.patch('/tasks/:id/done', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id) || typeof req.body?.done !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const t = await PlanTask.findOneAndUpdate({ orgId: res.locals.orgId, _id: req.params.id }, { $set: { done: req.body.done, updatedBy: res.locals.uid } }, { new: true }).lean()
+    if (!t) return res.status(404).json({ error: 'not_found' })
+    res.json(taskDto(t))
+  } catch (err) { console.error('[planner] task done failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
 })
 
 router.delete('/tasks/:id', requireAuth, async (req, res) => {

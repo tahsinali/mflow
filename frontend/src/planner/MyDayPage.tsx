@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { apiGet } from '../api/client'
-import type { DayTask } from './types'
+import type { DayOtherTask, DayTask } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { TaskLine } from './DaySheet'
 import { btn } from './ui'
@@ -9,11 +9,12 @@ import { btn } from './ui'
 export default function MyDayPage() {
   const [date, setDate] = useState<string | null>(null)
   const [tasks, setTasks] = useState<DayTask[] | null>(null)
+  const [other, setOther] = useState<DayOtherTask[]>([])
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    apiGet<{ date: string; tasks: DayTask[] }>(`/planner/my-day${date ? `?date=${date}` : ''}`)
-      .then(r => { if (live) { setTasks(r.tasks); setErr(null); if (!date) setDate(r.date) } })
+    apiGet<{ date: string; tasks: DayTask[]; other?: DayOtherTask[] }>(`/planner/my-day${date ? `?date=${date}` : ''}`)
+      .then(r => { if (live) { setTasks(r.tasks); setOther(r.other ?? []); setErr(null); if (!date) setDate(r.date) } })
       .catch(() => { if (live) setErr('Could not load your day.') })
     return () => { live = false }
   }, [date])
@@ -28,8 +29,11 @@ export default function MyDayPage() {
         </div>
       )}
       {err && <p className="text-xs text-bad">{err}</p>}
-      {tasks && (tasks.length
-        ? <ol className="flex list-decimal flex-col gap-2 rounded-2xl border border-line bg-surface p-4 pl-8 text-sm shadow-sm backdrop-blur-lg">{tasks.map((t, i) => <TaskLine key={i} t={t} />)}</ol>
+      {tasks && (tasks.length + other.length
+        ? <ol className="flex list-decimal flex-col gap-2 rounded-2xl border border-line bg-surface p-4 pl-8 text-sm shadow-sm backdrop-blur-lg">
+            {tasks.map((t, i) => <TaskLine key={i} t={t} />)}
+            {other.map(t => <li key={t.id} className={t.kind === 'order' ? 'font-bold' : 'italic'}>{t.task}{t.done ? ' ✓' : ''}</li>)}
+          </ol>
         : <p className="rounded-2xl border border-line bg-surface p-4 text-sm text-ink-faint shadow-sm backdrop-blur-lg">Nothing planned for you on this day.</p>)}
     </div>
   )

@@ -25,10 +25,12 @@ test('withPatches: shows an edit at once and leaves other products untouched', (
   const cell = (date: string, plannedUnits: number, assignees: string[] = []) => ({ date, plannedUnits, doneUnits: null, assignees })
   const row = (ourSku: string, cells = [cell('2026-10-15', 10, ['u1'])]) => ({
     ourSku, displayName: ourSku, inCatalog: true, packSizeGrams: null, requiredUnits: 0, requiredKg: null, sos: [], shortSteps: [],
-    firstTarget: null, lastTarget: null, behind: false,
+    firstTarget: null, lastTarget: null, behind: false, familyId: null, onRolls: false,
     steps: [{ step: 'dispatch' as const, on: true, short: false, behindUnits: 0, missingActuals: 0, cells }],
   })
-  const data: PlannerResponse = { today: '2026-10-15', start: '2026-10-15', dates: [], people: [], guests: [], lastWeekHasPlan: false, products: [row('A'), row('B')] }
+  const data: PlannerResponse = { today: '2026-10-15', start: '2026-10-15', dates: [], people: [], guests: [], lastWeekHasPlan: false, products: [row('A'), row('B')],
+    families: [], teams: [], buffer: { teamId: null, weekday: 2, hours: 4 }, hasRhythm: false,
+    hours: { people: [], ffs: { hours: [], runs: [], changeovers: [] }, small: { hours: [], units: [], dailyMax: 0 } }, tasks: [], short: [] }
   const next = withPatches(data, [
     { ourSku: 'A', step: 'dispatch', date: '2026-10-15', assignees: ['u2', 'u1'], addAssignees: true },
     { ourSku: 'A', step: 'dispatch', date: '2026-10-16', plannedUnits: 5 },

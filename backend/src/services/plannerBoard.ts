@@ -5,7 +5,7 @@ import { attendanceSettings, localDateKey } from './attendance'
 import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
 import PlanTask from '../models/PlanTask'
 import RhythmSlot from '../models/RhythmSlot'
-import { loadPlannerConfig, type FamilyCfg, type TeamCfg } from './plannerConfig'
+import { loadPlannerConfig, hrHours, capOn, type FamilyCfg, type TeamCfg } from './plannerConfig'
 import { planHours, hoursKey } from './plannerHours'
 import { STEPS, stepOn, weekdayOf, stepCoverage, behindUnits, missingActuals, windowDates, isGuest, guestName, type Step } from './plannerMath'
 import { openDemand, ensurePlannerProducts, mostCommon, type ProductDemand } from './plannerDemand'
@@ -151,9 +151,12 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   // Hours per person: everyone with planned work or on a team, against their team's day (8 h if on none).
   const teamOf = (id: string) => cfg.teams.find(t => t.members.includes(id)) ?? null
   const ids = [...new Set([...hrs.people.keys(), ...cfg.teams.flatMap(t => t.members)])]
+  const [hr, ws] = await Promise.all([hrHours(orgId, dates), enrolledWorkers(orgId)])
+  const wOf = new Map(ws.map(w => [w.userId, w]))
+  const employed = (u: string, d: string) => { const w = wOf.get(u); return !w || employedOn(w, d) }
   const hoursPeople = ids.map(id => {
     const t = teamOf(id)
-    return { id, teamId: t?.id ?? null, hours: hrs.people.get(id) ?? dates.map(() => 0), cap: dates.map(d => (t ? t.hours[weekdayOf(d)] ?? 0 : 8)) }
+    return { id, teamId: t?.id ?? null, hours: hrs.people.get(id) ?? dates.map(() => 0), cap: dates.map(d => capOn(id, d, hr, cfg.teams, employed)) }
   })
 
   return {

@@ -1,6 +1,7 @@
 import PlannerFamily from '../models/PlannerFamily'
 import PlannerSettings from '../models/PlannerSettings'
 import PlannerTeam from '../models/PlannerTeam'
+import { effectiveWageRows } from './attendanceCalendar'
 
 // The Task Planner's set-once configuration: teams, families, machines + buffer. Read together because the
 // board, the engine and the rhythm page all need the whole picture.
@@ -44,4 +45,31 @@ export async function loadPlannerConfig(orgId: string): Promise<PlannerConfig> {
     plannerSettings(orgId),
   ])
   return { families: families.map(familyDto), teams: teams.map(teamDto), settings: settingsDto(settings) }
+}
+
+// ---- working hours from HR (Tahsin 2026-10-16: "different people work for different hours") ----------------
+// An employee's day in the planner = their own WorkerWage shift length (dailyHours) on a working day, 0 on
+// their own weekly off day or outside their employment — the same per-worker rows payroll and attendance
+// use (effective-dated by month). People not in MFlow (and employees with no wage row) fall back to their
+// team's hours for that weekday, else 8.
+export interface HrHours { dailyHours: number; weeklyOffDay: number | null }
+export async function hrHours(orgId: string, dates: string[]): Promise<Map<string, Map<string, HrHours>>> {
+  const months = [...new Set(dates.map(d => d.slice(0, 7)))]
+  const byMonth = new Map<string, Map<string, HrHours>>()
+  await Promise.all(months.map(async m => {
+    const rows = await effectiveWageRows(orgId, m)
+    byMonth.set(m, new Map(rows.filter(r => r.userId).map(r => [String(r.userId), { dailyHours: r.dailyHours ?? 8, weeklyOffDay: r.weeklyOffDay ?? null }])))
+  }))
+  return byMonth
+}
+/** A person's hours on a date: HR for employees, else their team's weekday hours, else 8. */
+export function capOn(person: string, date: string, hr: Map<string, Map<string, HrHours>>, teams: TeamCfg[], employed?: (u: string, d: string) => boolean): number {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay()
+  const h = hr.get(date.slice(0, 7))?.get(person)
+  if (h) {
+    if (employed && !employed(person, date)) return 0
+    return h.weeklyOffDay === weekday ? 0 : h.dailyHours
+  }
+  const t = teams.find(x => x.members.includes(person))
+  return t ? t.hours[weekday] ?? 0 : 8
 }
