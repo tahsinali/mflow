@@ -1,6 +1,7 @@
 import Organization from '../models/Organization'
 import PoDraft from '../models/PoDraft'
 import { parsePoPdf, type ParsedPo } from './poParse'
+import { normalizeGstInclusivePrices } from './poPriceGst'
 import { fetchInboundPdfBase64, fetchInboundEmailText, senderAllowed, extractEmail } from './resendInbound'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from './poRun'
@@ -132,6 +133,7 @@ export async function processInboundPo(
     }
 
     const parsed = await parsePdf(file.base64)
+    await normalizeGstInclusivePrices(org.orgId, parsed.clientGstin, parsed.lines ?? [])
 
     // A PO number we ALREADY hold. Two very different things arrive this way: a pointless re-forward,
     // and a client REVISION (an "amendment"/"revised" PO). Telling them apart is a content question —

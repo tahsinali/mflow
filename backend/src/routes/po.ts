@@ -4,6 +4,7 @@ import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductionJob from '../models/ProductionJob'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
+import { normalizeGstInclusivePrices } from '../services/poPriceGst'
 import { pdfHash, dedupAction } from '../services/poDedup'
 import { ensureProductConfig, resolveNewSkuFlags } from '../services/skuDetermination'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from '../services/poRun'
@@ -63,6 +64,7 @@ router.post('/upload', requireAuth, async (req, res) => {
       if (!run) return res.status(404).json({ error: 'not_found' })
       const parsed = await parsePoPdf(dataBase64)
       if ((parsed.clientGstin || '') !== (run.get('clientGstin') || '')) return res.status(409).json({ error: 'mixed_client' })
+      await normalizeGstInclusivePrices(orgId, parsed.clientGstin, parsed.lines ?? [])
       // Guard: this PO is already a MEMBER of a COMPLETED run (produced + dispatched) — re-adding it
       // would duplicate that work. (Same guard on the new-run path below.)
       if (parsed.poNumber) {
@@ -117,6 +119,7 @@ router.post('/upload', requireAuth, async (req, res) => {
     }
 
     const parsed = await parsePoPdf(dataBase64)
+    await normalizeGstInclusivePrices(orgId, parsed.clientGstin, parsed.lines ?? [])
 
     // Guard: refuse to re-create a PO that's already a MEMBER of a COMPLETED run (fully produced +
     // dispatched). The exact-poNumber dedup below misses combined multi-PO drafts (whose poNumber is a
