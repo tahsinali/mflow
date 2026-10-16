@@ -8,7 +8,7 @@ import { btn, btnPrimary, eyebrow, field } from './ui'
 
 type Run = (fn: () => Promise<unknown>) => Promise<boolean>
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
-const blank = (): Omit<Team, 'id'> & { id?: string } => ({ name: '', members: [], hours: [0, 8, 8, 8, 8, 8, 8], buffer: null, sort: 0 })
+const blank = (): Omit<Team, 'id'> & { id?: string } => ({ name: '', members: [], hours: [8, 8, 8, 8, 8, 8, 8], buffer: null, sort: 0 })
 
 // Crews: who is in each, and the hours used for people NOT in MFlow (employees' hours come from HR: their
 // own shift length and weekly off day).

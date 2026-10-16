@@ -162,3 +162,17 @@ test('rhythm copy-day: adds by default, replace clears the targets first', async
   expect((await sup.post('/api/planner/rhythm/copy-day').send({ from: 4, to: [4], replace: false })).status).toBe(400)
   expectDenied(await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).post('/api/planner/rhythm/copy-day').send({ from: 4, to: [5], replace: false }))
 })
+
+test('rhythm batch paste + multi-delete, tenant-scoped', async () => {
+  const { famId } = await seed()
+  const sup = as({ roles: ['supervisor'], orgId: ORG, uid: 'sup' })
+  const slot = { weekday: 0, kind: 'work', familyId: famId, step: 'filling_casing', how: 'ffs', assignees: [], hours: 3 }
+  const made = await sup.post('/api/planner/rhythm/batch').send({ slots: [slot, { ...slot, weekday: 1 }] })
+  expect(made.body.slots.map((s: any) => s.weekday)).toEqual([0, 1])
+  expect((await sup.post('/api/planner/rhythm/batch').send({ slots: [{ ...slot, how: 'small' }] })).status).toBe(400)
+  const other = as({ roles: ['supervisor'], orgId: 'someone-else', uid: 'x' })
+  expect((await other.post('/api/planner/rhythm/delete').send({ ids: [made.body.slots[0].id] })).body.deleted).toEqual([])
+  const del = await sup.post('/api/planner/rhythm/delete').send({ ids: made.body.slots.map((s: any) => s.id) })
+  expect(del.body.deleted).toHaveLength(2)
+  expect(await RhythmSlot.countDocuments({ orgId: ORG, weekday: { $in: [0, 1] } })).toBe(0)
+})

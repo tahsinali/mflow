@@ -63,12 +63,24 @@ export default function RhythmPage() {
 type Run = (fn: () => Promise<unknown>) => Promise<boolean>
 type Draft = Omit<RhythmSlot, 'id'> & { id?: string; team: string | null }
 
+// Spreadsheet-style, like the plan grid: click a slot to select it (Shift / Cmd / Ctrl+click for more), double-click
+// to edit; Ctrl/Cmd+C copies, click a day (a slot in it or its empty space) and Ctrl/Cmd+V pastes there; Delete
+// removes the selected slots; Ctrl/Cmd+Z undoes the last paste or delete.
+type SlotBody = Omit<RhythmSlot, 'id'>
+const bodyOf = (s: RhythmSlot | SlotBody): SlotBody => ({ weekday: s.weekday, kind: s.kind, familyId: s.familyId, step: s.step, how: s.how, task: s.task, assignees: [...s.assignees], hours: s.hours })
+const typingNow = () => { const t = document.activeElement as HTMLElement | null; return !!t && ['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) }
+
 function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const [draft, setDraft] = useState<Draft | null>(null)
   const [alsoOn, setAlsoOn] = useState<number[]>([])        // copy the slot being saved to these weekdays too
-  const [copyFrom, setCopyFrom] = useState<number | null>(null)  // the day whose 'Copy day to…' panel is open
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [target, setTarget] = useState<number | null>(null)   // the weekday a paste goes to
+  const [toast, setToast] = useState<string | null>(null)
+  const clip = useRef<SlotBody[]>([])
+  const undoStack = useRef<({ label: string; created: string[] } | { label: string; deleted: SlotBody[] })[]>([])
   useEffect(() => { setAlsoOn([]) }, [draft?.id, draft?.kind])
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t) }, [toast])
   const fam = (id: string | null) => data.families.find(f => f.id === id)
   const lanes = [...data.teams.map(t => ({ id: t.id as string | null, name: t.name })), ...(data.families.some(f => !f.teamId) ? [{ id: null, name: 'No team' }] : [])]
   const famsOf = (teamId: string | null) => data.families.filter(f => (f.teamId ?? null) === teamId)
@@ -90,12 +102,62 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     const copies = alsoOn.filter(d => d !== draft.weekday)
     if (await run(async () => {
       await (draft.id ? apiPut(`/planner/rhythm/${draft.id}`, body) : apiPost('/planner/rhythm', body))
-      for (const weekday of copies) await apiPost('/planner/rhythm', { ...body, weekday })
+      if (copies.length) await apiPost('/planner/rhythm/batch', { slots: copies.map(weekday => ({ ...body, weekday })) })
     })) setDraft(null)
   }
   const remove = async () => { if (draft?.id && await run(() => apiDelete(`/planner/rhythm/${draft.id}`))) setDraft(null) }
 
-  // An employee's own shift length and weekly off day from HR; people not in MFlow use their team's hours.
+  // ---- copy / paste / delete / undo ------------------------------------------------------------------------
+  const plural = (n: number) => `${n} slot${n === 1 ? '' : 's'}`
+  const paste = async () => {
+    const day = target ?? data.rhythm.find(s => selected.has(s.id))?.weekday
+    if (!clip.current.length) { setToast('Copy a slot first: select it and press Ctrl/Cmd+C'); return }
+    if (day == null) { setToast('Click the day to paste into first'); return }
+    let made: RhythmSlot[] = []
+    if (await run(async () => { made = (await apiPost<{ slots: RhythmSlot[] }>('/planner/rhythm/batch', { slots: clip.current.map(b => ({ ...b, weekday: day })) })).slots })) {
+      undoStack.current = [...undoStack.current.slice(-19), { label: 'the paste', created: made.map(s => s.id) }]
+      setSelected(new Set(made.map(s => s.id)))
+      setToast(`Pasted ${plural(made.length)} on ${WEEKDAY[day]} · Ctrl/Cmd+Z to undo`)
+    }
+  }
+  const del = async () => {
+    const ids = [...selected]
+    if (!ids.length) return
+    let gone: RhythmSlot[] = []
+    if (await run(async () => { gone = (await apiPost<{ deleted: RhythmSlot[] }>('/planner/rhythm/delete', { ids })).deleted })) {
+      undoStack.current = [...undoStack.current.slice(-19), { label: 'the delete', deleted: gone.map(bodyOf) }]
+      setSelected(new Set())
+      setToast(`Removed ${plural(gone.length)} · Ctrl/Cmd+Z to undo`)
+    }
+  }
+  const undo = async () => {
+    const e = undoStack.current.pop()
+    if (!e) { setToast('Nothing to undo'); return }
+    const ok = await run(() => ('created' in e ? apiPost('/planner/rhythm/delete', { ids: e.created }) : apiPost('/planner/rhythm/batch', { slots: e.deleted })))
+    if (ok) { setSelected(new Set()); setToast(`Undid ${e.label}`) }
+  }
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {})
+  keys.current = (e: KeyboardEvent) => {
+    if (draft || typingNow()) return
+    const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase()
+    if (mod && k === 'c' && selected.size) {
+      e.preventDefault()
+      clip.current = data.rhythm.filter(s => selected.has(s.id)).map(bodyOf)
+      setToast(`Copied ${plural(clip.current.length)} · click a day, then Ctrl/Cmd+V`)
+    } else if (mod && k === 'v') { e.preventDefault(); void paste() }
+    else if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); void undo() }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) { e.preventDefault(); void del() }
+    else if (e.key === 'Escape') { setSelected(new Set()); setTarget(null) }
+  }
+  useEffect(() => { const h = (e: KeyboardEvent) => keys.current(e); document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h) }, [])
+
+  const clickSlot = (s: RhythmSlot, e: React.MouseEvent) => {
+    setTarget(s.weekday)
+    if (e.shiftKey || e.metaKey || e.ctrlKey) setSelected(x => { const n = new Set(x); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n })
+    else setSelected(new Set([s.id]))
+  }
+
+  // A person's day: HR shift length and weekly off day; people not in MFlow use their team's hours.
   const cap = (person: string, weekday: number) => {
     const h = data.hr[person]
     if (h) return h.weeklyOffDay === weekday ? 0 : h.dailyHours
@@ -108,8 +170,9 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     return [...by].sort((a, b) => personName(a[0], names).localeCompare(personName(b[0], names)))
   }
   const SlotButton = ({ s }: { s: RhythmSlot }) => (
-    <button type="button" onClick={() => setDraft({ ...s, team: fam(s.familyId)?.teamId ?? null })}
-      className={`flex w-full flex-col items-start gap-0.5 rounded-xl border px-2 py-1.5 text-left text-xs hover:border-accent ${s.kind === 'routine' ? 'border-dashed' : ''} ${draft?.id === s.id ? 'border-accent outline-2 outline-accent' : 'border-line'} bg-surface-solid`}>
+    <button type="button" onClick={e => clickSlot(s, e)} onDoubleClick={() => setDraft({ ...s, team: fam(s.familyId)?.teamId ?? null })}
+      aria-pressed={selected.has(s.id)} title="Click to select · double-click to edit"
+      className={`flex w-full select-none flex-col items-start gap-0.5 rounded-xl border px-2 py-1.5 text-left text-xs hover:border-accent ${s.kind === 'routine' ? 'border-dashed' : ''} ${selected.has(s.id) || draft?.id === s.id ? 'border-accent bg-accent-soft outline-2 outline-accent' : 'border-line bg-surface-solid'}`}>
       <span className="font-bold">{slotText(s)}</span>
       <span className="text-[11px] text-ink-soft">{s.assignees.length ? s.assignees.map(a => personName(a, names)).join(', ') : 'nobody yet'} · {fmtHours(s.hours)} h</span>
     </button>
@@ -117,48 +180,44 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   return (
     <div className="flex flex-col gap-3">
       {draft && <SlotEditor data={data} draft={draft} setDraft={setDraft} alsoOn={alsoOn} setAlsoOn={setAlsoOn} onSave={() => void save()} onRemove={draft.id ? () => void remove() : undefined} onCancel={() => setDraft(null)} />}
+      <p className="text-xs text-ink-faint">Click a slot to select it (Shift / Cmd-click for more) · double-click to edit · <b>Ctrl/Cmd+C</b> to copy, click a day, <b>Ctrl/Cmd+V</b> to paste · <b>Delete</b> removes · <b>Ctrl/Cmd+Z</b> undoes.</p>
       <div className="overflow-x-auto rounded-2xl border border-line bg-surface p-3 backdrop-blur-lg">
         <div className="grid min-w-[1050px] grid-cols-7 gap-2">
           {DAY_ORDER.map(wd => (
-            <div key={wd} className="flex min-w-0 flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-1 border-b border-line pb-1">
-                <h3 className="font-display text-sm font-bold">{WEEKDAY[wd]}</h3>
-                {data.rhythm.some(s => s.weekday === wd) && (
-                  <button type="button" className="text-[11px] font-bold text-accent-ink underline decoration-line underline-offset-2" onClick={() => setCopyFrom(copyFrom === wd ? null : wd)}>Copy day to…</button>
-                )}
-              </div>
-              {copyFrom === wd && <CopyDay from={wd} onDone={() => setCopyFrom(null)} run={run} />}
+            <div key={wd} onClick={e => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.day) { setTarget(wd); setSelected(new Set()) } }}
+              className={`flex min-w-0 flex-col gap-1.5 rounded-xl p-1 ${target === wd ? 'bg-accent-soft/40 outline-2 outline-dashed outline-accent' : ''}`}>
+              <h3 data-day="1" className="cursor-pointer border-b border-line pb-1 text-center font-display text-sm font-bold">{WEEKDAY[wd]}</h3>
               {lanes.map(l => {
-                const off = l.id !== null && (data.teams.find(t => t.id === l.id)?.hours[wd] ?? 0) === 0
+                const members = data.teams.find(t => t.id === l.id)?.members ?? []
+                const allOff = l.id !== null && members.length > 0 && members.every(m => cap(m, wd) === 0)
                 const slots = data.rhythm.filter(s => s.kind === 'work' && s.weekday === wd && (fam(s.familyId)?.teamId ?? null) === l.id)
                 return (
-                  <div key={String(l.id)} className="flex flex-col gap-1">
-                    <span className={eyebrow}>{l.name}</span>
-                    {off && !slots.length ? <span className="text-center text-[11px] text-ink-faint">Off</span> : (
-                      <>
-                        {slots.map(s => <SlotButton key={s.id} s={s} />)}
-                        {famsOf(l.id).length > 0 && <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink" onClick={() => startWork(wd, l.id)}>+ slot</button>}
-                      </>
-                    )}
+                  <div key={String(l.id)} data-day="1" className="flex flex-col gap-1">
+                    <span data-day="1" className={eyebrow}>{l.name}{allOff ? ' · everyone off' : ''}</span>
+                    {slots.map(s => <SlotButton key={s.id} s={s} />)}
+                    {famsOf(l.id).length > 0 && <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink" onClick={() => startWork(wd, l.id)}>+ slot</button>}
                   </div>
                 )
               })}
-              <span className={eyebrow}>Routine</span>
+              <span data-day="1" className={eyebrow}>Routine</span>
               {data.rhythm.filter(s => s.kind === 'routine' && s.weekday === wd).map(s => <SlotButton key={s.id} s={s} />)}
               <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
                 onClick={() => setDraft({ weekday: wd, kind: 'routine', team: null, familyId: null, step: null, how: 'hand', task: '', assignees: [], hours: 1 })}>+ routine task</button>
-              <div className="mt-1 flex flex-col gap-0.5 border-t border-line pt-1.5 text-[11px]">
+              <div data-day="1" className="mt-1 flex flex-col gap-0.5 border-t border-line pt-1.5 text-[11px]">
                 {loadOn(wd).map(([p, h]) => (
-                  <span key={p} className={`flex justify-between gap-1 ${h > cap(p, wd) ? 'font-bold text-bad' : 'text-ink-soft'}`}>
+                  <span key={p} data-day="1" className={`flex justify-between gap-1 ${h > cap(p, wd) ? 'font-bold text-bad' : 'text-ink-soft'}`}>
                     <span className="truncate">{personName(p, names)}</span><span className="font-mono">{fmtHours(h)} / {fmtHours(cap(p, wd))} h</span>
                   </span>
                 ))}
-                {!loadOn(wd).length && <span className="text-ink-faint">Nobody planned</span>}
+                {!loadOn(wd).length && <span data-day="1" className="text-ink-faint">Nobody planned</span>}
               </div>
             </div>
           ))}
         </div>
       </div>
+      {toast && (
+        <div role="status" aria-live="polite" className="fixed bottom-[calc(24px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-xs font-bold text-canvas shadow-xl">{toast}</div>
+      )}
     </div>
   )
 }
@@ -246,29 +305,5 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
         {onRemove && <button type="button" className={`${btn} ml-auto text-bad`} onClick={onRemove}>Remove</button>}
       </div>
     </form>
-  )
-}
-
-// Copy one weekday's whole rhythm to other weekdays. Adds to what is there unless "replace" is ticked.
-function CopyDay({ from, onDone, run }: { from: number; onDone: () => void; run: (fn: () => Promise<unknown>) => Promise<boolean> }) {
-  const [to, setTo] = useState<number[]>([])
-  const [replace, setReplace] = useState(false)
-  return (
-    <div className="flex flex-col gap-1.5 rounded-xl border border-accent bg-surface-solid p-2 text-[11px] shadow-lg">
-      <span className="font-bold">Copy {WEEKDAY[from]} to:</span>
-      <div className="flex flex-wrap gap-1">
-        {DAY_ORDER.filter(d => d !== from).map(d => (
-          <label key={d} className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-1.5 py-0.5 font-bold ${to.includes(d) ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-ink-soft'}`}>
-            <input type="checkbox" className="accent-accent" checked={to.includes(d)} onChange={e => setTo(e.target.checked ? [...to, d] : to.filter(x => x !== d))} /> {WEEKDAY[d]}
-          </label>
-        ))}
-      </div>
-      <label className="inline-flex items-center gap-1 text-ink-soft"><input type="checkbox" className="accent-accent" checked={replace} onChange={e => setReplace(e.target.checked)} /> Replace what those days have</label>
-      <div className="flex gap-1.5">
-        <button type="button" className={`${btnPrimary} px-3 py-1 text-[11px]`} disabled={!to.length}
-          onClick={() => void run(() => apiPost('/planner/rhythm/copy-day', { from, to, replace })).then(ok => { if (ok) onDone() })}>Copy</button>
-        <button type="button" className={`${btn} px-3 py-1 text-[11px]`} onClick={onDone}>Cancel</button>
-      </div>
-    </div>
   )
 }

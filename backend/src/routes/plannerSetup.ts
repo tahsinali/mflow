@@ -302,6 +302,34 @@ router.post('/rhythm/copy-day', requireAuth, async (req, res) => {
   } catch (err) { console.error('[planner] copy day failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
 })
 
+// Paste (many slots at once) and multi-delete on the Rhythm page — one request each, same checks as one slot.
+router.post('/rhythm/batch', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const raw = req.body?.slots
+  if (!Array.isArray(raw) || !raw.length || raw.length > 200) return res.status(400).json({ error: 'invalid_value' })
+  const orgId = res.locals.orgId as string
+  try {
+    const parsed = []
+    for (const b of raw) {
+      const s = await parseSlot(orgId, b)
+      if (s === 'invalid') return res.status(400).json({ error: 'invalid_value' })
+      if (s === 'unknown_family') return res.status(404).json({ error: 'unknown_family' })
+      parsed.push({ ...s, orgId, updatedBy: res.locals.uid })
+    }
+    res.json({ slots: (await RhythmSlot.insertMany(parsed)).map(slotDto) })
+  } catch (err) { console.error('[planner] slot batch failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+router.post('/rhythm/delete', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const ids = req.body?.ids
+  if (!Array.isArray(ids) || !ids.length || ids.length > 200 || !ids.every(isId)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const gone = await RhythmSlot.find({ orgId: res.locals.orgId, _id: { $in: ids } }).lean()
+    await RhythmSlot.deleteMany({ orgId: res.locals.orgId, _id: { $in: ids } })
+    res.json({ deleted: gone.map(slotDto) })   // what was removed, so the page can undo it
+  } catch (err) { console.error('[planner] slot delete failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+
 router.put('/rhythm/:id', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   if (!isId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
