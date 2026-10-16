@@ -305,10 +305,21 @@ export default function TaskPlannerPage() {
     } catch (e) { setErr(errorText(e)) }
     finally { setFilling(false) }
   }
+  // The box ticks at once (a stand-in order task), the save and reload follow behind; a refused save reloads,
+  // which puts the box back as the server has it.
   const material = async (familyId: string, m: 'raw' | 'pack', on: boolean) => {
     if (!data) return
-    try { await queueSave(() => apiPost(`/planner/families/${familyId}/material`, { material: m, start: data.start, on })); await reload(); say(on ? 'Order task added to the buyer’s day sheet' : 'Order task removed') }
-    catch (e) { setErr(errorText(e)) }
+    const start = data.start
+    version.current++
+    setData(d => d && {
+      ...d,
+      tasks: on
+        ? [...d.tasks, { id: `pending-${familyId}-${m}`, date: d.today, kind: 'order', task: `ORDER ${m === 'raw' ? 'raw material' : 'packing material'}`, assignees: [], hours: 0.5, familyId, material: m, neededBy: null, forStart: start, fromRhythm: false, done: false }]
+        : d.tasks.filter(t => !(t.kind === 'order' && t.familyId === familyId && t.material === m && t.forStart === start)),
+    })
+    say(on ? 'Order task added to the buyer’s day sheet' : 'Order task removed')
+    try { await queueSave(() => apiPost(`/planner/families/${familyId}/material`, { material: m, start, on })); await reload() }
+    catch (e) { setErr(errorText(e)); void reload() }
   }
   const materialRef = useRef(material)
   materialRef.current = material
