@@ -12,7 +12,7 @@ export default function NumberField({ value, onValue, min = 0, max = 1_000_000, 
   useEffect(() => { if (!focused.current) setText(value == null ? '' : String(value)) }, [value])
   const clamp = (n: number) => { const r = integer ? Math.round(n) : n; return Math.min(max, Math.max(min, r)) }
   return (
-    <input type="number" inputMode="decimal" min={min} max={max} step={step} className={className} aria-label={rest['aria-label']} value={text}
+    <input type="number" inputMode="decimal" min={min} max={max} step={step === 1 ? 1 : 'any'} className={className} aria-label={rest['aria-label']} value={text}
       onFocus={() => { focused.current = true }}
       onChange={e => {
         setText(e.target.value)

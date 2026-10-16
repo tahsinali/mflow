@@ -82,7 +82,8 @@ function parseFamily(b: any): Record<string, unknown> | null {
   if (!['hand', 'ffs', 'small'].includes(b.filling)) return null
   const r = b.rates ?? {}
   const keys = ['stickering', 'batch_coding', 'grinding', 'mixing', 'hand_filling'] as const
-  if (!keys.every(k => num(r[k], 1, 100_000))) return null
+  // Speeds can be below 1 (e.g. grinding 0.5 kg/h) but never 0: they divide the work.
+  if (!keys.every(k => num(r[k], 0.01, 100_000))) return null
   const raw = person(b.buyers?.raw ?? null), pack = person(b.buyers?.pack ?? null)
   if (raw === undefined || pack === undefined) return null
   return {

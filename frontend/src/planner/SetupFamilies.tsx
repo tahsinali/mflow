@@ -111,7 +111,7 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
             <div className="flex flex-wrap gap-3">
               {RATE_LABEL.map(([k, l]) => (
                 <label key={k} className="flex flex-col gap-1 text-xs font-bold text-ink-soft">{l}
-                  <NumberField min={1} className={`${field} w-28`} value={draft.rates[k]} onValue={n => setDraft(d => d && ({ ...d, rates: { ...d.rates, [k]: n } }))} />
+                  <NumberField min={0.01} step={0.01} className={`${field} w-28`} value={draft.rates[k]} onValue={n => setDraft(d => d && ({ ...d, rates: { ...d.rates, [k]: n } }))} />
                 </label>
               ))}
             </div>
