@@ -55,8 +55,8 @@ export interface PoLineDiff { changed: LineDelta[]; added: LineDelta[]; removed:
 
 // A member PO may list one SKU on several lines; the run aggregates by SKU, so the diff must too.
 // Price/description are taken from the first line that states one (a repeat line rarely re-prints them).
-function sumBySku(lines: RawPoLine[] | undefined): Map<string, { qty: number; price: number | null; description?: string }> {
-  const out = new Map<string, { qty: number; price: number | null; description?: string }>()
+function sumBySku(lines: RawPoLine[] | undefined): Map<string, { qty: number; price: number | null; description?: string; gstRate: number | null }> {
+  const out = new Map<string, { qty: number; price: number | null; description?: string; gstRate: number | null }>()
   for (const l of lines ?? []) {
     if (!l?.clientSku) continue
     const prev = out.get(l.clientSku)
@@ -64,11 +64,21 @@ function sumBySku(lines: RawPoLine[] | undefined): Map<string, { qty: number; pr
       prev.qty += num(l.qty)
       prev.price = prev.price ?? asPrice(l.unitPrice)
       prev.description = prev.description ?? l.description
+      prev.gstRate = prev.gstRate ?? (l.gstRate ?? null)
     } else {
-      out.set(l.clientSku, { qty: num(l.qty), price: asPrice(l.unitPrice), description: l.description })
+      out.set(l.clientSku, { qty: num(l.qty), price: asPrice(l.unitPrice), description: l.description, gstRate: l.gstRate ?? null })
     }
   }
   return out
+}
+
+// The same unit price read once without GST and once with it (Hyperpure re-sends: ₹68.57 vs ₹72.00 at
+// 5%) is one price, not a revision. Allows a couple of paise for the PDF's own rounding.
+const GST_ROUNDING = 0.02
+export function isGstOnlyDifference(a: number, b: number, gstRate: number | null | undefined): boolean {
+  if (!gstRate || gstRate <= 0) return false
+  const f = 1 + gstRate / 100
+  return Math.abs(a * f - b) <= GST_ROUNDING || Math.abs(b * f - a) <= GST_ROUNDING
 }
 
 /**
@@ -90,6 +100,7 @@ export function diffPoLines(stored: RawPoLine[], incoming: RawPoLine[]): PoLineD
     }
     const qtyChanged = w.qty !== n.qty
     const priceChanged = n.price != null && w.price != null && Math.abs(n.price - w.price) >= PRICE_EPSILON
+      && !isGstOnlyDifference(w.price, n.price, n.gstRate ?? w.gstRate)
     if (qtyChanged || priceChanged) {
       diff.changed.push({
         clientSku, description: n.description ?? w.description,

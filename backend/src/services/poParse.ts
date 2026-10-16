@@ -29,6 +29,13 @@ export function flagUnverifiedPrices(lines: ParsedPoLine[]): ParsedPoLine[] {
       // (e.g. an MRP) misses by far more than a single-digit tax rate, so this doesn't weaken the guard.
       const gstVerified = !exVerified && l.gstRate != null && l.gstRate > 0
         && Math.abs(expected * (1 + l.gstRate / 100) - total) <= tolerance
+      // The reverse variant: unitPrice read off a GST-INCLUSIVE "Landing Rate" column while the printed
+      // total is ex-tax (Hyperpure). Store the ex-tax price — that is what the invoice adds GST to, and
+      // reading one column on one PO and the other on the next made every re-forward look like a revision.
+      if (!exVerified && !gstVerified && l.gstRate != null && l.gstRate > 0
+        && Math.abs(expected / (1 + l.gstRate / 100) - total) <= tolerance) {
+        return { ...l, unitPrice: Math.round(l.unitPrice / (1 + l.gstRate / 100) * 100) / 100, priceUnverified: false }
+      }
       return { ...l, priceUnverified: !exVerified && !gstVerified }
     }
     return { ...l, priceUnverified: false }
@@ -82,7 +89,7 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
  "lines": [{"clientSku": string,      // the "SKU Code" or "Item Code" column
             "description": string,    // item description, verbatim
             "qty": number,            // integer order quantity (units)
-            "unitPrice": number|null, // per-UNIT TRADE price the buyer actually pays us (the "Unit Price"/"Unit Cost"/"Rate"/"Basic Rate" column), exclusive of tax if both shown; null if absent. NOT the line total. NEVER take a printed "MRP"/"Retail Price"/"List Price" column — those are consumer prices, not what the buyer pays; if a line shows ONLY an MRP and no trade rate, return null.
+            "unitPrice": number|null, // per-UNIT TRADE price the buyer actually pays us (the "Unit Price"/"Unit Cost"/"Rate"/"Basic Rate" column), exclusive of tax if both shown — when a PO prints both a basic/unit cost and a GST-INCLUSIVE "Landing Rate"/"Landed Cost" (Hyperpure does: 68.57 basic vs 72.00 landing at 5%), take the basic cost, never the landing rate; null if absent. NOT the line total. NEVER take a printed "MRP"/"Retail Price"/"List Price" column — those are consumer prices, not what the buyer pays; if a line shows ONLY an MRP and no trade rate, return null.
             "hsn": string|null,
             "gstRate": number|null,   // the line's GST rate as a percent (e.g. 5, 12, 18) — sum of CGST%+SGST%, or the IGST%; null if absent
             "lineTotal": number|null}]} // the line's printed NET/taxable amount for the WHOLE line (i.e. qty × unit rate), EXCLUSIVE of tax; read the printed figure verbatim, do NOT compute or infer it; null if the PO shows no per-line amount. This is used only to sanity-check unitPrice.

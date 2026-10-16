@@ -104,6 +104,15 @@ export async function siblingMapping(orgId: string, clientGstin: string, clientS
 const SIBLING_FIELDS = ['ourSku', 'grainVariety', 'productLabel', 'shortLabel', 'packSizeGrams', 'packForm', 'productionMode',
   'nlc', 'mrp', 'sellingPrice', 'gstRate', 'noiceSkuCode'] as const
 
+// A confirmed mapping answers every open new_sku flag for that (client GSTIN, SKU). Called from each
+// confirm path so the "needs confirmation" list empties as SKUs are confirmed, instead of piling up.
+export async function resolveNewSkuFlags(orgId: string, clientGstin: string, clientSku: string, by: string): Promise<void> {
+  await SystemFlag.updateMany(
+    { orgId, type: 'new_sku', status: 'open', 'payload.clientGstin': clientGstin, 'payload.clientSku': clientSku },
+    { $set: { status: 'resolved', resolvedBy: by, resolvedAt: new Date() } },
+  )
+}
+
 // Resolve one PO line: confirmed mapping → return it; otherwise propose, upsert a pending mapping,
 // and emit new_sku (+ needs_product_config when a new in-house variety has no ProductConfig).
 export async function determineLine(
@@ -139,6 +148,7 @@ export async function determineLine(
       { $set: { clientName, ...copied, status: 'confirmed', confirmedBy: 'sibling-copy', confirmedAt: new Date() } },
       { upsert: true, new: true },
     )
+    await resolveNewSkuFlags(orgId, clientGstin, clientSku, 'sibling-copy')
     return { mapping, isNew: false }
   }
 
@@ -148,7 +158,10 @@ export async function determineLine(
     { $set: { clientName, ...proposed, status: 'pending' } },
     { upsert: true, new: true },
   )
-  await emitFlag({
+  // One open flag per (GSTIN, SKU): a still-pending SKU appears on many POs, and flagging each sighting
+  // turned 89 unconfirmed SKUs into 351 flags in one day.
+  const openSkuFlag = await SystemFlag.findOne({ orgId, type: 'new_sku', status: 'open', 'payload.clientGstin': clientGstin, 'payload.clientSku': clientSku })
+  if (!openSkuFlag) await emitFlag({
     orgId, type: 'new_sku', severity: 'warning', source: 'po_ingestion',
     audience: ['ops_manager', 'plant_manager'],
     message: `New SKU needs confirmation: ${clientName} ${clientSku} → ${proposed.productLabel}`,

@@ -3,7 +3,7 @@ import ClientSkuMapping from '../models/ClientSkuMapping'
 import PriceChange from '../models/PriceChange'
 import ProductionJob from '../models/ProductionJob'
 import PoDraft from '../models/PoDraft'
-import { ensureProductConfig } from '../services/skuDetermination'
+import { ensureProductConfig, resolveNewSkuFlags } from '../services/skuDetermination'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { shortNameMap } from '../services/clientShortNames'
 
@@ -118,6 +118,7 @@ router.post('/', requireAuth, async (req, res) => {
 
   try {
     const m = await ClientSkuMapping.create(doc)
+    await resolveNewSkuFlags(res.locals.orgId, clientGstin, clientSku, res.locals.uid)
     await ensureProductConfig(res.locals.orgId, (m.get('grainVariety') as string) ?? null, m.get('productionMode'), res.locals.uid)
     res.json(m)
   } catch (err: any) {
@@ -193,6 +194,7 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
   )
   if (!m) return res.status(404).json({ error: 'not_found' })
   await ensureProductConfig(res.locals.orgId, m.get('grainVariety') ?? null, m.get('productionMode'), res.locals.uid)
+  await resolveNewSkuFlags(res.locals.orgId, m.get('clientGstin'), m.get('clientSku'), res.locals.uid)
   res.json(m)
 })
 

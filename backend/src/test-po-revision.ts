@@ -87,6 +87,19 @@ describe('diffPoLines', () => {
     expect(hasLineChanges(diffPoLines([line('A', 216)], [line('A', 216)]))).toBe(false)
   })
 
+  it('a price that differs only by GST (read with vs without 5%) is not a change', () => {
+    // Real Hyperpure re-sends, 2026-10-14/16: same quantities, every price ×1.05 one way or the other.
+    expect(hasLineChanges(diffPoLines([line('A', 12, 68.57)], [line('A', 12, 72)]))).toBe(false)
+    expect(hasLineChanges(diffPoLines([line('B', 4, 111.75)], [line('B', 4, 106.43)]))).toBe(false)
+    expect(hasLineChanges(diffPoLines([line('C', 3, 51.75)], [line('C', 3, 49.29)]))).toBe(false)
+  })
+
+  it('a real price change, or GST-only price plus a qty change, still counts', () => {
+    expect(diffPoLines([line('A', 12, 68.57)], [line('A', 12, 70)]).changed[0].priceChanged).toBe(true)
+    const d = diffPoLines([line('A', 12, 68.57)], [line('A', 15, 72)]).changed[0]
+    expect(d).toMatchObject({ qtyChanged: true, priceChanged: false })
+  })
+
   it('sums a SKU listed on several lines before comparing', () => {
     expect(hasLineChanges(diffPoLines([line('A', 216)], [line('A', 100), line('A', 116)]))).toBe(false)
     expect(diffPoLines([line('A', 216)], [line('A', 100), line('A', 200)]).changed)

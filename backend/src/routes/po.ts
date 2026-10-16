@@ -5,7 +5,7 @@ import ProductionJob from '../models/ProductionJob'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
 import { pdfHash, dedupAction } from '../services/poDedup'
-import { ensureProductConfig } from '../services/skuDetermination'
+import { ensureProductConfig, resolveNewSkuFlags } from '../services/skuDetermination'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from '../services/poRun'
 import { createJobsFromDraft } from '../services/poCreate'
 import { parseDispatchTarget, isRush, dueDateFromParsed } from '../services/poDates'
@@ -537,6 +537,7 @@ router.patch('/:id/line/:idx', requireAuth, async (req, res) => {
     draft.markModified('lines')
     await draft.save()
     await ensureProductConfig(res.locals.orgId, line.grainVariety, line.productionMode, res.locals.uid)
+    await resolveNewSkuFlags(res.locals.orgId, String(draft.get('clientGstin')), String(line.clientSku), res.locals.uid)
     res.json(draft)
   } catch (err) {
     console.error('[po line patch]', err)
