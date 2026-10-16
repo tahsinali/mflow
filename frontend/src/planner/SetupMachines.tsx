@@ -16,9 +16,9 @@ export default function SetupMachines({ data, run }: { data: SetupResponse; run:
     <form className="flex flex-col gap-3" onSubmit={e => { e.preventDefault(); void save() }}>
       <section className={card}>
         <h3 className="font-display text-base font-bold">FFS</h3>
-        <p className="text-xs text-ink-faint">Rolls run fully automatic, pouches semi-automatic. Whether a client’s product is on rolls is set in SKU Catalog.</p>
+        <p className="text-xs text-ink-faint">Filled pouches per hour, by pack size. The FFS is faster when it forms the pouch from film (fully automatic) than when it fills pre-made pouches (semi-automatic). Which products are packed from film is set in SKU Catalog.</p>
         <table className="w-full max-w-lg text-sm">
-          <thead><tr className={eyebrow}><th className="text-left">Pack size (g)</th><th className="text-left">Rolls / h</th><th className="text-left">Pouches / h</th><th /></tr></thead>
+          <thead><tr className={eyebrow}><th className="text-left">Pack size (g)</th><th className="text-left">Pouches / h · from film (auto)</th><th className="text-left">Pouches / h · pre-made (semi)</th><th /></tr></thead>
           <tbody>
             {s.ffs.rates.map((r, i) => (
               <tr key={i}>
@@ -32,14 +32,14 @@ export default function SetupMachines({ data, run }: { data: SetupResponse; run:
           </tbody>
         </table>
         <button type="button" className={`${btn} self-start`} onClick={() => setS({ ...s, ffs: { ...s.ffs, rates: [...s.ffs.rates, { packSizeGrams: 1000, roll: 600, pouch: 250 }] } })}>+ Pack size</button>
-        <label className={`flex items-center gap-2 ${eyebrow}`}>Changeover (hours per switch of product or rolls ↔ pouches)
+        <label className={`flex items-center gap-2 ${eyebrow}`}>Changeover (hours per switch of product, or film ↔ pre-made pouches)
           <input type="number" min={0} max={8} step={0.25} className={`${field} w-20`} value={s.ffs.changeoverHours} onChange={e => setS({ ...s, ffs: { ...s.ffs, changeoverHours: num(e.target.value) } })} />
         </label>
       </section>
       <section className={card}>
         <h3 className="font-display text-base font-bold">Small machine</h3>
         <table className="w-full max-w-sm text-sm">
-          <thead><tr className={eyebrow}><th className="text-left">Pack size (g)</th><th className="text-left">Packs / h</th><th /></tr></thead>
+          <thead><tr className={eyebrow}><th className="text-left">Pack size (g)</th><th className="text-left">Pouches / h</th><th /></tr></thead>
           <tbody>
             {s.small.rates.map((r, i) => (
               <tr key={i}>

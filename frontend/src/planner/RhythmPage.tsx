@@ -213,7 +213,7 @@ function SlotEditor({ data, draft, setDraft, onSave, onRemove, onCancel }: {
         {draft.kind === 'routine' ? 'Prints on these people’s day sheets every week.'
           : draft.how === 'hand' ? 'Hours are each person’s. Fill from rhythm puts in as many packs as fit these hours, earliest due first; the rest shows as not filled in time.'
           : draft.how === 'small' ? 'Machine hours; the people run the machine that long. At most the daily maximum goes on the machine; the rest needs a by-hand filling slot the same day.'
-          : 'Machine hours; the people tend the FFS that long. Rolls run at the automatic rate, pouches at the semi-automatic rate, and each product switch costs the changeover time.'}
+          : 'Machine hours; the people tend the FFS that long. Products packed from film fill at the automatic speed, pre-made pouches at the semi-automatic speed, and each product switch costs the changeover time.'}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="submit" className={btnPrimary} disabled={draft.kind === 'routine' ? !draft.task?.trim() : !draft.familyId}>{draft.id ? 'Save' : 'Add'}</button>
