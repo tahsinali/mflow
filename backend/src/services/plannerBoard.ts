@@ -6,7 +6,7 @@ import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
 import PlanTask from '../models/PlanTask'
 import RhythmSlot from '../models/RhythmSlot'
 import { loadPlannerConfig, hrHours, capOn, type FamilyCfg, type TeamCfg } from './plannerConfig'
-import { planHours, hoursKey } from './plannerHours'
+import { planHours, hoursKey, prepShortfalls } from './plannerHours'
 import { STEPS, stepOn, weekdayOf, stepCoverage, behindUnits, missingActuals, windowDates, isGuest, guestName, type Step } from './plannerMath'
 import { openDemand, ensurePlannerProducts, mostCommon, type ProductDemand } from './plannerDemand'
 
@@ -27,12 +27,14 @@ export interface TaskDto { id: string; date: string; kind: 'routine' | 'order'; 
 export interface PersonHoursDto { id: string; hours: number[]; cap: number[]; teamId: string | null }
 // One order line the plan does not fill by its date (rhythm plan, decision 7).
 export interface ShortDto { ourSku: string; displayName: string; familyId: string | null; target: string; units: number; brand: string; poNumbers: string[] }
+// Prep that does not keep up with the filling planned after it.
+export interface PrepShortDto { ourSku: string; displayName: string; familyId: string | null; step: Step; units: number; by: string }
 export interface PlannerResponse {
   today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRowDto[]; lastWeekHasPlan: boolean
   families: Pick<FamilyCfg, 'id' | 'name' | 'teamId' | 'filling' | 'steps' | 'buyers'>[]; teams: TeamCfg[]
   buffer: { teamId: string | null; weekday: number; hours: number }; hasRhythm: boolean
   hours: { people: PersonHoursDto[]; ffs: { hours: number[]; runs: number[]; changeovers: number[] }; small: { hours: number[]; units: number[]; dailyMax: number } }
-  tasks: TaskDto[]; short: ShortDto[]
+  tasks: TaskDto[]; short: ShortDto[]; prepShort: PrepShortDto[]
 }
 export interface DayTask { ourSku: string; displayName: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; hours: number; with: string[] }
 export interface DayOtherTask { id: string; kind: 'routine' | 'order'; task: string; hours: number; neededBy: string | null; done: boolean; with: string[] }
@@ -77,7 +79,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
 
   const engineProducts = new Map([...products.values()].filter((p: any) => p.familyId && fams.has(String(p.familyId)))
     .map((p: any) => [p.ourSku as string, { ourSku: p.ourSku as string, familyId: String(p.familyId), packSizeGrams: p.packSizeGrams ?? null, onRolls: !!p.onRolls }]))
-  const hoursSlots = (slots as any[]).map(x => ({ weekday: x.weekday, familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', assignees: x.assignees ?? [] }))
+  const hoursSlots = (slots as any[]).map(x => ({ weekday: x.weekday, familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', assignees: x.assignees ?? [], hours: x.hours }))
   const windowCells = (cells as any[]).filter(c => c.date >= dates[0] && c.date <= dates[dates.length - 1])
     .map(c => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [] }))
   const hrs = planHours(dates, windowCells, engineProducts, cfg.families, cfg.settings, hoursSlots)
@@ -166,6 +168,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     hours: { people: hoursPeople, ffs: hrs.ffs, small: { ...hrs.small, dailyMax: cfg.settings.small.dailyMax } },
     tasks: (tasks as any[]).map(t => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, fromRhythm: t.source === 'rhythm', done: !!t.done })),
     short,
+    prepShort: prepShortfalls(dates, today, windowCells, engineProducts, cfg.families).map(x => ({ ...x, displayName: rows.find(r => r.ourSku === x.ourSku)?.displayName ?? x.ourSku, familyId: engineProducts.get(x.ourSku)?.familyId ?? null })),
   }
 }
 
@@ -196,7 +199,7 @@ export async function buildDaySheet(orgId: string, date: string, onlyUid?: strin
   const engineProducts = new Map((prods as any[]).filter(p => p.familyId && fams.has(String(p.familyId)))
     .map(p => [p.ourSku as string, { ourSku: p.ourSku as string, familyId: String(p.familyId), packSizeGrams: p.packSizeGrams ?? null, onRolls: !!p.onRolls }]))
   const hrs = planHours([date], (dayCells as any[]).map(c => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [] })),
-    engineProducts, cfg.families, cfg.settings, (slots as any[]).map(x => ({ weekday: x.weekday, familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', assignees: x.assignees ?? [] })))
+    engineProducts, cfg.families, cfg.settings, (slots as any[]).map(x => ({ weekday: x.weekday, familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', assignees: x.assignees ?? [], hours: x.hours })))
 
   const byPerson = new Map<string, DayTask[]>()
   const ordered = [...cells].sort((a, b) => STEPS.indexOf(a.step) - STEPS.indexOf(b.step) || String(label.get(a.ourSku) ?? a.ourSku).localeCompare(String(label.get(b.ourSku) ?? b.ourSku)))

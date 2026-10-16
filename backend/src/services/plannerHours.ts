@@ -6,13 +6,13 @@ import type { FamilyCfg, SettingsCfg } from './plannerConfig'
 //   - hand work: units ÷ rate ÷ people, and each person on it carries that share
 //   - FFS filling: machine hours at the roll / pouch rate; everyone on it tends the machine that long; each
 //     switch of product that day adds the changeover (to the machine and to its crew)
-//   - small-machine filling: that day's spice packs go on the machine up to the daily max (in product order),
-//     the rest by hand. Machine hours go to the people the rhythm puts on the machine that weekday (else the
+//   - small-machine filling: that day's spice packs go on the machine up to the daily max and up to the
+//     machine hours the rhythm gives it that weekday (no slot = no hour limit), in product order; the rest by hand. Machine hours go to the people the rhythm puts on the machine that weekday (else the
 //     first person); hand hours are shared by the others (else by the operators)
 // Products in no family have no rates, so they add no hours.
 
 export interface HoursCell { ourSku: string; step: Step; date: string; plannedUnits: number; assignees: string[] }
-export interface HoursSlot { weekday: number; familyId: string | null; step: Step | null; how: 'hand' | 'ffs' | 'small'; assignees: string[] }
+export interface HoursSlot { weekday: number; familyId: string | null; step: Step | null; how: 'hand' | 'ffs' | 'small'; assignees: string[]; hours?: number }
 export interface CellHours { hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number }
 export interface PlanHours {
   cells: Map<string, CellHours>                 // key ourSku|step|date
@@ -39,6 +39,9 @@ export function planHours(dates: string[], cells: HoursCell[], products: Map<str
   dates.forEach((date, i) => {
     const today = cells.filter(c => c.date === date && c.plannedUnits > 0)
     const smallLeft = { n: s.small.dailyMax }
+    // Machine hours the rhythm gives the small machine today, per family (none in the rhythm = no limit).
+    const machineHours = new Map<string, number>()
+    for (const x of slots) if (x.weekday === weekdayOf(date) && x.how === 'small' && x.familyId) machineHours.set(x.familyId, (machineHours.get(x.familyId) ?? 0) + (x.hours ?? 0))
     const ffsCrew = new Set<string>()
     const ffsSkus: string[] = []
     // Product order keeps the machine split stable from one load to the next.
@@ -56,10 +59,12 @@ export function planHours(dates: string[], cells: HoursCell[], products: Map<str
         continue
       }
       if (c.step === 'filling_casing' && f.filling === 'small') {
-        const onMachine = Math.min(c.plannedUnits, Math.max(0, smallLeft.n))
-        smallLeft.n -= onMachine
-        const byHand = c.plannedUnits - onMachine
         const mRate = packsPerHour('filling_casing', 'small', f, p, s), hRate = f.rates.hand_filling
+        const hoursLeft = machineHours.has(f.id) ? machineHours.get(f.id)! : Infinity
+        const onMachine = Math.max(0, Math.min(c.plannedUnits, smallLeft.n, mRate ? Math.floor(hoursLeft * mRate + 1e-9) : 0))
+        smallLeft.n -= onMachine
+        if (machineHours.has(f.id) && mRate) machineHours.set(f.id, hoursLeft - onMachine / mRate)
+        const byHand = c.plannedUnits - onMachine
         const mh = mRate ? onMachine / mRate : 0, hh = hRate ? byHand / hRate : 0
         out.cells.set(hoursKey(c), { hours: mh, machine: 'small', machineUnits: onMachine, handUnits: byHand })
         out.small.hours[i] += mh
@@ -83,5 +88,29 @@ export function planHours(dates: string[], cells: HoursCell[], products: Map<str
     out.ffs.hours[i] += co
     for (const a of ffsCrew) add(a, i, co)
   })
+  return out
+}
+
+// Prep (stickering, batch-coding, grinding, mixing) that does not keep up with planned filling: walking the
+// days, the prep planned on or before each filling day must cover the filling up to that day. Rolls need no
+// pouch prep. One line per product + step, at the first filling day it falls short.
+export interface PrepShort { ourSku: string; step: Step; units: number; by: string }
+export function prepShortfalls(dates: string[], today: string, cells: HoursCell[], products: Map<string, EngineProduct>, families: FamilyCfg[]): PrepShort[] {
+  const fam = new Map(families.map(f => [f.id, f]))
+  const out: PrepShort[] = []
+  const days = dates.filter(d => d >= today)
+  for (const p of products.values()) {
+    const f = fam.get(p.familyId)
+    if (!f) continue
+    for (const step of f.steps as Step[]) {
+      if (p.onRolls && (step === 'stickering' || step === 'batch_coding')) continue
+      let fill = 0, prep = 0
+      for (const d of days) {
+        prep += cells.filter(c => c.ourSku === p.ourSku && c.step === step && c.date === d).reduce((a, c) => a + c.plannedUnits, 0)
+        fill += cells.filter(c => c.ourSku === p.ourSku && c.step === 'filling_casing' && c.date === d).reduce((a, c) => a + c.plannedUnits, 0)
+        if (fill > prep) { out.push({ ourSku: p.ourSku, step, units: fill - prep, by: d }); break }
+      }
+    }
+  }
   return out
 }

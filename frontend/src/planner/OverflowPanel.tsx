@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { AlertTriangle } from 'lucide-react'
-import type { PlannerResponse } from './types'
+import { STEP_LABEL, type PlannerResponse } from './types'
 import { fmtDayMonth } from './dates'
 import { fmtHours, personName } from './view'
 import { eyebrow } from './ui'
@@ -15,7 +15,7 @@ export default function OverflowPanel({ data }: { data: PlannerResponse }) {
     for (const s of data.short) out.set(s.familyId ?? '', [...(out.get(s.familyId ?? '') ?? []), s])
     return [...out]
   }, [data.short])
-  if (!data.short.length) return null
+  if (!data.short.length && !data.prepShort.length) return null
   const free = (familyId: string | null, by: string) => {
     const fam = data.families.find(f => f.id === familyId)
     const team = fam?.teamId ? data.teams.find(t => t.id === fam.teamId) : null
@@ -27,8 +27,8 @@ export default function OverflowPanel({ data }: { data: PlannerResponse }) {
   }
   return (
     <section className="rounded-2xl border border-line border-l-4 border-l-bad bg-surface p-3.5 backdrop-blur-lg print:hidden" aria-label="Not filled in time">
-      <h2 className="flex items-center gap-2 font-display text-base font-bold"><AlertTriangle className="h-4 w-4 text-bad" /> Not filled in time</h2>
-      <p className="text-xs text-ink-faint">These order lines have less filling planned before their dispatch date than they need. Put the units in someone's free hours, add a temporary worker, or ship short.</p>
+      <h2 className="flex items-center gap-2 font-display text-base font-bold"><AlertTriangle className="h-4 w-4 text-bad" /> {data.short.length ? 'Not filled in time' : 'Prep falling behind'}</h2>
+      {data.short.length > 0 && <p className="text-xs text-ink-faint">These order lines have less filling planned before their dispatch date than they need. Put the units in someone's free hours, add a temporary worker, or ship short.</p>}
       <div className="mt-2 flex flex-col gap-3">
         {groups.map(([fid, list]) => {
           const fam = data.families.find(f => f.id === fid)
@@ -50,6 +50,16 @@ export default function OverflowPanel({ data }: { data: PlannerResponse }) {
             </div>
           )
         })}
+        {data.prepShort.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <span className={eyebrow}>Prep behind filling</span>
+            {data.prepShort.map(p => (
+              <div key={`${p.ourSku}-${p.step}`} className="text-[13px]">
+                <b>{STEP_LABEL[p.step]}</b> · {p.displayName}: {p.units.toLocaleString('en-IN')} short for the filling on {fmtDayMonth(p.by)}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </section>
   )

@@ -111,3 +111,20 @@ test('hours and rate rows', () => {
   expect(cellHours('filling_casing', 1920, 'hand', fam('B'), p, settings, 2)).toBe(8)
   expect(cellHours('filling_casing', 1500, 'small', fam('S'), { ...p, packSizeGrams: 100 }, settings, 1)).toBe(7.5)
 })
+
+test('hours: small machine limited by its rhythm hours, the rest by hand; prep shortfall found', async () => {
+  const { planHours, prepShortfalls } = await import('./services/plannerHours')
+  const S = fam('S', { filling: 'small', rates: { ...rates, hand_filling: 100 } })
+  const p = { ourSku: 'TUR', familyId: 'S', packSizeGrams: 100, onRolls: false }
+  const h = planHours([WED], [{ ourSku: 'TUR', step: 'filling_casing', date: WED, plannedUnits: 800, assignees: ['op', 'hand'] }], new Map([['TUR', p]]), [S], settings,
+    [{ weekday: 3, familyId: 'S', step: 'filling_casing', how: 'small', assignees: ['op'], hours: 3 }])
+  expect(h.cells.get(`TUR|filling_casing|${WED}`)).toMatchObject({ machineUnits: 600, handUnits: 200, hours: 3 })   // 3 h × 200/h
+  expect(h.people.get('op')).toEqual([3])
+  expect(h.people.get('hand')).toEqual([2])                                                                        // 200 ÷ 100/h
+  const B = fam('B', { steps: ['mixing'] })
+  const q = { ourSku: 'P', familyId: 'B', packSizeGrams: 250, onRolls: false }
+  expect(prepShortfalls([WED, THU], WED, [
+    { ourSku: 'P', step: 'mixing', date: WED, plannedUnits: 800, assignees: [] },
+    { ourSku: 'P', step: 'filling_casing', date: WED, plannedUnits: 960, assignees: [] },
+  ], new Map([['P', q]]), [B])).toEqual([{ ourSku: 'P', step: 'mixing', units: 160, by: WED }])
+})

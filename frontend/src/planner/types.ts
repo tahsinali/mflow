@@ -28,12 +28,13 @@ export interface FamilyLite { id: string; name: string; teamId: string | null; f
 export interface Team { id: string; name: string; members: string[]; hours: number[]; sort: number }
 export interface PlanTask { id: string; date: string; kind: 'routine' | 'order'; task: string; assignees: string[]; hours: number; familyId: string | null; material: 'raw' | 'pack' | null; neededBy: string | null; forStart: string | null; fromRhythm: boolean; done: boolean }
 export interface PersonHours { id: string; hours: number[]; cap: number[]; teamId: string | null }
+export interface PrepShort { ourSku: string; displayName: string; familyId: string | null; step: Step; units: number; by: string }
 export interface Short { ourSku: string; displayName: string; familyId: string | null; target: string; units: number; brand: string; poNumbers: string[] }
 export interface PlannerResponse {
   today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRow[]; lastWeekHasPlan: boolean
   families: FamilyLite[]; teams: Team[]; buffer: { teamId: string | null; weekday: number; hours: number }; hasRhythm: boolean
   hours: { people: PersonHours[]; ffs: { hours: number[]; runs: number[]; changeovers: number[] }; small: { hours: number[]; units: number[]; dailyMax: number } }
-  tasks: PlanTask[]; short: Short[]
+  tasks: PlanTask[]; short: Short[]; prepShort: PrepShort[]
 }
 export interface FillResult { days: number; cells: number; tasks: number; kept: number; overflow: { familyId: string; ourSku: string; displayName: string; step: Step; units: number; by: string; brand: string | null; poNumbers: string[] }[] }
 export interface DayTask { ourSku: string; displayName: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; hours: number; with: string[] }
