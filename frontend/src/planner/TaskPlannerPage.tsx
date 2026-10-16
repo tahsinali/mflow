@@ -408,7 +408,6 @@ export default function TaskPlannerPage() {
             <button type="button" className={btn} aria-label="Next 7 days" onClick={() => load(addDays(data.start, 7))}>›</button>
           </div>
 
-          <div className="mb-3"><OverflowPanel data={data} /></div>
           <PlanGrid
             rows={rows} dates={data.dates} today={data.today} people={data.people}
             families={data.families} start={data.start} tasks={data.tasks} hours={data.hours} teams={data.teams} buffers={data.buffers} onMaterial={onMaterial} onTaskOpen={onTaskOpen}
@@ -419,6 +418,7 @@ export default function TaskPlannerPage() {
             onCellOpen={openEditor}
             onDaySheet={onDaySheet}
           />
+          <div className="mt-4"><OverflowPanel data={data} /></div>
         </section>
       )}
 
