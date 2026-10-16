@@ -27,7 +27,6 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
   const remove = async (f: Family) => {
     if (window.confirm(`Remove ${f.name}? Its products keep their plan but leave the family, and its rhythm slots are removed.`)) await run(() => apiDelete(`/planner/families/${f.id}`))
   }
-  const rollTwins = new Set(data.products.filter(p => p.ourSku.endsWith('~roll')).map(p => p.ourSku.slice(0, -5)))
   const products = data.products.filter(p => !p.ourSku.endsWith('~roll') && (!q || p.displayName.toLowerCase().includes(q.toLowerCase())))
   const teamName = (id: string | null) => data.teams.find(t => t.id === id)?.name ?? 'no team'
   const buyerSelect = (k: 'raw' | 'pack') => (
@@ -120,13 +119,30 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
           <h3 className="font-display text-base font-bold">Products</h3>
           <input type="search" className={`${field} w-48`} placeholder="Find a product" aria-label="Find a product" value={q} onChange={e => setQ(e.target.value)} />
         </div>
-        <p className="text-xs text-ink-faint">Products appear here once they have had an open order. A product on rolls for some clients moves with it.</p>
+        <p className="text-xs text-ink-faint">Products appear here once they have had an open order. For products filled on the FFS, choose how each client’s version is packed: pre-made pouches (semi-automatic) or from film (fully automatic).</p>
         <div className="mt-2 max-h-[60vh] overflow-y-auto">
           <table className="w-full text-sm">
             <tbody>
               {products.map(p => (
                 <tr key={p.ourSku} className="border-t border-line-soft">
-                  <td className="py-1.5 pr-2">{p.displayName}{rollTwins.has(p.ourSku) && <span className="ml-1.5 rounded-full border border-line px-1.5 text-[10px] text-ink-soft">also on rolls</span>}</td>
+                  <td className="py-1.5 pr-2">
+                    {p.displayName}
+                    {data.families.find(f => f.id === p.familyId)?.filling === 'ffs' && p.packing.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {p.packing.map(c => (
+                          <label key={c.clientGstin} className="inline-flex items-center gap-1 rounded-lg border border-line px-1.5 py-0.5 text-[11px] text-ink-soft"
+                            title="How this client's version is packed on the FFS. Same setting as 'Packed from rolls (FFS)' in SKU Catalog.">
+                            {c.client}:
+                            <select className="bg-transparent font-bold text-ink" aria-label={`How ${c.client}'s ${p.displayName} is packed`} value={c.onRolls ? 'film' : 'premade'}
+                              onChange={e => void run(() => apiPut(`/planner/products/${encodeURIComponent(p.ourSku)}/packing`, { clientGstin: c.clientGstin, onRolls: e.target.value === 'film' }))}>
+                              <option value="premade">pre-made pouches (semi)</option>
+                              <option value="film">from film (auto)</option>
+                            </select>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </td>
                   <td className="pr-2 text-xs text-ink-faint">{p.packSizeGrams ? `${p.packSizeGrams >= 1000 ? `${p.packSizeGrams / 1000} kg` : `${p.packSizeGrams} g`}` : ''}</td>
                   <td className="py-1 text-right">
                     <select className={field} aria-label={`Family of ${p.displayName}`} value={p.familyId ?? ''}

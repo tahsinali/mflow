@@ -11,6 +11,9 @@ import { loadPlannerConfig, familyDto, teamDto, settingsDto, plannerSettings, hr
 import { plannerRoster, plannerToday } from '../services/plannerBoard'
 import { OPTIONAL_STEPS, ROLL_SUFFIX, baseSku, isGuest, normalizeGuest } from '../services/plannerMath'
 import { shiftDate } from '../services/attendanceCalendar'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import { shortNameMap } from '../services/clientShortNames'
+import { tidyClientName } from '../services/plannerDemand'
 
 // The Task Planner's set-up: families, teams, machines + buffer, and the weekly rhythm (rhythm plan
 // decisions 4, 9, 10). Same edit roles as the planner itself. Every write is an explicit allowlist.
@@ -40,20 +43,31 @@ router.get('/setup', requireAuth, async (_req, res) => {
   const orgId = res.locals.orgId as string
   try {
     const { today } = await plannerToday(orgId)
-    const [cfg, slots, products, roster, recent, hr] = await Promise.all([
+    const [cfg, slots, products, roster, recent, hr, maps, shortNames] = await Promise.all([
       loadPlannerConfig(orgId),
       RhythmSlot.find({ orgId }).sort({ weekday: 1, createdAt: 1 }).lean(),
       PlannerProduct.find({ orgId }).select('ourSku displayName familyId onRolls packSizeGrams').sort({ displayName: 1 }).lean(),
       plannerRoster(orgId, [today]),
       PlanCell.distinct('assignees', { orgId, date: { $gte: shiftDate(today, -60) }, assignees: { $regex: '^name:' } }),
       hrHours(orgId, [today]),
+      ClientSkuMapping.find({ orgId, ourSku: { $ne: null } }).select('ourSku clientGstin clientName onRolls').lean() as Promise<any[]>,
+      shortNameMap(orgId),
     ])
+    // How each client's version of a product is packed on the FFS: from film (rolls, auto) or pre-made pouches.
+    const packing = new Map<string, Map<string, { clientGstin: string; client: string; onRolls: boolean }>>()
+    for (const m of maps) {
+      const row = packing.get(m.ourSku) ?? new Map()
+      const prev = row.get(m.clientGstin)
+      row.set(m.clientGstin, { clientGstin: m.clientGstin, client: shortNames.get(m.clientGstin) || tidyClientName(m.clientName ?? m.clientGstin), onRolls: !!m.onRolls || !!prev?.onRolls })
+      packing.set(m.ourSku, row)
+    }
     res.json({
       // Each employee's shift length and weekly off day from HR, for the rhythm's per-day totals.
       hr: Object.fromEntries([...(hr.get(today.slice(0, 7)) ?? new Map())]),
       ...cfg,
       rhythm: slots.map(slotDto),
-      products: (products as any[]).map(p => ({ ourSku: p.ourSku, displayName: p.displayName, familyId: p.familyId ?? null, onRolls: !!p.onRolls, packSizeGrams: p.packSizeGrams ?? null })),
+      products: (products as any[]).map(p => ({ ourSku: p.ourSku, displayName: p.displayName, familyId: p.familyId ?? null, onRolls: !!p.onRolls, packSizeGrams: p.packSizeGrams ?? null,
+        packing: [...(packing.get(baseSku(p.ourSku))?.values() ?? [])].sort((a, b) => a.client.localeCompare(b.client)) })),
       people: roster,
       guests: (recent as string[]).filter(isGuest).sort(),
     })
@@ -140,6 +154,19 @@ router.put('/products/:ourSku/family', requireAuth, async (req, res) => {
     if (!r.matchedCount) return res.status(404).json({ error: 'unknown_product' })
     res.json({ ok: true, updated: r.modifiedCount })
   } catch (err) { console.error('[planner] product family failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+
+// One client's version of a product: packed from film (rolls, fully automatic) or pre-made pouches (semi).
+// The same flag as SKU Catalog's "Packed from rolls (FFS)", set for every SKU that client has for this product.
+router.put('/products/:ourSku/packing', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const { clientGstin, onRolls } = req.body ?? {}
+  if (typeof clientGstin !== 'string' || !clientGstin || typeof onRolls !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const r = await ClientSkuMapping.updateMany({ orgId: res.locals.orgId, ourSku: baseSku(String(req.params.ourSku)), clientGstin }, { $set: { onRolls } })
+    if (!r.matchedCount) return res.status(404).json({ error: 'not_found' })
+    res.json({ ok: true, updated: r.modifiedCount })
+  } catch (err) { console.error('[planner] packing failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
 })
 
 // ---- teams ---------------------------------------------------------------------------------------------

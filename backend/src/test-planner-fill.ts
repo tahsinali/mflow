@@ -138,3 +138,15 @@ test('buffers are per team; the old org-wide buffer carries to its team until a 
   expect((await buildPlanner(ORG, THU, NOW)).buffers).toEqual([{ teamId: small.body.id, weekday: 6, hours: 3 }])
   expect((await sup.post('/api/planner/teams').send({ name: 'Bad', members: [], hours: [0, 8, 8, 8, 8, 8, 8], buffer: { weekday: 9, hours: 3 } })).status).toBe(400)
 })
+
+test('packing per client: setup lists it; the planner route flips it like SKU Catalog does', async () => {
+  await seed()
+  const sup = as({ roles: ['supervisor'], orgId: ORG, uid: 'sup' })
+  const setup = await sup.get('/api/planner/setup')
+  const a = setup.body.products.find((p: any) => p.ourSku === 'MS-A')
+  expect(a.packing.map((x: any) => [x.clientGstin, x.onRolls])).toEqual([['FC', false], ['NOICE', true]])
+  expect((await sup.put('/api/planner/products/MS-A/packing').send({ clientGstin: 'FC', onRolls: true })).status).toBe(200)
+  expect(await ClientSkuMapping.countDocuments({ orgId: ORG, onRolls: true })).toBe(2)
+  expect((await sup.put('/api/planner/products/MS-A/packing').send({ clientGstin: 'NOPE', onRolls: true })).status).toBe(404)
+  expectDenied(await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).put('/api/planner/products/MS-A/packing').send({ clientGstin: 'FC', onRolls: false }))
+})

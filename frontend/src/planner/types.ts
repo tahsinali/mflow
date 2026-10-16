@@ -53,7 +53,9 @@ export interface PlannerSettings {
 }
 export type SlotHow = 'hand' | 'ffs' | 'small'
 export interface RhythmSlot { id: string; weekday: number; kind: 'work' | 'routine'; familyId: string | null; step: Step | null; how: SlotHow; task: string | null; assignees: string[]; hours: number }
-export interface SetupProduct { ourSku: string; displayName: string; familyId: string | null; onRolls: boolean; packSizeGrams: number | null }
+export interface SetupProduct { ourSku: string; displayName: string; familyId: string | null; onRolls: boolean; packSizeGrams: number | null
+  // Per client: packed from film (rolls, auto) or pre-made pouches (semi) on the FFS — SKU Catalog's 'Packed from rolls'.
+  packing: { clientGstin: string; client: string; onRolls: boolean }[] }
 export interface SetupResponse { families: Family[]; teams: Team[]; settings: PlannerSettings; rhythm: RhythmSlot[]; products: SetupProduct[]; people: Person[]; guests: string[]; hr: Record<string, { dailyHours: number; weeklyOffDay: number | null }> }
 export const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const FILLING_LABEL: Record<Filling, string> = { hand: 'By hand', ffs: 'FFS machine', small: 'Small machine' }
