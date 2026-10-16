@@ -175,8 +175,9 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   }
   const loadOn = (weekday: number) => {
     const by = new Map<string, number>()
-    // A slot's hours are its total, shared by the people on it (hand or machine): 4 h with two people = 2 h each.
-    for (const s of data.rhythm) if (s.weekday === weekday) for (const a of s.assignees) by.set(a, (by.get(a) ?? 0) + s.hours / s.assignees.length)
+    // Hand slots: the hours are each person's (two people for 4 h = 4 h each, double the output).
+    // Machine slots: machine hours, shared by the people on it.
+    for (const s of data.rhythm) if (s.weekday === weekday) for (const a of s.assignees) by.set(a, (by.get(a) ?? 0) + (s.how === 'hand' ? s.hours : s.hours / s.assignees.length))
     return [...by].sort((a, b) => personName(a[0], names).localeCompare(personName(b[0], names)))
   }
   // A render function, not a component: a component defined in here would be a new type every render, so the
@@ -341,8 +342,8 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
       </div>
       <p className="mt-2 text-xs text-ink-faint">
         {draft.kind === 'routine' ? 'Prints on these people’s day sheets every week.'
-          : draft.familyId === ALL ? 'Pouch prep for every family that does this step, in one go. Fill from rhythm gives this slot the stickers / batch codes for all filling planned on or after this day (earliest first, rolls skipped), one line per product with its count, as far as these hours go. Hours are shared by the people on it.'
-          : draft.how === 'hand' ? 'Hours are the slot’s total work, shared by the people on it (4 h with two people = 2 h each). Fill from rhythm puts in as many packs as fit, earliest due first; the rest shows as not filled in time.'
+          : draft.familyId === ALL ? 'Pouch prep for every family that does this step, in one go. Fill from rhythm gives this slot the stickers / batch codes for all filling planned on or after this day (earliest first, rolls skipped), one line per product with its count, as far as these hours go. Hours are each person’s.'
+          : draft.how === 'hand' ? 'Hours are each person’s: two people for 4 h = 4 h each, double the output (speed is per person). Fill from rhythm puts in as many packs as fit, earliest due first; the rest shows as not filled in time.'
           : draft.how === 'small' ? 'Machine hours, shared by the people on it (two people on 6 h = 3 h each). At most the daily maximum goes on the machine; the rest needs a by-hand filling slot the same day.'
           : 'Machine hours, shared by the people on it (two people on 6 h = 3 h each). Products packed from film fill at the automatic speed, pre-made pouches at the semi-automatic speed, and each product switch costs the changeover time.'}
       </p>
