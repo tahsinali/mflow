@@ -98,6 +98,9 @@ describe('diffPoLines', () => {
     expect(diffPoLines([line('A', 12, 68.57)], [line('A', 12, 70)]).changed[0].priceChanged).toBe(true)
     const d = diffPoLines([line('A', 12, 68.57)], [line('A', 15, 72)]).changed[0]
     expect(d).toMatchObject({ qtyChanged: true, priceChanged: false })
+    // A re-sent document claiming a different GST rate can't launder a price change through it.
+    const odd = { ...line('A', 12, 72), gstRate: 18 }
+    expect(diffPoLines([line('A', 12, 61.02)], [odd]).changed[0]?.priceChanged).toBe(true)
   })
 
   it('sums a SKU listed on several lines before comparing', () => {

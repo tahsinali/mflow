@@ -100,7 +100,9 @@ export function diffPoLines(stored: RawPoLine[], incoming: RawPoLine[]): PoLineD
     }
     const qtyChanged = w.qty !== n.qty
     const priceChanged = n.price != null && w.price != null && Math.abs(n.price - w.price) >= PRICE_EPSILON
-      && !isGstOnlyDifference(w.price, n.price, n.gstRate ?? w.gstRate)
+      // Only the rate we already hold, and only when the new document states the same one — a re-sent
+      // PDF must not get to pick the rate that hides its own price change.
+      && !(w.gstRate != null && (n.gstRate == null || n.gstRate === w.gstRate) && isGstOnlyDifference(w.price, n.price, w.gstRate))
     if (qtyChanged || priceChanged) {
       diff.changed.push({
         clientSku, description: n.description ?? w.description,
