@@ -5,7 +5,8 @@ import type { FamilyCfg, SettingsCfg, RateRow } from './plannerConfig'
 //
 // Filling drives. For each day, each family's filling slots take open demand, earliest due first and one
 // product at a time (so a flavour stays in one run), and never fill an order after its due date:
-//   - by hand:        hours × the family's hand rate × people
+//   - by hand:        hours × the family's hand rate. A slot's hours are its TOTAL work, shared by its people
+//                     (Tahsin 2026-10-16: 4 h with two people = 2 h each), exactly like a machine slot
 //   - FFS:            machine hours at the roll or pouch rate for the pack size; every switch of product within
 //                     the day (across that day's FFS slots) costs the changeover time
 //   - small machine:  machine hours, and at most `dailyMax` packs a day across its slots — the rest waits for
@@ -97,7 +98,7 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
           if (hours <= EPS) break
           if (d.units <= 0 || d.target < date || prod.get(d.ourSku)!.familyId !== f.id) continue
           const p = prod.get(d.ourSku)!
-          const rate = packsPerHour('filling_casing', slot.how, f, p, inp.settings) * (slot.how === 'hand' ? Math.max(1, slot.assignees.length) : 1)
+          const rate = packsPerHour('filling_casing', slot.how, f, p, inp.settings)
           if (rate <= 0) continue
           if (slot.how === 'ffs' && ffsLast !== null && ffsLast !== d.ourSku) {
             if (hours <= inp.settings.ffs.changeoverHours + EPS) break
@@ -134,7 +135,7 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
             if (need <= 0) break
             const k = `${slot.id}|${date}`
             const hours = room.get(k) ?? slot.hours
-            const rate = packsPerHour(step, 'hand', f, p, inp.settings) * Math.max(1, slot.assignees.length)
+            const rate = packsPerHour(step, 'hand', f, p, inp.settings)
             const take = Math.min(need, Math.floor(hours * rate + EPS))
             if (take <= 0) continue
             need -= take

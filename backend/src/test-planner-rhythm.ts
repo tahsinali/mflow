@@ -16,21 +16,21 @@ const slot = (weekday: number, familyId: string, step: EngineSlot['step'], hours
   ({ id: `s${++n}`, weekday, kind: 'work', familyId, step, how, task: null, assignees, hours })
 const base = (over: Partial<EngineInput>): EngineInput => ({ dates: [WED, THU, FRI], products: [], families: [], settings, slots: [], demand: [], ...over })
 
-test('hand filling: hours × rate × people, earliest due first, the rest is overflow', () => {
+test('hand filling: the slot’s hours are shared by its people; earliest due first; the rest is overflow', () => {
   const r = fillFromRhythm(base({
     families: [fam('B')],
     products: [{ ourSku: 'CLASSIC', familyId: 'B', packSizeGrams: 250, onRolls: false }, { ourSku: 'CHOCO', familyId: 'B', packSizeGrams: 250, onRolls: false }],
-    slots: [slot(4, 'B', 'filling_casing', 8, ['shobha', 'sangeeta'])],        // Thu: 8 h × 120 × 2 = 1,920
+    slots: [slot(4, 'B', 'filling_casing', 8, ['shobha', 'sangeeta'])],        // Thu: 8 h of work in total × 120/h = 960
     demand: [
       { ourSku: 'CLASSIC', soKey: 'fc', target: '2026-10-27', units: 1600 },
-      { ourSku: 'CHOCO', soKey: 'blk', target: FRI, units: 1100 },
+      { ourSku: 'CHOCO', soKey: 'blk', target: FRI, units: 900 },
     ],
   }))
   const thu = r.cells.filter(c => c.date === THU && c.step === 'filling_casing')
-  expect(thu.find(c => c.ourSku === 'CHOCO')!.plannedUnits).toBe(1100)            // due first
-  expect(thu.find(c => c.ourSku === 'CLASSIC')!.plannedUnits).toBe(820)
+  expect(thu.find(c => c.ourSku === 'CHOCO')!.plannedUnits).toBe(900)             // due first
+  expect(thu.find(c => c.ourSku === 'CLASSIC')!.plannedUnits).toBe(60)
   expect(thu[0].assignees).toEqual(['shobha', 'sangeeta'])
-  expect(r.overflow).toEqual([{ familyId: 'B', ourSku: 'CLASSIC', step: 'filling_casing', units: 780, soKey: 'fc', by: '2026-10-27' }])
+  expect(r.overflow).toEqual([{ familyId: 'B', ourSku: 'CLASSIC', step: 'filling_casing', units: 1540, soKey: 'fc', by: '2026-10-27' }])
 })
 
 test('never fills an order after its due date', () => {
