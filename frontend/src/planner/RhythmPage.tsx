@@ -66,6 +66,9 @@ type Draft = Omit<RhythmSlot, 'id'> & { id?: string; team: string | null }
 // Spreadsheet-style, like the plan grid: click a slot to select it (Shift / Cmd / Ctrl+click for more), double-click
 // to edit; Ctrl/Cmd+C copies, click a day (a slot in it or its empty space) and Ctrl/Cmd+V pastes there; Delete
 // removes the selected slots; Ctrl/Cmd+Z undoes the last paste or delete.
+// One colour per family (in the families' order), so a family reads as one band across the week. Distinct hues
+// that hold up as a stripe on both themes; the card tint mixes it into the surface token.
+const FAMILY_COLORS = ['#3d6fe0', '#e0742f', '#169c6f', '#c9449c', '#8358d1', '#b8901a', '#1f9fae', '#d93d54', '#5f8a26', '#9a5a2e']
 type SlotBody = Omit<RhythmSlot, 'id'>
 const bodyOf = (s: RhythmSlot | SlotBody): SlotBody => ({ weekday: s.weekday, kind: s.kind, familyId: s.familyId, step: s.step, how: s.how, task: s.task, assignees: [...s.assignees], hours: s.hours })
 const typingNow = () => { const t = document.activeElement as HTMLElement | null; return !!t && ['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) }
@@ -77,11 +80,13 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [target, setTarget] = useState<number | null>(null)   // the weekday a paste goes to
   const [toast, setToast] = useState<string | null>(null)
+  const [focusFam, setFocusFam] = useState<string | null>(null)   // legend click: show only this family
   const clip = useRef<SlotBody[]>([])
   const undoStack = useRef<({ label: string; created: string[] } | { label: string; deleted: SlotBody[] })[]>([])
   useEffect(() => { setAlsoOn([]) }, [draft?.id, draft?.kind])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t) }, [toast])
   const fam = (id: string | null) => data.families.find(f => f.id === id)
+  const colorOf = (id: string | null) => { const i = data.families.findIndex(f => f.id === id); return i < 0 ? null : FAMILY_COLORS[i % FAMILY_COLORS.length] }
   const lanes = [...data.teams.map(t => ({ id: t.id as string | null, name: t.name })), ...(data.families.some(f => !f.teamId) ? [{ id: null, name: 'No team' }] : [])]
   const famsOf = (teamId: string | null) => data.families.filter(f => (f.teamId ?? null) === teamId)
   const slotText = (s: RhythmSlot) => {
@@ -169,17 +174,40 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     for (const s of data.rhythm) if (s.weekday === weekday) for (const a of s.assignees) by.set(a, (by.get(a) ?? 0) + (s.how === 'hand' ? s.hours : s.hours / s.assignees.length))
     return [...by].sort((a, b) => personName(a[0], names).localeCompare(personName(b[0], names)))
   }
-  const SlotButton = ({ s }: { s: RhythmSlot }) => (
+  const SlotButton = ({ s }: { s: RhythmSlot }) => {
+    const c = s.kind === 'work' ? colorOf(s.familyId) : null
+    const on = selected.has(s.id) || draft?.id === s.id
+    const faded = focusFam !== null && s.familyId !== focusFam
+    return (
     <button type="button" onClick={e => clickSlot(s, e)} onDoubleClick={() => setDraft({ ...s, team: fam(s.familyId)?.teamId ?? null })}
       aria-pressed={selected.has(s.id)} title="Click to select · double-click to edit"
-      className={`flex w-full select-none flex-col items-start gap-0.5 rounded-xl border px-2 py-1.5 text-left text-xs hover:border-accent ${s.kind === 'routine' ? 'border-dashed' : ''} ${selected.has(s.id) || draft?.id === s.id ? 'border-accent bg-accent-soft outline-2 outline-accent' : 'border-line bg-surface-solid'}`}>
+      style={c && !on ? { borderLeftColor: c, background: `color-mix(in srgb, ${c} 11%, var(--color-surface-solid))` } : c ? { borderLeftColor: c } : undefined}
+      className={`flex w-full select-none flex-col items-start gap-0.5 rounded-xl border px-2 py-1.5 text-left text-xs transition-opacity hover:border-accent ${c ? 'border-l-4' : ''} ${s.kind === 'routine' ? 'border-dashed' : ''} ${on ? 'border-accent bg-accent-soft outline-2 outline-accent' : 'border-line bg-surface-solid'} ${faded ? 'opacity-25' : ''}`}>
       <span className="font-bold">{slotText(s)}</span>
       <span className="text-[11px] text-ink-soft">{s.assignees.length ? s.assignees.map(a => personName(a, names)).join(', ') : 'nobody yet'} · {fmtHours(s.hours)} h</span>
     </button>
-  )
+    )
+  }
   return (
     <div className="flex flex-col gap-3">
       {draft && <SlotEditor data={data} draft={draft} setDraft={setDraft} alsoOn={alsoOn} setAlsoOn={setAlsoOn} onSave={() => void save()} onRemove={draft.id ? () => void remove() : undefined} onCancel={() => setDraft(null)} />}
+      {data.families.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" aria-label="Families">
+          {data.families.map(f => {
+            const c = colorOf(f.id)!
+            const n = data.rhythm.filter(s => s.familyId === f.id).length
+            return (
+              <button key={f.id} type="button" onClick={() => setFocusFam(focusFam === f.id ? null : f.id)} aria-pressed={focusFam === f.id}
+                title={focusFam === f.id ? 'Show all families' : `Show only ${f.name}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${focusFam === f.id ? 'border-ink text-ink' : 'border-line text-ink-soft'} ${focusFam && focusFam !== f.id ? 'opacity-50' : ''}`}
+                style={{ background: `color-mix(in srgb, ${c} 12%, var(--color-surface-solid))` }}>
+                <i className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: c }} />{f.name}<span className="font-medium text-ink-faint">{n}</span>
+              </button>
+            )
+          })}
+          {focusFam && <button type="button" className="text-xs font-bold text-accent-ink underline" onClick={() => setFocusFam(null)}>Show all</button>}
+        </div>
+      )}
       <p className="text-xs text-ink-faint">Click a slot to select it (Shift / Cmd-click for more) · double-click to edit · <b>Ctrl/Cmd+C</b> to copy, click a day, <b>Ctrl/Cmd+V</b> to paste · <b>Delete</b> removes · <b>Ctrl/Cmd+Z</b> undoes.</p>
       <div className="overflow-x-auto rounded-2xl border border-line bg-surface p-3 backdrop-blur-lg">
         <div className="grid min-w-[1050px] grid-cols-7 gap-2">
