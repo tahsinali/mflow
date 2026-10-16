@@ -3,8 +3,14 @@ import PlanCell from '../models/PlanCell'
 import PlannerProduct from '../models/PlannerProduct'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { isOptionalStep, isDateKey, daysBetween } from '../services/plannerMath'
+import { shiftDate } from '../services/attendanceCalendar'
 import { buildPlanner, buildDaySheet, plannerToday } from '../services/plannerBoard'
 import { parsePatch, applyPatches, copyWeek, MAX_BATCH, type PatchError } from '../services/plannerCells'
+import { runFill } from '../services/plannerFill'
+import PlanTask from '../models/PlanTask'
+import PlannerFamily from '../models/PlannerFamily'
+import mongoose from 'mongoose'
+import { isGuest, normalizeGuest, windowDates } from '../services/plannerMath'
 
 // The Task Planner: a standalone daily work plan. Never touches jobs, tasks or stock.
 const router = Router()
@@ -103,6 +109,91 @@ router.patch('/products/:ourSku/steps', requireAuth, async (req, res) => {
   }
 })
 
+// Fill from rhythm (rhythm plan, decision 5): the 7 days from `start`, today onward.
+router.post('/fill', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const start = req.body?.start
+  if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
+  try { res.json(await runFill(res.locals.orgId, res.locals.uid, start)) }
+  catch (err) { console.error('[planner] fill failed', err); res.status(500).json({ error: 'planner_fill_failed' }) }
+})
+
+// ---- tasks with no product (routine, material orders) ----------------------------------------------
+const taskDto = (t: any) => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, fromRhythm: t.source === 'rhythm', done: !!t.done })
+function taskPeople(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > 30) return null
+  const out: string[] = []
+  for (const a of raw) {
+    if (typeof a !== 'string' || !a || a.length > 128) return null
+    const v = isGuest(a) ? normalizeGuest(a) : a
+    if (!v) return null
+    if (!out.includes(v)) out.push(v)
+  }
+  return out
+}
+const okHours = (h: unknown): h is number => typeof h === 'number' && Number.isFinite(h) && h >= 0 && h <= 24
+const okText = (t: unknown): t is string => typeof t === 'string' && t.trim().length > 0 && t.trim().length <= 120
+
+router.post('/tasks', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const b = req.body ?? {}
+  const assignees = taskPeople(b.assignees)
+  if (!isDateKey(b.date) || !okText(b.task) || !okHours(b.hours) || !assignees) return res.status(400).json({ error: 'invalid_value' })
+  try { res.json(taskDto(await PlanTask.create({ orgId: res.locals.orgId, date: b.date, kind: 'routine', task: b.task.trim(), assignees, hours: b.hours, updatedBy: res.locals.uid }))) }
+  catch (err) { console.error('[planner] task create failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
+})
+
+// Edit / tick done. An edit takes a rhythm task over (a refill keeps it).
+router.put('/tasks/:id', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const b = req.body ?? {}
+  const assignees = taskPeople(b.assignees)
+  if (!mongoose.isValidObjectId(req.params.id) || !okText(b.task) || !okHours(b.hours) || !assignees || typeof b.done !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const t = await PlanTask.findOneAndUpdate({ orgId: res.locals.orgId, _id: req.params.id },
+      { $set: { task: b.task.trim(), assignees, hours: b.hours, done: b.done, updatedBy: res.locals.uid }, $unset: { source: 1 } }, { new: true }).lean()
+    if (!t) return res.status(404).json({ error: 'not_found' })
+    res.json(taskDto(t))
+  } catch (err) { console.error('[planner] task save failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
+})
+
+router.delete('/tasks/:id', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const r = await PlanTask.deleteOne({ orgId: res.locals.orgId, _id: req.params.id })
+    if (!r.deletedCount) return res.status(404).json({ error: 'not_found' })
+    res.json({ ok: true })
+  } catch (err) { console.error('[planner] task delete failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
+})
+
+// A family's Raw / Pack box for the window starting `start` (rhythm plan, decision 8). Ticking raises an order
+// task for the family's buyer, today, needed by the day before the family's first filling in the window.
+router.post('/families/:id/material', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const { material, start, on, what } = req.body ?? {}
+  if (!mongoose.isValidObjectId(req.params.id) || !['raw', 'pack'].includes(material) || !isDateKey(start) || typeof on !== 'boolean'
+    || (what !== undefined && what !== null && (typeof what !== 'string' || what.length > 80))) return res.status(400).json({ error: 'invalid_value' })
+  const orgId = res.locals.orgId as string
+  try {
+    const fam = await PlannerFamily.findOne({ orgId, _id: req.params.id }).lean() as any
+    if (!fam) return res.status(404).json({ error: 'not_found' })
+    const key = { orgId, familyId: String(fam._id), material, forStart: start, kind: 'order' as const }
+    if (!on) { await PlanTask.deleteMany({ ...key, done: false }); return res.json({ ok: true, task: null }) }
+    const existing = await PlanTask.findOne(key).lean()
+    if (existing) return res.json({ ok: true, task: taskDto(existing) })
+    const { today } = await plannerToday(orgId)
+    const dates = windowDates(start)
+    const skus = (await PlannerProduct.find({ orgId, familyId: String(fam._id) }).select('ourSku').lean()).map((p: any) => p.ourSku)
+    const first = skus.length ? await PlanCell.findOne({ orgId, ourSku: { $in: skus }, step: 'filling_casing', date: { $gte: [dates[0], today].sort()[1], $lte: dates[6] }, plannedUnits: { $gt: 0 } }).sort({ date: 1 }).lean() as any : null
+    const neededBy = first ? shiftDate(first.date, -1) : null
+    const buyer = material === 'raw' ? fam.buyers?.raw : fam.buyers?.pack
+    const label = `ORDER ${what?.trim() || (material === 'raw' ? 'raw material' : 'packing material')} for ${fam.name}`
+    const t = await PlanTask.create({ ...key, date: today, task: label, assignees: buyer ? [buyer] : [], hours: 0.5, neededBy, updatedBy: res.locals.uid })
+    res.json({ ok: true, task: taskDto(t) })
+  } catch (err) { console.error('[planner] material box failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
+})
+
 router.get('/day-sheet', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   if (!isDateKey(req.query.date)) return res.status(400).json({ error: 'invalid_date' })
@@ -117,7 +208,7 @@ router.get('/my-day', requireAuth, async (req, res) => {
   try {
     const date = (q as string | undefined) ?? (await plannerToday(res.locals.orgId)).today
     const sheet = await buildDaySheet(res.locals.orgId, date, res.locals.uid)
-    res.json({ date, tasks: sheet.people[0]?.tasks ?? [] })
+    res.json({ date, tasks: sheet.people[0]?.tasks ?? [], other: sheet.people[0]?.other ?? [] })
   } catch (err) { console.error('[planner] my day failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 

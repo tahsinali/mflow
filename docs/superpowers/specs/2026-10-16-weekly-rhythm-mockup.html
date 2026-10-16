@@ -1,0 +1,637 @@
+<title>Weekly Rhythm Planner</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Manrope:wght@400;500;600;700&family=Roboto+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: four tabs over one week's data (Wed → Tue). Tokens mirror frontend/src/index.css and the 10-15 planner mockup. */
+:root {
+  --canvas: #eef0f6; --surface: #ffffff; --surface-alt: #f6f6fb;
+  --ink: #1b1b22; --ink-soft: #6a6b78; --ink-faint: #9a9aa8;
+  --line: rgba(40,40,60,.13); --line-soft: rgba(40,40,60,.07);
+  --accent: #7c4fe0; --accent-2: #d6478c; --accent-soft: #ece3ff; --accent-ink: #4a2e99;
+  --good: #1faa63; --good-soft: #dff5e7; --good-ink: #137346;
+  --warn: #d97a16; --warn-soft: #fcebd2;
+  --bad: #e13f56; --bad-soft: #fbe1e5;
+  --buffer: repeating-linear-gradient(135deg, rgba(124,79,224,.07) 0 8px, transparent 8px 16px);
+  --font-display: 'Outfit', system-ui, sans-serif;
+  --font-sans: 'Manrope', system-ui, sans-serif;
+  --font-mono: 'Roboto Mono', ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --canvas: #0b0b12; --surface: #16161d; --surface-alt: #1c1c25;
+  --ink: #f4f3fa; --ink-soft: #a8a6c0; --ink-faint: #6e6c87;
+  --line: rgba(255,255,255,.1); --line-soft: rgba(255,255,255,.055);
+  --accent: #a45cff; --accent-2: #ec4899; --accent-soft: rgba(164,92,255,.16); --accent-ink: #d7c2ff;
+  --good: #34c77b; --good-soft: rgba(52,199,123,.15); --good-ink: #7fe0ad;
+  --warn: #f0a04b; --warn-soft: rgba(240,160,75,.15);
+  --bad: #ff6b81; --bad-soft: rgba(255,107,129,.15);
+  --buffer: repeating-linear-gradient(135deg, rgba(164,92,255,.12) 0 8px, transparent 8px 16px);
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --canvas: #0b0b12; --surface: #16161d; --surface-alt: #1c1c25;
+  --ink: #f4f3fa; --ink-soft: #a8a6c0; --ink-faint: #6e6c87;
+  --line: rgba(255,255,255,.1); --line-soft: rgba(255,255,255,.055);
+  --accent: #a45cff; --accent-2: #ec4899; --accent-soft: rgba(164,92,255,.16); --accent-ink: #d7c2ff;
+  --good: #34c77b; --good-soft: rgba(52,199,123,.15); --good-ink: #7fe0ad;
+  --warn: #f0a04b; --warn-soft: rgba(240,160,75,.15);
+  --bad: #ff6b81; --bad-soft: rgba(255,107,129,.15);
+  --buffer: repeating-linear-gradient(135deg, rgba(164,92,255,.12) 0 8px, transparent 8px 16px);
+  color-scheme: dark; }
+
+body { background: var(--canvas); color: var(--ink); font-family: var(--font-sans); font-size: 13px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 48px; }
+.wrap { max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.note { font-size: 12px; color: var(--ink-soft); background: var(--surface-alt); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; }
+header.top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+h1 { font: 700 20px var(--font-display); margin: 0; letter-spacing: -.02em; }
+h2 { font: 600 16px var(--font-display); margin: 0; }
+h3 { font: 600 14px var(--font-display); margin: 0; }
+.sub { color: var(--ink-faint); font-size: 12px; margin-top: 2px; }
+.eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-faint); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 700 12px var(--font-sans); border-radius: 999px; padding: 6px 14px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-soft); cursor: pointer; }
+.btn:hover { border-color: var(--accent); color: var(--ink); }
+.btn.primary { background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-color: transparent; color: #fff; }
+.btn.sm { padding: 3px 10px; font-size: 11px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tabs { display: inline-flex; flex-wrap: wrap; background: var(--surface-alt); border-radius: 999px; padding: 4px; gap: 2px; }
+.tabs button { font: 700 12px var(--font-sans); border: 0; background: none; color: var(--ink-soft); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+.pad { padding: 14px 16px; }
+.chip { font-size: 11px; font-weight: 600; border-radius: 999px; padding: 2px 8px; background: var(--accent-soft); color: var(--accent-ink); white-space: nowrap; display: inline-block; }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.chip.ok { background: var(--good-soft); color: var(--good-ink); }
+.chip.line { background: transparent; border: 1px solid var(--line); color: var(--ink-soft); font-weight: 500; }
+.mono { font-family: var(--font-mono); }
+
+/* Grid */
+.scroll { overflow-x: auto; border-radius: 16px; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { border-bottom: 1px solid var(--line-soft); border-right: 1px solid var(--line-soft); padding: 6px 8px; text-align: left; vertical-align: top; }
+thead th { background: var(--surface); font-size: 12px; color: var(--ink-soft); font-weight: 600; border-bottom: 1px solid var(--line); }
+thead th.day { text-align: center; min-width: 118px; }
+thead th.day b { display: block; color: var(--ink); font: 600 15px var(--font-display); }
+th.stick, td.stick { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 220px; max-width: 250px; }
+td.buf, th.buf { background-image: var(--buffer); }
+tr.team td { background: var(--surface-alt); font: 600 13px var(--font-display); border-top: 1px solid var(--line); }
+tr.team td.stick { background: var(--surface-alt); }
+tr.prod td { border-top: 1px solid var(--line); }
+.pname { font: 600 14px var(--font-display); }
+.pmeta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+td.step { padding-left: 28px; color: var(--ink-soft); }
+.cell { display: flex; flex-direction: column; gap: 1px; border-radius: 8px; padding: 4px 6px; background: var(--surface-alt); }
+.cell b { font: 600 13px var(--font-mono); }
+.cell .who { font-size: 11px; color: var(--ink-soft); }
+.cell .hrs { font-size: 10.5px; color: var(--ink-faint); }
+.cell.rh { box-shadow: inset 2px 0 0 var(--accent); }
+.cell.over { background: var(--bad-soft); box-shadow: inset 2px 0 0 var(--bad); }
+.cell.moved { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.mat { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; border: 1px solid var(--line); border-radius: 8px; padding: 2px 7px; color: var(--ink-soft); background: var(--surface); }
+.mat input { accent-color: var(--warn); margin: 0; }
+.mat.on { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
+
+/* Hours bars */
+tr.load td { background: var(--surface); }
+.bar { height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; margin-top: 3px; }
+.bar i { display: block; height: 100%; background: var(--good); }
+.bar i.hi { background: var(--warn); }
+.bar i.ov { background: var(--bad); }
+.lh { display: flex; justify-content: space-between; font-size: 11.5px; }
+.lh .n { font-family: var(--font-mono); }
+.lh .n.ov { color: var(--bad); font-weight: 700; }
+
+/* Overflow panel */
+.ovf { border-left: 3px solid var(--bad); }
+.ovf ul { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.ovf li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ovf .opt { font: 600 11px var(--font-sans); border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+.ovf .opt:hover { border-color: var(--accent); }
+.ovf .opt.pick { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+
+/* Rhythm editor */
+.rgrid { display: grid; grid-template-columns: repeat(7, minmax(140px, 1fr)); gap: 8px; min-width: 1020px; }
+.rday { display: flex; flex-direction: column; gap: 6px; }
+.rday h3 { text-align: center; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.lane { font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-faint); margin-top: 6px; }
+.slot { border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; background: var(--surface); display: flex; flex-direction: column; gap: 2px; }
+.slot .t { font-weight: 600; }
+.slot .s { font-size: 11px; color: var(--ink-soft); }
+.slot.routine { border-style: dashed; }
+.slot.bufslot { background-image: var(--buffer); border-color: var(--accent); color: var(--accent-ink); }
+.addslot { border: 1px dashed var(--line); border-radius: 10px; padding: 5px; text-align: center; color: var(--ink-faint); font-size: 11px; background: none; cursor: pointer; font-family: var(--font-sans); }
+
+/* Paper (wall chart, day sheet): always black on white, like the print */
+.paper { background: #fff; color: #111; border-radius: 4px; box-shadow: 0 2px 12px rgba(0,0,0,.18); padding: 18px 20px; }
+.paper .ptitle { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 2px solid #111; padding-bottom: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.paper .ptitle h2 { font-size: 18px; color: #111; }
+.paper .ptitle span { font-size: 11px; color: #444; }
+.a4l { aspect-ratio: 297 / 210; max-width: 100%; min-width: 900px; overflow: hidden; }
+.wall { width: 100%; table-layout: fixed; font-size: 10.5px; }
+.wall th, .wall td { border: 1px solid #999; padding: 4px 5px; color: #111; background: #fff; }
+.wall th { font: 700 11px var(--font-sans); text-align: center; background: #eee; }
+.wall td.pn { font: 700 12px var(--font-display); width: 82px; }
+.wall td.tm { font: 700 10px var(--font-sans); text-transform: uppercase; letter-spacing: .06em; background: #ddd; }
+.wall td.bufpm { background: repeating-linear-gradient(135deg, #eee 0 6px, #fff 6px 12px); }
+.wall .t { display: block; margin-bottom: 2px; }
+.wall .t.ord { font-weight: 700; }
+.wall .t.rt { font-style: italic; }
+.wall .u { font-family: var(--font-mono); font-weight: 600; }
+.sheets { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.sheet h3 { font-size: 18px; color: #111; }
+.sheet table { font-size: 12px; }
+.sheet th, .sheet td { border: 1px solid #999; padding: 5px 6px; color: #111; background: #fff; }
+.sheet th { font-size: 10.5px; background: #eee; }
+.box { display: inline-block; width: 14px; height: 14px; border: 1.5px solid #111; border-radius: 2px; }
+.blank { display: inline-block; width: 56px; border-bottom: 1px solid #111; height: 14px; }
+.sheet .foot { font-size: 11px; color: #333; margin-top: 8px; display: flex; justify-content: space-between; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11.5px; color: var(--ink-soft); }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: no-preference) { .btn, .tabs button { transition: background .15s, border-color .15s; } }
+</style>
+<div class="wrap">
+  <div class="note"><b>Mockup with example data.</b> Products, quantities and rates are made up to show how it behaves. The range shown is Wed 21 → Tue 27, picked with the existing date bar, which can start on any day. Sunday: small items off, flour crew works (NOICE deliveries, sometimes others). Tuesday afternoon is the buffer. Breakfast is filled by hand (people hours). Spices run on the small machine; flours on the FFS (NOICE on rolls = fully automatic, everyone else in pouches = semi-automatic), so those are capped by machine hours too.</div>
+  <header class="top">
+    <div>
+      <h1>Task Planner</h1>
+      <div class="sub">Quantities from open sales orders, earliest due first</div>
+    </div>
+    <div class="row"><button class="btn sm">‹</button><input type="date" class="btn" id="from" value="2026-10-21"><span class="sub">to Tue 27 Oct</span><button class="btn sm">›</button><button class="btn primary sm">↻ Fill from rhythm</button><button class="btn sm">⧉ Copy last week…</button></div>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-v="plan" aria-selected="true">Week plan</button>
+      <button role="tab" data-v="rhythm" aria-selected="false">Rhythm</button>
+      <button role="tab" data-v="wall" aria-selected="false">Wall chart</button>
+      <button role="tab" data-v="sheet" aria-selected="false">Day sheet</button>
+    </div>
+  </header>
+
+  <section id="v-plan" class="wrap" style="gap:14px">
+    <div class="card pad ovf" id="ovf"></div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--surface-alt);box-shadow:inset 2px 0 0 var(--accent)"></i>From the rhythm</span>
+      <span><i class="sw" style="background:var(--bad-soft);box-shadow:inset 2px 0 0 var(--bad)"></i>Slot full, rest is overflow</span><span><i class="sw" style="background:var(--bad)"></i>Due date · hover for PO numbers</span>
+      <span><i class="sw" style="background-image:var(--buffer);border:1px solid var(--line)"></i>Buffer (kept empty)</span>
+      <span>Hours = units ÷ rate ÷ people · day = 8 h, Tue morning = 4 h</span><span>Every cell is pre-filled but editable: click to change people or units, as today</span>
+    </div>
+    <div class="card scroll"><table id="grid"></table></div>
+    <div class="card pad" id="routine"></div>
+  </section>
+
+  <section id="v-rhythm" class="wrap" hidden>
+    <div class="card pad">
+      <div class="row" style="justify-content:space-between">
+        <div><h2>Weekly rhythm</h2><div class="sub">The standing pattern for each weekday. Any date range you open in the planner picks up its weekdays' slots, so there is no week start to set. This is where the rhythm is built and changed. Plans are generated from it; edits in a plan stay on that date and never change the rhythm.</div></div>
+      </div>
+    </div>
+    <div class="card pad" id="redit" hidden></div>
+    <div class="card pad scroll"><div class="rgrid" id="rgrid"></div></div>
+    <div class="card pad">
+      <h3>Rates</h3><div class="sub">Per hour: units one person does by hand, or packs a machine fills. A product's packaging decides its FFS mode (NOICE = rolls, others = pouches), so it is never picked week to week.</div>
+      <div class="row" style="margin-top:10px" id="rates"></div>
+    </div>
+    <div class="card pad">
+      <h3>Who orders materials</h3><div class="sub">When you tick Raw or Pack on a family in the week plan, the order task goes to this person, on the day you tick it, needed by the day before that family's first filling. Every part can be changed on the box.</div>
+      <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px" id="buyers"></div>
+    </div>
+  </section>
+
+  <section id="v-wall" class="wrap" hidden>
+    <div class="row" style="justify-content:space-between"><div class="sub">Printed on Wednesday afternoon, pinned on the floor wall. One A4 page, landscape.</div><button class="btn primary">Print wall chart</button></div>
+    <div class="scroll"><div class="paper a4l" id="wall"></div></div>
+  </section>
+
+  <section id="v-sheet" class="wrap" hidden>
+    <div class="row" style="justify-content:space-between">
+      <div class="row"><span class="eyebrow">Day</span><select class="btn" id="sday"></select></div>
+      <button class="btn primary">Print day sheet</button>
+    </div>
+    <div class="sheets" id="sheets"></div>
+  </section>
+</div>
+<style>
+.mix { display: block; font-size: 10.5px; color: var(--ink-soft); line-height: 1.35; }
+.flags { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; }
+.flag { position: relative; display: inline-block; font: 700 10px var(--font-sans); letter-spacing: .03em; color: #fff; background: var(--bad); border: 0; border-radius: 4px; padding: 2px 6px; cursor: help; text-align: left; }
+.flag .tip { display: none; position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 160px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.18); padding: 8px 10px; font: 500 11.5px var(--font-sans); letter-spacing: 0; white-space: nowrap; }
+.flag:hover .tip, .flag:focus .tip, .flag:focus-within .tip { display: block; }
+.tip b { font-family: var(--font-mono); }
+.tip div + div { margin-top: 3px; }
+.tip .tt { font: 600 12px var(--font-display); margin-bottom: 4px; }
+.sheet .vline td { font-size: 11px; padding-left: 18px; }
+</style>
+<script>
+const DAYS = ['Wed 21', 'Thu 22', 'Fri 23', 'Sat 24', 'Sun 25', 'Mon 26', 'Tue 27', 'Tue 27 PM']
+const DAYNAME = ['Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Tue PM']
+// Small items are off on Sunday; the flour crew works it (NOICE deliveries, sometimes others).
+const CAP = [8, 8, 8, 8, 0, 8, 4, 4]
+const FLOUR_CAP = [8, 8, 8, 8, 8, 8, 4, 0]
+const MACHINE_CAP = [8, 8, 8, 8, 8, 8, 4, 0]
+const SUN = 4
+const BUF = 7
+const SMALL = ['Shobha', 'Sangeeta', 'Laxmi']
+const FLOUR = ['Mithun', 'Navratan', 'Bharat', 'Gopi']
+// Pouch prep (stickering, batch-coding) comes BEFORE filling and can run ahead; mixing can be the same day as filling.
+const STEP = { stickering: 'Stickering', batch_coding: 'Batch-coding', mixing: 'Mixing', filling: 'Filling' }
+// Units one person does in an hour (mixing in kg). Machine filling uses MACHINE_RATE instead.
+const RATE = { mixing: 200, filling: 120, batch_coding: 800, stickering: 500 }
+// Packs per machine hour. FFS mode is fixed by the product's packaging: NOICE = rolls (auto), everyone else = pouches (semi).
+const MACHINE_RATE = { 'FFS auto': { '1 kg': 600, '5 kg': 300 }, 'FFS semi': { '1 kg': 250, '5 kg': 120 }, 'Small': { '100 g': 200 } }
+// The small machine takes at most this many spice packs a day; the rest of that day's spices are filled by hand.
+const SMALL_MACHINE_DAILY = 1500
+const CHANGEOVER_H = 0.5   // FFS: per switch of product or rolls ↔ pouches
+
+// Orders: [client, PO no., variety, units, due day index]. Cell: [day, mix, people, mark?, run?]; run = machine run.
+const FAMILIES = [
+  { name: 'Breakfast', team: 'small', how: 'Manual', varieties: ['Classic pancake', 'Choco pancake', 'Blueberry pancake', 'Ragi chilla', 'Moong chilla'],
+    orders: [['Blinkit', 'BLK-77140', 'Choco pancake', 1100, 3], ['Blinkit', 'BLK-77152', 'Classic pancake', 820, 5], ['Hyperpure', 'HP-PO-3317', 'Moong chilla', 320, 5],
+      ['FirstClub', 'FC-PO-24871', 'Classic pancake', 1600, 6], ['FirstClub', 'FC-PO-24871', 'Choco pancake', 500, 6], ['FirstClub', 'FC-PO-24871', 'Blueberry pancake', 480, 6], ['FirstClub', 'FC-PO-24871', 'Ragi chilla', 600, 6]],
+    pack: { owner: 'Laxmi', day: 0, what: 'Blueberry pancake pouches', by: 'Thu' },
+    raw: { owner: 'Shobha', day: 0, what: 'chilla spice premix', by: 'Sat' },
+    steps: {
+      stickering: [[0, [['Choco', 1100], ['Classic', 820]], ['Laxmi']], [1, [['Moong chilla', 320], ['Classic', 1600]], ['Laxmi']], [2, [['Ragi chilla', 600], ['Choco', 300]], ['Laxmi']]],
+      batch_coding: [[0, [['Choco', 1100], ['Classic', 820]], ['Laxmi']], [1, [['Moong chilla', 320], ['Classic', 1600]], ['Laxmi']], [2, [['Ragi chilla', 600], ['Choco', 300]], ['Laxmi']]],
+      mixing: [[0, [['Classic', 605], ['Choco', 400], ['Blueberry', 120]], ['Shobha']], [0, [['Ragi chilla', 120], ['Moong chilla', 64]], ['Sangeeta']]],
+      filling: [[1, [['Choco', 1100], ['Classic', 820]], ['Shobha', 'Sangeeta']], [2, [['Moong chilla', 320], ['Classic', 1600]], ['Shobha', 'Sangeeta']], [3, [['Ragi chilla', 600], ['Choco', 300]], ['Sangeeta'], 'over']],
+    } },
+  { name: 'Spices', team: 'small', how: 'Small machine up to 1,500 a day, rest by hand', manualFill: 100, varieties: ['Coriander', 'Turmeric', 'Chilli'],
+    orders: [['Blinkit', 'BLK-77131', 'Coriander', 600, 2], ['Hyperpure', 'HP-PO-3317', 'Turmeric', 2100, 5], ['FirstClub', 'FC-PO-24871', 'Chilli', 900, 6]],
+    steps: {
+      stickering: [[0, [['Coriander', 600]], ['Laxmi']], [2, [['Turmeric', 2100]], ['Laxmi']], [3, [['Chilli', 900]], ['Laxmi']]],
+      filling: [[0, [['Coriander', 600]], ['Sangeeta'], null, { machine: 'Small', size: '100 g' }], [3, [['Turmeric', 1500]], ['Shobha'], null, { machine: 'Small', size: '100 g' }], [3, [['Turmeric', 600]], ['Laxmi'], null, { hand: true }], [5, [['Chilli', 900]], ['Shobha'], null, { machine: 'Small', size: '100 g' }]],
+    } },
+  { name: 'Flours', team: 'flour', how: 'FFS: NOICE on rolls (auto), others in pouches (semi)', varieties: ['Sharbati 5 kg', 'Ragi 1 kg', 'Jowar 1 kg', 'Multigrain 5 kg'],
+    orders: [['NOICE', 'NOI-5521', 'Sharbati 5 kg', 1200, 3], ['NOICE', 'NOI-5522', 'Ragi 1 kg', 1800, 4], ['NOICE', 'NOI-5522', 'Jowar 1 kg', 1200, 4],
+      ['NOICE', 'NOI-5523', 'Sharbati 5 kg', 1500, 5], ['NOICE', 'NOI-5523', 'Ragi 1 kg', 1200, 5], ['Hyperpure', 'HP-PO-3317', 'Sharbati 5 kg', 240, 5],
+      ['NOICE', 'NOI-5524', 'Jowar 1 kg', 900, 6], ['NOICE', 'NOI-5524', 'Multigrain 5 kg', 600, 6],
+      ['FirstClub', 'FC-PO-24871', 'Ragi 1 kg', 750, 6], ['FirstClub', 'FC-PO-24871', 'Multigrain 5 kg', 480, 6], ['FirstClub', 'FC-PO-24871', 'Jowar 1 kg', 500, 6], ['FirstClub', 'FC-PO-24871', 'Sharbati 5 kg', 600, 6]],
+    steps: {
+      // Pouch flours only: NOICE rolls are pre-printed and coded on the machine.
+      stickering: [[0, [['Ragi 1 kg', 750], ['Sharbati 5 kg', 240]], ['Bharat']], [1, [['Multigrain 5 kg', 480], ['Jowar 1 kg', 500]], ['Bharat']], [3, [['Sharbati 5 kg', 600]], ['Bharat']]],
+      batch_coding: [[0, [['Ragi 1 kg', 750], ['Sharbati 5 kg', 240]], ['Bharat']], [1, [['Multigrain 5 kg', 480], ['Jowar 1 kg', 500]], ['Bharat']], [3, [['Sharbati 5 kg', 600]], ['Bharat']]],
+      filling: [
+        [0, [['Sharbati 5 kg', 1200]], ['Mithun', 'Navratan'], null, { machine: 'FFS auto', size: '5 kg', client: 'NOICE' }],
+        [0, [['Ragi 1 kg', 750]], ['Mithun', 'Navratan'], null, { machine: 'FFS semi', size: '1 kg', client: 'FirstClub' }],
+        [1, [['Ragi 1 kg', 1800]], ['Mithun', 'Navratan'], null, { machine: 'FFS auto', size: '1 kg', client: 'NOICE' }],
+        [1, [['Jowar 1 kg', 1200]], ['Mithun', 'Navratan'], null, { machine: 'FFS auto', size: '1 kg', client: 'NOICE' }],
+        [1, [['Sharbati 5 kg', 240]], ['Mithun', 'Navratan'], 'hint', { machine: 'FFS semi', size: '5 kg', client: 'Hyperpure' }],
+        [2, [['Multigrain 5 kg', 480]], ['Mithun', 'Navratan'], null, { machine: 'FFS semi', size: '5 kg', client: 'FirstClub' }],
+        [2, [['Jowar 1 kg', 500]], ['Mithun', 'Navratan'], null, { machine: 'FFS semi', size: '1 kg', client: 'FirstClub' }],
+        [3, [['Sharbati 5 kg', 1500]], ['Mithun', 'Navratan'], null, { machine: 'FFS auto', size: '5 kg', client: 'NOICE' }],
+        [3, [['Ragi 1 kg', 1200]], ['Mithun', 'Navratan'], null, { machine: 'FFS auto', size: '1 kg', client: 'NOICE' }],
+        [4, [['Jowar 1 kg', 900]], ['Mithun', 'Navratan'], null, { machine: 'FFS auto', size: '1 kg', client: 'NOICE' }],
+        [4, [['Multigrain 5 kg', 600]], ['Mithun', 'Navratan'], null, { machine: 'FFS auto', size: '5 kg', client: 'NOICE' }],
+        [5, [['Sharbati 5 kg', 600]], ['Mithun', 'Navratan'], null, { machine: 'FFS semi', size: '5 kg', client: 'FirstClub' }],
+      ],
+    } },
+]
+const OVER = { fam: 0, units: 680, mix: [['Choco', 200], ['Blueberry', 480]] }
+const BUYER = { Breakfast: { pack: 'Laxmi', raw: 'Shobha' }, Spices: { pack: 'Laxmi', raw: 'Shobha' }, Flours: { pack: 'Bharat', raw: 'Gopi' } }
+const OTHER = [
+  { day: 0, task: 'ORDER Blueberry pancake pouches, needed Thu', who: ['Laxmi'], h: 0.5, kind: 'order' },
+  { day: 0, task: 'ORDER chilla spice premix, needed Sat', who: ['Shobha'], h: 0.5, kind: 'order' },
+  { day: 3, task: 'Stock count, small items', who: ['Sangeeta'], h: 1, kind: 'routine' },
+  { day: 6, task: 'Dispatch FirstClub', who: ['Sangeeta', 'Laxmi'], h: 2, kind: 'routine' },
+  { day: 2, task: 'Grinder clean', who: ['Mithun'], h: 1.5, kind: 'routine' },
+  { day: 6, task: 'Dispatch FirstClub flours', who: ['Mithun', 'Navratan', 'Bharat', 'Gopi'], h: 3, kind: 'routine' },
+  ...[0, 1, 2, 3, 4, 5].map(day => ({ day, task: day === 4 ? 'Cartoning + NOICE dispatch' : 'Cartoning, stacking, loading', who: ['Gopi'], h: 7, kind: 'routine' })),
+  ...[0, 1, 2, 3, 4, 5].map(day => ({ day, task: 'Cartoning, stacking, loading', who: ['Bharat'], h: [0, 1, 3].includes(day) ? 4 : 6, kind: 'routine' })),
+]
+
+let choice = null    // overflow decision picked in the panel
+let moveHp = false   // FFS hint: Hyperpure Sharbati joins Monday's Sharbati pouch run
+
+const fmtH = h => (Math.round(h * 10) / 10).toFixed(1)
+const fmtN = n => n.toLocaleString('en-IN')
+const sum = mix => mix.reduce((s, [, u]) => s + u, 0)
+const mixText = (mix, kg) => mix.map(([v, u]) => `${v} ${fmtN(u)}${kg ? ' kg' : ''}`).join(' · ')
+const teamOf = p => FLOUR.includes(p) ? 'flour' : 'small'
+const runLabel = r => r.hand ? 'By hand · over the 1,500 machine limit' : r.machine === 'Small' ? 'Small machine' : `${r.machine} · ${r.machine === 'FFS auto' ? 'rolls' : 'pouches'}`
+const rateText = (f, step) => step === 'filling' && f.manualFill ? `machine ≤ ${fmtN(SMALL_MACHINE_DAILY)}/day, rest ${f.manualFill}/h by hand` : step === 'filling' && f.name !== 'Breakfast' ? 'machine' : `${RATE[step]}${step === 'mixing' ? ' kg' : ''}/h`
+
+function cells() {
+  const out = []
+  for (const f of FAMILIES) for (const [step, list] of Object.entries(f.steps))
+    for (const [day, mix, who, mark, run] of list) {
+      const moved = moveHp && mark === 'hint'
+      out.push({ f, step, day: moved ? 5 : day, mix, who, mark: moved ? 'moved' : mark, run })
+    }
+  const f = FAMILIES[OVER.fam]
+  if (choice === 'mon') for (const [step, who] of [['stickering', ['Laxmi']], ['batch_coding', ['Laxmi']], ['filling', ['Sangeeta']]])
+    out.push({ f, step, day: 5, mix: OVER.mix, who, mark: 'moved' })
+  if (choice === 'guest') out.push({ f, step: 'filling', day: 3, mix: OVER.mix, who: ['Temp: Reena'], mark: 'moved' })
+  // A machine run takes machine hours; the people on it tend the machine for that long. Manual work splits across people.
+  return out.map(c => {
+    const units = sum(c.mix)
+    const manual = c.step === 'filling' && c.f.manualFill ? c.f.manualFill : RATE[c.step]
+    const h = c.run?.machine ? units / MACHINE_RATE[c.run.machine][c.run.size] : units / manual / c.who.length
+    return { ...c, units, h }
+  })
+}
+// Per machine per day: runs, changeovers (FFS only, a switch of product or rolls ↔ pouches), hours.
+function machineDay(name, day) {
+  const runs = cells().filter(c => c.run?.machine && c.day === day && (name === 'FFS' ? c.run.machine.startsWith('FFS') : c.run.machine === name))
+  // Same product + same packaging back to back is one run (no changeover).
+  const keys = [...new Set(runs.map(r => r.mix[0][0] + r.run.machine))]
+  const changeovers = name === 'FFS' ? Math.max(0, keys.length - 1) : 0
+  return { runs, changeovers, h: runs.reduce((s, r) => s + r.h, 0) + changeovers * CHANGEOVER_H, crew: runs[0]?.who ?? [] }
+}
+function tasksFor(person, day) {
+  const t = cells().filter(c => c.day === day && c.who.includes(person)).map(c => ({
+    text: `${STEP[c.step]} · ${c.f.name}${c.run?.machine ? ` on ${runLabel(c.run)}` : c.run?.hand ? ' by hand' : ''}${c.run?.client ? ` (${c.run.client})` : ''}`,
+    units: c.step === 'mixing' ? `${fmtN(c.units)} kg` : fmtN(c.units),
+    mix: c.mix, kg: c.step === 'mixing', h: c.h, with: c.who.filter(w => w !== person), kind: c.mark }))
+  const ffs = machineDay('FFS', day)
+  if (ffs.changeovers && ffs.crew.includes(person)) t.push({ text: `FFS changeover × ${ffs.changeovers}`, units: '', mix: [], h: ffs.changeovers * CHANGEOVER_H, with: ffs.crew.filter(w => w !== person), kind: 'routine' })
+  for (const o of OTHER) if (o.day === day && o.who.includes(person)) t.push({ text: o.task, units: '', mix: [], h: o.h, with: o.who.filter(w => w !== person), kind: o.kind })
+  return t
+}
+const load = (person, day) => tasksFor(person, day).reduce((s, t) => s + t.h, 0)
+
+function renderOverflow() {
+  const opts = [
+    ['mon', 'Sangeeta has 8 h free Mon: fill the 680 there (5.7 h). Laxmi stickers and batch-codes those pouches first thing Mon (2.2 h, she has 8 h free)'],
+    ['guest', 'Add a temporary worker on Sat filling (5.7 h)'],
+    ['take', 'Take Shobha\'s Sat from Spices: Turmeric for Hyperpure (HP-PO-3317, due Mon) goes at risk'],
+    ['late', 'Accept: FirstClub FC-PO-24871 ships 680 short on Tue'],
+  ]
+  const done = choice ? `<p class="sub" style="margin-top:8px">Decided. The grid shows the change in purple. <button class="btn sm" data-o="">Undo</button></p>` : ''
+  document.getElementById('ovf').innerHTML = `
+    <div class="row" style="justify-content:space-between"><h3>Overflow: Breakfast doesn't fit</h3><span class="chip bad">needs a decision</span></div>
+    <p style="margin:6px 0 0"><b>Breakfast</b>: 5,420 ordered across 5 flavours. Filling holds 4,740 this week (Thu and Fri 1,920 each with Shobha + Sangeeta, Sat 900 with Sangeeta), so <b>680 don't fit: ${mixText(OVER.mix)}</b>.
+    Earliest due fills first, and a flavour stays in one run where it can to save changeovers. Blinkit and Hyperpure are covered; the 680 short belong to <b>FirstClub FC-PO-24871, due Tue 27</b>.</p>
+    <p class="sub">The Tue PM buffer can't take this one: it falls after Tuesday morning's FirstClub dispatch.</p>
+    <ul>${opts.map(([k, t]) => `<li><button class="opt ${choice === k ? 'pick' : ''}" data-o="${k}">${t}</button></li>`).join('')}</ul>${done}`
+}
+
+// Red due-date pills: one per client per due day; hover / tap lists the PO numbers behind it.
+function flagsFor(f, day) {
+  const by = {}
+  for (const o of f.orders) if (o[4] === day) (by[o[0]] ||= []).push(o)
+  return Object.entries(by).map(([client, lines]) => {
+    const short = f === FAMILIES[0] && client === 'FirstClub' && !['mon', 'guest'].includes(choice) ? ' · 680 short'
+      : f === FAMILIES[1] && client === 'Hyperpure' && choice === 'take' ? ' · at risk' : ''
+    const pos = [...new Set(lines.map(l => l[1]))]
+    return `<button class="flag" type="button">${client} ${fmtN(lines.reduce((s, l) => s + l[3], 0))}${short}
+      <span class="tip"><div class="tt">${client} · ${pos.length} PO${pos.length > 1 ? 's' : ''}</div>${pos.map(po => `<div><b>${po}</b></div>`).join('')}</span></button>`
+  }).join('')
+}
+
+function cellHtml(cs) {
+  return cs.map(c => {
+    const cls = c.mark === 'over' ? 'over' : c.mark === 'moved' ? 'moved' : 'rh'
+    const hint = c.mark === 'hint' ? `<button class="btn sm" style="margin-top:3px" data-hp="1">Move to Mon's Sharbati run: saves 0.5 h</button>` : ''
+    return `<div class="cell ${cls}"><b>${fmtN(c.units)}${c.step === 'mixing' ? ' kg' : ''}</b><span class="mix">${mixText(c.mix, c.step === 'mixing')}</span>
+      ${c.run ? `<span class="chip ${c.run.machine === 'FFS auto' ? 'ok' : c.run.hand ? 'warn' : 'line'}" style="margin:2px 0">${runLabel(c.run)}${c.run.client ? ' · ' + c.run.client : ''}</span>` : ''}
+      <span class="who">${c.who.join(', ')}</span>
+      <span class="hrs">${fmtH(c.h)} h${c.run?.machine ? ' machine' : c.who.length > 1 ? ' each' : ''}${c.mark === 'over' ? ' · full, +680 over' : ''}</span>${hint}</div>`
+  }).join('')
+}
+
+function renderGrid() {
+  const all = cells()
+  const td = (i, inner = '') => `<td class="${i === BUF ? 'buf' : ''}">${inner}</td>`
+  const band = label => `<tr class="team"><td class="stick">${label}</td>${DAYS.map((_, i) => td(i)).join('')}</tr>`
+  const head = `<thead><tr><th class="stick">Family · step</th>${DAYS.map((d, i) => `<th class="day ${i === BUF ? 'buf' : ''}"><b>${d.replace(' PM', '')}</b>${i === BUF ? 'PM · buffer' : i === 6 ? 'AM · 4 h' : i === SUN ? 'flour crew only' : '8 h'}</th>`).join('')}</tr></thead>`
+  let body = ''
+  for (const [team, label] of [['small', 'Small items · Shobha, Sangeeta, Laxmi'], ['flour', 'Flours · Mithun, Navratan, Bharat, Gopi']]) {
+    body += band(label)
+    for (const f of FAMILIES.filter(x => x.team === team)) {
+      const mat = (k, lbl) => f[k] ? `<label class="mat on"><input type="checkbox" checked> ${lbl}: order ${f[k].what} · ${f[k].owner} ${DAYNAME[f[k].day]}, need ${f[k].by}</label>`
+        : `<label class="mat"><input type="checkbox"> ${lbl}: in stock</label>`
+      const total = f.orders.reduce((s, o) => s + o[3], 0)
+      body += `<tr class="prod"><td class="stick"><div class="pname">${f.name}</div>
+        <div class="pmeta"><span class="chip line">${fmtN(total)} ordered · ${f.varieties.length} products</span><span class="chip line">${f.how}</span></div>
+        <div class="pmeta">${mat('raw', 'Raw')}${mat('pack', 'Pack')}</div></td>${DAYS.map((_, i) => td(i, `<div class="flags">${flagsFor(f, i)}</div>`)).join('')}</tr>`
+      for (const step of Object.keys(STEP)) {
+        if (!f.steps[step]) continue
+        body += `<tr><td class="stick step">${STEP[step]} <span class="sub">· ${rateText(f, step)}${f.team === 'flour' && step !== 'filling' ? ' · pouches only' : ''}</span></td>${DAYS.map((_, i) => td(i, cellHtml(all.filter(c => c.f === f && c.step === step && c.day === i)))).join('')}</tr>`
+      }
+    }
+  }
+  const bar = (i, h, cap, extra = '') => {
+    if (!cap && !h) return td(i, `<div class="lh"><span class="sub">${i === BUF ? '' : 'off'}</span></div>`)
+    if (i === BUF && !h) return '<td class="buf"><div class="lh"><span class="sub">free</span></div></td>'
+    const cls = h > cap ? 'ov' : h > cap * 0.9 ? 'hi' : '', pct = cap ? Math.min(100, h / cap * 100) : 100
+    return td(i, `<div class="lh"><span class="n ${cls}">${fmtH(h)} / ${cap} h</span>${h > cap ? '<span class="chip bad">over</span>' : ''}</div><div class="bar"><i class="${cls}" style="width:${pct}%"></i></div>${extra}`)
+  }
+  body += band('Machines · one product at a time')
+  for (const m of ['FFS', 'Small']) body += `<tr class="load"><td class="stick">${m === 'FFS' ? 'FFS <span class="sub">· 30 min per changeover</span>' : 'Small machine <span class="sub">· spices</span>'}</td>${DAYS.map((_, i) => {
+    const md = machineDay(m, i)
+    if (!md.runs.length) return i === BUF || MACHINE_CAP[i] === 0 ? td(i) : td(i, '<div class="lh"><span class="sub">idle</span></div>')
+    const units = md.runs.reduce((s, r) => s + r.units, 0)
+    return bar(i, md.h, MACHINE_CAP[i], `<span class="hrs">${m === 'Small' ? `${fmtN(units)} / ${fmtN(SMALL_MACHINE_DAILY)} packs · ` : ''}${md.runs.length} run${md.runs.length > 1 ? 's' : ''}${md.changeovers ? ` · ${md.changeovers} changeover${md.changeovers > 1 ? 's' : ''} (${fmtH(md.changeovers * CHANGEOVER_H)} h)` : ''}</span>`)
+  }).join('')}</tr>`
+  body += band('Hours per person')
+  for (const p of [...SMALL, ...(choice === 'guest' ? ['Temp: Reena'] : []), ...FLOUR]) body += `<tr class="load"><td class="stick">${p} <span class="sub">· ${teamOf(p) === 'flour' ? 'flours' : 'small items'}</span></td>${DAYS.map((_, i) => bar(i, load(p, i), teamOf(p) === 'flour' ? FLOUR_CAP[i] : CAP[i])).join('')}</tr>`
+  document.getElementById('grid').innerHTML = head + '<tbody>' + body + '</tbody>'
+}
+
+function renderRoutine() {
+  const shown = OTHER.filter(o => !o.task.startsWith('Cartoning'))
+  document.getElementById('routine').innerHTML = `<div class="row" style="justify-content:space-between"><h3>Other tasks this week</h3><button class="btn sm">+ Add task</button></div>
+    <div class="sub">Material orders come from ticked boxes on family rows. Routine tasks come from the rhythm. Both print on the day sheet. Daily cartoning / stacking / loading for Bharat and Gopi is a routine task too (hidden here).</div>
+    <table style="margin-top:8px"><thead><tr><th>Day</th><th>Task</th><th>Who</th><th>Hours</th><th>From</th></tr></thead><tbody>
+    ${shown.map(o => `<tr><td>${DAYS[o.day]}</td><td>${o.task}</td><td>${o.who.join(', ')}</td><td class="mono">${fmtH(o.h)}</td><td>${o.kind === 'order' ? '<span class="chip warn">material box</span>' : '<span class="chip">rhythm</span>'}</td></tr>`).join('')}
+    </tbody></table>`
+}
+
+function renderRhythm() {
+  document.getElementById('rgrid').innerHTML = DAYS.slice(0, 7).map((_, i) => {
+    const lane = team => {
+      const seen = new Set(), out = []
+      for (const f of FAMILIES.filter(x => x.team === team)) for (const [step, list] of Object.entries(f.steps)) for (const c of list) {
+        const where = c[4]?.hand ? ' by hand (over machine limit)' : c[4] ? ` on ${runLabel(c[4])}` : ''
+        const k = f.name + step + c[2].join() + where
+        if (c[0] !== i || seen.has(k)) continue
+        seen.add(k); out.push(`<div class="slot"><span class="t">${STEP[step]} · ${f.name}${where}</span><span class="s">${c[2].join(', ')}</span></div>`)
+      }
+      return out.join('')
+    }
+    const routine = OTHER.filter(o => o.day === i && o.kind === 'routine').map(o => `<div class="slot routine"><span class="t">${o.task}</span><span class="s">${o.who.join(', ')} · ${fmtH(o.h)} h</span></div>`)
+    const buf = i === 6 ? `<div class="slot bufslot"><span class="t">PM · Buffer</span><span class="s">Small-items team, kept empty</span></div>` : ''
+    return `<div class="rday"><h3>${DAYNAME[i]}</h3>
+      <div class="lane">Small items</div>${i === SUN ? '<div class="sub" style="text-align:center">Off</div>' : lane('small') + '<button class="addslot">+ slot</button>'}
+      <div class="lane">Flours</div>${lane('flour')}<button class="addslot">+ slot</button>
+      ${routine.length ? '<div class="lane">Routine</div>' + routine.join('') : ''}${buf}</div>`
+  }).join('')
+  const r = [['Mixing', '200 kg'], ['Filling by hand, Breakfast', '120'], ['Batch-coding', '800'], ['Stickering', '500'],
+    ['FFS rolls (auto), 1 kg', '600'], ['FFS rolls (auto), 5 kg', '300'], ['FFS pouches (semi), 1 kg', '250'], ['FFS pouches (semi), 5 kg', '120'], ['Small machine, spices 100 g', '200'], ['Small machine, max packs a day', '1,500'], ['Filling by hand, spices', '100'], ['FFS changeover (h)', '0.5']]
+  document.getElementById('rates').innerHTML = r.map(([k, v]) => `<label class="mat">${k} <input class="btn mono" style="width:70px;padding:2px 6px" value="${v}"></label>`).join('')
+  document.getElementById('buyers').innerHTML = Object.entries(BUYER).map(([fam, b]) => {
+    const team = FAMILIES.find(f => f.name === fam).team === 'flour' ? FLOUR : SMALL
+    const pick = who => `<select class="btn" style="padding:1px 6px">${team.map(n => `<option ${n === who ? 'selected' : ''}>${n}</option>`).join('')}</select>`
+    return `<div class="row"><b style="min-width:80px">${fam}</b><label class="mat">Raw orders by ${pick(b.raw)}</label><label class="mat">Pack orders by ${pick(b.pack)}</label></div>`
+  }).join('')
+}
+
+function renderWall() {
+  const row = person => `<tr><td class="pn">${person}</td>${DAYS.map((_, i) => {
+    const off = (teamOf(person) === 'flour' ? FLOUR_CAP : CAP)[i] === 0
+    const ts = tasksFor(person, i)
+    if (i === BUF) return `<td class="bufpm">${ts.map(t => `<span class="t">${t.text} <span class="u">${t.units}</span></span>`).join('') || (teamOf(person) === 'small' ? 'Buffer: ask supervisor' : '')}</td>`
+    if (off && !ts.length) return '<td class="bufpm" style="background:#f3f3f3">Off</td>'
+    return `<td>${ts.map(t => `<span class="t ${t.kind === 'order' ? 'ord' : t.kind === 'routine' ? 'rt' : ''}">${t.text} <span class="u">${t.units}</span>${t.mix.length > 1 ? `<br><span style="font-size:9.5px">${mixText(t.mix, t.kg)}</span>` : t.mix.length ? ` (${t.mix[0][0]})` : ''}</span>`).join('')}</td>`
+  }).join('')}</tr>`
+  document.getElementById('wall').innerHTML = `<div class="ptitle"><h2>MillStory · Week plan</h2><span>Wed 21 – Tue 27 Oct 2026 · printed Wed 21, 4 pm</span></div>
+    <table class="wall"><thead><tr><th style="width:82px"></th>${DAYS.map((d, i) => `<th>${i === BUF ? 'Tue 27 PM' : i === 6 ? 'Tue 27 AM' : d}</th>`).join('')}</tr></thead><tbody>
+    <tr><td class="tm" colspan="9">Small items</td></tr>${[...SMALL, ...(choice === 'guest' ? ['Temp: Reena'] : [])].map(row).join('')}
+    <tr><td class="tm" colspan="9">Flours</td></tr>${FLOUR.map(row).join('')}</tbody></table>
+    <p style="font-size:10px;margin:6px 0 0;color:#333"><b>Bold</b> = place an order that day · <i>italic</i> = routine task · numbers are units (kg for mixing). Day sheets carry the count boxes.</p>`
+}
+
+function renderSheets() {
+  const sel = document.getElementById('sday')
+  if (!sel.options.length) sel.innerHTML = DAYS.slice(0, 7).map((d, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${d}</option>`).join('')
+  const day = +sel.value
+  const people = [...SMALL, ...(choice === 'guest' ? ['Temp: Reena'] : []), ...FLOUR].filter(p => tasksFor(p, day).length)
+  document.getElementById('sheets').innerHTML = people.map(p => {
+    const ts = tasksFor(p, day), total = ts.reduce((s, t) => s + t.h, 0), cap = (teamOf(p) === 'flour' ? FLOUR_CAP : CAP)[day]
+    const rows = ts.map(t => {
+      const head = `<tr><td><span class="box"></span></td><td>${t.kind === 'order' ? '<b>' + t.text + '</b>' : t.text}${t.with.length ? `<br><span style="font-size:10.5px;color:#444">with ${t.with.join(', ')}</span>` : ''}</td><td class="mono">${t.units || '—'}</td><td>${t.units && t.mix.length < 2 ? '<span class="blank"></span>' : ''}</td><td class="mono">${fmtH(t.h)}</td></tr>`
+      const lines = t.mix.length > 1 ? t.mix.map(([v, u]) => `<tr class="vline"><td></td><td>${v}</td><td class="mono">${fmtN(u)}${t.kg ? ' kg' : ''}</td><td><span class="blank"></span></td><td></td></tr>`).join('') : ''
+      return head + lines
+    }).join('')
+    return `<div class="paper sheet"><div class="ptitle"><h3>${p}</h3><span>${DAYS[day]} Oct · ${teamOf(p) === 'flour' ? 'Flours' : 'Small items'}</span></div>
+      <table style="width:100%"><thead><tr><th></th><th>Task</th><th>Plan</th><th>Done</th><th>~h</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="foot"><span>Planned ~${fmtH(total)} of ${cap} h</span><span>Supervisor: ________</span></div></div>`
+  }).join('')
+}
+
+function renderAll() { renderOverflow(); renderGrid(); renderRoutine(); renderRhythm(); renderWall(); renderSheets() }
+document.addEventListener('click', e => {
+  const o = e.target.closest('[data-o]')
+  if (o) { choice = o.dataset.o || null; renderAll() }
+  if (e.target.closest('[data-hp]')) { moveHp = true; renderAll() }
+  const tab = e.target.closest('[role=tab]')
+  if (tab) {
+    document.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', b === tab))
+    for (const v of ['plan', 'rhythm', 'wall', 'sheet']) document.getElementById('v-' + v).hidden = v !== tab.dataset.v
+  }
+})
+document.getElementById('sday').addEventListener('change', renderSheets)
+renderAll()
+</script>
+<style>
+button.slot { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.slot:hover { border-color: var(--accent); }
+button.slot.sel { outline: 2px solid var(--accent); }
+.rtot { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 4px; display: flex; flex-direction: column; gap: 2px; font-size: 11px; }
+.rtot span { display: flex; justify-content: space-between; }
+.rtot .ov { color: var(--bad); font-weight: 700; }
+.form { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; margin-top: 10px; }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-faint); }
+.form select, .form input { font: 500 13px var(--font-sans); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; text-transform: none; letter-spacing: 0; }
+.ppl { display: flex; flex-wrap: wrap; gap: 6px; }
+.ppl label { flex-direction: row; align-items: center; gap: 5px; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12.5px; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
+</style>
+<script>
+// The rhythm is its own data, edited here; the week plan is generated from it ("Fill from rhythm").
+let rid = 0
+const HOW = { hand: 'By hand', FFS: 'FFS', Small: 'Small machine' }
+const RHYTHM = []
+{
+  const seen = new Map()
+  for (const c of cells()) {
+    if (c.mark === 'moved') continue
+    const how = c.run?.machine ? (c.run.machine.startsWith('FFS') ? 'FFS' : 'Small') : 'hand'
+    const k = [c.day, c.f.name, c.step, how, c.who.join()].join('|')
+    const ex = seen.get(k)
+    if (ex) { ex.hours += c.h; continue }
+    const s = { id: ++rid, day: c.day, kind: 'slot', team: c.f.team, family: c.f.name, step: c.step, how, people: [...c.who], hours: c.h }
+    seen.set(k, s); RHYTHM.push(s)
+  }
+  for (const s of RHYTHM) s.hours = Math.max(0.5, Math.round(s.hours * 2) / 2)
+  for (const o of OTHER) if (o.kind === 'routine') RHYTHM.push({ id: ++rid, day: o.day, kind: 'routine', team: o.who.some(w => FLOUR.includes(w)) ? 'flour' : 'small', task: o.task, people: [...o.who], hours: o.h })
+}
+let editing = null   // slot being edited (a copy), or null
+
+function slotText(s) {
+  return s.kind === 'routine' ? s.task : `${STEP[s.step]} · ${s.family}${s.how !== 'hand' ? ' on ' + HOW[s.how] : s.step === 'filling' ? ' by hand' : ''}`
+}
+renderRhythm = function () {
+  document.getElementById('rgrid').innerHTML = DAYS.slice(0, 7).map((_, i) => {
+    const lane = team => RHYTHM.filter(s => s.day === i && s.team === team && s.kind === 'slot').map(s =>
+      `<button class="slot ${editing?.id === s.id ? 'sel' : ''}" data-slot="${s.id}"><span class="t">${slotText(s)}</span><span class="s">${s.people.join(', ')} · ${fmtH(s.hours)} h</span></button>`).join('')
+    const routine = RHYTHM.filter(s => s.day === i && s.kind === 'routine').map(s =>
+      `<button class="slot routine ${editing?.id === s.id ? 'sel' : ''}" data-slot="${s.id}"><span class="t">${s.task}</span><span class="s">${s.people.join(', ')} · ${fmtH(s.hours)} h</span></button>`).join('')
+    const tot = [...SMALL, ...FLOUR].map(p => {
+      const h = RHYTHM.filter(s => s.day === i && s.people.includes(p)).reduce((a, s) => a + s.hours, 0)
+      const cap = (FLOUR.includes(p) ? FLOUR_CAP : CAP)[i]
+      return h ? `<span class="${h > cap ? 'ov' : ''}"><span>${p}</span><span class="mono">${fmtH(h)} / ${cap} h</span></span>` : ''
+    }).join('')
+    const buf = i === 6 ? `<div class="slot bufslot"><span class="t">PM · Buffer</span><span class="s">Small-items team, kept empty</span></div>` : ''
+    return `<div class="rday"><h3>${DAYNAME[i]}</h3>
+      <div class="lane">Small items</div>${i === SUN ? '<div class="sub" style="text-align:center">Off</div>' : lane('small') + `<button class="addslot" data-add="${i}|small">+ slot</button>`}
+      <div class="lane">Flours</div>${lane('flour')}<button class="addslot" data-add="${i}|flour">+ slot</button>
+      <div class="lane">Routine</div>${routine}<button class="addslot" data-add="${i}|routine">+ routine task</button>${buf}
+      <div class="rtot">${tot || '<span class="sub">Nobody planned</span>'}</div></div>`
+  }).join('')
+  renderEditor()
+  const r = [['Mixing', '200 kg'], ['Filling by hand, Breakfast', '120'], ['Filling by hand, spices', '100'], ['Batch-coding', '800'], ['Stickering', '500'],
+    ['FFS rolls (auto), 1 kg', '600'], ['FFS rolls (auto), 5 kg', '300'], ['FFS pouches (semi), 1 kg', '250'], ['FFS pouches (semi), 5 kg', '120'], ['Small machine, spices 100 g', '200'], ['Small machine, max packs a day', '1,500'], ['FFS changeover (h)', '0.5']]
+  document.getElementById('rates').innerHTML = r.map(([k, v]) => `<label class="mat">${k} <input class="btn mono" style="width:70px;padding:2px 6px" value="${v}"></label>`).join('')
+  document.getElementById('buyers').innerHTML = Object.entries(BUYER).map(([fam, b]) => {
+    const team = FAMILIES.find(f => f.name === fam).team === 'flour' ? FLOUR : SMALL
+    const pick = who => `<select class="btn" style="padding:1px 6px">${team.map(n => `<option ${n === who ? 'selected' : ''}>${n}</option>`).join('')}</select>`
+    return `<div class="row"><b style="min-width:80px">${fam}</b><label class="mat">Raw orders by ${pick(b.raw)}</label><label class="mat">Pack orders by ${pick(b.pack)}</label></div>`
+  }).join('')
+}
+
+function renderEditor() {
+  const box = document.getElementById('redit')
+  if (!editing) { box.hidden = true; return }
+  box.hidden = false
+  const s = editing, isNew = !RHYTHM.some(x => x.id === s.id)
+  const team = s.team === 'flour' ? FLOUR : s.team === 'small' ? SMALL : [...SMALL, ...FLOUR]
+  const fams = FAMILIES.filter(f => s.kind === 'routine' || f.team === s.team)
+  const fam = FAMILIES.find(f => f.name === s.family)
+  const steps = fam ? Object.keys(STEP).filter(k => fam.steps[k]) : []
+  const opt = (v, cur, label = v) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`
+  box.innerHTML = `<div class="row" style="justify-content:space-between"><h3>${isNew ? 'New' : 'Edit'} ${s.kind === 'routine' ? 'routine task' : 'slot'}</h3><span class="sub">Every ${DAYNAME[s.day]} from now on</span></div>
+    <div class="form">
+      <label>Day<select id="f-day">${DAYS.slice(0, 7).map((d, i) => opt(String(i), String(s.day), DAYNAME[i])).join('')}</select></label>
+      ${s.kind === 'routine' ? `<label style="grid-column:span 2">Task<input id="f-task" value="${s.task || ''}" placeholder="e.g. Stock count, small items"></label>` : `
+      <label>Family<select id="f-family">${fams.map(f => opt(f.name, s.family)).join('')}</select></label>
+      <label>Step<select id="f-step">${steps.map(k => opt(k, s.step, STEP[k])).join('')}</select></label>
+      <label>Done on<select id="f-how">${(s.step === 'filling' ? (s.family === 'Flours' ? ['FFS'] : s.family === 'Spices' ? ['Small', 'hand'] : ['hand']) : ['hand']).map(k => opt(k, s.how, HOW[k])).join('')}</select></label>`}
+      <label>Hours<input id="f-hours" type="number" min="0.5" step="0.5" value="${s.hours}"></label>
+    </div>
+    <div class="form" style="grid-template-columns:1fr"><label>People<div class="ppl">${team.map(p => `<label><input type="checkbox" data-person="${p}" ${s.people.includes(p) ? 'checked' : ''}> ${p}</label>`).join('')}</div></label></div>
+    <p class="sub">${s.kind === 'routine' ? 'Prints on these people’s day sheets every week.' : s.how === 'hand' ? 'Hours are each person’s. Fill from rhythm puts in as many units as fit these hours, earliest due first; the rest is overflow.' : 'Hours are machine hours; the people tend the machine that long. Changeovers come out of these hours.'}</p>
+    <div class="row" style="margin-top:10px"><button class="btn primary" data-act="save">${isNew ? 'Add' : 'Save'}</button><button class="btn" data-act="cancel">Cancel</button>${isNew ? '' : '<button class="btn" data-act="del" style="margin-left:auto;color:var(--bad)">Remove</button>'}</div>`
+}
+
+function readForm() {
+  const v = id => document.getElementById(id)?.value
+  editing.day = +v('f-day')
+  if (editing.kind === 'routine') editing.task = v('f-task') || 'Untitled task'
+  else {
+    const fam = v('f-family'); if (fam !== editing.family) { editing.family = fam; editing.step = Object.keys(STEP).find(k => FAMILIES.find(f => f.name === fam).steps[k]) }
+    else editing.step = v('f-step')
+    editing.how = v('f-how') || 'hand'
+  }
+  editing.hours = Math.max(0.5, +v('f-hours') || 0.5)
+  editing.people = [...document.querySelectorAll('#redit [data-person]')].filter(x => x.checked).map(x => x.dataset.person)
+}
+
+document.addEventListener('click', e => {
+  const s = e.target.closest('[data-slot]')
+  if (s) { editing = { ...RHYTHM.find(x => x.id === +s.dataset.slot) }; editing.people = [...editing.people]; renderRhythm(); return }
+  const a = e.target.closest('[data-add]')
+  if (a) {
+    const [day, kind] = a.dataset.add.split('|')
+    editing = kind === 'routine' ? { id: ++rid, day: +day, kind: 'routine', team: 'small', task: '', people: [], hours: 1 }
+      : (() => { const f = FAMILIES.find(x => x.team === kind); return { id: ++rid, day: +day, kind: 'slot', team: kind, family: f.name, step: Object.keys(STEP).find(k => f.steps[k]), how: 'hand', people: [], hours: 4 } })()
+    renderRhythm(); document.getElementById('redit').scrollIntoView({ block: 'nearest' }); return
+  }
+  const act = e.target.closest('[data-act]')?.dataset.act
+  if (!act) return
+  if (act === 'save') { readForm(); const i = RHYTHM.findIndex(x => x.id === editing.id); if (i >= 0) RHYTHM[i] = editing; else RHYTHM.push(editing) }
+  if (act === 'del') RHYTHM.splice(RHYTHM.findIndex(x => x.id === editing.id), 1)
+  editing = null; renderRhythm()
+})
+// Changing family / step re-draws the form so its choices fit.
+document.addEventListener('change', e => { if (['f-family', 'f-step'].includes(e.target.id)) { readForm(); renderEditor() } })
+renderRhythm()
+</script>

@@ -1,6 +1,7 @@
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import PlannerProduct from '../models/PlannerProduct'
+import { ROLL_SUFFIX, baseSku, isRollKey } from './plannerMath'
 import { dispatchedByPo, poKey } from './dispatchOps'
 import { memberPosFromDraft } from './poCloseout'
 import { orderedLinesForPo } from './poDispatchDetail'
@@ -25,6 +26,7 @@ export interface SoDemand {
   key: string            // PoDraft _id — one chip per Sales Order (run), however many member POs it has
   brand: string
   soCode: string
+  poNumbers: string[]    // the client PO numbers behind this line (a run can hold several)
   target: string | null  // local YYYY-MM-DD of dispatchTargetDate; null = undated
   receivedOn: string     // local date the SO was created — start of the past-work credit window
   orderedUnits: number
@@ -32,7 +34,7 @@ export interface SoDemand {
   remainingUnits: number
 }
 export interface ProductDemand {
-  ourSku: string         // catalog code, or 'unmapped:<gstin>:<clientSku>' when the mapping has none
+  ourSku: string         // catalog code ('<code>~roll' when the client's SKU is packed from rolls), or 'unmapped:<gstin>:<clientSku>'
   inCatalog: boolean
   labels: string[]
   packSizeGrams: number | null
@@ -55,10 +57,11 @@ export async function openDemand(orgId: string, tz: string, now: Date = new Date
   })
   const [dispatched, mappings, shortNames] = await Promise.all([
     dispatchedByPo(orgId, members.map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin }))),
-    ClientSkuMapping.find({ orgId, clientSku: { $in: [...skus] } }).select('clientGstin clientSku ourSku').lean(),
+    ClientSkuMapping.find({ orgId, clientSku: { $in: [...skus] } }).select('clientGstin clientSku ourSku onRolls').lean(),
     shortNameMap(orgId),
   ])
-  const ourSkuOf = new Map(mappings.map(m => [`${m.clientGstin}|${m.clientSku}`, (m.ourSku as string | null) || null]))
+  // A mapping packed from rolls plans under '<ourSku>~roll', its own row (decision 2 of the rhythm plan).
+  const ourSkuOf = new Map(mappings.map(m => [`${m.clientGstin}|${m.clientSku}`, m.ourSku ? `${m.ourSku}${(m as any).onRolls ? ROLL_SUFFIX : ''}` : null]))
 
   const rows = new Map<string, ProductDemand>()
   for (const m of withLines) {
@@ -81,12 +84,14 @@ export async function openDemand(orgId: string, tz: string, now: Date = new Date
           key: draftId,
           brand: shortNames.get(runGstin) || tidyClientName(clientName) || runGstin,
           soCode: due ? soCode(clientName, new Date(due)) : '—',
+          poNumbers: [],
           target: due ? localDateKey(new Date(due), tz) : null,
           receivedOn: localDateKey(new Date(d.get('createdAt') as Date), tz),
           orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0,
         }
         row.sos.push(so)
       }
+      if (m.poNumber && !so.poNumbers.includes(m.poNumber)) so.poNumbers.push(m.poNumber)
       const out = Math.min(sent?.get(sku) ?? 0, o.qty)   // an over-shipment must not inflate the credit
       so.orderedUnits += o.qty
       so.dispatchedUnits += out
@@ -121,16 +126,26 @@ export async function ensurePlannerProducts(orgId: string, rows: ProductDemand[]
   const have = new Set((await PlannerProduct.find({ orgId, ourSku: { $in: skus } }).select('ourSku').lean()).map(p => p.ourSku as string))
   const missing = skus.filter(s => !have.has(s))
   if (missing.length) {
-    const maps = await ClientSkuMapping.find({ orgId, ourSku: { $in: missing } }).select('ourSku productLabel packSizeGrams').lean()
+    const bases = [...new Set(missing.map(baseSku))]
+    const [maps, baseRows] = await Promise.all([
+      ClientSkuMapping.find({ orgId, ourSku: { $in: bases } }).select('ourSku productLabel packSizeGrams').lean(),
+      PlannerProduct.find({ orgId, ourSku: { $in: bases } }).select('ourSku displayName familyId').lean(),
+    ])
+    const baseOf = new Map((baseRows as any[]).map(b => [b.ourSku as string, b]))
     await PlannerProduct.bulkWrite(missing.map(s => {
-      const mine = maps.filter(m => m.ourSku === s)
+      const base = baseSku(s), roll = isRollKey(s)
+      const mine = maps.filter(m => m.ourSku === base)
+      const name = baseOf.get(base)?.displayName ?? mostCommon(mine.map(m => m.productLabel as string)) ?? base
       return {
         updateOne: {
           filter: { orgId, ourSku: s },
           update: { $setOnInsert: {
-            displayName: mostCommon(mine.map(m => m.productLabel as string)) ?? s,
+            displayName: roll ? `${name} · rolls` : name,
             packSizeGrams: mostCommon(mine.map(m => m.packSizeGrams as number | null)) ?? null,
             optionalSteps: [],
+            onRolls: roll,
+            // A roll row joins its pouch twin's family, so it is planned with it from the start.
+            familyId: roll ? baseOf.get(base)?.familyId ?? null : null,
           } },
           upsert: true,
         },

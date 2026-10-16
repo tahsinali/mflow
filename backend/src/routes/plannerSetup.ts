@@ -1,0 +1,268 @@
+import { Router, type Response } from 'express'
+import mongoose from 'mongoose'
+import PlannerFamily from '../models/PlannerFamily'
+import PlannerTeam from '../models/PlannerTeam'
+import PlannerSettings from '../models/PlannerSettings'
+import PlannerProduct from '../models/PlannerProduct'
+import RhythmSlot from '../models/RhythmSlot'
+import PlanCell from '../models/PlanCell'
+import { requireAuth, hasRole } from '../middleware/auth'
+import { loadPlannerConfig, familyDto, teamDto, settingsDto, plannerSettings } from '../services/plannerConfig'
+import { plannerRoster, plannerToday } from '../services/plannerBoard'
+import { OPTIONAL_STEPS, ROLL_SUFFIX, baseSku, isGuest, normalizeGuest } from '../services/plannerMath'
+import { shiftDate } from '../services/attendanceCalendar'
+
+// The Task Planner's set-up: families, teams, machines + buffer, and the weekly rhythm (rhythm plan
+// decisions 4, 9, 10). Same edit roles as the planner itself. Every write is an explicit allowlist.
+const router = Router()
+const EDIT_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
+const canEdit = (res: Response) => EDIT_ROLES.some(r => hasRole(res, r))
+const isId = (s: unknown): s is string => typeof s === 'string' && mongoose.isValidObjectId(s)
+const num = (n: unknown, min: number, max: number): n is number => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max
+const text = (s: unknown, max: number): s is string => typeof s === 'string' && s.trim().length > 0 && s.trim().length <= max
+
+/** A list of people: Firebase uids or 'name:<Name>'. null = malformed. */
+function people(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > 30) return null
+  const out: string[] = []
+  for (const a of raw) {
+    if (typeof a !== 'string' || !a || a.length > 128) return null
+    const v = isGuest(a) ? normalizeGuest(a) : a
+    if (!v) return null
+    if (!out.includes(v)) out.push(v)
+  }
+  return out
+}
+const person = (raw: unknown): string | null | undefined => (raw === null ? null : people([raw])?.[0])
+
+router.get('/setup', requireAuth, async (_req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId as string
+  try {
+    const { today } = await plannerToday(orgId)
+    const [cfg, slots, products, roster, recent] = await Promise.all([
+      loadPlannerConfig(orgId),
+      RhythmSlot.find({ orgId }).sort({ weekday: 1, createdAt: 1 }).lean(),
+      PlannerProduct.find({ orgId }).select('ourSku displayName familyId onRolls packSizeGrams').sort({ displayName: 1 }).lean(),
+      plannerRoster(orgId, [today]),
+      PlanCell.distinct('assignees', { orgId, date: { $gte: shiftDate(today, -60) }, assignees: { $regex: '^name:' } }),
+    ])
+    res.json({
+      ...cfg,
+      rhythm: slots.map(slotDto),
+      products: (products as any[]).map(p => ({ ourSku: p.ourSku, displayName: p.displayName, familyId: p.familyId ?? null, onRolls: !!p.onRolls, packSizeGrams: p.packSizeGrams ?? null })),
+      people: roster,
+      guests: (recent as string[]).filter(isGuest).sort(),
+    })
+  } catch (err) { console.error('[planner] setup load failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
+})
+
+// ---- families ------------------------------------------------------------------------------------------
+function parseFamily(b: any): Record<string, unknown> | null {
+  if (!b || typeof b !== 'object' || !text(b.name, 40)) return null
+  if (b.teamId !== null && b.teamId !== undefined && !isId(b.teamId)) return null
+  if (!Array.isArray(b.steps) || !b.steps.every((s: unknown) => (OPTIONAL_STEPS as readonly unknown[]).includes(s))) return null
+  if (!['hand', 'ffs', 'small'].includes(b.filling)) return null
+  const r = b.rates ?? {}
+  const keys = ['stickering', 'batch_coding', 'grinding', 'mixing', 'hand_filling'] as const
+  if (!keys.every(k => num(r[k], 1, 100_000))) return null
+  const raw = person(b.buyers?.raw ?? null), pack = person(b.buyers?.pack ?? null)
+  if (raw === undefined || pack === undefined) return null
+  return {
+    name: b.name.trim(), teamId: b.teamId ?? null, steps: [...new Set(b.steps as string[])], filling: b.filling,
+    rates: Object.fromEntries(keys.map(k => [k, r[k]])), buyers: { raw, pack },
+    ...(num(b.sort, -1000, 1000) ? { sort: b.sort } : {}),
+  }
+}
+async function teamOk(orgId: string, teamId: unknown) {
+  return !teamId || !!(await PlannerTeam.exists({ orgId, _id: teamId }))
+}
+
+router.post('/families', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const f = parseFamily(req.body)
+  if (!f) return res.status(400).json({ error: 'invalid_value' })
+  const orgId = res.locals.orgId as string
+  try {
+    if (!(await teamOk(orgId, f.teamId))) return res.status(400).json({ error: 'unknown_team' })
+    res.json(familyDto(await PlannerFamily.create({ ...f, orgId })))
+  } catch (err: any) {
+    if (err?.code === 11000) return res.status(409).json({ error: 'duplicate_name' })
+    console.error('[planner] family create failed', err); res.status(500).json({ error: 'planner_setup_failed' })
+  }
+})
+
+router.put('/families/:id', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const f = parseFamily(req.body)
+  if (!f || !isId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+  const orgId = res.locals.orgId as string
+  try {
+    if (!(await teamOk(orgId, f.teamId))) return res.status(400).json({ error: 'unknown_team' })
+    const doc = await PlannerFamily.findOneAndUpdate({ orgId, _id: req.params.id }, { $set: f }, { new: true }).lean()
+    if (!doc) return res.status(404).json({ error: 'not_found' })
+    res.json(familyDto(doc))
+  } catch (err: any) {
+    if (err?.code === 11000) return res.status(409).json({ error: 'duplicate_name' })
+    console.error('[planner] family save failed', err); res.status(500).json({ error: 'planner_setup_failed' })
+  }
+})
+
+// Deleting a family leaves its products unassigned (they keep their plan) and drops its rhythm slots.
+router.delete('/families/:id', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!isId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+  const orgId = res.locals.orgId as string
+  try {
+    const doc = await PlannerFamily.findOneAndDelete({ orgId, _id: req.params.id }).lean()
+    if (!doc) return res.status(404).json({ error: 'not_found' })
+    await Promise.all([
+      PlannerProduct.updateMany({ orgId, familyId: req.params.id }, { $set: { familyId: null } }),
+      RhythmSlot.deleteMany({ orgId, familyId: req.params.id }),
+    ])
+    res.json({ ok: true })
+  } catch (err) { console.error('[planner] family delete failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+
+// Put a product in a family (or none). Its rolls twin follows, so both are planned together.
+router.put('/products/:ourSku/family', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const familyId = req.body?.familyId
+  if (familyId !== null && !isId(familyId)) return res.status(400).json({ error: 'invalid_value' })
+  const orgId = res.locals.orgId as string
+  const base = baseSku(String(req.params.ourSku))
+  try {
+    if (familyId && !(await PlannerFamily.exists({ orgId, _id: familyId }))) return res.status(404).json({ error: 'not_found' })
+    const r = await PlannerProduct.updateMany({ orgId, ourSku: { $in: [base, base + ROLL_SUFFIX] } }, { $set: { familyId } })
+    if (!r.matchedCount) return res.status(404).json({ error: 'unknown_product' })
+    res.json({ ok: true, updated: r.modifiedCount })
+  } catch (err) { console.error('[planner] product family failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+
+// ---- teams ---------------------------------------------------------------------------------------------
+function parseTeam(b: any): Record<string, unknown> | null {
+  if (!b || typeof b !== 'object' || !text(b.name, 40)) return null
+  const members = people(b.members)
+  if (!members) return null
+  if (!Array.isArray(b.hours) || b.hours.length !== 7 || !b.hours.every((h: unknown) => num(h, 0, 24))) return null
+  return { name: b.name.trim(), members, hours: b.hours, ...(num(b.sort, -1000, 1000) ? { sort: b.sort } : {}) }
+}
+router.post('/teams', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const t = parseTeam(req.body)
+  if (!t) return res.status(400).json({ error: 'invalid_value' })
+  try { res.json(teamDto(await PlannerTeam.create({ ...t, orgId: res.locals.orgId }))) }
+  catch (err: any) {
+    if (err?.code === 11000) return res.status(409).json({ error: 'duplicate_name' })
+    console.error('[planner] team create failed', err); res.status(500).json({ error: 'planner_setup_failed' })
+  }
+})
+router.put('/teams/:id', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const t = parseTeam(req.body)
+  if (!t || !isId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const doc = await PlannerTeam.findOneAndUpdate({ orgId: res.locals.orgId, _id: req.params.id }, { $set: t }, { new: true }).lean()
+    if (!doc) return res.status(404).json({ error: 'not_found' })
+    res.json(teamDto(doc))
+  } catch (err: any) {
+    if (err?.code === 11000) return res.status(409).json({ error: 'duplicate_name' })
+    console.error('[planner] team save failed', err); res.status(500).json({ error: 'planner_setup_failed' })
+  }
+})
+router.delete('/teams/:id', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!isId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+  const orgId = res.locals.orgId as string
+  try {
+    const doc = await PlannerTeam.findOneAndDelete({ orgId, _id: req.params.id }).lean()
+    if (!doc) return res.status(404).json({ error: 'not_found' })
+    await PlannerFamily.updateMany({ orgId, teamId: req.params.id }, { $set: { teamId: null } })
+    res.json({ ok: true })
+  } catch (err) { console.error('[planner] team delete failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+
+// ---- machines + buffer ---------------------------------------------------------------------------------
+router.put('/settings', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const b = req.body ?? {}
+  const ffsRows = b.ffs?.rates, smallRows = b.small?.rates
+  const ok =
+    Array.isArray(ffsRows) && ffsRows.length <= 20 && ffsRows.every((r: any) => num(r?.packSizeGrams, 1, 100_000) && num(r?.roll, 1, 100_000) && num(r?.pouch, 1, 100_000)) &&
+    num(b.ffs?.changeoverHours, 0, 8) &&
+    Array.isArray(smallRows) && smallRows.length <= 20 && smallRows.every((r: any) => num(r?.packSizeGrams, 1, 100_000) && num(r?.rate, 1, 100_000)) &&
+    num(b.small?.dailyMax, 0, 1_000_000) &&
+    (b.buffer?.teamId === null || isId(b.buffer?.teamId)) && Number.isInteger(b.buffer?.weekday) && num(b.buffer?.weekday, 0, 6) && num(b.buffer?.hours, 0, 24)
+  if (!ok) return res.status(400).json({ error: 'invalid_value' })
+  const orgId = res.locals.orgId as string
+  try {
+    if (!(await teamOk(orgId, b.buffer.teamId))) return res.status(400).json({ error: 'unknown_team' })
+    await plannerSettings(orgId)
+    const doc = await PlannerSettings.findOneAndUpdate({ orgId }, { $set: {
+      ffs: { rates: ffsRows.map((r: any) => ({ packSizeGrams: r.packSizeGrams, roll: r.roll, pouch: r.pouch })), changeoverHours: b.ffs.changeoverHours },
+      small: { rates: smallRows.map((r: any) => ({ packSizeGrams: r.packSizeGrams, rate: r.rate })), dailyMax: b.small.dailyMax },
+      buffer: { teamId: b.buffer.teamId, weekday: b.buffer.weekday, hours: b.buffer.hours },
+    } }, { new: true }).lean()
+    res.json(settingsDto(doc))
+  } catch (err) { console.error('[planner] settings save failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+
+// ---- the weekly rhythm ---------------------------------------------------------------------------------
+export const slotDto = (s: any) => ({
+  id: String(s._id), weekday: s.weekday, kind: s.kind, familyId: s.familyId ?? null, step: s.step ?? null,
+  how: s.how ?? 'hand', task: s.task ?? null, assignees: s.assignees ?? [], hours: s.hours,
+})
+
+async function parseSlot(orgId: string, b: any): Promise<Record<string, unknown> | 'invalid' | 'unknown_family'> {
+  if (!b || typeof b !== 'object' || !Number.isInteger(b.weekday) || !num(b.weekday, 0, 6) || !num(b.hours, 0.25, 24)) return 'invalid'
+  const assignees = people(b.assignees)
+  if (!assignees) return 'invalid'
+  if (b.kind === 'routine') {
+    if (!text(b.task, 80)) return 'invalid'
+    return { weekday: b.weekday, kind: 'routine', task: b.task.trim(), assignees, hours: b.hours, familyId: null, step: null, how: 'hand' }
+  }
+  if (b.kind !== 'work' || !isId(b.familyId)) return 'invalid'
+  const fam = await PlannerFamily.findOne({ orgId, _id: b.familyId }).lean() as any
+  if (!fam) return 'unknown_family'
+  const steps = [...(fam.steps ?? []), 'filling_casing']
+  if (!steps.includes(b.step)) return 'invalid'
+  // Filling: by hand always works; a machine only when it is the family's machine. Other steps are by hand.
+  const how = b.how ?? 'hand'
+  if (!['hand', 'ffs', 'small'].includes(how) || (how !== 'hand' && (b.step !== 'filling_casing' || how !== fam.filling))) return 'invalid'
+  return { weekday: b.weekday, kind: 'work', familyId: b.familyId, step: b.step, how, assignees, hours: b.hours, task: null }
+}
+
+router.post('/rhythm', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId as string
+  try {
+    const s = await parseSlot(orgId, req.body)
+    if (s === 'invalid') return res.status(400).json({ error: 'invalid_value' })
+    if (s === 'unknown_family') return res.status(404).json({ error: 'unknown_family' })
+    res.json(slotDto(await RhythmSlot.create({ ...s, orgId, updatedBy: res.locals.uid })))
+  } catch (err) { console.error('[planner] slot create failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+router.put('/rhythm/:id', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!isId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+  const orgId = res.locals.orgId as string
+  try {
+    const s = await parseSlot(orgId, req.body)
+    if (s === 'invalid') return res.status(400).json({ error: 'invalid_value' })
+    if (s === 'unknown_family') return res.status(404).json({ error: 'unknown_family' })
+    const doc = await RhythmSlot.findOneAndUpdate({ orgId, _id: req.params.id }, { $set: { ...s, updatedBy: res.locals.uid } }, { new: true }).lean()
+    if (!doc) return res.status(404).json({ error: 'not_found' })
+    res.json(slotDto(doc))
+  } catch (err) { console.error('[planner] slot save failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+router.delete('/rhythm/:id', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!isId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const r = await RhythmSlot.deleteOne({ orgId: res.locals.orgId, _id: req.params.id })
+    if (!r.deletedCount) return res.status(404).json({ error: 'not_found' })
+    res.json({ ok: true })
+  } catch (err) { console.error('[planner] slot delete failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+
+export default router

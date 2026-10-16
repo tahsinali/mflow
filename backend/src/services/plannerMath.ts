@@ -2,14 +2,32 @@ import { shiftDate } from './attendanceCalendar'
 
 // Pure arithmetic for the Task Planner. No I/O — everything here is unit-tested directly.
 
-export const STEPS = ['grinding', 'mixing', 'batch_coding', 'stickering', 'filling_casing', 'dispatch'] as const
+// Work order: pouch prep (stickering, batch-coding) first, then grinding / mixing, then filling, dispatch.
+export const STEPS = ['stickering', 'batch_coding', 'grinding', 'mixing', 'filling_casing', 'dispatch'] as const
 export type Step = typeof STEPS[number]
-export const OPTIONAL_STEPS: readonly Step[] = ['grinding', 'mixing', 'batch_coding', 'stickering']
+export const OPTIONAL_STEPS: readonly Step[] = ['stickering', 'batch_coding', 'grinding', 'mixing']
+// Done on the empty pouch, so never for a product packed from rolls.
+export const POUCH_PREP: readonly Step[] = ['stickering', 'batch_coding']
 export const ALWAYS_STEPS: readonly Step[] = ['filling_casing', 'dispatch']
 export const STEP_LABEL: Record<Step, string> = {
   grinding: 'Grinding', mixing: 'Mixing', batch_coding: 'Batch-coding', stickering: 'Stickering',
   filling_casing: 'Filling/Casing', dispatch: 'Dispatch',
 }
+
+// A catalog product packed from film rolls on the FFS is planned as its own row: '<ourSku>~roll'.
+export const ROLL_SUFFIX = '~roll'
+export const isRollKey = (k: string): boolean => k.endsWith(ROLL_SUFFIX)
+export const baseSku = (k: string): string => (isRollKey(k) ? k.slice(0, -ROLL_SUFFIX.length) : k)
+
+/** Is this step done for this product? In a family the family's steps decide; otherwise the product's own ticks. */
+export function stepOn(step: Step, product: { ourSku: string; optionalSteps?: string[] | null; onRolls?: boolean | null }, family?: { steps?: string[] | null } | null): boolean {
+  if (ALWAYS_STEPS.includes(step)) return true
+  if ((product.onRolls || isRollKey(product.ourSku)) && POUCH_PREP.includes(step)) return false
+  return ((family ? family.steps : product.optionalSteps) ?? []).includes(step)
+}
+
+/** 0 = Sunday … 6 = Saturday, for a local 'YYYY-MM-DD'. */
+export const weekdayOf = (key: string): number => new Date(`${key}T00:00:00Z`).getUTCDay()
 
 export const isStep = (s: unknown): s is Step => typeof s === 'string' && (STEPS as readonly string[]).includes(s)
 export const isOptionalStep = (s: unknown): s is Step => typeof s === 'string' && (OPTIONAL_STEPS as readonly string[]).includes(s)

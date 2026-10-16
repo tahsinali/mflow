@@ -17,6 +17,9 @@ const ClientSkuMappingSchema = new mongoose.Schema({
   shortLabel: { type: String },                   // floor-facing short label for task cards, e.g. 'Sharb 1kg'
   packSizeGrams: { type: Number },
   packForm: { type: String, enum: ['pouch', 'jar', 'carton'], default: 'pouch' },
+  // Packed from film rolls on the FFS (fully automatic). The Task Planner plans it as its own row
+  // ('<ourSku>~roll'), with no stickering / batch-coding. All NOICE products; some FirstClub flours later.
+  onRolls: { type: Boolean, default: false },
   productionMode: { type: String, enum: ['in_house', 'outsourced', 'repack'], default: 'in_house' },
   // Per-SKU price master (₹/unit). Source of truth for value reporting; reports fall back to the
   // job/lot snapshot (unitSellPrice/mrp) when a price is blank here. nlc = Net Landing Cost to the

@@ -10,6 +10,10 @@ const PlannerProductSchema = new mongoose.Schema({
   displayName: { type: String, required: true },
   packSizeGrams: { type: Number, default: null },
   optionalSteps: { type: [{ type: String, enum: ['grinding', 'mixing', 'batch_coding', 'stickering'] }], default: [] },
+  // The family it is planned in (PlannerFamily _id). In a family, its steps come from the family, not optionalSteps.
+  familyId: { type: String, default: null },
+  // '<ourSku>~roll' rows: the same catalog product packed from rolls on the FFS (no stickering / batch-coding).
+  onRolls: { type: Boolean, default: false },
 }, { timestamps: true })
 
 PlannerProductSchema.index({ orgId: 1, ourSku: 1 }, { unique: true })

@@ -1,7 +1,8 @@
 import PlanCell from '../models/PlanCell'
 import PlannerProduct from '../models/PlannerProduct'
 import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
-import { isStep, isOptionalStep, isDateKey, windowDates, daysBetween, isGuest, normalizeGuest, type Step } from './plannerMath'
+import PlannerFamily from '../models/PlannerFamily'
+import { isStep, isDateKey, windowDates, daysBetween, isGuest, normalizeGuest, stepOn, type Step } from './plannerMath'
 import { openDemand } from './plannerDemand'
 import { plannerToday } from './plannerBoard'
 
@@ -47,11 +48,13 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
   if (!patches.length) return { applied: 0, skipped }
   const [{ today }, products, workers, existing] = await Promise.all([
     plannerToday(orgId, now),
-    PlannerProduct.find({ orgId, ourSku: { $in: [...new Set(patches.map(p => p.ourSku))] } }).select('ourSku optionalSteps').lean(),
+    PlannerProduct.find({ orgId, ourSku: { $in: [...new Set(patches.map(p => p.ourSku))] } }).select('ourSku optionalSteps familyId onRolls').lean(),
     patches.some(p => p.assignees?.some(u => !isGuest(u))) ? enrolledWorkers(orgId) : Promise.resolve([]),
     PlanCell.find({ orgId, $or: patches.map(p => ({ ourSku: p.ourSku, step: p.step, date: p.date })) }).lean(),
   ])
   const prod = new Map((products as any[]).map(p => [p.ourSku as string, p]))
+  const famIds = [...new Set((products as any[]).map(p => p.familyId).filter(Boolean))]
+  const fams = new Map((famIds.length ? await PlannerFamily.find({ orgId, _id: { $in: famIds } }).select('steps').lean() : []).map((f: any) => [String(f._id), f]))
   const worker = new Map(workers.map(w => [w.userId, w]))
   const cur = new Map((existing as any[]).map(c => [`${c.ourSku}|${c.step}|${c.date}`, c]))
   const touched = new Set<string>()
@@ -62,7 +65,7 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
     const product = prod.get(p.ourSku)
     const error: PatchError | null =
       !product ? 'unknown_product'
-      : isOptionalStep(p.step) && !((product.optionalSteps as string[]) ?? []).includes(p.step) ? 'step_off'
+      : !stepOn(p.step, product, product.familyId ? fams.get(String(product.familyId)) ?? null : null) ? 'step_off'
       : p.doneUnits != null && p.date > today ? 'done_in_future'
       : (p.assignees ?? []).some(u => { if (isGuest(u)) return false; const w = worker.get(u); return !w || !employedOn(w, p.date) }) ? 'unknown_assignee'
       : touched.has(k) ? 'duplicate_cell'
@@ -76,7 +79,8 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
     const assignees = p.assignees === undefined ? prev : p.addAssignees ? [...new Set([...prev, ...p.assignees])] : p.assignees
     const filter = { orgId, ourSku: p.ourSku, step: p.step, date: p.date }
     if (!plannedUnits && !assignees.length && doneUnits == null) ops.push({ deleteOne: { filter } })
-    else ops.push({ updateOne: { filter, update: { $set: { plannedUnits, doneUnits, assignees, updatedBy: uid } }, upsert: true } })
+    // A hand edit takes the cell over from the rhythm: a later refill leaves it alone (rhythm plan, decision 6).
+    else ops.push({ updateOne: { filter, update: { $set: { plannedUnits, doneUnits, assignees, updatedBy: uid }, $unset: { source: 1 } }, upsert: true } })
   })
   if (ops.length) await PlanCell.bulkWrite(ops, { ordered: false })
   return { applied: ops.length, skipped }

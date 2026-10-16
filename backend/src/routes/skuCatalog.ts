@@ -145,6 +145,8 @@ router.patch('/:id', requireAuth, async (req, res) => {
   if (b.packSizeGrams !== undefined) { const n = Number(b.packSizeGrams); if (Number.isFinite(n) && n > 0) set.packSizeGrams = n }
   if (FORMS.includes(b.packForm)) set.packForm = b.packForm
   if (MODES.includes(b.productionMode)) set.productionMode = b.productionMode
+  // Packed from rolls on the FFS: the Task Planner plans it as its own row with no pouch prep.
+  if (typeof b.onRolls === 'boolean') set.onRolls = b.onRolls
   // Price master (₹/unit). Empty string / null clears a price; non-negative numbers set it.
   for (const k of ['nlc', 'mrp', 'sellingPrice'] as const) {
     if (b[k] === '' || b[k] === null) set[k] = null
@@ -185,6 +187,16 @@ router.patch('/:id', requireAuth, async (req, res) => {
 })
 
 // Confirm a mapping (pending → confirmed); from then on it's a fast lookup.
+// Every product of one client on rolls (or back to pouches) — NOICE packs everything from rolls.
+router.post('/client/:gstin/rolls', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  if (typeof req.body?.onRolls !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const r = await ClientSkuMapping.updateMany({ orgId: res.locals.orgId, clientGstin: String(req.params.gstin) }, { $set: { onRolls: req.body.onRolls } })
+    res.json({ ok: true, matched: r.matchedCount, updated: r.modifiedCount })
+  } catch (err) { console.error('[sku rolls]', err); res.status(500).json({ error: 'sku_update_failed' }) }
+})
+
 router.post('/:id/confirm', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const m = await ClientSkuMapping.findOneAndUpdate(
