@@ -3,6 +3,7 @@ import { apiDelete, apiPost, apiPut } from '../api/client'
 import { WEEKDAY, type SetupResponse, type Team } from './types'
 import { isGuest, personName } from './view'
 import PersonPicker from './PersonPicker'
+import NumberField from './NumberField'
 import { btn, btnPrimary, eyebrow, field } from './ui'
 
 type Run = (fn: () => Promise<unknown>) => Promise<boolean>
@@ -70,8 +71,8 @@ export default function SetupTeams({ data, run }: { data: SetupResponse; run: Ru
             </label>
             {draft.buffer && (
               <label className={`flex flex-col gap-1 ${eyebrow}`}>Hours kept free
-                <input type="number" min={0.5} max={24} step={0.5} className={`${field} w-20`} value={draft.buffer.hours}
-                  onChange={e => setDraft({ ...draft, buffer: { ...draft.buffer!, hours: Math.max(0.5, Math.min(24, Number(e.target.value) || 0.5)) } })} />
+                <NumberField min={0.5} max={24} step={0.5} className={`${field} w-20`} value={draft.buffer.hours}
+                  onValue={n => setDraft(d => d && d.buffer ? { ...d, buffer: { ...d.buffer, hours: n } } : d)} />
               </label>
             )}
             <span className="pb-1 text-xs text-ink-faint">Hours of the team’s day left empty for overflow and catch-up.</span>
@@ -80,8 +81,8 @@ export default function SetupTeams({ data, run }: { data: SetupResponse; run: Ru
             <div className="flex flex-wrap gap-2">
               {DAY_ORDER.map(d => (
                 <label key={d} className="flex flex-col items-center gap-1 text-xs font-bold text-ink-soft">{WEEKDAY[d]}
-                  <input type="number" min={0} max={24} step={0.5} className={`${field} w-16 text-center`} value={draft.hours[d]}
-                    onChange={e => { const h = [...draft.hours]; h[d] = Math.max(0, Math.min(24, Number(e.target.value) || 0)); setDraft({ ...draft, hours: h }) }} />
+                  <NumberField min={0} max={24} step={0.5} className={`${field} w-16 text-center`} value={draft.hours[d]}
+                    onValue={n => setDraft(x => { if (!x) return x; const h = [...x.hours]; h[d] = n; return { ...x, hours: h } })} />
                 </label>
               ))}
             </div>

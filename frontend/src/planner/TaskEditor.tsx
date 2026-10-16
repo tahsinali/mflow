@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Person, PlanTask } from './types'
 import { fmtDayMonth } from './dates'
 import PersonPicker from './PersonPicker'
+import NumberField from './NumberField'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 
 // Add or edit a task with no product (routine / material order) on one day, from the grid's Other tasks row.
@@ -25,7 +26,7 @@ export default function TaskEditor({ date, task, people, guests, onSave, onDelet
         </label>
         {task?.neededBy && <span className="-mt-2 text-xs text-ink-soft">Needed by {fmtDayMonth(task.neededBy)}</span>}
         <label className={`flex w-28 flex-col gap-1 ${eyebrow}`}>Hours
-          <input type="number" min={0} max={24} step={0.25} className={field} value={v.hours} onChange={e => setV({ ...v, hours: Math.max(0, Number(e.target.value) || 0) })} />
+          <NumberField min={0} max={24} step={0.25} className={field} value={v.hours} onValue={n => setV(x => ({ ...x, hours: n }))} />
         </label>
         <div className="flex flex-col gap-1.5"><span className={eyebrow}>People</span>
           <PersonPicker people={people} guests={guests} value={v.assignees} onChange={a => setV({ ...v, assignees: a })} />

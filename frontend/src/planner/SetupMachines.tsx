@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { apiPut } from '../api/client'
 import type { PlannerSettings, SetupResponse } from './types'
+import NumberField from './NumberField'
 import { btn, btnPrimary, eyebrow, field } from './ui'
 
 type Run = (fn: () => Promise<unknown>) => Promise<boolean>
-const num = (v: string) => Math.max(0, Number(v) || 0)
 
 // The two packing machines. (Buffers are set per team, on Teams.) Rates are packs per machine hour, by pack size.
 export default function SetupMachines({ data, run }: { data: SetupResponse; run: Run }) {
@@ -23,8 +23,8 @@ export default function SetupMachines({ data, run }: { data: SetupResponse; run:
             {s.ffs.rates.map((r, i) => (
               <tr key={i}>
                 {(['packSizeGrams', 'roll', 'pouch'] as const).map(k => (
-                  <td key={k} className="py-1 pr-2"><input type="number" min={1} className={`${field} w-24`} aria-label={k} value={r[k] ?? ''}
-                    onChange={e => setS({ ...s, ffs: { ...s.ffs, rates: s.ffs.rates.map((x, j) => (j === i ? { ...x, [k]: num(e.target.value) } : x)) } })} /></td>
+                  <td key={k} className="py-1 pr-2"><NumberField min={1} integer className={`${field} w-24`} aria-label={k} value={r[k]}
+                    onValue={n => setS(p => ({ ...p, ffs: { ...p.ffs, rates: p.ffs.rates.map((x, j) => (j === i ? { ...x, [k]: n } : x)) } }))} /></td>
                 ))}
                 <td><button type="button" className="text-xs text-bad" onClick={() => setS({ ...s, ffs: { ...s.ffs, rates: s.ffs.rates.filter((_, j) => j !== i) } })}>Remove</button></td>
               </tr>
@@ -33,7 +33,7 @@ export default function SetupMachines({ data, run }: { data: SetupResponse; run:
         </table>
         <button type="button" className={`${btn} self-start`} onClick={() => setS({ ...s, ffs: { ...s.ffs, rates: [...s.ffs.rates, { packSizeGrams: 1000, roll: 600, pouch: 250 }] } })}>+ Pack size</button>
         <label className={`flex items-center gap-2 ${eyebrow}`}>Changeover (hours per switch of product, or film ↔ pre-made pouches)
-          <input type="number" min={0} max={8} step={0.25} className={`${field} w-20`} value={s.ffs.changeoverHours} onChange={e => setS({ ...s, ffs: { ...s.ffs, changeoverHours: num(e.target.value) } })} />
+          <NumberField min={0} max={8} step={0.25} className={`${field} w-20`} value={s.ffs.changeoverHours} onValue={n => setS(p => ({ ...p, ffs: { ...p.ffs, changeoverHours: n } }))} />
         </label>
       </section>
       <section className={card}>
@@ -44,8 +44,8 @@ export default function SetupMachines({ data, run }: { data: SetupResponse; run:
             {s.small.rates.map((r, i) => (
               <tr key={i}>
                 {(['packSizeGrams', 'rate'] as const).map(k => (
-                  <td key={k} className="py-1 pr-2"><input type="number" min={1} className={`${field} w-24`} aria-label={k} value={r[k] ?? ''}
-                    onChange={e => setS({ ...s, small: { ...s.small, rates: s.small.rates.map((x, j) => (j === i ? { ...x, [k]: num(e.target.value) } : x)) } })} /></td>
+                  <td key={k} className="py-1 pr-2"><NumberField min={1} integer className={`${field} w-24`} aria-label={k} value={r[k]}
+                    onValue={n => setS(p => ({ ...p, small: { ...p.small, rates: p.small.rates.map((x, j) => (j === i ? { ...x, [k]: n } : x)) } }))} /></td>
                 ))}
                 <td><button type="button" className="text-xs text-bad" onClick={() => setS({ ...s, small: { ...s.small, rates: s.small.rates.filter((_, j) => j !== i) } })}>Remove</button></td>
               </tr>
@@ -54,7 +54,7 @@ export default function SetupMachines({ data, run }: { data: SetupResponse; run:
         </table>
         <button type="button" className={`${btn} self-start`} onClick={() => setS({ ...s, small: { ...s.small, rates: [...s.small.rates, { packSizeGrams: 100, rate: 200 }] } })}>+ Pack size</button>
         <label className={`flex items-center gap-2 ${eyebrow}`}>Most packs a day (the rest is filled by hand)
-          <input type="number" min={0} step={100} className={`${field} w-24`} value={s.small.dailyMax} onChange={e => setS({ ...s, small: { ...s.small, dailyMax: Math.round(num(e.target.value)) } })} />
+          <NumberField min={0} step={100} integer className={`${field} w-24`} value={s.small.dailyMax} onValue={n => setS(p => ({ ...p, small: { ...p.small, dailyMax: n } }))} />
         </label>
       </section>
       <div className="flex items-center gap-2"><button type="submit" className={btnPrimary}>Save</button>{saved && <span className="text-xs text-good-ink">Saved</span>}</div>

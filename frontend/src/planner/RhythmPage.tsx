@@ -8,6 +8,7 @@ import PersonPicker from './PersonPicker'
 import SetupFamilies from './SetupFamilies'
 import SetupTeams from './SetupTeams'
 import SetupMachines from './SetupMachines'
+import NumberField from './NumberField'
 import { btn, btnPrimary, eyebrow, field } from './ui'
 
 // The weekly rhythm and the planner's set-up (rhythm plan, decisions 4, 9, 10). The rhythm is built here and
@@ -202,7 +203,7 @@ function SlotEditor({ data, draft, setDraft, onSave, onRemove, onCancel }: {
           </>
         )}
         <label className={`flex flex-col gap-1 ${eyebrow}`}>Hours
-          <input type="number" min={0.25} max={24} step={0.25} className={field} value={draft.hours} onChange={e => set({ hours: Number(e.target.value) || 0 })} />
+          <NumberField min={0.25} max={24} step={0.25} className={field} value={draft.hours} onValue={n => set({ hours: n })} />
         </label>
       </div>
       <div className="mt-3 flex max-w-xl flex-col gap-1.5">

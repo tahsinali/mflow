@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { apiDelete, apiPost, apiPut } from '../api/client'
 import { FILLING_LABEL, OPTIONAL_STEPS, STEP_LABEL, type Family, type Filling, type SetupResponse } from './types'
 import { personName } from './view'
+import NumberField from './NumberField'
 import { btn, btnPrimary, eyebrow, field } from './ui'
 
 type Run = (fn: () => Promise<unknown>) => Promise<boolean>
@@ -87,7 +88,7 @@ export default function SetupFamilies({ data, run }: { data: SetupResponse; run:
             <div className="flex flex-wrap gap-3">
               {RATE_LABEL.map(([k, l]) => (
                 <label key={k} className="flex flex-col gap-1 text-xs font-bold text-ink-soft">{l}
-                  <input type="number" min={1} className={`${field} w-28`} value={draft.rates[k]} onChange={e => setDraft({ ...draft, rates: { ...draft.rates, [k]: Math.max(1, Number(e.target.value) || 1) } })} />
+                  <NumberField min={1} className={`${field} w-28`} value={draft.rates[k]} onValue={n => setDraft(d => d && ({ ...d, rates: { ...d.rates, [k]: n } }))} />
                 </label>
               ))}
             </div>
