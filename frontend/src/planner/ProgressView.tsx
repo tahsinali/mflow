@@ -15,12 +15,12 @@ const STATUS: Record<OrderStatus, { label: (o: { short: number; missing: string[
 }
 
 export default function ProgressView({ today }: { today: string }) {
-  const [span, setSpan] = useState<'1' | '7'>('1')
+  const [span, setSpan] = useState<'0' | '1' | '7'>('1')
   const [data, setData] = useState<ProgressResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    const to = addDays(today, -1), from = span === '1' ? to : addDays(today, -7)
+    const to = span === '0' ? today : addDays(today, -1), from = span === '7' ? addDays(today, -7) : to
     setData(null)
     apiGet<ProgressResponse>(`/planner/progress?from=${from}&to=${to}`)
       .then(r => { if (live) { setData(r); setErr(null) } })
@@ -33,9 +33,9 @@ export default function ProgressView({ today }: { today: string }) {
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-lg font-bold">
-          {data ? (data.from === data.to ? `Yesterday · ${fmtDayMonth(data.from)}` : `${fmtDayMonth(data.from)} – ${fmtDayMonth(data.to)}`) : 'Progress'}
+          {data ? (data.from === data.to ? `${data.from === data.today ? 'Today' : 'Yesterday'} · ${fmtDayMonth(data.from)}` : `${fmtDayMonth(data.from)} – ${fmtDayMonth(data.to)}`) : 'Progress'}
         </h2>
-        <SegmentedControl options={[{ value: '1', label: 'Yesterday' }, { value: '7', label: 'Last 7 days' }]} value={span} onChange={setSpan} />
+        <SegmentedControl options={[{ value: '0', label: 'Today' }, { value: '1', label: 'Yesterday' }, { value: '7', label: 'Last 7 days' }]} value={span} onChange={setSpan} />
       </div>
       {err && <p className="text-xs text-bad">{err}</p>}
       {!data && !err && <p className="text-sm text-ink-soft">Loading…</p>}
@@ -68,8 +68,8 @@ export default function ProgressView({ today }: { today: string }) {
                         <tr key={p.ourSku} className="border-t border-line-soft">
                           <td className="py-1.5 pr-2 font-bold">{p.displayName}</td>
                           <td className="text-right font-mono">{p.planned ? n(p.planned) : '—'}</td>
-                          <td className="text-right font-mono">{n(p.packed)}{p.notCounted ? <span className="ml-1 rounded-full border border-dashed border-ink-faint px-1.5 text-[10px] text-ink-soft">{n(p.notCounted)} not counted</span> : null}</td>
-                          <td className={`text-right font-mono ${gap < 0 ? 'font-bold text-bad' : 'text-good-ink'}`}>{p.planned ? (gap < 0 ? n(gap) : '✓') : ''}</td>
+                          <td className="text-right font-mono">{n(p.packed)}{p.notCounted ? <span className="ml-1 rounded-full border border-dashed border-ink-faint px-1.5 text-[10px] text-ink-soft">{n(p.notCounted)} not counted{data.to === data.today ? ' yet' : ''}</span> : null}</td>
+                          <td className={`text-right font-mono ${gap < 0 ? 'font-bold text-bad' : 'text-good-ink'}`}>{p.planned - p.notCounted > 0 ? (gap < 0 ? n(gap) : '✓') : ''}</td>
                           <td className="pl-2"><div className="h-1.5 overflow-hidden rounded bg-line-soft"><i className={`block h-full ${gap < 0 ? 'bg-warn' : 'bg-good'}`} style={{ width: `${p.planned ? Math.min(100, (p.packed / p.planned) * 100) : 0}%` }} /></div></td>
                           <td className="pl-3 text-xs">{p.dispatched.length ? p.dispatched.map(d => `${d.brand} ${n(d.units)}`).join(' · ') : '—'}</td>
                         </tr>

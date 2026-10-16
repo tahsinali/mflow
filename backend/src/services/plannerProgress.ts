@@ -105,7 +105,8 @@ export async function buildProgress(orgId: string, from: string, to: string, now
       ourSku: s, displayName: prod.get(s)?.displayName ?? mostCommon(labelOf.get(s) ?? []) ?? s, familyId: prod.get(s)?.familyId ?? null,
       planned: mine.reduce((a, c) => a + c.plannedUnits, 0),
       packed: mine.reduce((a, c) => a + (c.doneUnits ?? 0), 0),
-      notCounted: mine.filter(c => c.doneUnits == null && c.date < today).reduce((a, c) => a + c.plannedUnits, 0),
+      // Today included: until a count comes in, today's plan is 'not counted yet', not a shortfall.
+      notCounted: mine.filter(c => c.doneUnits == null && c.date <= today).reduce((a, c) => a + c.plannedUnits, 0),
       dispatched: [...(dispatched.get(s) ?? new Map())].map(([brand, units]) => ({ brand, units })).sort((a, b) => b.units - a.units),
     }
   }).sort((a, b) => a.displayName.localeCompare(b.displayName))
