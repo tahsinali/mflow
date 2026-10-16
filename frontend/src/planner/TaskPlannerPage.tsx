@@ -9,7 +9,7 @@ import CopyWeek from './CopyWeek'
 import DaySheet from './DaySheet'
 import WallChart from './WallChart'
 import OverflowPanel from './OverflowPanel'
-import OtherTasks from './OtherTasks'
+import TaskEditor from './TaskEditor'
 import { STEP_LABEL, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
@@ -42,6 +42,7 @@ export default function TaskPlannerPage() {
   const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
   const [tab, setTab] = useState<'grid' | 'sheet' | 'wall'>('grid')
   const [filling, setFilling] = useState(false)
+  const [taskEdit, setTaskEdit] = useState<{ date: string; task: PlanTask | null } | null>(null)
   const [sheetDate, setSheetDate] = useState<string | null>(null)
   const [condensed, setCondensed] = useState(false)   // print view of the grid
   const anchor = useRef<string | null>(null)   // fixed corner of a Shift selection
@@ -311,15 +312,21 @@ export default function TaskPlannerPage() {
   const materialRef = useRef(material)
   materialRef.current = material
   const onMaterial = useCallback((f: string, m: 'raw' | 'pack', on: boolean) => void materialRef.current(f, m, on), [])
-  const addTask = async (t: { date: string; task: string; assignees: string[]; hours: number }) => {
-    try { await apiPost('/planner/tasks', t); await reload() } catch (e) { setErr(errorText(e)) }
-  }
-  const saveTask = async (t: PlanTask) => {
-    try { await apiPut(`/planner/tasks/${t.id}`, { task: t.task, assignees: t.assignees, hours: t.hours, done: t.done }); await reload() } catch (e) { setErr(errorText(e)) }
+  const saveTask = async (v: { task: string; assignees: string[]; hours: number; done: boolean }) => {
+    if (!taskEdit) return
+    const { date, task } = taskEdit
+    setTaskEdit(null)
+    try {
+      if (task) await apiPut(`/planner/tasks/${task.id}`, v)
+      else await apiPost('/planner/tasks', { date, task: v.task, assignees: v.assignees, hours: v.hours })
+      await reload()
+    } catch (e) { setErr(errorText(e)) }
   }
   const deleteTask = async (id: string) => {
+    setTaskEdit(null)
     try { await apiDelete(`/planner/tasks/${id}`); await reload() } catch (e) { setErr(errorText(e)) }
   }
+  const onTaskOpen = useCallback((date: string, task: PlanTask | null) => setTaskEdit({ date, task }), [])
 
   const stepRef = useRef(toggleStep)
   stepRef.current = toggleStep
@@ -390,7 +397,7 @@ export default function TaskPlannerPage() {
           <div className="mb-3"><OverflowPanel data={data} /></div>
           <PlanGrid
             rows={rows} dates={data.dates} today={data.today} people={data.people}
-            families={data.families} start={data.start} tasks={data.tasks} hours={data.hours} teams={data.teams} buffer={data.buffer} onMaterial={onMaterial}
+            families={data.families} start={data.start} tasks={data.tasks} hours={data.hours} teams={data.teams} buffer={data.buffer} onMaterial={onMaterial} onTaskOpen={onTaskOpen}
             isOpen={isOpen} condensed={condensed} pulse={null} selected={selected}
             onToggleOpen={onToggleOpen}
             onToggleStep={onToggleStep}
@@ -398,11 +405,15 @@ export default function TaskPlannerPage() {
             onCellOpen={openEditor}
             onDaySheet={onDaySheet}
           />
-          <div className="mt-4"><OtherTasks data={data} onAdd={t => void addTask(t)} onSave={t => void saveTask(t)} onDelete={id => void deleteTask(id)} /></div>
         </section>
       )}
 
       {tab === 'wall' && <WallChart data={data} />}
+
+      {taskEdit && (
+        <TaskEditor key={taskEdit.task?.id ?? `new-${taskEdit.date}`} date={taskEdit.date} task={taskEdit.task} people={data.people} guests={data.guests}
+          onSave={v => void saveTask(v)} onDelete={taskEdit.task ? () => void deleteTask(taskEdit.task!.id) : undefined} onClose={() => setTaskEdit(null)} />
+      )}
 
       {tab === 'sheet' && (
         <DaySheet dates={data.dates} today={data.today} date={sheetDate ?? (data.dates.includes(data.today) ? data.today : data.dates[0])} onDate={setSheetDate} />

@@ -13,7 +13,9 @@ import type { FamilyCfg, SettingsCfg } from './plannerConfig'
 
 export interface HoursCell { ourSku: string; step: Step; date: string; plannedUnits: number; assignees: string[] }
 export interface HoursSlot { weekday: number; familyId: string | null; step: Step | null; how: 'hand' | 'ffs' | 'small'; assignees: string[]; hours?: number }
-export interface CellHours { hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number }
+// hours: the cell's own (per person for hand work, machine hours for a machine fill); byPerson: each
+// assignee's share of it, which is what their day sheet shows.
+export interface CellHours { hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; byPerson: Map<string, number> }
 export interface PlanHours {
   cells: Map<string, CellHours>                 // key ourSku|step|date
   people: Map<string, number[]>                 // assignee → hours per date
@@ -52,7 +54,7 @@ export function planHours(dates: string[], cells: HoursCell[], products: Map<str
       if (c.step === 'filling_casing' && f.filling === 'ffs') {
         const rate = packsPerHour('filling_casing', 'ffs', f, p, s)
         const h = rate ? c.plannedUnits / rate : 0
-        out.cells.set(hoursKey(c), { hours: h, machine: 'ffs', machineUnits: c.plannedUnits, handUnits: 0 })
+        out.cells.set(hoursKey(c), { hours: h, machine: 'ffs', machineUnits: c.plannedUnits, handUnits: 0, byPerson: new Map(c.assignees.map(a => [a, h])) })
         out.ffs.hours[i] += h
         if (!ffsSkus.includes(c.ourSku)) ffsSkus.push(c.ourSku)
         for (const a of c.assignees) { add(a, i, h); ffsCrew.add(a) }
@@ -66,20 +68,22 @@ export function planHours(dates: string[], cells: HoursCell[], products: Map<str
         if (machineHours.has(f.id) && mRate) machineHours.set(f.id, hoursLeft - onMachine / mRate)
         const byHand = c.plannedUnits - onMachine
         const mh = mRate ? onMachine / mRate : 0, hh = hRate ? byHand / hRate : 0
-        out.cells.set(hoursKey(c), { hours: mh, machine: 'small', machineUnits: onMachine, handUnits: byHand })
+        const cell: CellHours = { hours: mh, machine: 'small', machineUnits: onMachine, handUnits: byHand, byPerson: new Map() }
+        out.cells.set(hoursKey(c), cell)
         out.small.hours[i] += mh
         out.small.units[i] += onMachine
         const rhythmOps = new Set(slots.filter(x => x.weekday === weekdayOf(date) && x.familyId === f.id && x.how === 'small').flatMap(x => x.assignees))
         let ops = c.assignees.filter(a => rhythmOps.has(a))
         if (!ops.length && c.assignees.length) ops = [c.assignees[0]]
         const hands = c.assignees.filter(a => !ops.includes(a))
-        for (const a of ops) add(a, i, mh)
-        for (const a of (hands.length ? hands : ops)) add(a, i, hh / (hands.length || ops.length || 1))
+        const bump = (a: string, h: number) => { add(a, i, h); cell.byPerson.set(a, (cell.byPerson.get(a) ?? 0) + h) }
+        for (const a of ops) bump(a, mh)
+        for (const a of (hands.length ? hands : ops)) bump(a, hh / (hands.length || ops.length || 1))
         continue
       }
       const rate = packsPerHour(c.step, 'hand', f, p, s)
       const each = rate ? c.plannedUnits / rate / Math.max(1, c.assignees.length) : 0
-      out.cells.set(hoursKey(c), { hours: each, machine: null, machineUnits: 0, handUnits: c.plannedUnits })
+      out.cells.set(hoursKey(c), { hours: each, machine: null, machineUnits: 0, handUnits: c.plannedUnits, byPerson: new Map(c.assignees.map(a => [a, each])) })
       for (const a of c.assignees) add(a, i, each)
     }
     out.ffs.runs[i] = ffsSkus.length

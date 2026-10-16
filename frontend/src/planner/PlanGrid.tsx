@@ -26,6 +26,7 @@ export interface PlanGridProps {
   teams?: PlannerResponse['teams']
   buffer?: PlannerResponse['buffer']
   onMaterial?: (familyId: string, material: 'raw' | 'pack', on: boolean) => void
+  onTaskOpen?: (date: string, task: PlannerResponse['tasks'][number] | null) => void
 }
 
 const todayBg = 'bg-warn-soft/40'
@@ -85,6 +86,7 @@ function PlanGrid(p: PlanGridProps) {
               onToggleOpen={p.onToggleOpen} onToggleStep={p.onToggleStep} onCellClick={p.onCellClick} onCellOpen={p.onCellOpen} />,
           ]
         })}
+        {p.tasks && (p.onTaskOpen || p.tasks.length > 0) && <TasksBody tasks={p.tasks} days={days} today={p.today} who={who} condensed={p.condensed} onOpen={p.onTaskOpen} />}
         {p.hours && !p.condensed && <HoursBody hours={p.hours} teams={p.teams ?? []} buffer={p.buffer} families={p.families ?? []} dates={p.dates} days={days} today={p.today} who={who} />}
         {!p.rows.length && (
           <tbody><tr><td colSpan={days.length + 1} className="p-6 text-ink-soft">No products match.</td></tr></tbody>
@@ -299,7 +301,8 @@ function HoursBody({ hours, teams, buffer, families, dates, days, today, who }: 
     const over = h > cap + 1e-9, cls = over ? 'bg-bad' : cap && h > cap * 0.9 ? 'bg-warn' : 'bg-good'
     return (
       <td key={d} className={`border-b border-r border-line-soft px-2 py-1.5 align-top ${d === today ? todayBg : ''}`}>
-        {!cap && !h ? <span className="text-[11px] text-ink-faint">off</span> : (
+        {!cap && !h ? <span className="text-[11px] text-ink-faint">off</span>
+          : !cap ? <span className="text-[11px] font-bold text-bad">off · {fmtHours(h)} h booked</span> : (
           <>
             <div className="flex items-center justify-between gap-1 text-[11px]">
               <span className={`font-mono ${over ? 'font-bold text-bad' : 'text-ink-soft'}`}>{fmtHours(h)} / {fmtHours(cap)} h</span>
@@ -344,6 +347,41 @@ function HoursBody({ hours, teams, buffer, families, dates, days, today, who }: 
           )),
         ]
       })}
+    </tbody>
+  )
+}
+
+// Tasks with no product (routine ones from the rhythm, material orders, anything added) as the last row of
+// the task / sub-task section: one square per day, click a task to edit it, + to add one.
+function TasksBody({ tasks, days, today, who, condensed, onOpen }: {
+  tasks: PlannerResponse['tasks']; days: string[]; today: string; who: (u: string) => string; condensed: boolean
+  onOpen?: PlanGridProps['onTaskOpen']
+}) {
+  return (
+    <tbody className="planner-product">
+      <tr>
+        <td className="planner-head sticky left-0 z-10 border-r border-t-2 border-line px-3 py-2 align-top">
+          <div className="font-display text-[15px] font-bold tracking-tight">Other tasks</div>
+          <div className="text-[11px] text-ink-faint print:hidden">Routine tasks, material orders and anything added here. They print on day sheets.</div>
+        </td>
+        {days.map(d => (
+          <td key={d} className={`border-r border-t-2 border-line px-1 py-1 align-top ${d === today ? todayBg : 'planner-head'}`}>
+            <div className="flex flex-col gap-1">
+              {tasks.filter(t => t.date === d).map(t => (
+                <button key={t.id} type="button" disabled={!onOpen} onClick={() => onOpen?.(d, t)}
+                  className={`flex flex-col rounded-lg border px-1.5 py-1 text-left text-[11px] ${t.kind === 'order' ? 'border-warn bg-warn-soft' : 'border-line bg-surface-solid'} ${t.done ? 'opacity-60' : ''}`}>
+                  <span className={`${t.kind === 'order' ? 'font-bold' : 'italic'} ${t.done ? 'line-through' : ''}`}>{t.task}</span>
+                  <span className="text-ink-soft">{t.assignees.length ? t.assignees.map(who).join(', ') : 'nobody'}{t.hours ? ` · ${fmtHours(t.hours)} h` : ''}</span>
+                </button>
+              ))}
+              {onOpen && !condensed && (
+                <button type="button" onClick={() => onOpen(d, null)} aria-label={`Add a task on ${fmtDay(d)}`}
+                  className="rounded-lg border border-dashed border-line py-0.5 text-[11px] text-ink-faint hover:text-ink print:hidden">+</button>
+              )}
+            </div>
+          </td>
+        ))}
+      </tr>
     </tbody>
   )
 }

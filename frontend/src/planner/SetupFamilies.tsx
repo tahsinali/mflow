@@ -43,7 +43,7 @@ export default function SetupFamilies({ data, run }: { data: SetupResponse; run:
           <div className="min-w-0 text-sm">
             <h3 className="font-display text-base font-bold">{f.name}</h3>
             <p>{teamName(f.teamId)} · {FILLING_LABEL[f.filling]} · steps: {[...f.steps.map(s => STEP_LABEL[s]), 'Filling'].join(' → ')}</p>
-            <p className="text-xs text-ink-soft">{data.products.filter(p => p.familyId === f.id && !p.ourSku.endsWith('~roll')).length} products · orders: raw by {f.buyers.raw ? personName(f.buyers.raw, names) : 'nobody'}, packing by {f.buyers.pack ? personName(f.buyers.pack, names) : 'nobody'}</p>
+            <p className="text-xs text-ink-soft">{(n => `${n} product${n === 1 ? '' : 's'}`)(data.products.filter(p => p.familyId === f.id && !p.ourSku.endsWith('~roll')).length)} · orders: raw by {f.buyers.raw ? personName(f.buyers.raw, names) : 'nobody'}, packing by {f.buyers.pack ? personName(f.buyers.pack, names) : 'nobody'}</p>
           </div>
           <div className="flex gap-2">
             <button type="button" className={btn} onClick={() => setDraft({ ...f })}>Edit</button>

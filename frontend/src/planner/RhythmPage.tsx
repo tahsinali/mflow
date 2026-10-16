@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiDelete, apiGet, apiPost, apiPut } from '../api/client'
 import SegmentedControl from '../ui/SegmentedControl'
@@ -157,8 +157,11 @@ function SlotEditor({ data, draft, setDraft, onSave, onRemove, onCancel }: {
   const set = (p: Partial<Draft>) => setDraft({ ...draft, ...p })
   const team = data.teams.find(t => t.id === (f?.teamId ?? draft.team))
   const people = team ? [...data.people.filter(p => team.members.includes(p.userId)), ...data.people.filter(p => !team.members.includes(p.userId))] : data.people
+  // Opened from a slot far down the week: bring the form into view.
+  const ref = useRef<HTMLFormElement>(null)
+  useEffect(() => { ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [draft.id, draft.weekday, draft.kind])
   return (
-    <form className="rounded-2xl border border-accent bg-surface-solid p-3.5 shadow-lg" onSubmit={e => { e.preventDefault(); onSave() }}>
+    <form ref={ref} className="rounded-2xl border border-accent bg-surface-solid p-3.5 shadow-lg" onSubmit={e => { e.preventDefault(); onSave() }}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-display text-base font-bold">{draft.id ? 'Edit' : 'New'} {draft.kind === 'routine' ? 'routine task' : 'slot'}</h2>
         <span className="text-xs text-ink-faint">Every {WEEKDAY[draft.weekday]} from now on</span>

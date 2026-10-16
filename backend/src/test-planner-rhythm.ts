@@ -121,6 +121,7 @@ test('hours: small machine limited by its rhythm hours, the rest by hand; prep s
   expect(h.cells.get(`TUR|filling_casing|${WED}`)).toMatchObject({ machineUnits: 600, handUnits: 200, hours: 3 })   // 3 h × 200/h
   expect(h.people.get('op')).toEqual([3])
   expect(h.people.get('hand')).toEqual([2])                                                                        // 200 ÷ 100/h
+  expect([...h.cells.get(`TUR|filling_casing|${WED}`)!.byPerson]).toEqual([['op', 3], ['hand', 2]])
   const B = fam('B', { steps: ['mixing'] })
   const q = { ourSku: 'P', familyId: 'B', packSizeGrams: 250, onRolls: false }
   expect(prepShortfalls([WED, THU], WED, [

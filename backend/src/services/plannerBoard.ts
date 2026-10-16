@@ -112,7 +112,8 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
       const all = cellsOf.get(`${r.ourSku}|${step}`) ?? []
       return {
         step, on, all,
-        short: on && stepCoverage(step, targets, all, today, credit).some(c => c.short > 0),
+        // Dispatch in a family is a routine task, not something the rhythm plans per product: never 'short'.
+        short: on && !(step === 'dispatch' && fams.has(String(p?.familyId))) && stepCoverage(step, targets, all, today, credit).some(c => c.short > 0),
         behindUnits: on ? behindUnits(all, today) : 0,
         missingActuals: on ? missingActuals(all, today).length : 0,
       }
@@ -207,7 +208,7 @@ export async function buildDaySheet(orgId: string, date: string, onlyUid?: strin
     if (onlyUid && u !== onlyUid) continue
     const list = byPerson.get(u) ?? []
     list.push({ ourSku: c.ourSku, displayName: label.get(c.ourSku) ?? c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, doneUnits: c.doneUnits ?? null,
-      hours: Math.round((hrs.cells.get(hoursKey(c))?.hours ?? 0) * 10) / 10, with: (c.assignees as string[]).filter(x => x !== u).map(nm) })
+      hours: Math.round((hrs.cells.get(hoursKey(c))?.byPerson.get(u) ?? 0) * 10) / 10, with: (c.assignees as string[]).filter(x => x !== u).map(nm) })
     byPerson.set(u, list)
   }
   const otherOf = new Map<string, DayOtherTask[]>()

@@ -113,12 +113,12 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
                       <td className="py-1 text-right font-mono font-bold">{t.plannedUnits.toLocaleString('en-IN')}</td>
                       <td className="py-1 pl-1 text-right">
                         {entering
-                          ? <input inputMode="numeric" aria-label={`Done, ${t.displayName} ${STEP_LABEL[t.step]}`} className={`${field} w-20 text-right font-mono`}
+                          ? <input inputMode="numeric" aria-label={`Done, ${t.displayName} ${STEP_LABEL[t.step]}`} className={`${field} w-16 px-1.5 text-right font-mono`}
                               value={counts[cellId(t)] ?? (t.doneUnits != null ? String(t.doneUnits) : '')} onChange={e => setCounts(c => ({ ...c, [cellId(t)]: e.target.value }))} />
                           : t.doneUnits != null ? <span className="font-mono">{t.doneUnits.toLocaleString('en-IN')}</span>
-                          : <span className="inline-block h-4 w-16 border-b border-ink print:border-black" />}
+                          : <span className="inline-block h-4 w-14 border-b border-ink print:border-black" />}
                       </td>
-                      <td className="py-1 text-right font-mono text-ink-soft print:text-black">{t.hours ? fmtHours(t.hours) : ''}</td>
+                      <td className="w-9 py-1 pl-1.5 text-right font-mono text-ink-soft print:text-black">{t.hours ? fmtHours(t.hours) : ''}</td>
                     </tr>
                   ))}
                   {p.other.map(t => (
