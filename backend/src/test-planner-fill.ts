@@ -185,3 +185,11 @@ test('family order: ↑ / ↓ sets sort, setup returns families in that order', 
   expect((await sup.post('/api/planner/families/order').send({ ids: [famId, String(b._id)] })).status).toBe(200)
   expect((await sup.get('/api/planner/setup')).body.families.map((f: any) => f.name)).toEqual(['Flours', 'A first'])
 })
+
+test('family speeds may be below 1 (grinding 0.5 kg/h) but not 0', async () => {
+  const { famId } = await seed()
+  const sup = as({ roles: ['supervisor'], orgId: ORG, uid: 'sup' })
+  const body = (grinding: number) => ({ name: 'Flours', teamId: null, steps: ['grinding'], filling: 'ffs', rates: { stickering: 500, batch_coding: 800, grinding, mixing: 200, hand_filling: 120 }, buyers: { raw: null, pack: null } })
+  expect((await sup.put(`/api/planner/families/${famId}`).send(body(0.5))).body.rates.grinding).toBe(0.5)
+  expect((await sup.put(`/api/planner/families/${famId}`).send(body(0))).status).toBe(400)
+})
