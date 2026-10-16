@@ -129,6 +129,10 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
                                 </div>
                               )
                             })}
+                            {(['stickering', 'batch_coding'] as const).map(st => {
+                              const w = ls.filter((l): l is Extract<Line, { kind: 'work' }> => l.kind === 'work' && l.step === st)
+                              return w.length > 1 ? <span key={st} className="text-[10.5px] font-bold">Total {STEP_LABEL[st].toLowerCase()}: <span className="font-mono">{w.reduce((a, l) => a + l.planned, 0).toLocaleString('en-IN')}</span></span> : null
+                            })}
                             {bufferOf(g.id, d) && <span className="rounded-md border border-dashed border-line px-1 text-[10px] text-ink-soft print:border-neutral-500 print:text-black">+ {fmtHours(bufferOf(g.id, d)!.hours)} h buffer: ask the supervisor</span>}
                             {ls.length > 0 && (
                               <div className="flex items-center justify-between gap-1 text-[10px] text-ink-faint print:text-neutral-600">

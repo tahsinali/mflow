@@ -69,6 +69,8 @@ type Draft = Omit<RhythmSlot, 'id'> & { id?: string; team: string | null }
 // One colour per family (in the families' order), so a family reads as one band across the week. Distinct hues
 // that hold up as a stripe on both themes; the card tint mixes it into the surface token.
 const FAMILY_COLORS = ['#3d6fe0', '#e0742f', '#169c6f', '#c9449c', '#8358d1', '#b8901a', '#1f9fae', '#d93d54', '#5f8a26', '#9a5a2e']
+// One stickering / batch-coding slot for every family's products at once (backend ALL_FAMILIES).
+const ALL = 'all'
 type SlotBody = Omit<RhythmSlot, 'id'>
 const bodyOf = (s: RhythmSlot | SlotBody): SlotBody => ({ weekday: s.weekday, kind: s.kind, familyId: s.familyId, step: s.step, how: s.how, task: s.task, assignees: [...s.assignees], hours: s.hours })
 const typingNow = () => { const t = document.activeElement as HTMLElement | null; return !!t && ['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) }
@@ -91,6 +93,7 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   const famsOf = (teamId: string | null) => data.families.filter(f => (f.teamId ?? null) === teamId)
   const slotText = (s: RhythmSlot) => {
     if (s.kind === 'routine') return s.task ?? ''
+    if (s.familyId === ALL) return `${STEP_LABEL[s.step as Step]} · All families`
     const f = fam(s.familyId)
     const where = s.step === 'filling_casing' ? (s.how === 'hand' ? ' by hand' : ` on ${FILLING_LABEL[s.how].replace(' machine', '')}`) : ''
     return `${STEP_LABEL[s.step as Step]} · ${f?.name ?? 'removed family'}${where}`
@@ -213,7 +216,8 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
         </div>
       )}
       {selected.size > 0 && !draft && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        // Fixed at the bottom of the screen (like the plan grid's), so Edit is in view however far down the week you are.
+        <div className="fixed bottom-[calc(16px+env(safe-area-inset-bottom,0px))] left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface-solid px-3 py-2 text-xs shadow-xl">
           <span className="font-bold">{selected.size} selected</span>
           {selected.size === 1 && <button type="button" className={btnPrimary} onClick={() => { const one = data.rhythm.find(x => selected.has(x.id)); if (one) openEdit(one) }}>Edit</button>}
           <button type="button" className={btn} onClick={() => { clip.current = data.rhythm.filter(x => selected.has(x.id)).map(bodyOf); setToast(`Copied ${selected.size} slot${selected.size === 1 ? '' : 's'} · click a day, then Ctrl/Cmd+V`) }}>Copy</button>
@@ -233,7 +237,7 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
                 const allOff = l.id !== null && members.length > 0 && members.every(m => cap(m, wd) === 0)
                 // Family order (Families tab ↑ ↓), then work order (stickering … filling), then as added.
                 const famIdx = (id: string | null) => data.families.findIndex(f => f.id === id)
-                const slots = data.rhythm.filter(s => s.kind === 'work' && s.weekday === wd && (fam(s.familyId)?.teamId ?? null) === l.id)
+                const slots = data.rhythm.filter(s => s.kind === 'work' && s.familyId !== ALL && s.weekday === wd && (fam(s.familyId)?.teamId ?? null) === l.id)
                   .map((s, i) => ({ s, i })).sort((a, b) => famIdx(a.s.familyId) - famIdx(b.s.familyId) || STEPS.indexOf(a.s.step as Step) - STEPS.indexOf(b.s.step as Step) || a.i - b.i).map(x => x.s)
                 return (
                   <div key={String(l.id)} data-day="1" className="flex flex-col gap-1">
@@ -243,6 +247,12 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
                   </div>
                 )
               })}
+              <div data-day="1" className="flex flex-col gap-1">
+                <span data-day="1" className={eyebrow} title="Stickering or batch-coding for every product that needs it, in one slot. Fill from rhythm lists each product with its count.">All families · pouch prep</span>
+                {data.rhythm.filter(s => s.kind === 'work' && s.weekday === wd && s.familyId === ALL).map(slotButton)}
+                <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
+                  onClick={() => setDraft({ weekday: wd, kind: 'work', team: null, familyId: ALL, step: 'stickering', how: 'hand', task: null, assignees: [], hours: 2 })}>+ prep slot</button>
+              </div>
               <span data-day="1" className={eyebrow}>Routine</span>
               {data.rhythm.filter(s => s.kind === 'routine' && s.weekday === wd).map(slotButton)}
               <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
@@ -260,7 +270,7 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
         </div>
       </div>
       {toast && (
-        <div role="status" aria-live="polite" className="fixed bottom-[calc(24px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-xs font-bold text-canvas shadow-xl">{toast}</div>
+        <div role="status" aria-live="polite" className="fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-xs font-bold text-canvas shadow-xl">{toast}</div>
       )}
     </div>
   )
@@ -271,7 +281,7 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
   onSave: () => void; onRemove?: () => void; onCancel: () => void
 }) {
   const f = data.families.find(x => x.id === draft.familyId)
-  const steps: Step[] = f ? [...f.steps, 'filling_casing'] : ['filling_casing']
+  const steps: Step[] = draft.familyId === ALL ? ['stickering', 'batch_coding'] : f ? [...f.steps, 'filling_casing'] : ['filling_casing']
   const hows: SlotHow[] = draft.step === 'filling_casing' && f ? (f.filling === 'hand' ? ['hand'] : [f.filling, 'hand']) : ['hand']
   const set = (p: Partial<Draft>) => setDraft({ ...draft, ...p })
   const team = data.teams.find(t => t.id === (f?.teamId ?? draft.team))
@@ -300,9 +310,10 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
             <label className={`flex flex-col gap-1 ${eyebrow}`}>Family
               <select className={field} value={draft.familyId ?? ''} onChange={e => {
                 const nf = data.families.find(x => x.id === e.target.value)
-                set({ familyId: e.target.value, step: 'filling_casing', how: nf && nf.filling !== 'hand' ? nf.filling : 'hand' })
+                set(e.target.value === ALL ? { familyId: ALL, step: 'stickering', how: 'hand' } : { familyId: e.target.value, step: 'filling_casing', how: nf && nf.filling !== 'hand' ? nf.filling : 'hand' })
               }}>
                 {data.families.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
+                <option value={ALL}>All families (stickering / batch-coding)</option>
               </select>
             </label>
             <label className={`flex flex-col gap-1 ${eyebrow}`}>Step
@@ -330,6 +341,7 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
       </div>
       <p className="mt-2 text-xs text-ink-faint">
         {draft.kind === 'routine' ? 'Prints on these people’s day sheets every week.'
+          : draft.familyId === ALL ? 'Pouch prep for every family that does this step, in one go. Fill from rhythm gives this slot the stickers / batch codes for all filling planned on or after this day (earliest first, rolls skipped), one line per product with its count, as far as these hours go. Hours are shared by the people on it.'
           : draft.how === 'hand' ? 'Hours are the slot’s total work, shared by the people on it (4 h with two people = 2 h each). Fill from rhythm puts in as many packs as fit, earliest due first; the rest shows as not filled in time.'
           : draft.how === 'small' ? 'Machine hours, shared by the people on it (two people on 6 h = 3 h each). At most the daily maximum goes on the machine; the rest needs a by-hand filling slot the same day.'
           : 'Machine hours, shared by the people on it (two people on 6 h = 3 h each). Products packed from film fill at the automatic speed, pre-made pouches at the semi-automatic speed, and each product switch costs the changeover time.'}

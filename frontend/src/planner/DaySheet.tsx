@@ -96,6 +96,16 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
                       <td className="w-9 py-1 pl-1.5 text-right font-mono text-ink-soft print:text-black">{t.hours ? fmtHours(t.hours) : ''}</td>
                     </tr>
                   ))}
+                  {(['stickering', 'batch_coding'] as const).map(st => {
+                    const lines = p.tasks.filter(t => t.step === st)
+                    return lines.length > 1 ? (
+                      <tr key={`total-${st}`} className="border-t-2 border-line">
+                        <td /><td className="py-1 font-bold">Total {STEP_LABEL[st].toLowerCase()}</td>
+                        <td className="py-1 text-right font-mono font-bold">{lines.reduce((a, t) => a + t.plannedUnits, 0).toLocaleString('en-IN')}</td>
+                        <td /><td className="py-1 text-right font-mono text-ink-soft print:text-black">{fmtHours(lines.reduce((a, t) => a + t.hours, 0))}</td>
+                      </tr>
+                    ) : null
+                  })}
                   {p.other.map(t => (
                     <tr key={t.id} className="border-t border-line-soft align-top">
                       <td className="py-1"><input type="checkbox" className="accent-accent print:hidden" checked={t.done} aria-label={`Done: ${t.task}`} onChange={e => void tickTask(t.id, e.target.checked)} />

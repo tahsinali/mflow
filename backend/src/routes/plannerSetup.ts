@@ -282,7 +282,13 @@ async function parseSlot(orgId: string, b: any): Promise<Record<string, unknown>
     if (!text(b.task, 80)) return 'invalid'
     return { weekday: b.weekday, kind: 'routine', task: b.task.trim(), assignees, hours: b.hours, familyId: null, step: null, how: 'hand' }
   }
-  if (b.kind !== 'work' || !isId(b.familyId)) return 'invalid'
+  if (b.kind !== 'work') return 'invalid'
+  // One stickering / batch-coding slot for every family at once (all its products' pouch prep in one go).
+  if (b.familyId === 'all') {
+    if (!['stickering', 'batch_coding'].includes(b.step) || (b.how ?? 'hand') !== 'hand') return 'invalid'
+    return { weekday: b.weekday, kind: 'work', familyId: 'all', step: b.step, how: 'hand', assignees, hours: b.hours, task: null }
+  }
+  if (!isId(b.familyId)) return 'invalid'
   const fam = await PlannerFamily.findOne({ orgId, _id: b.familyId }).lean() as any
   if (!fam) return 'unknown_family'
   const steps = [...(fam.steps ?? []), 'filling_casing']

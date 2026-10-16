@@ -31,6 +31,8 @@ export interface EngineOverflow { familyId: string; ourSku: string; step: Step; 
 export interface EngineResult { cells: EngineCell[]; tasks: EngineTask[]; overflow: EngineOverflow[] }
 
 const EPS = 1e-9
+// A stickering / batch-coding slot for every family at once (RhythmSlot.familyId).
+export const ALL_FAMILIES = 'all'
 
 /** The row for a pack size: exact match, else the nearest size (a missing row should not stop the plan). */
 export function rateRow(rows: RateRow[], packSizeGrams: number | null): RateRow | null {
@@ -121,30 +123,32 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
   for (const d of left) if (d.units > 0) overflow.push({ familyId: prod.get(d.ourSku)!.familyId, ourSku: d.ourSku, step: 'filling_casing', units: d.units, soKey: d.soKey, by: d.target })
 
   // ---- prep / grinding / mixing for those fills, on or before the fill day ---------------------------
-  for (const f of inp.families) {
-    for (const step of ['stickering', 'batch_coding', 'grinding', 'mixing'] as Step[]) {
-      if (!f.steps.includes(step)) continue
-      const room = new Map<string, number>()   // slot id + date → hours left
-      for (const fill of fills.filter(x => prod.get(x.ourSku)!.familyId === f.id)) {
-        const p = prod.get(fill.ourSku)!
-        if (p.onRolls && POUCH_PREP.includes(step)) continue
-        let need = fill.units
-        for (const date of inp.dates) {
-          if (date > fill.date || need <= 0) break
-          for (const slot of slotsOn(date, f.id, step)) {
-            if (need <= 0) break
-            const k = `${slot.id}|${date}`
-            const hours = room.get(k) ?? slot.hours
-            const rate = packsPerHour(step, 'hand', f, p, inp.settings)
-            const take = Math.min(need, Math.floor(hours * rate + EPS))
-            if (take <= 0) continue
-            need -= take
-            room.set(k, hours - take / rate)
-            put(fill.ourSku, step, date, take, slot.assignees)
-          }
+  // Fills are taken in date order across all families, so a shared 'All families' slot (pouch prep for every
+  // product in one go) serves the earliest fills first. A slot's hours are shared by every fill it serves.
+  const room = new Map<string, number>()   // slot id + date → hours left
+  for (const step of ['stickering', 'batch_coding', 'grinding', 'mixing'] as Step[]) {
+    const mine = fills
+      .map((fill, i) => ({ fill, i, p: prod.get(fill.ourSku)!, f: fam.get(prod.get(fill.ourSku)!.familyId)! }))
+      .filter(x => x.f.steps.includes(step) && !(x.p.onRolls && POUCH_PREP.includes(step)))
+      .sort((a, b) => a.fill.date.localeCompare(b.fill.date) || inp.families.indexOf(a.f) - inp.families.indexOf(b.f) || a.i - b.i)
+    for (const { fill, p, f } of mine) {
+      let need = fill.units
+      for (const date of inp.dates) {
+        if (date > fill.date || need <= 0) break
+        const slots = [...slotsOn(date, f.id, step), ...(POUCH_PREP.includes(step) ? slotsOn(date, ALL_FAMILIES, step) : [])]
+        for (const slot of slots) {
+          if (need <= 0) break
+          const k = `${slot.id}|${date}`
+          const hours = room.get(k) ?? slot.hours
+          const rate = packsPerHour(step, 'hand', f, p, inp.settings)
+          const take = Math.min(need, Math.floor(hours * rate + EPS))
+          if (take <= 0) continue
+          need -= take
+          room.set(k, hours - take / rate)
+          put(fill.ourSku, step, date, take, slot.assignees)
         }
-        if (need > 0) overflow.push({ familyId: f.id, ourSku: fill.ourSku, step, units: need, soKey: null, by: fill.date })
       }
+      if (need > 0) overflow.push({ familyId: f.id, ourSku: fill.ourSku, step, units: need, soKey: null, by: fill.date })
     }
   }
 

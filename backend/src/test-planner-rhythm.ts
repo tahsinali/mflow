@@ -142,3 +142,25 @@ test('hours: a machine run is shared by the people on it, changeovers too', asyn
   expect(h.people.get('m')).toEqual([3.75])              // half of it each
   expect(h.cells.get(`A|filling_casing|${WED}`)!.byPerson.get('n')).toBe(3)
 })
+
+test('an All-families stickering slot does every family\'s pouch prep, earliest fill first, and skips rolls', () => {
+  const r = fillFromRhythm(base({
+    families: [fam('B', { steps: ['stickering'] }), fam('S', { steps: ['stickering'], filling: 'hand' }), fam('F', { steps: ['stickering'] })],
+    products: [
+      { ourSku: 'PAN', familyId: 'B', packSizeGrams: 250, onRolls: false },
+      { ourSku: 'TUR', familyId: 'S', packSizeGrams: 100, onRolls: false },
+      { ourSku: 'NOI~roll', familyId: 'F', packSizeGrams: 1000, onRolls: true },
+    ],
+    slots: [
+      slot(3, 'all', 'stickering', 2, ['laxmi']),                // Wed: 2 h × 500/h = 1,000 stickers for everyone
+      slot(4, 'B', 'filling_casing', 2, ['a']), slot(4, 'S', 'filling_casing', 2, ['b']), slot(4, 'F', 'filling_casing', 2, ['c']),
+    ],
+    demand: [
+      { ourSku: 'PAN', soKey: '1', target: FRI, units: 200 }, { ourSku: 'TUR', soKey: '2', target: FRI, units: 200 },
+      { ourSku: 'NOI~roll', soKey: '3', target: FRI, units: 200 },
+    ],
+  }))
+  const st = r.cells.filter(c => c.step === 'stickering')
+  expect(st.map(c => [c.ourSku, c.date, c.plannedUnits, c.assignees])).toEqual([['PAN', WED, 200, ['laxmi']], ['TUR', WED, 200, ['laxmi']]])
+  expect(r.overflow.filter(o => o.step === 'stickering')).toEqual([])
+})
