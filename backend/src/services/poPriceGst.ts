@@ -56,7 +56,7 @@ export async function normalizeGstInclusivePrices(orgId: string, clientGstin: st
   const fixes = findGstInclusive(lines, await knownPrices(orgId, clientGstin, skus))
   if (!fixes.length) return []
   const bySku = new Map(fixes.map(f => [f.clientSku, f]))
-  for (const l of lines) { const f = bySku.get(l.clientSku); if (f && l.unitPrice === f.from) l.unitPrice = f.to }
+  for (const l of lines) { const f = bySku.get(l.clientSku); if (f && l.unitPrice === f.from) { l.unitPrice = f.to; l.gstInclusiveRead = f.from } }
   console.info('[po-price-gst] GST-inclusive prices stored ex-tax', { orgId, clientGstin, fixes })
   return fixes
 }

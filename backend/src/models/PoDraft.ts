@@ -9,6 +9,7 @@ const PoLineSchema = new mongoose.Schema({
   unitPrice: { type: Number, default: null },   // per-unit selling price from the PO (null if absent) — drives revenue analytics
   hsn: { type: String },
   gstRate: { type: Number, default: null },     // line GST rate (percent) from the PO tax columns (null if absent) — M6 tax invoice
+  gstInclusiveRead: { type: Number, default: null }, // the GST-inclusive price the PDF reader took, when services/poPriceGst stored it ex-tax instead
   // determined / editable mapping fields:
   grainVariety: { type: String, default: null },
   productLabel: { type: String },
@@ -39,6 +40,7 @@ const SourcePoSchema = new mongoose.Schema({
     unitPrice: { type: Number, default: null },
     hsn: { type: String },
     gstRate: { type: Number, default: null },
+    gstInclusiveRead: { type: Number, default: null },
   }],
 }, { _id: false })
 

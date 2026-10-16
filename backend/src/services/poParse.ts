@@ -6,7 +6,9 @@ export interface ParsedPoLine { clientSku: string; description: string; qty: num
   lineTotal?: number | null
   // Set by flagUnverifiedPrices: true when qty × unitPrice disagrees with the printed lineTotal beyond
   // tolerance → the unitPrice is suspect (likely a wrong-column read) and must not be auto-trusted.
-  priceUnverified?: boolean }
+  priceUnverified?: boolean
+  // Set by services/poPriceGst when the read price was GST-inclusive and unitPrice now holds the ex-tax one.
+  gstInclusiveRead?: number | null }
 
 // Cross-check each line's unitPrice against the PO's printed line total. A wrong-column read — the classic
 // failure where the LLM grabs an MRP/"List Price" instead of the trade rate — makes qty × unitPrice

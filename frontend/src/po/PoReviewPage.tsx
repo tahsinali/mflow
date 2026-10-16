@@ -59,6 +59,7 @@ interface Line {
   isNewSku?: boolean
   mappingStatus?: 'pending' | 'confirmed' | null   // LIVE mapping status; pending = LLM guess, unconfirmed
   skuMrp?: number | null   // joined from the per-SKU price master at read time; null = never set
+  gstInclusiveRead?: number | null   // the PDF's GST-inclusive figure, when the server stored the ex-tax price instead
 }
 
 // A line still riding an unconfirmed (LLM-proposed) SKU classification. Prefer the live mapping status;
@@ -337,7 +338,13 @@ export default function PoReviewPage() {
       {d.lines.map((l, i) => { const pending = isPending(l); return (
         <div key={i} className={`bg-surface rounded-lg p-3 shadow-sm border-l-4 ${pending ? 'border-l-warn' : 'border-l-line'}`}>
           <div className="flex justify-between items-baseline">
-            <p className="text-[11px] text-ink-faint font-mono">Line {i + 1}{typeof l.unitPrice === 'number' ? ` · ₹${l.unitPrice}/unit` : ''}</p>
+            <div>
+              <p className="text-[11px] text-ink-faint font-mono">Line {i + 1}{typeof l.unitPrice === 'number' ? ` · ₹${l.unitPrice}/unit` : ''}</p>
+              {/* hidden once someone edits the price away from the ex-tax figure */}
+              {typeof l.gstInclusiveRead === 'number' && typeof l.unitPrice === 'number' && Math.abs(l.unitPrice * (1 + (l.gstRate ?? 0) / 100) - l.gstInclusiveRead) <= 0.02 && (
+                <p className="text-[11px] text-warn">PO showed ₹{l.gstInclusiveRead} incl. GST — stored ₹{l.unitPrice} before tax</p>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               {pending && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-warn-soft text-warn">NEW · CONFIRM</span>}
               {!created && !multiPo && <button onClick={() => removeLine(i)} disabled={busy} className="text-[11px] text-ink-faint hover:text-bad disabled:opacity-40">Remove</button>}

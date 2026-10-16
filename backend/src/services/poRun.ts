@@ -30,7 +30,7 @@ export function aggregatePoLines(sourcePos: { lines: AggLine[] }[]): AggLine[] {
 
 // One member PO's RAW parsed lines, kept verbatim on sourcePos for the later dispatch split.
 export function rawLine(l: any) {
-  return { clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null }
+  return { clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null, gstInclusiveRead: l.gstInclusiveRead ?? null }
 }
 
 // The run's display name: every member PO number joined ("PO-A + PO-B + PO-C"). A run-of-one keeps its
@@ -59,6 +59,7 @@ export async function determineLines(orgId: string, clientGstin: string, clientN
       const { mapping, isNew } = await determineLine(orgId, clientGstin, clientName, l.clientSku, l.description ?? '')
       lines[i] = {
         clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null,
+        gstInclusiveRead: l.gstInclusiveRead ?? null,
         grainVariety: mapping.get('grainVariety'),
         productLabel: mapping.get('productLabel'),
         packSizeGrams: mapping.get('packSizeGrams'),

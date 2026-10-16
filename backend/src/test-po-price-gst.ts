@@ -42,3 +42,18 @@ test('falls back to the SKU master nlc, and never crosses to another client', as
   await normalizeGstInclusivePrices(ORG, '29OTHERCLIENT1Z1', other)
   expect(other[0].unitPrice).toBe(111.75)
 })
+
+test('records the inclusive figure it replaced, and it survives onto the stored draft lines', async () => {
+  const { rawLine } = await import('./services/poRun')
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GST, clientName: 'Hyperpure', clientSku: '10223805', productLabel: 'Sharbati', nlc: 68.57, status: 'confirmed' })
+  const lines: any[] = [ln('10223805', 72), ln('10322830', 49.29)]
+  await normalizeGstInclusivePrices(ORG, GST, lines)
+  const raw = lines.map(rawLine)
+  expect(raw[0]).toMatchObject({ unitPrice: 68.57, gstInclusiveRead: 72 })
+  expect(raw[1]).toMatchObject({ unitPrice: 49.29, gstInclusiveRead: null })
+  const d = await PoDraft.create({ orgId: ORG, clientGstin: GST, clientName: 'Hyperpure', status: 'review', createdBy: 'test',
+    lines: raw.map(r => ({ ...r })), sourcePos: [{ poNumber: 'P2', clientGstin: GST, lines: raw }] })
+  const back = await PoDraft.findById(d._id).lean() as any
+  expect(back.lines[0].gstInclusiveRead).toBe(72)
+  expect(back.sourcePos[0].lines[0].gstInclusiveRead).toBe(72)
+})
