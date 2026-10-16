@@ -152,10 +152,12 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     } else if (mod && k === 'v') { e.preventDefault(); void paste() }
     else if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); void undo() }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) { e.preventDefault(); void del() }
+    else if (e.key === 'Enter' && selected.size === 1) { e.preventDefault(); const one = data.rhythm.find(x => selected.has(x.id)); if (one) openEdit(one) }
     else if (e.key === 'Escape') { setSelected(new Set()); setTarget(null) }
   }
   useEffect(() => { const h = (e: KeyboardEvent) => keys.current(e); document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h) }, [])
 
+  const openEdit = (s: RhythmSlot) => { setSelected(new Set([s.id])); setDraft({ ...s, team: fam(s.familyId)?.teamId ?? null }) }
   const clickSlot = (s: RhythmSlot, e: React.MouseEvent) => {
     setTarget(s.weekday)
     if (e.shiftKey || e.metaKey || e.ctrlKey) setSelected(x => { const n = new Set(x); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n })
@@ -174,12 +176,14 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     for (const s of data.rhythm) if (s.weekday === weekday) for (const a of s.assignees) by.set(a, (by.get(a) ?? 0) + (s.how === 'hand' ? s.hours : s.hours / s.assignees.length))
     return [...by].sort((a, b) => personName(a[0], names).localeCompare(personName(b[0], names)))
   }
-  const SlotButton = ({ s }: { s: RhythmSlot }) => {
+  // A render function, not a component: a component defined in here would be a new type every render, so the
+  // first click (which selects) would replace the element and the second click could never make a double-click.
+  const slotButton = (s: RhythmSlot) => {
     const c = s.kind === 'work' ? colorOf(s.familyId) : null
     const on = selected.has(s.id) || draft?.id === s.id
     const faded = focusFam !== null && s.familyId !== focusFam
     return (
-    <button type="button" onClick={e => clickSlot(s, e)} onDoubleClick={() => setDraft({ ...s, team: fam(s.familyId)?.teamId ?? null })}
+    <button key={s.id} type="button" onClick={e => clickSlot(s, e)} onDoubleClick={() => openEdit(s)}
       aria-pressed={selected.has(s.id)} title="Click to select · double-click to edit"
       style={c && !on ? { borderLeftColor: c, background: `color-mix(in srgb, ${c} 11%, var(--color-surface-solid))` } : c ? { borderLeftColor: c } : undefined}
       className={`flex w-full select-none flex-col items-start gap-0.5 rounded-xl border px-2 py-1.5 text-left text-xs transition-opacity hover:border-accent ${c ? 'border-l-4' : ''} ${s.kind === 'routine' ? 'border-dashed' : ''} ${on ? 'border-accent bg-accent-soft outline-2 outline-accent' : 'border-line bg-surface-solid'} ${faded ? 'opacity-25' : ''}`}>
@@ -208,7 +212,16 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
           {focusFam && <button type="button" className="text-xs font-bold text-accent-ink underline" onClick={() => setFocusFam(null)}>Show all</button>}
         </div>
       )}
-      <p className="text-xs text-ink-faint">Click a slot to select it (Shift / Cmd-click for more) · double-click to edit · <b>Ctrl/Cmd+C</b> to copy, click a day, <b>Ctrl/Cmd+V</b> to paste · <b>Delete</b> removes · <b>Ctrl/Cmd+Z</b> undoes.</p>
+      {selected.size > 0 && !draft && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-bold">{selected.size} selected</span>
+          {selected.size === 1 && <button type="button" className={btnPrimary} onClick={() => { const one = data.rhythm.find(x => selected.has(x.id)); if (one) openEdit(one) }}>Edit</button>}
+          <button type="button" className={btn} onClick={() => { clip.current = data.rhythm.filter(x => selected.has(x.id)).map(bodyOf); setToast(`Copied ${selected.size} slot${selected.size === 1 ? '' : 's'} · click a day, then Ctrl/Cmd+V`) }}>Copy</button>
+          <button type="button" className={`${btn} text-bad`} onClick={() => void del()}>Remove</button>
+          <button type="button" className={btn} onClick={() => setSelected(new Set())}>Done</button>
+        </div>
+      )}
+      <p className="text-xs text-ink-faint">Click a slot to select it (Shift / Cmd-click for more) · double-click or Enter to edit · <b>Ctrl/Cmd+C</b> to copy, click a day, <b>Ctrl/Cmd+V</b> to paste · <b>Delete</b> removes · <b>Ctrl/Cmd+Z</b> undoes.</p>
       <div className="overflow-x-auto rounded-2xl border border-line bg-surface p-3 backdrop-blur-lg">
         <div className="grid min-w-[1050px] grid-cols-7 gap-2">
           {DAY_ORDER.map(wd => (
@@ -225,13 +238,13 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
                 return (
                   <div key={String(l.id)} data-day="1" className="flex flex-col gap-1">
                     <span data-day="1" className={eyebrow}>{l.name}{allOff ? ' · everyone off' : ''}</span>
-                    {slots.map(s => <SlotButton key={s.id} s={s} />)}
+                    {slots.map(slotButton)}
                     {famsOf(l.id).length > 0 && <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink" onClick={() => startWork(wd, l.id)}>+ slot</button>}
                   </div>
                 )
               })}
               <span data-day="1" className={eyebrow}>Routine</span>
-              {data.rhythm.filter(s => s.kind === 'routine' && s.weekday === wd).map(s => <SlotButton key={s.id} s={s} />)}
+              {data.rhythm.filter(s => s.kind === 'routine' && s.weekday === wd).map(slotButton)}
               <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
                 onClick={() => setDraft({ weekday: wd, kind: 'routine', team: null, familyId: null, step: null, how: 'hand', task: '', assignees: [], hours: 1 })}>+ routine task</button>
               <div data-day="1" className="mt-1 flex flex-col gap-0.5 border-t border-line pt-1.5 text-[11px]">
