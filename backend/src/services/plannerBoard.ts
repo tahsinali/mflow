@@ -32,7 +32,7 @@ export interface PrepShortDto { ourSku: string; displayName: string; familyId: s
 export interface PlannerResponse {
   today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRowDto[]; lastWeekHasPlan: boolean
   families: Pick<FamilyCfg, 'id' | 'name' | 'teamId' | 'filling' | 'steps' | 'buyers'>[]; teams: TeamCfg[]
-  buffer: { teamId: string | null; weekday: number; hours: number }; hasRhythm: boolean
+  buffers: { teamId: string; weekday: number; hours: number }[]; hasRhythm: boolean
   hours: { people: PersonHoursDto[]; ffs: { hours: number[]; runs: number[]; changeovers: number[] }; small: { hours: number[]; units: number[]; dailyMax: number } }
   tasks: TaskDto[]; short: ShortDto[]; prepShort: PrepShortDto[]
 }
@@ -165,7 +165,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   return {
     today, start: from, dates, people, guests, products: rows, lastWeekHasPlan: !!lastWeek,
     families: cfg.families.map(f => ({ id: f.id, name: f.name, teamId: f.teamId, filling: f.filling, steps: f.steps, buyers: f.buyers })),
-    teams: cfg.teams, buffer: cfg.settings.buffer, hasRhythm: (slots as any[]).length > 0,
+    teams: cfg.teams, buffers: cfg.teams.filter(t => t.buffer).map(t => ({ teamId: t.id, ...t.buffer! })), hasRhythm: (slots as any[]).length > 0,
     hours: { people: hoursPeople, ffs: hrs.ffs, small: { ...hrs.small, dailyMax: cfg.settings.small.dailyMax } },
     tasks: (tasks as any[]).map(t => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, fromRhythm: t.source === 'rhythm', done: !!t.done })),
     short,

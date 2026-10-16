@@ -40,7 +40,7 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
   ].filter(g => g.ids.length)
   const capOf = (id: string, d: string) => data.hours.people.find(p => p.id === id)?.cap[data.dates.indexOf(d)] ?? 8
   const hoursOf = (id: string, d: string) => data.hours.people.find(p => p.id === id)?.hours[data.dates.indexOf(d)] ?? 0
-  const isBuffer = (teamId: string | null, d: string) => !!teamId && data.buffer.teamId === teamId && data.buffer.weekday === new Date(`${d}T00:00:00Z`).getUTCDay()
+  const bufferOf = (teamId: string | null, d: string) => data.buffers.find(b => b.teamId === teamId && b.weekday === new Date(`${d}T00:00:00Z`).getUTCDay())
 
   const run = async (key: string, fn: () => Promise<void>) => { setBusy(key); try { await fn() } finally { setBusy(null) } }
   const setWork = (l: Extract<Line, { kind: 'work' }>, doneUnits: number) => run(l.key, async () => {
@@ -129,7 +129,7 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
                                 </div>
                               )
                             })}
-                            {isBuffer(g.id, d) && <span className="rounded-md border border-dashed border-line px-1 text-[10px] text-ink-soft print:border-neutral-500 print:text-black">+ {fmtHours(data.buffer.hours)} h buffer: ask the supervisor</span>}
+                            {bufferOf(g.id, d) && <span className="rounded-md border border-dashed border-line px-1 text-[10px] text-ink-soft print:border-neutral-500 print:text-black">+ {fmtHours(bufferOf(g.id, d)!.hours)} h buffer: ask the supervisor</span>}
                             {ls.length > 0 && (
                               <div className="flex items-center justify-between gap-1 text-[10px] text-ink-faint print:text-neutral-600">
                                 <span>~{fmtHours(hoursOf(id, d))} h{d <= data.today ? ` · ${open ? `${open} not counted` : 'all counted'}` : ''}</span>

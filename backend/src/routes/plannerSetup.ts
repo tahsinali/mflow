@@ -143,18 +143,29 @@ router.put('/products/:ourSku/family', requireAuth, async (req, res) => {
 })
 
 // ---- teams ---------------------------------------------------------------------------------------------
+// Buffers live on teams now. Once any team is saved, the old single org-wide buffer (which the config still
+// lends to its team until then) is retired, so clearing a team's buffer really clears it.
+async function dropLegacyBuffer(orgId: string) {
+  await plannerSettings(orgId)
+  await PlannerSettings.updateOne({ orgId, 'buffer.teamId': { $ne: null } }, { $set: { 'buffer.teamId': null } })
+}
 function parseTeam(b: any): Record<string, unknown> | null {
   if (!b || typeof b !== 'object' || !text(b.name, 40)) return null
   const members = people(b.members)
   if (!members) return null
   if (!Array.isArray(b.hours) || b.hours.length !== 7 || !b.hours.every((h: unknown) => num(h, 0, 24))) return null
-  return { name: b.name.trim(), members, hours: b.hours, ...(num(b.sort, -1000, 1000) ? { sort: b.sort } : {}) }
+  let buffer: { weekday: number | null; hours: number } = { weekday: null, hours: 0 }
+  if (b.buffer != null) {
+    if (!Number.isInteger(b.buffer.weekday) || !num(b.buffer.weekday, 0, 6) || !num(b.buffer.hours, 0, 24)) return null
+    buffer = { weekday: b.buffer.weekday, hours: b.buffer.hours }
+  }
+  return { name: b.name.trim(), members, hours: b.hours, buffer, ...(num(b.sort, -1000, 1000) ? { sort: b.sort } : {}) }
 }
 router.post('/teams', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const t = parseTeam(req.body)
   if (!t) return res.status(400).json({ error: 'invalid_value' })
-  try { res.json(teamDto(await PlannerTeam.create({ ...t, orgId: res.locals.orgId }))) }
+  try { const doc = await PlannerTeam.create({ ...t, orgId: res.locals.orgId }); await dropLegacyBuffer(res.locals.orgId); res.json(teamDto(doc)) }
   catch (err: any) {
     if (err?.code === 11000) return res.status(409).json({ error: 'duplicate_name' })
     console.error('[planner] team create failed', err); res.status(500).json({ error: 'planner_setup_failed' })
@@ -167,6 +178,7 @@ router.put('/teams/:id', requireAuth, async (req, res) => {
   try {
     const doc = await PlannerTeam.findOneAndUpdate({ orgId: res.locals.orgId, _id: req.params.id }, { $set: t }, { new: true }).lean()
     if (!doc) return res.status(404).json({ error: 'not_found' })
+    await dropLegacyBuffer(res.locals.orgId)
     res.json(teamDto(doc))
   } catch (err: any) {
     if (err?.code === 11000) return res.status(409).json({ error: 'duplicate_name' })
@@ -194,17 +206,14 @@ router.put('/settings', requireAuth, async (req, res) => {
     Array.isArray(ffsRows) && ffsRows.length <= 20 && ffsRows.every((r: any) => num(r?.packSizeGrams, 1, 100_000) && num(r?.roll, 1, 100_000) && num(r?.pouch, 1, 100_000)) &&
     num(b.ffs?.changeoverHours, 0, 8) &&
     Array.isArray(smallRows) && smallRows.length <= 20 && smallRows.every((r: any) => num(r?.packSizeGrams, 1, 100_000) && num(r?.rate, 1, 100_000)) &&
-    num(b.small?.dailyMax, 0, 1_000_000) &&
-    (b.buffer?.teamId === null || isId(b.buffer?.teamId)) && Number.isInteger(b.buffer?.weekday) && num(b.buffer?.weekday, 0, 6) && num(b.buffer?.hours, 0, 24)
+    num(b.small?.dailyMax, 0, 1_000_000)
   if (!ok) return res.status(400).json({ error: 'invalid_value' })
   const orgId = res.locals.orgId as string
   try {
-    if (!(await teamOk(orgId, b.buffer.teamId))) return res.status(400).json({ error: 'unknown_team' })
     await plannerSettings(orgId)
     const doc = await PlannerSettings.findOneAndUpdate({ orgId }, { $set: {
       ffs: { rates: ffsRows.map((r: any) => ({ packSizeGrams: r.packSizeGrams, roll: r.roll, pouch: r.pouch })), changeoverHours: b.ffs.changeoverHours },
       small: { rates: smallRows.map((r: any) => ({ packSizeGrams: r.packSizeGrams, rate: r.rate })), dailyMax: b.small.dailyMax },
-      buffer: { teamId: b.buffer.teamId, weekday: b.buffer.weekday, hours: b.buffer.hours },
     } }, { new: true }).lean()
     res.json(settingsDto(doc))
   } catch (err) { console.error('[planner] settings save failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }

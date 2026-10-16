@@ -411,7 +411,7 @@ export default function TaskPlannerPage() {
           <div className="mb-3"><OverflowPanel data={data} /></div>
           <PlanGrid
             rows={rows} dates={data.dates} today={data.today} people={data.people}
-            families={data.families} start={data.start} tasks={data.tasks} hours={data.hours} teams={data.teams} buffer={data.buffer} onMaterial={onMaterial} onTaskOpen={onTaskOpen}
+            families={data.families} start={data.start} tasks={data.tasks} hours={data.hours} teams={data.teams} buffers={data.buffers} onMaterial={onMaterial} onTaskOpen={onTaskOpen}
             isOpen={isOpen} condensed={condensed} pulse={null} selected={selected}
             onToggleOpen={onToggleOpen}
             onToggleStep={onToggleStep}

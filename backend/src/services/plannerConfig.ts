@@ -11,7 +11,7 @@ export interface FamilyCfg {
   rates: { stickering: number; batch_coding: number; grinding: number; mixing: number; hand_filling: number }
   buyers: { raw: string | null; pack: string | null }; sort: number
 }
-export interface TeamCfg { id: string; name: string; members: string[]; hours: number[]; sort: number }
+export interface TeamCfg { id: string; name: string; members: string[]; hours: number[]; buffer: { weekday: number; hours: number } | null; sort: number }
 export interface RateRow { packSizeGrams: number; roll?: number; pouch?: number; rate?: number }
 export interface SettingsCfg {
   ffs: { rates: RateRow[]; changeoverHours: number }
@@ -25,7 +25,8 @@ export const familyDto = (f: any): FamilyCfg => ({
   rates: { stickering: f.rates?.stickering ?? 500, batch_coding: f.rates?.batch_coding ?? 800, grinding: f.rates?.grinding ?? 200, mixing: f.rates?.mixing ?? 200, hand_filling: f.rates?.hand_filling ?? 120 },
   buyers: { raw: f.buyers?.raw ?? null, pack: f.buyers?.pack ?? null }, sort: f.sort ?? 0,
 })
-export const teamDto = (t: any): TeamCfg => ({ id: String(t._id), name: t.name, members: t.members ?? [], hours: t.hours ?? [0, 8, 8, 8, 8, 8, 8], sort: t.sort ?? 0 })
+export const teamDto = (t: any): TeamCfg => ({ id: String(t._id), name: t.name, members: t.members ?? [], hours: t.hours ?? [0, 8, 8, 8, 8, 8, 8],
+  buffer: t.buffer?.weekday != null && t.buffer?.hours > 0 ? { weekday: t.buffer.weekday, hours: t.buffer.hours } : null, sort: t.sort ?? 0 })
 const rateRows = (rs: any[] | undefined): RateRow[] => (rs ?? []).map(r => ({ packSizeGrams: r.packSizeGrams, roll: r.roll ?? undefined, pouch: r.pouch ?? undefined, rate: r.rate ?? undefined }))
 export const settingsDto = (s: any): SettingsCfg => ({
   ffs: { rates: rateRows(s.ffs?.rates), changeoverHours: s.ffs?.changeoverHours ?? 0.5 },
@@ -44,7 +45,11 @@ export async function loadPlannerConfig(orgId: string): Promise<PlannerConfig> {
     PlannerTeam.find({ orgId }).sort({ sort: 1, name: 1 }).lean(),
     plannerSettings(orgId),
   ])
-  return { families: families.map(familyDto), teams: teams.map(teamDto), settings: settingsDto(settings) }
+  const cfg = { families: families.map(familyDto), teams: teams.map(teamDto), settings: settingsDto(settings) }
+  // The buffer used to be one org setting (one team). Until a team is saved with its own, that team keeps it.
+  const legacy = cfg.settings.buffer
+  for (const t of cfg.teams) if (legacy.teamId === t.id && !t.buffer && legacy.hours > 0) t.buffer = { weekday: legacy.weekday, hours: legacy.hours }
+  return cfg
 }
 
 // ---- working hours from HR (Tahsin 2026-10-16: "different people work for different hours") ----------------

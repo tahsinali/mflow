@@ -25,14 +25,14 @@ export interface PlannerRow {
 export interface Person { userId: string; name: string }
 export type Filling = 'hand' | 'ffs' | 'small'
 export interface FamilyLite { id: string; name: string; teamId: string | null; filling: Filling; steps: Step[]; buyers: { raw: string | null; pack: string | null } }
-export interface Team { id: string; name: string; members: string[]; hours: number[]; sort: number }
+export interface Team { id: string; name: string; members: string[]; hours: number[]; buffer: { weekday: number; hours: number } | null; sort: number }
 export interface PlanTask { id: string; date: string; kind: 'routine' | 'order'; task: string; assignees: string[]; hours: number; familyId: string | null; material: 'raw' | 'pack' | null; neededBy: string | null; forStart: string | null; fromRhythm: boolean; done: boolean }
 export interface PersonHours { id: string; hours: number[]; cap: number[]; teamId: string | null }
 export interface PrepShort { ourSku: string; displayName: string; familyId: string | null; step: Step; units: number; by: string }
 export interface Short { ourSku: string; displayName: string; familyId: string | null; target: string; units: number; brand: string; poNumbers: string[] }
 export interface PlannerResponse {
   today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRow[]; lastWeekHasPlan: boolean
-  families: FamilyLite[]; teams: Team[]; buffer: { teamId: string | null; weekday: number; hours: number }; hasRhythm: boolean
+  families: FamilyLite[]; teams: Team[]; buffers: { teamId: string; weekday: number; hours: number }[]; hasRhythm: boolean
   hours: { people: PersonHours[]; ffs: { hours: number[]; runs: number[]; changeovers: number[] }; small: { hours: number[]; units: number[]; dailyMax: number } }
   tasks: PlanTask[]; short: Short[]; prepShort: PrepShort[]
 }

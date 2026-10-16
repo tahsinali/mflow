@@ -124,3 +124,17 @@ test('routes: role gates, allowlists, roll twin follows its family, machine must
   await sup.post(`/api/planner/families/${famId}/material`).send({ material: 'pack', start: THU, on: false })
   expect(await PlanTask.countDocuments({ orgId: ORG, kind: 'order' })).toBe(0)
 })
+
+test('buffers are per team; the old org-wide buffer carries to its team until a team is saved', async () => {
+  await seed()
+  const sup = as({ roles: ['supervisor'], orgId: ORG, uid: 'sup' })
+  const [flours] = await PlannerTeam.find({ orgId: ORG }).lean() as any[]
+  const PlannerSettings = (await import('./models/PlannerSettings')).default
+  await PlannerSettings.updateOne({ orgId: ORG }, { $set: { buffer: { teamId: String(flours._id), weekday: 2, hours: 4 } } }, { upsert: true })
+  expect((await buildPlanner(ORG, THU, NOW)).buffers).toEqual([{ teamId: String(flours._id), weekday: 2, hours: 4 }])
+  const small = await sup.post('/api/planner/teams').send({ name: 'Small', members: [], hours: [0, 8, 8, 8, 8, 8, 8], buffer: { weekday: 6, hours: 3 } })
+  expect(small.status).toBe(200)
+  // Saving a team retires the old single buffer: only teams' own buffers count now.
+  expect((await buildPlanner(ORG, THU, NOW)).buffers).toEqual([{ teamId: small.body.id, weekday: 6, hours: 3 }])
+  expect((await sup.post('/api/planner/teams').send({ name: 'Bad', members: [], hours: [0, 8, 8, 8, 8, 8, 8], buffer: { weekday: 9, hours: 3 } })).status).toBe(400)
+})

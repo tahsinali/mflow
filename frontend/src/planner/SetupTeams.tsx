@@ -7,7 +7,7 @@ import { btn, btnPrimary, eyebrow, field } from './ui'
 
 type Run = (fn: () => Promise<unknown>) => Promise<boolean>
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
-const blank = (): Omit<Team, 'id'> & { id?: string } => ({ name: '', members: [], hours: [0, 8, 8, 8, 8, 8, 8], sort: 0 })
+const blank = (): Omit<Team, 'id'> & { id?: string } => ({ name: '', members: [], hours: [0, 8, 8, 8, 8, 8, 8], buffer: null, sort: 0 })
 
 // Crews: who is in each, and the hours used for people NOT in MFlow (employees' hours come from HR: their
 // own shift length and weekly off day).
@@ -16,7 +16,7 @@ export default function SetupTeams({ data, run }: { data: SetupResponse; run: Ru
   const [draft, setDraft] = useState<(Omit<Team, 'id'> & { id?: string }) | null>(null)
   const save = async () => {
     if (!draft) return
-    const body = { name: draft.name, members: draft.members, hours: draft.hours, sort: draft.sort }
+    const body = { name: draft.name, members: draft.members, hours: draft.hours, buffer: draft.buffer, sort: draft.sort }
     if (await run(() => (draft.id ? apiPut(`/planner/teams/${draft.id}`, body) : apiPost('/planner/teams', body)))) setDraft(null)
   }
   // An employee's own hours from HR (shift length + weekly off day); others use the team's hours below.
@@ -39,6 +39,7 @@ export default function SetupTeams({ data, run }: { data: SetupResponse; run: Ru
                 {t.members.map(m => <li key={m}><b>{personName(m, names)}</b> <span className="text-xs text-ink-soft">· {hoursText(m)}</span></li>)}
               </ul>
             ) : <p className="text-sm text-ink-faint">Nobody yet</p>}
+            <p className="mt-1.5 text-xs text-ink-soft"><span className="font-bold">Buffer:</span> {t.buffer ? `${WEEKDAY[t.buffer.weekday]}, ${t.buffer.hours} h kept free` : 'none'}</p>
             {t.members.some(m => isGuest(m) || !data.hr[m]) && (
               <p className="mt-1.5 text-xs text-ink-soft"><span className="font-bold">People not in MFlow / without HR hours:</span> {DAY_ORDER.map(d => `${WEEKDAY[d]} ${t.hours[d] ? `${t.hours[d]} h` : 'off'}`).join(' · ')}</p>
             )}
@@ -58,6 +59,22 @@ export default function SetupTeams({ data, run }: { data: SetupResponse; run: Ru
           </label>
           <div className="flex max-w-xl flex-col gap-1.5"><span className={eyebrow}>Members</span>
             <PersonPicker people={data.people} guests={data.guests} value={draft.members} onChange={m => setDraft({ ...draft, members: m })} />
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className={`flex flex-col gap-1 ${eyebrow}`}>Buffer day
+              <select className={field} value={draft.buffer ? draft.buffer.weekday : ''}
+                onChange={e => setDraft({ ...draft, buffer: e.target.value === '' ? null : { weekday: Number(e.target.value), hours: draft.buffer?.hours || 4 } })}>
+                <option value="">No buffer</option>
+                {DAY_ORDER.map(d => <option key={d} value={d}>{WEEKDAY[d]}</option>)}
+              </select>
+            </label>
+            {draft.buffer && (
+              <label className={`flex flex-col gap-1 ${eyebrow}`}>Hours kept free
+                <input type="number" min={0.5} max={24} step={0.5} className={`${field} w-20`} value={draft.buffer.hours}
+                  onChange={e => setDraft({ ...draft, buffer: { ...draft.buffer!, hours: Math.max(0.5, Math.min(24, Number(e.target.value) || 0.5)) } })} />
+              </label>
+            )}
+            <span className="pb-1 text-xs text-ink-faint">Hours of the team’s day left empty for overflow and catch-up.</span>
           </div>
           <div className="flex flex-col gap-1.5"><span className={eyebrow}>Hours for people not in MFlow (0 = off)</span>
             <div className="flex flex-wrap gap-2">

@@ -39,7 +39,7 @@ export default function RhythmPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/task-planner" className={btn}>← Back to the plan</Link>
-          <SegmentedControl options={[{ value: 'rhythm', label: 'Rhythm' }, { value: 'families', label: 'Families' }, { value: 'teams', label: 'Teams' }, { value: 'machines', label: 'Machines & buffer' }]}
+          <SegmentedControl options={[{ value: 'rhythm', label: 'Rhythm' }, { value: 'families', label: 'Families' }, { value: 'teams', label: 'Teams' }, { value: 'machines', label: 'Machines' }]}
             value={tab} onChange={setTab} />
         </div>
       </header>

@@ -24,7 +24,7 @@ export interface PlanGridProps {
   tasks?: PlannerResponse['tasks']
   hours?: PlannerResponse['hours']
   teams?: PlannerResponse['teams']
-  buffer?: PlannerResponse['buffer']
+  buffers?: PlannerResponse['buffers']
   onMaterial?: (familyId: string, material: 'raw' | 'pack', on: boolean) => void
   onTaskOpen?: (date: string, task: PlannerResponse['tasks'][number] | null) => void
 }
@@ -87,7 +87,7 @@ function PlanGrid(p: PlanGridProps) {
           ]
         })}
         {p.tasks && (p.onTaskOpen || p.tasks.length > 0) && <TasksBody tasks={p.tasks} days={days} today={p.today} who={who} condensed={p.condensed} onOpen={p.onTaskOpen} />}
-        {p.hours && !p.condensed && <HoursBody hours={p.hours} teams={p.teams ?? []} buffer={p.buffer} families={p.families ?? []} dates={p.dates} days={days} today={p.today} who={who} />}
+        {p.hours && !p.condensed && <HoursBody hours={p.hours} teams={p.teams ?? []} buffers={p.buffers ?? []} families={p.families ?? []} dates={p.dates} days={days} today={p.today} who={who} />}
         {!p.rows.length && (
           <tbody><tr><td colSpan={days.length + 1} className="p-6 text-ink-soft">No products match.</td></tr></tbody>
         )}
@@ -288,8 +288,8 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
 }
 
 // Hours per person (by team) and per machine, under the grid in the same day columns.
-function HoursBody({ hours, teams, buffer, families, dates, days, today, who }: {
-  hours: PlannerResponse['hours']; teams: PlannerResponse['teams']; buffer?: PlannerResponse['buffer']; families: FamilyLite[]
+function HoursBody({ hours, teams, buffers, families, dates, days, today, who }: {
+  hours: PlannerResponse['hours']; teams: PlannerResponse['teams']; buffers: PlannerResponse['buffers']; families: FamilyLite[]
   dates: string[]; days: string[]; today: string; who: (u: string) => string
 }) {
   const at = (arr: number[], d: string) => arr[dates.indexOf(d)] ?? 0
@@ -338,7 +338,7 @@ function HoursBody({ hours, teams, buffer, families, dates, days, today, who }: 
           <tr key={`h-${g.id}`}><td className={`sticky left-0 z-10 border-r border-t-2 border-line bg-surface-solid px-3 py-2 ${eyebrow}`}>Hours · {g.name}</td>
             {days.map(d => (
               <td key={d} className={`border-r border-t-2 border-line bg-surface-solid px-2 text-[10px] font-bold text-accent-ink ${d === today ? todayBg : ''}`}>
-                {buffer && buffer.teamId === g.id && g.id !== null && buffer.weekday === weekday(d) ? `+ ${fmtHours(buffer.hours)} h buffer, kept free` : ''}
+                {(b => (b ? `+ ${fmtHours(b.hours)} h buffer, kept free` : ''))(buffers.find(x => x.teamId === g.id && x.weekday === weekday(d)))}
               </td>
             ))}</tr>,
           ...ppl.map(p => (

@@ -29,7 +29,7 @@ test('withPatches: shows an edit at once and leaves other products untouched', (
     steps: [{ step: 'dispatch' as const, on: true, short: false, behindUnits: 0, missingActuals: 0, cells }],
   })
   const data: PlannerResponse = { today: '2026-10-15', start: '2026-10-15', dates: [], people: [], guests: [], lastWeekHasPlan: false, products: [row('A'), row('B')],
-    families: [], teams: [], buffer: { teamId: null, weekday: 2, hours: 4 }, hasRhythm: false,
+    families: [], teams: [], buffers: [], hasRhythm: false,
     hours: { people: [], ffs: { hours: [], runs: [], changeovers: [] }, small: { hours: [], units: [], dailyMax: 0 } }, tasks: [], short: [], prepShort: [] }
   const next = withPatches(data, [
     { ourSku: 'A', step: 'dispatch', date: '2026-10-15', assignees: ['u2', 'u1'], addAssignees: true },
