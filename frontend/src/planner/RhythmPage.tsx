@@ -53,7 +53,7 @@ export default function RhythmPage() {
         </p>
       )}
       {tab === 'rhythm' && <RhythmTab data={data} run={run} />}
-      {tab === 'families' && <SetupFamilies data={data} run={run} />}
+      {tab === 'families' && <SetupFamilies data={data} run={run} onMachines={() => setTab('machines')} />}
       {tab === 'teams' && <SetupTeams data={data} run={run} />}
       {tab === 'machines' && <SetupMachines data={data} run={run} />}
     </div>

@@ -10,12 +10,12 @@ type Draft = Omit<Family, 'id'> & { id?: string }
 const blank = (): Draft => ({ name: '', teamId: null, steps: [], filling: 'hand', buyers: { raw: null, pack: null }, sort: 0,
   rates: { stickering: 500, batch_coding: 800, grinding: 200, mixing: 200, hand_filling: 120 } })
 const RATE_LABEL: [keyof Family['rates'], string][] = [
-  ['stickering', 'Stickering, packs/h'], ['batch_coding', 'Batch-coding, packs/h'], ['grinding', 'Grinding, kg/h'], ['mixing', 'Mixing, kg/h'], ['hand_filling', 'Filling by hand, packs/h'],
+  ['stickering', 'Stickering, packs/h'], ['batch_coding', 'Batch-coding, packs/h'], ['grinding', 'Grinding, kg/h'], ['mixing', 'Mixing, kg/h'], ['hand_filling', 'Filling by hand, pouches/h'],
 ]
 
 // Families: products planned together — one team, the same steps, filled the same way, at the same speeds —
 // and which products belong to each. A product's rolls version follows it automatically.
-export default function SetupFamilies({ data, run }: { data: SetupResponse; run: Run }) {
+export default function SetupFamilies({ data, run, onMachines }: { data: SetupResponse; run: Run; onMachines: () => void }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const [draft, setDraft] = useState<Draft | null>(null)
   const [q, setQ] = useState('')
@@ -84,7 +84,23 @@ export default function SetupFamilies({ data, run }: { data: SetupResponse; run:
             </div>
             <span className="text-[11px] text-ink-faint">Stickering and batch-coding are done on empty pouches, so products packed from rolls skip them.</span>
           </div>
-          <div className="flex flex-col gap-1.5"><span className={eyebrow}>Speeds, one person</span>
+          <div className="flex flex-col gap-1.5"><span className={eyebrow}>Speeds</span>
+            {draft.filling !== 'hand' && (() => {
+              const g = (n: number) => (n >= 1000 ? `${n / 1000} kg` : `${n} g`)
+              const speeds = draft.filling === 'ffs'
+                ? data.settings.ffs.rates.map(r => `${g(r.packSizeGrams)}: ${r.roll ?? '—'} from film / ${r.pouch ?? '—'} pre-made`)
+                : data.settings.small.rates.map(r => `${g(r.packSizeGrams)}: ${r.rate ?? '—'}`)
+              return (
+                <div className="rounded-xl border border-line bg-surface-alt px-3 py-2 text-xs">
+                  <b>{draft.filling === 'ffs' ? 'FFS' : 'Small machine'} filling speed</b>, pouches per hour by pack size: {speeds.join(' · ') || 'not set'}
+                  {draft.filling === 'small' ? ` · at most ${data.settings.small.dailyMax.toLocaleString('en-IN')} a day` : ''}.{' '}
+                  It is one machine shared by every family that uses it, so it is set on{' '}
+                  <button type="button" className="font-bold text-accent-ink underline" onClick={onMachines}>the Machines tab</button>.
+                  {draft.filling === 'small' ? ' Filling by hand below is for what goes over the daily maximum.' : ' Filling by hand below is only used if you add a by-hand filling slot.'}
+                </div>
+              )
+            })()}
+            <span className="text-[11px] text-ink-faint">People, each:</span>
             <div className="flex flex-wrap gap-3">
               {RATE_LABEL.map(([k, l]) => (
                 <label key={k} className="flex flex-col gap-1 text-xs font-bold text-ink-soft">{l}
