@@ -151,7 +151,7 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
                       </div>
                     )}
                   </td>
-                  <td className="pr-2 text-xs text-ink-faint">{p.packSizeGrams ? `${p.packSizeGrams >= 1000 ? `${p.packSizeGrams / 1000} kg` : `${p.packSizeGrams} g`}` : ''}</td>
+                  <td className="whitespace-nowrap pr-2 text-xs text-ink-faint">{p.packSizeGrams ? `${p.packSizeGrams >= 1000 ? `${p.packSizeGrams / 1000} kg` : `${p.packSizeGrams} g`}` : ''}</td>
                   <td className="py-1 text-right">
                     <select className={field} aria-label={`Family of ${p.displayName}`} value={p.familyId ?? ''}
                       onChange={e => void run(() => apiPut(`/planner/products/${encodeURIComponent(p.ourSku)}/family`, { familyId: e.target.value || null }))}>
