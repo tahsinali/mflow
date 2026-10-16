@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { apiDelete, apiPost, apiPut } from '../api/client'
 import { WEEKDAY, type SetupResponse, type Team } from './types'
-import { personName } from './view'
+import { isGuest, personName } from './view'
 import PersonPicker from './PersonPicker'
 import { btn, btnPrimary, eyebrow, field } from './ui'
 
@@ -19,6 +19,13 @@ export default function SetupTeams({ data, run }: { data: SetupResponse; run: Ru
     const body = { name: draft.name, members: draft.members, hours: draft.hours, sort: draft.sort }
     if (await run(() => (draft.id ? apiPut(`/planner/teams/${draft.id}`, body) : apiPost('/planner/teams', body)))) setDraft(null)
   }
+  // An employee's own hours from HR (shift length + weekly off day); others use the team's hours below.
+  const hoursText = (m: string) => {
+    if (isGuest(m)) return 'not in MFlow · team hours'
+    const h = data.hr[m]
+    if (!h) return 'no hours in HR yet · team hours'
+    return `${h.dailyHours} h a day${h.weeklyOffDay != null ? `, off ${WEEKDAY[h.weeklyOffDay]}` : ', no weekly off day set in HR'} (from HR)`
+  }
   const remove = async (id: string) => { if (window.confirm('Remove this team? Its families stay, with no team.')) await run(() => apiDelete(`/planner/teams/${id}`)) }
   return (
     <div className="flex flex-col gap-3">
@@ -27,8 +34,14 @@ export default function SetupTeams({ data, run }: { data: SetupResponse; run: Ru
         <div key={t.id} className="flex flex-wrap items-start justify-between gap-2 rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
           <div className="min-w-0">
             <h3 className="font-display text-base font-bold">{t.name}</h3>
-            <p className="text-sm">{t.members.length ? t.members.map(m => personName(m, names)).join(', ') : <span className="text-ink-faint">Nobody yet</span>}</p>
-            <p className="mt-1 text-xs text-ink-soft">{DAY_ORDER.map(d => `${WEEKDAY[d]} ${t.hours[d] ? `${t.hours[d]} h` : 'off'}`).join(' · ')}</p>
+            {t.members.length ? (
+              <ul className="mt-1 flex flex-col gap-0.5 text-sm">
+                {t.members.map(m => <li key={m}><b>{personName(m, names)}</b> <span className="text-xs text-ink-soft">· {hoursText(m)}</span></li>)}
+              </ul>
+            ) : <p className="text-sm text-ink-faint">Nobody yet</p>}
+            {t.members.some(m => isGuest(m) || !data.hr[m]) && (
+              <p className="mt-1.5 text-xs text-ink-soft"><span className="font-bold">People not in MFlow / without HR hours:</span> {DAY_ORDER.map(d => `${WEEKDAY[d]} ${t.hours[d] ? `${t.hours[d]} h` : 'off'}`).join(' · ')}</p>
+            )}
           </div>
           <div className="flex gap-2">
             <button type="button" className={btn} onClick={() => setDraft({ ...t })}>Edit</button>
