@@ -14,11 +14,11 @@ import TaskEditor from './TaskEditor'
 import { STEP_LABEL, WEEKDAY, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
-import { byFamily, cellOf, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
+import { byFamily, cellOf, dispatchTotals, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import './planner.css'
 
-const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still short'], ['soon', 'Due in next 3 days'], ['behind', 'Behind or missing actuals']]
+const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still short'], ['soon', 'Due in next 3 days'], ['behind', 'Behind or missing actuals'], ['today', 'Dispatch today']]
 const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
 
 type CellBody = { ourSku: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; assignees: string[] }
@@ -103,6 +103,7 @@ export default function TaskPlannerPage() {
   }
 
   const rows = useMemo(() => (data ? byFamily(visibleProducts(data, { query, filter, only: null, condensed }), data.families.map(f => f.id)) : []), [data, query, filter, condensed])
+  const totals = useMemo(() => (data ? dispatchTotals(data.products, data.dates) : undefined), [data])
   const isOpen = useCallback((s: string) => condensed || open.has(s), [open, condensed])
   // The visible sub-task rows: every bulk action and arrow move addresses (vRows × visible days) only.
   const vRows = useMemo(() => gridRows(rows, isOpen, false, data?.dates ?? []), [rows, isOpen, data?.dates])
@@ -434,7 +435,7 @@ export default function TaskPlannerPage() {
           <PlanGrid
             rows={rows} dates={data.dates} today={data.today} people={data.people}
             families={data.families} start={data.start} tasks={data.tasks} hours={data.hours} teams={data.teams} buffers={data.buffers} onMaterial={onMaterial} onTaskOpen={onTaskOpen}
-            isOpen={isOpen} condensed={condensed} pulse={null} selected={selected}
+            isOpen={isOpen} condensed={condensed} pulse={null} selected={selected} dispatchTotals={totals}
             onToggleOpen={onToggleOpen}
             onToggleStep={onToggleStep}
             onCellClick={onCellClick}

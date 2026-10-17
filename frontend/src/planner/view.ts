@@ -3,7 +3,7 @@ import { addDays } from './dates'
 
 // Pure view logic shared by the grid, selection, paste and print. Rows are the VISIBLE sub-task rows:
 // bulk actions address (visible row × visible day), so unticked steps and collapsed products are never written.
-export type Filter = 'all' | 'short' | 'soon' | 'behind'
+export type Filter = 'all' | 'short' | 'soon' | 'behind' | 'today'
 
 // People not in MFlow are assigned by name, stored as 'name:<Name>' (mirrors backend plannerMath).
 export const GUEST_PREFIX = 'name:'
@@ -44,7 +44,24 @@ export function visibleProducts(data: PlannerResponse, o: { query: string; filte
     (!q || r.displayName.toLowerCase().includes(q) || r.ourSku.toLowerCase().includes(q)) &&
     (o.filter !== 'short' || r.shortSteps.length > 0) &&
     (o.filter !== 'soon' || (!!r.firstTarget && r.firstTarget <= soonBy)) &&
-    (o.filter !== 'behind' || r.behind))
+    (o.filter !== 'behind' || r.behind) &&
+    (o.filter !== 'today' || dispatchToday(r, data.today)))
+}
+
+/** Slated for dispatch today: a dispatch planned for today, or an order due today. */
+export const dispatchToday = (r: PlannerRow, today: string): boolean =>
+  (cellOf(r, 'dispatch', today)?.plannedUnits ?? 0) > 0 || r.sos.some(s => s.target === today)
+
+/** Per day, across every product: dispatch planned, and done (null = no actual entered yet on any of them). */
+export function dispatchTotals(rows: PlannerRow[], dates: string[]): Map<string, { planned: number; done: number | null }> {
+  const out = new Map(dates.map(d => [d, { planned: 0, done: null as number | null }]))
+  for (const r of rows) for (const c of r.steps.find(s => s.step === 'dispatch')?.cells ?? []) {
+    const t = out.get(c.date)
+    if (!t) continue
+    t.planned += c.plannedUnits
+    if (c.doneUnits != null) t.done = (t.done ?? 0) + c.doneUnits
+  }
+  return out
 }
 
 const ERRORS: Record<string, string> = {

@@ -27,6 +27,8 @@ export interface PlanGridProps {
   buffers?: PlannerResponse['buffers']
   onMaterial?: (familyId: string, material: 'raw' | 'pack', on: boolean) => void
   onTaskOpen?: (date: string, task: PlannerResponse['tasks'][number] | null) => void
+  // Dispatch planned vs done per day across ALL products (not just the filtered rows).
+  dispatchTotals?: Map<string, { planned: number; done: number | null }>
 }
 
 const todayBg = 'bg-warn-soft/40'
@@ -75,6 +77,29 @@ function PlanGrid(p: PlanGridProps) {
             ))}
           </tr>
         </thead>
+        {p.dispatchTotals && (
+          <tbody>
+            <tr>
+              <td className="sticky left-0 z-10 border-b-2 border-r border-line bg-surface-solid px-3 py-2 align-middle">
+                <div className={eyebrow}>Dispatch · all products</div>
+                <div className="text-[11px] text-ink-faint">target · actual</div>
+              </td>
+              {days.map(d => {
+                const t = p.dispatchTotals!.get(d)
+                const planned = t?.planned ?? 0, done = t?.done ?? null
+                const tone = done == null ? '' : done >= planned ? 'text-good' : 'text-warn'
+                return (
+                  <td key={d} className={`border-b-2 border-r border-line px-2 py-2 text-center align-middle ${d === p.today ? todayBg : ''}`}>
+                    <div className="font-display text-[15px] font-bold text-ink">{planned ? planned.toLocaleString('en-IN') : '—'}</div>
+                    <div className={`text-[11px] font-bold ${tone || 'text-ink-faint'}`}>
+                      {d > p.today ? 'actual —' : done == null ? (planned ? 'not entered' : 'actual —') : `actual ${done.toLocaleString('en-IN')}`}
+                    </div>
+                  </td>
+                )
+              })}
+            </tr>
+          </tbody>
+        )}
         {p.rows.map((r, i) => {
           const fam = p.families?.find(f => f.id === r.familyId) ?? null
           const newGroup = !!p.families?.length && (i === 0 || p.rows[i - 1].familyId !== r.familyId)

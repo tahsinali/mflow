@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import { cellKey, parseCellKey, withPatches } from './view'
-import type { PlannerResponse } from './types'
+import { cellKey, dispatchToday, dispatchTotals, parseCellKey, withPatches } from './view'
+import type { PlannerResponse, PlannerRow } from './types'
 import { addDays, fmtDay } from './dates'
 import { cellTone } from './cellTone'
 
@@ -38,4 +38,22 @@ test('withPatches: shows an edit at once and leaves other products untouched', (
   expect(next.products[1]).toBe(data.products[1])
   expect(next.products[0].steps[0].cells).toEqual([cell('2026-10-15', 10, ['u1', 'u2']), cell('2026-10-16', 5)])
   expect(data.products[0].steps[0].cells).toHaveLength(1)   // the old plan is not mutated (undo diffs it)
+})
+
+test('dispatch today filter + dispatch totals across products', () => {
+  const row = (ourSku: string, dispatch: { date: string; plannedUnits: number; doneUnits: number | null }[], due: string | null = null): PlannerRow => ({
+    ourSku, displayName: ourSku, inCatalog: true, packSizeGrams: null, requiredUnits: 0, requiredKg: null, shortSteps: [],
+    sos: due ? [{ key: 'k', brand: 'B', soCode: 'S', poNumbers: [], units: 5, target: due, missed: false }] : [],
+    firstTarget: due, lastTarget: due, behind: false, familyId: null, onRolls: false,
+    steps: [{ step: 'dispatch', on: true, short: false, behindUnits: 0, missingActuals: 0, cells: dispatch.map(c => ({ ...c, assignees: [] })) }],
+  })
+  const T = '2026-10-17'
+  const a = row('A', [{ date: T, plannedUnits: 100, doneUnits: 80 }, { date: '2026-10-18', plannedUnits: 50, doneUnits: null }])
+  const b = row('B', [{ date: T, plannedUnits: 20, doneUnits: null }])
+  const c = row('C', [], T), d = row('D', [{ date: '2026-10-18', plannedUnits: 9, doneUnits: null }])
+  expect([a, b, c, d].filter(r => dispatchToday(r, T)).map(r => r.ourSku)).toEqual(['A', 'B', 'C'])
+  const t = dispatchTotals([a, b, c, d], [T, '2026-10-18', '2026-10-19'])
+  expect(t.get(T)).toEqual({ planned: 120, done: 80 })
+  expect(t.get('2026-10-18')).toEqual({ planned: 59, done: null })
+  expect(t.get('2026-10-19')).toEqual({ planned: 0, done: null })
 })
