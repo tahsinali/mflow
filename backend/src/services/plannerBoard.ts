@@ -8,7 +8,7 @@ import RhythmSlot from '../models/RhythmSlot'
 import { loadPlannerConfig, hrHours, capOn, type FamilyCfg, type TeamCfg } from './plannerConfig'
 import { planHours, hoursKey, prepShortfalls } from './plannerHours'
 import { STEPS, stepOn, weekdayOf, stepCoverage, behindUnits, missingActuals, windowDates, isGuest, guestName, type Step } from './plannerMath'
-import { openDemand, ensurePlannerProducts, mostCommon, type ProductDemand } from './plannerDemand'
+import { openDemand, closedDemand, ensurePlannerProducts, mostCommon, type ProductDemand } from './plannerDemand'
 
 export interface Person { userId: string; name: string }
 // hours: per person for hand work, machine hours for a machine fill. A small-machine fill over the daily max
@@ -19,6 +19,7 @@ export interface SoChipDto { key: string; brand: string; soCode: string; poNumbe
 export interface PlannerRowDto {
   ourSku: string; displayName: string; inCatalog: boolean; packSizeGrams: number | null
   requiredUnits: number; requiredKg: number | null; sos: SoChipDto[]; steps: StepDto[]
+  closedSos: SoChipDto[]   // orders whose date has passed in this window: shown greyed as "closed", never planned
   shortSteps: Step[]; firstTarget: string | null; lastTarget: string | null; behind: boolean
   familyId: string | null; onRolls: boolean
 }
@@ -60,7 +61,11 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   const { tz, today } = await plannerToday(orgId, now)
   const from = start ?? today
   const dates = windowDates(from)
-  const demand = await openDemand(orgId, tz, now)
+  const [open, closed] = await Promise.all([openDemand(orgId, tz, now), closedDemand(orgId, tz, from, today)])
+  // A product whose only orders this window are past their date still gets its row, for the closed flag
+  // and the work already done for it. No open orders = nothing to cover, so it is never short.
+  const demand = [...open, ...closed.filter(c => !open.some(o => o.ourSku === c.ourSku)).map(c => ({ ...c, sos: [] }))]
+  const closedOf = new Map(closed.map(c => [c.ourSku, c.sos]))
   const products = new Map((await ensurePlannerProducts(orgId, demand)).map((p: any) => [p.ourSku as string, p]))
   const cfg = await loadPlannerConfig(orgId)
   const fams = new Map(cfg.families.map(f => [f.id, f]))
@@ -123,6 +128,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
       ourSku: r.ourSku, displayName: nameFor(r, p), inCatalog: r.inCatalog, packSizeGrams, requiredUnits,
       requiredKg: packSizeGrams ? Math.round(requiredUnits * packSizeGrams / 100) / 10 : null,
       sos: r.sos.map(s => ({ key: s.key, brand: s.brand, soCode: s.soCode, poNumbers: s.poNumbers, units: s.remainingUnits, target: s.target, missed: !!s.target && s.target < today })),
+      closedSos: (closedOf.get(r.ourSku) ?? []).map(s => ({ key: s.key, brand: s.brand, soCode: s.soCode, poNumbers: s.poNumbers, units: s.orderedUnits, target: s.target, missed: false })),
       steps: steps.map(({ all, ...s }) => ({ ...s, cells: all.filter(inWindow) })),
       shortSteps: steps.filter(s => s.short).map(s => s.step),
       firstTarget: dated[0] ?? null, lastTarget: dated[dated.length - 1] ?? null,

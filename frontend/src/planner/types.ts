@@ -19,6 +19,7 @@ export interface SoChip { key: string; brand: string; soCode: string; poNumbers:
 export interface PlannerRow {
   ourSku: string; displayName: string; inCatalog: boolean; packSizeGrams: number | null
   requiredUnits: number; requiredKg: number | null; sos: SoChip[]; steps: StepRow[]
+  closedSos?: SoChip[]   // past their date in this window: shown greyed as "closed", never planned
   shortSteps: Step[]; firstTarget: string | null; lastTarget: string | null; behind: boolean
   familyId: string | null; onRolls: boolean
 }

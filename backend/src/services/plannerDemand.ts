@@ -41,12 +41,31 @@ export interface ProductDemand {
   sos: SoDemand[]
 }
 
+const dayBefore = (key: string) => new Date(Date.parse(`${key}T00:00:00Z`) - 24 * 60 * 60 * 1000)
+
 export async function openDemand(orgId: string, tz: string, now: Date = new Date()): Promise<ProductDemand[]> {
   const today = localDateKey(now, tz)
   // Past-due orders are dropped below anyway; leaving them out of the query skips loading them and their
   // challans (most open orders are past due). The bound is a day early so no time zone can cut today off.
-  const notBefore = new Date(Date.parse(`${today}T00:00:00Z`) - 24 * 60 * 60 * 1000)
-  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null, $gte: notBefore } })
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null, $gte: dayBefore(today) } })
+  return (await demandOf(orgId, tz, drafts))
+    .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0 && !!s.target && s.target >= today) }))
+    .filter(r => r.sos.length > 0)
+}
+
+// Orders whose date fell in [from, today): no longer planned, but the grid still shows them as grey
+// "closed" flags on their day, so a past day of the week does not lose its orders (Tahsin, 2026-10-17).
+// Open, completed or expired alike — shipped or not, the date has passed. Discarded runs never were orders.
+export async function closedDemand(orgId: string, tz: string, from: string, today: string): Promise<ProductDemand[]> {
+  if (from >= today) return []
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES, 'completed', 'expired'] },
+    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${today}T00:00:00Z`) + 24 * 60 * 60 * 1000) } })
+  return (await demandOf(orgId, tz, drafts))
+    .map(r => ({ ...r, sos: r.sos.filter(s => !!s.target && s.target >= from && s.target < today) }))
+    .filter(r => r.sos.length > 0)
+}
+
+async function demandOf(orgId: string, tz: string, drafts: any[]): Promise<ProductDemand[]> {
   if (!drafts.length) return []
   const members = drafts.flatMap(d => memberPosFromDraft(d).map(m => ({ draft: d, poNumber: m.poNumber, clientGstin: m.clientGstin })))
   const skus = new Set<string>()
@@ -99,8 +118,6 @@ export async function openDemand(orgId: string, tz: string, now: Date = new Date
     }
   }
   return [...rows.values()]
-    .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0 && !!s.target && s.target >= today) }))
-    .filter(r => r.sos.length > 0)
 }
 
 // A flag-sized client name when Client Setup has no short name: drop the legal suffixes and shouting

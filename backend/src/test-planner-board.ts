@@ -77,3 +77,25 @@ test('people not in MFlow get their own day-sheet card and come back in the pick
   expect(sheet.people.find(p => p.name === 'Ramesh')!.tasks[0].with).toEqual(['Ravi K'])
   expect((await buildPlanner(ORG, undefined, NOW)).guests).toEqual(['name:Ravi K'])
 })
+
+test('an order past its date stays on its day as a closed flag, not planned', async () => {
+  await seed()
+  await PoDraft.create({ orgId: ORG, clientName: 'Zepto', clientGstin: 'G1', status: 'review', createdBy: 'seed', poNumber: 'PO-OLD',
+    dispatchTargetDate: new Date('2026-10-13T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 30, productLabel: 'Sharbati Atta 1kg', packSizeGrams: 1000 }] })
+  const week = await buildPlanner(ORG, '2026-10-12', NOW)
+  const p = week.products.find(r => r.ourSku === 'MS-A')!
+  expect(p.requiredUnits).toBe(100)   // the late order is not demand
+  expect(p.sos.map(s => s.target)).toEqual(['2026-10-16'])
+  expect(p.closedSos).toMatchObject([{ target: '2026-10-13', units: 30, poNumbers: ['PO-OLD'] }])
+  // Viewed from today, nothing before today is shown, so no closed flags.
+  expect((await buildPlanner(ORG, undefined, NOW)).products[0].closedSos).toEqual([])
+})
+
+test('a product whose only order this week is past its date keeps its row', async () => {
+  await connectDB()
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'G1', clientSku: 'S2', ourSku: 'MS-B', productLabel: 'Ragi 500g', packSizeGrams: 500, status: 'confirmed' })
+  await PoDraft.create({ orgId: ORG, clientName: 'Blinkit', clientGstin: 'G1', status: 'completed', createdBy: 'seed', poNumber: 'PO-B',
+    dispatchTargetDate: new Date('2026-10-14T07:30:00Z'), lines: [{ clientSku: 'S2', qty: 40, productLabel: 'Ragi 500g', packSizeGrams: 500 }] })
+  const p = (await buildPlanner(ORG, '2026-10-12', NOW)).products.find(r => r.ourSku === 'MS-B')!
+  expect(p).toMatchObject({ requiredUnits: 0, sos: [], shortSteps: [], closedSos: [{ target: '2026-10-14', units: 40 }] })
+})

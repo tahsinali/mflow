@@ -7,6 +7,8 @@
 /* Jump-to-product highlight (the strip's "click a line"). The sticky name cell stays opaque. */
 .planner-pulse > td { background: var(--color-accent-soft); }
 .planner-pulse > td:first-child { background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-solid)); }
+/* Past its due date: kept on its day, greyed, so the week's history stays readable. */
+.planner-flag.closed { background: color-mix(in srgb, var(--color-ink) 16%, var(--color-surface-solid)); color: var(--color-ink-soft); }
 .planner-flag.missed { background: repeating-linear-gradient(135deg, var(--color-bad) 0 6px, color-mix(in srgb, var(--color-bad) 70%, #000) 6px 12px); outline: 2px solid color-mix(in srgb, var(--color-bad) 60%, #000); }
 
 /* Arrow keys scroll a cell into view clear of the sticky header row and product column. */
@@ -22,6 +24,7 @@
   .planner-slot { border: 0 !important; background: none !important; color: #000 !important; min-height: 0 !important; padding: 2px !important; outline: 0 !important; box-shadow: none !important; }
   .planner-slot span span { background: none !important; border: 1px solid #000; color: #000 !important; }
   .planner-flag, .planner-flag.missed { background: #000 !important; outline: 0 !important; }
+  .planner-flag.closed { background: #fff !important; color: #000 !important; outline: 1px solid #000 !important; }
   .day-card { break-inside: avoid; border: 1px solid #000 !important; border-radius: 0 !important; background: #fff !important; }
   .day-card.empty { display: none !important; }
 }

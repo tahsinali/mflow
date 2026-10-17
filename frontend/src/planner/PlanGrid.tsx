@@ -171,6 +171,9 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
                   ⚑ {s.brand} · {s.units}{s.missed ? ' · missed' : ''}
                 </span>
               ))}
+              {(r.closedSos ?? []).filter(s => s.target === d).map(s => (
+                <span key={s.key} className="planner-flag closed" title={closedTitle(s.poNumbers)}>⚑ {s.brand} · {s.units} · closed</span>
+              ))}
               {!open && !p.condensed && n > 0 && <span className="mt-1 block text-[11px] font-semibold text-accent-ink">{n} planned</span>}
             </td>
           )
@@ -244,6 +247,7 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
 const MACHINE_DAY = 24
 
 const poTitle = (pos: string[]) => (pos.length ? `PO ${pos.join(', ')}` : 'No PO number')
+const closedTitle = (pos: string[]) => `Closed: past its due date, no longer planned · ${poTitle(pos)}`
 
 // A family's header: name, how it is filled, its Raw / Pack order boxes, and per day the filling planned and
 // the orders due (one flag per client; hover lists the PO numbers).
@@ -272,16 +276,23 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
         </td>
         {days.map(d => {
           const filled = rows.reduce((a, r) => a + (cellOf(r, 'filling_casing', d)?.plannedUnits ?? 0), 0)
-          const due = new Map<string, { units: number; pos: Set<string> }>()
-          for (const r of rows) for (const s of r.sos) if (s.target === d) {
-            const x = due.get(s.brand) ?? { units: 0, pos: new Set<string>() }
-            x.units += s.units; s.poNumbers.forEach(n => x.pos.add(n)); due.set(s.brand, x)
+          const byBrand = (sos: (r: PlannerRow) => PlannerRow['sos']) => {
+            const due = new Map<string, { units: number; pos: Set<string> }>()
+            for (const r of rows) for (const s of sos(r)) if (s.target === d) {
+              const x = due.get(s.brand) ?? { units: 0, pos: new Set<string>() }
+              x.units += s.units; s.poNumbers.forEach(n => x.pos.add(n)); due.set(s.brand, x)
+            }
+            return due
           }
+          const due = byBrand(r => r.sos), closed = byBrand(r => r.closedSos ?? [])
           return (
             <td key={d} className={`border-r border-t-2 border-line bg-surface-solid px-1 py-1.5 text-center align-top ${d === today ? todayBg : ''}`}>
               {filled > 0 && <span className="block text-[11px] font-bold text-ink-soft">Filling {filled.toLocaleString('en-IN')}</span>}
               {[...due].map(([brand, x]) => (
                 <span key={brand} className="planner-flag" title={poTitle([...x.pos])}>⚑ {brand} · {x.units.toLocaleString('en-IN')}</span>
+              ))}
+              {[...closed].map(([brand, x]) => (
+                <span key={`c-${brand}`} className="planner-flag closed" title={closedTitle([...x.pos])}>⚑ {brand} · {x.units.toLocaleString('en-IN')} · closed</span>
               ))}
             </td>
           )
