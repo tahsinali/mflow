@@ -22,6 +22,7 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
   const who = (u: string) => personName(u, names)
   const [busy, setBusy] = useState<string | null>(null)
   const [typed, setTyped] = useState<Record<string, string>>({})
+  const [search, setSearch] = useState('')
 
   const lines = useMemo(() => {
     const out: Line[] = []
@@ -38,6 +39,8 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
     ...data.teams.map(t => ({ id: t.id as string | null, name: t.name, ids: t.members })),
     { id: null, name: 'Others', ids: [...busyPeople].filter(u => !data.teams.some(t => t.members.includes(u))) },
   ].filter(g => g.ids.length)
+  const q = search.trim().toLowerCase()
+  const shown = q ? groups.map(g => ({ ...g, ids: g.ids.filter(id => who(id).toLowerCase().includes(q)) })).filter(g => g.ids.length) : groups
   const capOf = (id: string, d: string) => data.hours.people.find(p => p.id === id)?.cap[data.dates.indexOf(d)] ?? 8
   const hoursOf = (id: string, d: string) => data.hours.people.find(p => p.id === id)?.hours[data.dates.indexOf(d)] ?? 0
   const bufferOf = (teamId: string | null, d: string) => data.buffers.find(b => b.teamId === teamId && b.weekday === new Date(`${d}T00:00:00Z`).getUTCDay())
@@ -67,7 +70,12 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
           Tick off each person’s day from their count sheet: <b>✓</b> done as planned, a number if partly done, <b>✗</b> not done.
           A task two people share is one count: it shows on both rows. Counts go straight into the plan grid. Printed, this is the wall chart.
         </p>
-        <button type="button" className={btnPrimary} onClick={() => window.print()}>Print wall chart</button>
+        <div className="flex items-center gap-2">
+          <input type="search" aria-label="Find a person" placeholder="Find a person…" value={search}
+            onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setSearch('') }}
+            className="h-9 w-48 rounded-xl border border-line bg-surface-solid px-3 text-sm text-ink" />
+          <button type="button" className={btnPrimary} onClick={() => window.print()}>Print wall chart</button>
+        </div>
       </div>
       <div className="overflow-x-auto rounded-2xl border border-line bg-surface-solid print:overflow-visible print:rounded-none print:border-0">
         <div className="hidden items-baseline justify-between gap-2 border-b-2 border-black pb-1.5 print:flex">
@@ -85,7 +93,7 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
             ))}
           </tr></thead>
           <tbody>
-            {groups.map(g => [
+            {shown.map(g => [
               <tr key={`g-${g.name}`}><td colSpan={8} className="border-b border-line bg-surface-alt px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-faint print:border-neutral-400 print:bg-neutral-200 print:text-black">{g.name}</td></tr>,
               ...g.ids.map(id => (
                 <tr key={id}>
@@ -151,6 +159,7 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
               )),
             ])}
             {!groups.length && <tr><td colSpan={8} className="p-4 text-center text-ink-faint">No one has work on these days yet.</td></tr>}
+            {groups.length > 0 && !shown.length && <tr><td colSpan={8} className="p-4 text-center text-ink-faint">No one matches “{search.trim()}”.</td></tr>}
           </tbody>
         </table>
       </div>
