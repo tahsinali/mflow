@@ -8,13 +8,15 @@ import RhythmSlot from '../models/RhythmSlot'
 import { loadPlannerConfig, hrHours, capOn, type FamilyCfg, type TeamCfg } from './plannerConfig'
 import { planHours, hoursKey, prepShortfalls } from './plannerHours'
 import { STEPS, stepOn, weekdayOf, stepCoverage, behindUnits, missingActuals, windowDates, isGuest, guestName, type Step } from './plannerMath'
+import { shippedLines, allocateShipped } from './plannerShipped'
 import { openDemand, closedDemand, ensurePlannerProducts, mostCommon, type ProductDemand } from './plannerDemand'
 
 export interface Person { userId: string; name: string }
 // hours: per person for hand work, machine hours for a machine fill. A small-machine fill over the daily max
 // splits into machineUnits + handUnits. fromRhythm: written by Fill from rhythm and not edited since; bySystem: made
 // by the app (rhythm or auto-planned prep) and not edited by hand since.
-export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean }
+// shipped: a Dispatch cell whose actual comes from recorded dispatches (challans), not a typed count.
+export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean; shipped?: boolean }
 export interface StepDto { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: CellDto[] }
 export interface SoChipDto { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean }
 export interface PlannerRowDto {
@@ -75,13 +77,14 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   const skus = [...products.keys()]
   // Coverage credits past work back to the earliest open SO's arrival, so load from there (or the window start).
   const lowerBound = [from, today, ...demand.flatMap(r => r.sos.map(s => s.receivedOn))].sort()[0]
-  const [cells, people, lastWeek, recent, slots, tasks] = await Promise.all([
+  const [cells, people, lastWeek, recent, slots, tasks, shipped] = await Promise.all([
     skus.length ? PlanCell.find({ orgId, ourSku: { $in: skus }, date: { $gte: lowerBound } }).lean() : Promise.resolve([] as any[]),
     plannerRoster(orgId, dates),
     PlanCell.exists({ orgId, date: { $gte: shiftDate(from, -7), $lt: from } }),
     PlanCell.distinct('assignees', { orgId, date: { $gte: shiftDate(today, -60) }, assignees: { $regex: '^name:' } }),
     RhythmSlot.find({ orgId }).lean(),
     PlanTask.find({ orgId, date: { $gte: dates[0], $lte: dates[dates.length - 1] } }).sort({ date: 1, createdAt: 1 }).lean(),
+    shippedLines(orgId, tz, dates[0], [dates[dates.length - 1], today].sort()[0]),
   ])
   const guests = (recent as string[]).filter(isGuest).sort((a, b) => guestName(a).localeCompare(guestName(b)))
 
@@ -97,14 +100,38 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     for (const a of t.assignees ?? []) { const row = hrs.people.get(a) ?? dates.map(() => 0); row[i] += t.hours; hrs.people.set(a, row) }
   }
 
+  // A Dispatch cell's actual comes from the recorded dispatches (challans) when any shipped this window: each
+  // shipment is credited to the product's planned Dispatch cells, earliest first, whatever day it went
+  // (allocateShipped); more than was planned counts on the day it shipped, with a cell of its own if need be.
+  // A typed count only stands on a cell no shipment reached. Shipped units on a cell = shipped: true (system icon).
+  const isWin = (d: string) => d >= dates[0] && d <= dates[dates.length - 1]
+  const shipsOf = new Map<string, { date: string; units: number }[]>()
+  for (const s of shipped) shipsOf.set(s.key, [...(shipsOf.get(s.key) ?? []), { date: s.date, units: s.units }])
+  const creditOf = new Map<string, Map<string, number>>()
+  for (const [sku, ships] of shipsOf) {
+    const planned = (cells as any[]).filter(c => c.ourSku === sku && c.step === 'dispatch' && isWin(c.date)).map(c => ({ date: c.date as string, plannedUnits: c.plannedUnits ?? 0 }))
+    creditOf.set(sku, allocateShipped(planned, ships))
+  }
   const cellsOf = new Map<string, CellDto[]>()
   for (const c of cells as any[]) {
     const k = `${c.ourSku}|${c.step}`
     const list = cellsOf.get(k) ?? []
     const h = hrs.cells.get(hoursKey(c))
-    list.push({ date: c.date, plannedUnits: c.plannedUnits ?? 0, doneUnits: c.doneUnits ?? null, assignees: c.assignees ?? [],
-      hours: h?.hours ?? 0, machine: h?.machine ?? null, machineUnits: h?.machineUnits ?? 0, handUnits: h?.handUnits ?? 0, fromRhythm: c.source === 'rhythm', bySystem: c.source === 'rhythm' || c.source === 'auto' })
+    const credit = c.step === 'dispatch' && isWin(c.date) ? creditOf.get(c.ourSku) : undefined
+    const sh = credit?.get(c.date)
+    credit?.delete(c.date)
+    list.push({ date: c.date, plannedUnits: c.plannedUnits ?? 0, doneUnits: sh ?? c.doneUnits ?? null, assignees: c.assignees ?? [],
+      hours: h?.hours ?? 0, machine: h?.machine ?? null, machineUnits: h?.machineUnits ?? 0, handUnits: h?.handUnits ?? 0, fromRhythm: c.source === 'rhythm', bySystem: c.source === 'rhythm' || c.source === 'auto',
+      ...(sh !== undefined ? { shipped: true } : {}) })
     cellsOf.set(k, list)
+  }
+  for (const [sku, credit] of creditOf) {
+    if (!products.has(sku)) continue
+    for (const [date, units] of credit) {
+      const list = cellsOf.get(`${sku}|dispatch`) ?? []
+      list.push({ date, plannedUnits: 0, doneUnits: units, assignees: [], hours: 0, machine: null, machineUnits: 0, handUnits: 0, fromRhythm: false, bySystem: false, shipped: true })
+      cellsOf.set(`${sku}|dispatch`, list)
+    }
   }
   for (const list of cellsOf.values()) list.sort((a, b) => a.date.localeCompare(b.date))
   const inWindow = (c: CellDto) => c.date >= dates[0] && c.date <= dates[dates.length - 1]

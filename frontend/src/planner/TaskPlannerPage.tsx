@@ -89,12 +89,12 @@ export default function TaskPlannerPage() {
     try {
       const v = ++version.current
       const r = await apiGet<PlannerResponse>(`/planner${start ? `?start=${start}` : ''}`)
-      if (v === version.current) { setData(r); shownStart.current = r.start; writePersisted('start', r.start); setErr(null) }
+      if (v === version.current) { setData(r); shownStart.current = r.start; writePersisted('windowStart', r.start); setErr(null) }
       return r
     } catch { setErr('Could not load the plan. Check the connection and reload.'); return null }
   }, [])
   // Come back to the window you left (this tab only); the server clamps a start it will not show.
-  useEffect(() => { void load(readPersisted<string | undefined>('start', undefined)) }, [load])
+  useEffect(() => { void load(readPersisted<string | undefined>('windowStart', undefined)) }, [load])
   const reload = useCallback(() => load(shownStart.current), [load])
   // Show a change before the server has it.
   const showNow = (patches: LocalPatch[]) => { version.current++; setData(d => d && withPatches(d, patches)) }

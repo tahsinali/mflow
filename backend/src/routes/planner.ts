@@ -2,7 +2,7 @@ import { Router, type Response } from 'express'
 import PlanCell from '../models/PlanCell'
 import PlannerProduct from '../models/PlannerProduct'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { isOptionalStep, isDateKey, daysBetween } from '../services/plannerMath'
+import { isOptionalStep, isDateKey, daysBetween, weekStartFor } from '../services/plannerMath'
 import { shiftDate } from '../services/attendanceCalendar'
 import { buildPlanner, buildDaySheet, plannerToday } from '../services/plannerBoard'
 import { parsePatch, applyPatches, copyWeek, MAX_BATCH, type PatchError } from '../services/plannerCells'
@@ -26,7 +26,7 @@ router.get('/', requireAuth, async (req, res) => {
   const start = req.query.start
   if (start !== undefined && !isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
   try {
-    res.json(await buildPlanner(res.locals.orgId, start as string | undefined))
+    res.json(await buildPlanner(res.locals.orgId, (start as string | undefined) ?? weekStartFor((await plannerToday(res.locals.orgId)).today)))
   } catch (err) {
     console.error('[planner] load failed', err)
     res.status(500).json({ error: 'planner_load_failed' })

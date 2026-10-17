@@ -1,14 +1,10 @@
 import PlanCell from '../models/PlanCell'
 import PlanTask from '../models/PlanTask'
 import PlannerProduct from '../models/PlannerProduct'
-import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
-import ClientSkuMapping from '../models/ClientSkuMapping'
-import { openDemand, windowOrders, mostCommon, tidyClientName, type SoDemand } from './plannerDemand'
+import { shippedLines } from './plannerShipped'
+import { openDemand, windowOrders, mostCommon, type SoDemand } from './plannerDemand'
 import { plannerToday } from './plannerBoard'
-import { shortNameMap } from './clientShortNames'
-import { localDateKey } from './attendance'
 import { shiftDate } from './attendanceCalendar'
-import { ROLL_SUFFIX } from './plannerMath'
 
 // Progress (Tahsin 2026-10-16: "how will I course correct if I don't know whether I am on track"): what was
 // packed and dispatched over a few days, and whether each open order is on track. Packed = the filling counts
@@ -71,16 +67,13 @@ export interface ProgressResponse {
 
 export async function buildProgress(orgId: string, from: string, to: string, now: Date = new Date()): Promise<ProgressResponse> {
   const { tz, today } = await plannerToday(orgId, now)
-  const [demand, cells, tasks, challans, products, shortNames, inWindow] = await Promise.all([
+  const [demand, cells, tasks, shipped, products, inWindow] = await Promise.all([
     openDemand(orgId, tz, now),
     // No upper bound: an order's on-track check needs the filling planned up to its due date, however far ahead.
     PlanCell.find({ orgId, date: { $gte: shiftDate([from, today].sort()[0], -60) } }).lean() as Promise<any[]>,
     PlanTask.find({ orgId, date: { $gte: from, $lte: to } }).lean() as Promise<any[]>,
-    // A day early on both sides so no time zone cuts a dispatch off; filtered to local dates below.
-    Challan.find({ orgId, status: { $in: [...DISPATCHED_STATUSES] }, dispatchedAt: { $gte: new Date(`${shiftDate(from, -1)}T00:00:00Z`), $lte: new Date(`${shiftDate(to, 1)}T23:59:59Z`) } })
-      .select('clientGstin dispatchedAt lines.clientSku lines.dispatchedUnits').lean() as Promise<any[]>,
+    shippedLines(orgId, tz, from, to),
     PlannerProduct.find({ orgId }).select('ourSku displayName familyId').lean() as Promise<any[]>,
-    shortNameMap(orgId),
     windowOrders(orgId, tz, from, to),
   ])
   const prod = new Map(products.map(p => [p.ourSku as string, p]))
@@ -92,20 +85,13 @@ export async function buildProgress(orgId: string, from: string, to: string, now
   const lines = { total: lineCells.length + lineTasks.length, counted: lineCells.filter(c => c.doneUnits != null).length + lineTasks.filter(t => t.done).length }
 
   // Dispatched per catalog row and client. A client SKU packed from rolls lands on the '~roll' row.
-  const shipped = challans.filter(c => c.dispatchedAt && inRange(localDateKey(new Date(c.dispatchedAt), tz)))
-  const pairs = shipped.flatMap(c => (c.lines ?? []).map((l: any) => ({ gstin: String(c.clientGstin), sku: String(l.clientSku ?? ''), units: Number(l.dispatchedUnits) || 0 })))
-  const maps = pairs.length ? await ClientSkuMapping.find({ orgId, clientSku: { $in: [...new Set(pairs.map(p => p.sku))] } }).select('clientGstin clientSku ourSku onRolls productLabel').lean() as any[] : []
-  const mapOf = new Map(maps.map(m => [`${m.clientGstin}|${m.clientSku}`, m]))
   const dispatched = new Map<string, Map<string, number>>()
   const labelOf = new Map<string, string[]>()
-  for (const p of pairs) {
-    const m = mapOf.get(`${p.gstin}|${p.sku}`)
-    const key = m?.ourSku ? `${m.ourSku}${m.onRolls ? ROLL_SUFFIX : ''}` : `unmapped:${p.gstin}:${p.sku}`
-    const brand = shortNames.get(p.gstin) || tidyClientName(p.gstin)
-    const row = dispatched.get(key) ?? new Map<string, number>()
-    row.set(brand, (row.get(brand) ?? 0) + p.units)
-    dispatched.set(key, row)
-    if (m?.productLabel) labelOf.set(key, [...(labelOf.get(key) ?? []), m.productLabel])
+  for (const p of shipped) {
+    const row = dispatched.get(p.key) ?? new Map<string, number>()
+    row.set(p.brand, (row.get(p.brand) ?? 0) + p.units)
+    dispatched.set(p.key, row)
+    if (p.label) labelOf.set(p.key, [...(labelOf.get(p.key) ?? []), p.label])
   }
 
   // Packed vs planned (filling) per product over the range, past days and today; later days only as planned.

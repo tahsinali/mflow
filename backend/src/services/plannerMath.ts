@@ -29,6 +29,11 @@ export function stepOn(step: Step, product: { ourSku: string; optionalSteps?: st
 /** 0 = Sunday … 6 = Saturday, for a local 'YYYY-MM-DD'. */
 export const weekdayOf = (key: string): number => new Date(`${key}T00:00:00Z`).getUTCDay()
 
+// The planner's week runs Wednesday → Tuesday: with no start asked for, the window opens on the most recent
+// Wednesday, today if it is one (Tahsin 2026-10-17).
+export const WEEK_START_DAY = 3
+export const weekStartFor = (today: string): string => shiftDate(today, -((weekdayOf(today) - WEEK_START_DAY + 7) % 7))
+
 export const isStep = (s: unknown): s is Step => typeof s === 'string' && (STEPS as readonly string[]).includes(s)
 export const isOptionalStep = (s: unknown): s is Step => typeof s === 'string' && (OPTIONAL_STEPS as readonly string[]).includes(s)
 export const isDateKey = (s: unknown): s is string =>

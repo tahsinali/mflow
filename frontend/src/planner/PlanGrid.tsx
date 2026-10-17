@@ -83,6 +83,19 @@ function PlanGrid(p: PlanGridProps) {
               <td className="sticky left-0 z-10 border-b-2 border-r border-line bg-surface-solid px-3 py-2 align-middle">
                 <div className={eyebrow}>Dispatch · all products</div>
                 <div className="text-[11px] text-ink-faint">target · actual</div>
+                {/* The days shown, summed. Actual only exists up to today, so it is set against the target up to today too. */}
+                {(() => {
+                  const ts = days.map(d => ({ d, t: p.dispatchTotals!.get(d) }))
+                  const target = ts.reduce((a, x) => a + (x.t?.planned ?? 0), 0)
+                  const dueSoFar = ts.filter(x => x.d <= p.today).reduce((a, x) => a + (x.t?.planned ?? 0), 0)
+                  const actual = ts.filter(x => x.d <= p.today).reduce((a, x) => a + (x.t?.done ?? 0), 0)
+                  return (
+                    <div className="mt-1 text-[11px] leading-tight text-ink">
+                      <b>Total {target.toLocaleString('en-IN')}</b> · actual <b className={actual >= dueSoFar ? 'text-good' : 'text-warn'}>{actual.toLocaleString('en-IN')}</b>
+                      {dueSoFar !== target && <span className="block text-ink-faint">of {dueSoFar.toLocaleString('en-IN')} due up to today</span>}
+                    </div>
+                  )
+                })()}
               </td>
               {days.map(d => {
                 const t = p.dispatchTotals!.get(d)
@@ -228,6 +241,13 @@ interface CellProps {
   onCellClick: PlanGridProps['onCellClick']; onCellOpen: PlanGridProps['onCellOpen']
 }
 
+// Where a Dispatch actual came from: the recorded dispatches (challans) or a count typed in by hand.
+function ActualBy({ shipped }: { shipped?: boolean }) {
+  const Icon = shipped ? Bot : UserRound
+  const t = shipped ? 'Actual from recorded dispatches' : 'Actual typed in by hand'
+  return <span title={t} aria-label={t} className={`ml-1 inline-flex align-middle print:hidden ${shipped ? 'text-accent-ink' : 'text-ink-faint'}`}><Icon size={11} strokeWidth={2.25} aria-hidden /></span>
+}
+
 // Memoised on plain values: a click or an edit re-renders only the cells it changed.
 // Who made a tile: the app (Fill from rhythm, prep before a new dispatch) or a person. Any hand edit makes it a person's.
 export function MadeBy({ bySystem, className = '' }: { bySystem?: boolean; className?: string }) {
@@ -246,7 +266,7 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
   const small = (t: ReactNode) => <small className="ml-0.5 text-[10px] font-medium opacity-75">{t}</small>
   let q: ReactNode = null
   if (c && tone !== 'empty') {
-    q = date <= today && c.doneUnits != null ? <>{c.doneUnits}{small(`/ ${c.plannedUnits} done`)}</>
+    q = date <= today && c.doneUnits != null ? <>{c.doneUnits}{small(`/ ${c.plannedUnits} ${c.shipped ? 'shipped' : 'done'}`)}{step === 'dispatch' && <ActualBy shipped={c.shipped} />}</>
       : date < today ? <>{c.plannedUnits}{small('done?')}</>
       : <>{c.plannedUnits || '—'}{(step === 'mixing' || step === 'grinding') && packSizeGrams ? small(`${(c.plannedUnits * packSizeGrams / 1000).toLocaleString('en-IN')} kg`) : null}</>
   }
