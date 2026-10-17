@@ -40,7 +40,8 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
   const [hours, setHours] = useState(1)
   const [done, setDone] = useState(canCount)
 
-  const okWork = !!row && !!st && units != null && units > 0
+  // 0 is a real answer: planned but did none (Tahsin 2026-10-17) — it counts the line as not done.
+  const okWork = !!row && !!st && units != null && units >= 0
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 p-4 print:hidden" onClick={onClose}>
       <form className={`${popover} flex w-full max-w-md flex-col gap-3 p-4`} onClick={e => e.stopPropagation()}
@@ -93,7 +94,7 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
             <span className="-mt-1 text-xs text-ink-soft">
               {cell ? <>Planned {cell.plannedUnits.toLocaleString('en-IN')}{cell.doneUnits != null ? <>, {cell.doneUnits.toLocaleString('en-IN')} counted so far</> : ''}. </> : 'Not planned that day. '}
               {tgt != null && tgt !== (cell?.plannedUnits ?? 0) ? <>Target becomes <b>{tgt.toLocaleString('en-IN')}</b>. </> : ''}
-              {units ? <>Count becomes <b>{((cell?.doneUnits ?? 0) + units).toLocaleString('en-IN')}</b>{cell?.assignees.includes(person) ? '' : `, and ${name} joins it`}.</> : 'What you type is added to the count.'}
+              {units != null ? <>Count becomes <b>{((cell?.doneUnits ?? 0) + units).toLocaleString('en-IN')}</b>{!(cell?.doneUnits) && units === 0 ? ' (not done)' : ''}{cell?.assignees.includes(person) ? '' : `, and ${name} joins it`}.</> : 'What you type is added to the count.'}
             </span>
           )}
         </>) : (<>
