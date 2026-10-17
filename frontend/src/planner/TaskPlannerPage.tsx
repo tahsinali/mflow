@@ -17,6 +17,7 @@ import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
 import { byFamily, cellOf, dispatchTotals, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
+import { readPersisted, usePersisted, usePersistedSet, writePersisted } from './persist'
 import './planner.css'
 
 const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still short'], ['soon', 'Due in next 3 days'], ['behind', 'Behind or missing actuals'], ['today', 'Dispatch today']]
@@ -36,17 +37,17 @@ const typing = () => {
 export default function TaskPlannerPage() {
   const [data, setData] = useState<PlannerResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [open, setOpen] = useState<Set<string>>(new Set())        // products start collapsed
-  const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<Filter>('all')
+  const [open, setOpen] = usePersistedSet('open')        // products start collapsed
+  const [query, setQuery] = usePersisted('query', '')
+  const [filter, setFilter] = usePersisted<Filter>('filter', 'all')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<string | null>(null)
   const [toastUndo, setToastUndo] = useState(false)
   const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
-  const [tab, setTab] = useState<'grid' | 'sheet' | 'board' | 'progress'>('grid')
+  const [tab, setTab] = usePersisted<'grid' | 'sheet' | 'board' | 'progress'>('tab', 'grid')
   const [filling, setFilling] = useState(false)
   const [taskEdit, setTaskEdit] = useState<{ date: string; task: PlanTask | null } | null>(null)
-  const [sheetDate, setSheetDate] = useState<string | null>(null)
+  const [sheetDate, setSheetDate] = usePersisted<string | null>('sheetDate', null)
   const [condensed, setCondensed] = useState(false)   // print view of the grid
   const [offWarn, setOffWarn] = useState<{ product: string; items: OffRhythm[] } | null>(null)
   const anchor = useRef<string | null>(null)   // fixed corner of a Shift selection
@@ -65,11 +66,12 @@ export default function TaskPlannerPage() {
     try {
       const v = ++version.current
       const r = await apiGet<PlannerResponse>(`/planner${start ? `?start=${start}` : ''}`)
-      if (v === version.current) { setData(r); shownStart.current = r.start; setErr(null) }
+      if (v === version.current) { setData(r); shownStart.current = r.start; writePersisted('start', r.start); setErr(null) }
       return r
     } catch { setErr('Could not load the plan. Check the connection and reload.'); return null }
   }, [])
-  useEffect(() => { void load() }, [load])
+  // Come back to the window you left (this tab only); the server clamps a start it will not show.
+  useEffect(() => { void load(readPersisted<string | undefined>('start', undefined)) }, [load])
   const reload = useCallback(() => load(shownStart.current), [load])
   // Show a change before the server has it.
   const showNow = (patches: LocalPatch[]) => { version.current++; setData(d => d && withPatches(d, patches)) }

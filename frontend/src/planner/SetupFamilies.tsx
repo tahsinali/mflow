@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { usePersisted } from './persist'
 import { apiDelete, apiPost, apiPut } from '../api/client'
 import { FILLING_LABEL, OPTIONAL_STEPS, STEP_LABEL, type Family, type Filling, type SetupResponse } from './types'
 import { personName } from './view'
@@ -19,7 +20,7 @@ const RATE_LABEL: [keyof Family['rates'], string][] = [
 export default function SetupFamilies({ data, run, onMachines }: { data: SetupResponse; run: Run; onMachines: () => void }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [q, setQ] = useState('')
+  const [q, setQ] = usePersisted('familySearch', '')
   const save = async () => {
     if (!draft) return
     const body = { name: draft.name, teamId: draft.teamId, steps: draft.steps, filling: draft.filling, rates: draft.rates, buyers: draft.buyers, sort: draft.sort, fillAhead: draft.fillAhead ?? null }

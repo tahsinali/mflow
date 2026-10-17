@@ -3,6 +3,7 @@ import { STEP_LABEL, type PlannerResponse, type Step } from './types'
 import { fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
 import { fmtHours, personName } from './view'
 import { btn, btnPrimary } from './ui'
+import { usePersisted } from './persist'
 import AddForPerson, { type TaskAdd, type WorkAdd } from './AddForPerson'
 
 // The week by person: on screen, where the day sheets' counts are ticked off; printed, the wall chart.
@@ -26,7 +27,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   const who = (u: string) => personName(u, names)
   const [busy, setBusy] = useState<string | null>(null)
   const [typed, setTyped] = useState<Record<string, string>>({})
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = usePersisted('rosterSearch', '')
   const [adding, setAdding] = useState<{ person: string; date: string } | null>(null)
 
   const lines = useMemo(() => {

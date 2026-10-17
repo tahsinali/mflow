@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { usePersisted } from './persist'
 import { Link } from 'react-router-dom'
 import { apiDelete, apiGet, apiPost, apiPut } from '../api/client'
 import SegmentedControl from '../ui/SegmentedControl'
@@ -19,7 +20,7 @@ const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]   // Mon … Sun
 export default function RhythmPage() {
   const [data, setData] = useState<SetupResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [tab, setTab] = useState<Tab>('rhythm')
+  const [tab, setTab] = usePersisted<Tab>('setupTab', 'rhythm')
   const load = useCallback(async () => {
     try { setData(await apiGet<SetupResponse>('/planner/setup')); setErr(null) }
     catch { setErr('Could not load the rhythm. Check the connection and reload.') }
@@ -84,7 +85,7 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [target, setTarget] = useState<number | null>(null)   // the weekday a paste goes to
   const [toast, setToast] = useState<string | null>(null)
-  const [focusFam, setFocusFam] = useState<string | null>(null)   // legend click: show only this family
+  const [focusFam, setFocusFam] = usePersisted<string | null>('rhythmFamily', null)   // legend click: show only this family
   const clip = useRef<SlotBody[]>([])
   const undoStack = useRef<({ label: string; created: string[] } | { label: string; deleted: SlotBody[] })[]>([])
   useEffect(() => { setAlsoOn([]) }, [draft?.id, draft?.kind])

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
+import { usePersisted } from './persist'
 import { apiGet } from '../api/client'
 import type { OrderStatus, ProgressResponse, ProgressRun, RunState } from './types'
 import { addDays, fmtDayMonth } from './dates'
@@ -31,7 +32,7 @@ const pct = (a: number, b: number) => (b ? `${Math.round((Math.min(a, b) / b) * 
 export default function ProgressView({ start, today, onStart }: { start: string; today: string; onStart: (start: string) => void }) {
   const [data, setData] = useState<ProgressResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [riskOnly, setRiskOnly] = useState(false)
+  const [riskOnly, setRiskOnly] = usePersisted('riskOnly', false)
   useEffect(() => {
     let live = true
     setData(null)
