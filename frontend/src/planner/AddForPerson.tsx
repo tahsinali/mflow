@@ -61,10 +61,19 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
         {mode === 'work' ? (<>
           <label className={`flex flex-col gap-1 ${eyebrow}`}>Product
             <input autoFocus className={field} placeholder="Type to find a product" value={find} onChange={e => setFind(e.target.value)} />
-            <select size={6} className={`${field} normal-case`} value={sku} onChange={e => { setSku(e.target.value); setStep('') }} aria-label="Product">
-              {shown.map(r => <option key={r.ourSku} value={r.ourSku}>{mine.has(r.ourSku) ? '★ ' : ''}{r.displayName}</option>)}
-            </select>
           </label>
+          {/* Plain rows, not a <select size>: React shows a listbox's first option as picked while nothing is, and
+              clicking that row then changes nothing — the form looked stuck (Tahsin 2026-10-17). */}
+          <div role="listbox" aria-label="Product" className="-mt-2 flex max-h-40 flex-col overflow-y-auto rounded-lg border border-line bg-surface-solid p-1">
+            {shown.map(r => (
+              <button key={r.ourSku} type="button" role="option" aria-selected={r.ourSku === sku}
+                className={`rounded-md px-2 py-1 text-left text-sm ${r.ourSku === sku ? 'bg-accent text-white' : 'text-ink hover:bg-surface-alt'}`}
+                onClick={() => { setSku(r.ourSku); setStep('') }}>
+                {mine.has(r.ourSku) ? '★ ' : ''}{r.displayName}
+              </button>
+            ))}
+            {!shown.length && <span className="px-2 py-1 text-xs text-ink-faint">No product matches.</span>}
+          </div>
           {row && (
             <div className="flex flex-wrap items-end gap-3">
               <label className={`flex flex-col gap-1 ${eyebrow}`}>Step
