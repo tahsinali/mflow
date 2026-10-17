@@ -39,24 +39,26 @@ export async function shippedLines(orgId: string, tz: string, from: string, to: 
 }
 
 /**
- * Credit what shipped to the planned Dispatch cells, whatever day it actually went (Tahsin 2026-10-17: a dispatch
- * planned for Wednesday that went on Thursday still happened — count it on Wednesday's plan, never leave it 0).
- * Shipments in date order fill the earliest planned cell with room first; what is left over after every plan is
- * full counts on the day it shipped. Returns units per day (only days that get some).
+ * Match what shipped to the planned Dispatch cells (Tahsin 2026-10-17: a dispatch planned for Thursday that went
+ * on Friday still happened — and the plan should then show it on Friday, where it really went).
+ * A shipment first meets a plan on its own day; what is left fills the earliest planned cell with room; what is
+ * left after every plan is full has no plan (from: null). Each move says which plan day it came from, so the grid
+ * can carry that plan to the day it shipped.
  */
-export function allocateShipped(planned: { date: string; plannedUnits: number }[], ships: { date: string; units: number }[]): Map<string, number> {
+export interface ShipMove { from: string | null; to: string; units: number }
+export function allocateShipped(planned: { date: string; plannedUnits: number }[], ships: { date: string; units: number }[]): ShipMove[] {
   const cells = planned.filter(c => c.plannedUnits > 0).sort((a, b) => a.date.localeCompare(b.date)).map(c => ({ ...c, got: 0 }))
-  const out = new Map<string, number>()
-  const add = (d: string, n: number) => out.set(d, (out.get(d) ?? 0) + n)
-  for (const s of [...ships].sort((a, b) => a.date.localeCompare(b.date))) {
-    let units = s.units
-    for (const c of cells) {
-      if (units <= 0) break
-      const take = Math.min(units, c.plannedUnits - c.got)
-      if (take <= 0) continue
-      c.got += take; units -= take; add(c.date, take)
-    }
-    if (units > 0) add(s.date, units)
+  const left = [...ships].sort((a, b) => a.date.localeCompare(b.date)).map(s => ({ ...s }))
+  const moves: ShipMove[] = []
+  const take = (c: typeof cells[number], s: typeof left[number]) => {
+    const n = Math.min(s.units, c.plannedUnits - c.got)
+    if (n <= 0) return
+    c.got += n; s.units -= n
+    const m = moves.find(x => x.from === c.date && x.to === s.date)
+    if (m) m.units += n; else moves.push({ from: c.date, to: s.date, units: n })
   }
-  return out
+  for (const s of left) for (const c of cells) if (c.date === s.date) take(c, s)
+  for (const s of left) for (const c of cells) { if (s.units <= 0) break; take(c, s) }
+  for (const s of left) if (s.units > 0) moves.push({ from: null, to: s.date, units: s.units })
+  return moves
 }

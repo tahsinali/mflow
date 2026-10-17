@@ -16,7 +16,8 @@ export interface Person { userId: string; name: string }
 // splits into machineUnits + handUnits. fromRhythm: written by Fill from rhythm and not edited since; bySystem: made
 // by the app (rhythm or auto-planned prep) and not edited by hand since.
 // shipped: a Dispatch cell whose actual comes from recorded dispatches (challans), not a typed count.
-export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean; shipped?: boolean }
+// movedFrom: the plan days whose dispatch went out on this day instead.
+export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean; shipped?: boolean; movedFrom?: string[] }
 export interface StepDto { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: CellDto[] }
 export interface SoChipDto { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean }
 export interface PlannerRowDto {
@@ -100,38 +101,44 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     for (const a of t.assignees ?? []) { const row = hrs.people.get(a) ?? dates.map(() => 0); row[i] += t.hours; hrs.people.set(a, row) }
   }
 
-  // A Dispatch cell's actual comes from the recorded dispatches (challans) when any shipped this window: each
-  // shipment is credited to the product's planned Dispatch cells, earliest first, whatever day it went
-  // (allocateShipped); more than was planned counts on the day it shipped, with a cell of its own if need be.
-  // A typed count only stands on a cell no shipment reached. Shipped units on a cell = shipped: true (system icon).
-  const isWin = (d: string) => d >= dates[0] && d <= dates[dates.length - 1]
-  const shipsOf = new Map<string, { date: string; units: number }[]>()
-  for (const s of shipped) shipsOf.set(s.key, [...(shipsOf.get(s.key) ?? []), { date: s.date, units: s.units }])
-  const creditOf = new Map<string, Map<string, number>>()
-  for (const [sku, ships] of shipsOf) {
-    const planned = (cells as any[]).filter(c => c.ourSku === sku && c.step === 'dispatch' && isWin(c.date)).map(c => ({ date: c.date as string, plannedUnits: c.plannedUnits ?? 0 }))
-    creditOf.set(sku, allocateShipped(planned, ships))
-  }
   const cellsOf = new Map<string, CellDto[]>()
   for (const c of cells as any[]) {
     const k = `${c.ourSku}|${c.step}`
     const list = cellsOf.get(k) ?? []
     const h = hrs.cells.get(hoursKey(c))
-    const credit = c.step === 'dispatch' && isWin(c.date) ? creditOf.get(c.ourSku) : undefined
-    const sh = credit?.get(c.date)
-    credit?.delete(c.date)
-    list.push({ date: c.date, plannedUnits: c.plannedUnits ?? 0, doneUnits: sh ?? c.doneUnits ?? null, assignees: c.assignees ?? [],
-      hours: h?.hours ?? 0, machine: h?.machine ?? null, machineUnits: h?.machineUnits ?? 0, handUnits: h?.handUnits ?? 0, fromRhythm: c.source === 'rhythm', bySystem: c.source === 'rhythm' || c.source === 'auto',
-      ...(sh !== undefined ? { shipped: true } : {}) })
+    list.push({ date: c.date, plannedUnits: c.plannedUnits ?? 0, doneUnits: c.doneUnits ?? null, assignees: c.assignees ?? [],
+      hours: h?.hours ?? 0, machine: h?.machine ?? null, machineUnits: h?.machineUnits ?? 0, handUnits: h?.handUnits ?? 0, fromRhythm: c.source === 'rhythm', bySystem: c.source === 'rhythm' || c.source === 'auto' })
     cellsOf.set(k, list)
   }
-  for (const [sku, credit] of creditOf) {
+  // Dispatch follows what actually shipped (recorded dispatches = challans), on screen only — the saved plan keeps
+  // its day. Each shipment is matched to the product's planned Dispatch cells (allocateShipped) and that plan moves
+  // to the day it shipped: planned Thu, shipped Fri → Fri shows it planned and shipped, "planned Thu"; Thu keeps
+  // only what is still to go. More than planned shows on its day, unplanned. A day anything shipped to shows the
+  // shipped units as its actual (shipped: true, system icon); a typed count stands only where nothing shipped.
+  const isWin = (d: string) => d >= dates[0] && d <= dates[dates.length - 1]
+  const shipsOf = new Map<string, { date: string; units: number }[]>()
+  for (const s of shipped) shipsOf.set(s.key, [...(shipsOf.get(s.key) ?? []), { date: s.date, units: s.units }])
+  for (const [sku, ships] of shipsOf) {
     if (!products.has(sku)) continue
-    for (const [date, units] of credit) {
-      const list = cellsOf.get(`${sku}|dispatch`) ?? []
-      list.push({ date, plannedUnits: 0, doneUnits: units, assignees: [], hours: 0, machine: null, machineUnits: 0, handUnits: 0, fromRhythm: false, bySystem: false, shipped: true })
-      cellsOf.set(`${sku}|dispatch`, list)
+    const list = cellsOf.get(`${sku}|dispatch`) ?? []
+    const at = (d: string) => {
+      let c = list.find(x => x.date === d)
+      if (!c) { c = { date: d, plannedUnits: 0, doneUnits: null, assignees: [], hours: 0, machine: null, machineUnits: 0, handUnits: 0, fromRhythm: false, bySystem: false }; list.push(c) }
+      return c
     }
+    for (const m of allocateShipped(list.filter(c => isWin(c.date)), ships)) {
+      const to = at(m.to)
+      if (!to.shipped) { to.shipped = true; to.doneUnits = 0 }
+      to.doneUnits = (to.doneUnits ?? 0) + m.units
+      if (m.from && m.from !== m.to) {
+        const from = at(m.from)
+        from.plannedUnits -= m.units
+        to.plannedUnits += m.units
+        to.movedFrom = [...new Set([...(to.movedFrom ?? []), m.from])].sort()
+      }
+    }
+    // A plan day emptied by the move, with nothing else on it, goes.
+    cellsOf.set(`${sku}|dispatch`, list.filter(c => c.plannedUnits > 0 || c.doneUnits != null || c.assignees.length))
   }
   for (const list of cellsOf.values()) list.sort((a, b) => a.date.localeCompare(b.date))
   const inWindow = (c: CellDto) => c.date >= dates[0] && c.date <= dates[dates.length - 1]

@@ -14,6 +14,7 @@ export interface Cell {
   date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]
   hours?: number; machine?: 'ffs' | 'small' | null; machineUnits?: number; handUnits?: number; fromRhythm?: boolean
   shipped?: boolean    // a Dispatch actual from recorded dispatches (challans), not a typed count
+  movedFrom?: string[] // plan days whose dispatch went out on this day instead (shown here, saved plan unchanged)
   bySystem?: boolean   // made by the app (Fill from rhythm, or prep before a new dispatch) and not edited by hand since
 }
 export interface StepRow { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: Cell[] }

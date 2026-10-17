@@ -12,19 +12,20 @@ import { as } from './test/http'
 const p = (date: string, plannedUnits: number) => ({ date, plannedUnits })
 const s = (date: string, units: number) => ({ date, units })
 
-test('allocateShipped: credited to the plan whatever day it went; earliest plan first; extra on its own day', () => {
-  // Planned Wed, went Thu → counts on Wed.
-  expect([...allocateShipped([p('2026-10-14', 300)], [s('2026-10-15', 300)])]).toEqual([['2026-10-14', 300]])
-  // Shipped early in one go → fills Wed then Thu.
-  expect([...allocateShipped([p('2026-10-14', 300), p('2026-10-15', 300)], [s('2026-10-14', 600)])]).toEqual([['2026-10-14', 300], ['2026-10-15', 300]])
-  // More than planned → the extra counts on the day it shipped.
-  expect([...allocateShipped([p('2026-10-14', 300)], [s('2026-10-16', 450)])]).toEqual([['2026-10-14', 300], ['2026-10-16', 150]])
-  // Nothing planned → on the day it shipped. Nothing shipped → nothing (never a 0).
-  expect([...allocateShipped([], [s('2026-10-16', 80)])]).toEqual([['2026-10-16', 80]])
-  expect(allocateShipped([p('2026-10-14', 300)], []).size).toBe(0)
+test('allocateShipped: same-day plan first, then the earliest plan with room; extra has no plan', () => {
+  // Planned Thu, went Fri → Thu's plan moves to Fri.
+  expect(allocateShipped([p('2026-10-15', 300)], [s('2026-10-16', 300)])).toEqual([{ from: '2026-10-15', to: '2026-10-16', units: 300 }])
+  // A shipment meets its own day's plan before an earlier one.
+  expect(allocateShipped([p('2026-10-15', 300), p('2026-10-16', 300)], [s('2026-10-16', 300)])).toEqual([{ from: '2026-10-16', to: '2026-10-16', units: 300 }])
+  // Shipped early in one go → both plans move to that day.
+  expect(allocateShipped([p('2026-10-14', 300), p('2026-10-15', 300)], [s('2026-10-14', 600)])).toEqual([
+    { from: '2026-10-14', to: '2026-10-14', units: 300 }, { from: '2026-10-15', to: '2026-10-14', units: 300 }])
+  // More than planned → the extra has no plan. Nothing shipped → no moves (never a 0).
+  expect(allocateShipped([p('2026-10-14', 300)], [s('2026-10-16', 450)])).toEqual([{ from: '2026-10-14', to: '2026-10-16', units: 300 }, { from: null, to: '2026-10-16', units: 150 }])
+  expect(allocateShipped([p('2026-10-14', 300)], [])).toEqual([])
 })
 
-test('plan grid: a Dispatch actual comes from challans, credited to the planned day; typed counts stand elsewhere', async () => {
+test('plan grid: Dispatch follows the shipments — a late one carries its plan to the day it went', async () => {
   await connectDB()
   const ORG = 'planner-shipped', NOW = new Date('2026-10-17T10:00:00Z')
   await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'NOICE', clientSku: 'N1', ourSku: 'MS-A', productLabel: 'Sharbati 5kg', packSizeGrams: 5000, status: 'confirmed' })
@@ -36,10 +37,20 @@ test('plan grid: a Dispatch actual comes from challans, credited to the planned 
   await Challan.create({ orgId: ORG, clientGstin: 'NOICE', poNumbers: ['NOI-1'], status: 'dispatched', createdBy: 'seed', dispatchedAt: new Date('2026-10-16T09:00:00Z'), lines: [{ clientSku: 'N1', dispatchedUnits: 300 }] } as any)
   const row = (await buildPlanner(ORG, '2026-10-14', NOW)).products.find(r => r.ourSku === 'MS-A')!
   const cells = row.steps.find(x => x.step === 'dispatch')!.cells
-  expect(cells.map(c => [c.date, c.plannedUnits, c.doneUnits, !!c.shipped])).toEqual([
-    ['2026-10-15', 300, 300, true],     // Friday's shipment counts on Thursday's plan
-    ['2026-10-16', 300, 280, false],    // no shipment left for it: the typed count stands
+  // Friday's shipment meets Friday's plan first (so Friday's typed 280 gives way to the 300 shipped); Thursday's
+  // plan is still to go and keeps its day.
+  expect(cells.map(c => [c.date, c.plannedUnits, c.doneUnits, !!c.shipped, c.movedFrom ?? null])).toEqual([
+    ['2026-10-15', 300, null, false, null],
+    ['2026-10-16', 300, 300, true, null],
   ])
+  // A second shipment on Saturday takes Thursday's plan with it: Thursday empties, Saturday shows it, "planned Thu".
+  await Challan.create({ orgId: ORG, clientGstin: 'NOICE', poNumbers: ['NOI-1'], status: 'dispatched', createdBy: 'seed', dispatchedAt: new Date('2026-10-17T05:00:00Z'), lines: [{ clientSku: 'N1', dispatchedUnits: 350 }] } as any)
+  const after = (await buildPlanner(ORG, '2026-10-14', NOW)).products.find(r => r.ourSku === 'MS-A')!.steps.find(x => x.step === 'dispatch')!.cells
+  expect(after.map(c => [c.date, c.plannedUnits, c.doneUnits, !!c.shipped, c.movedFrom ?? null])).toEqual([
+    ['2026-10-16', 300, 300, true, null],
+    ['2026-10-17', 300, 350, true, ['2026-10-15']],
+  ])
+  expect(await PlanCell.countDocuments({ orgId: ORG, step: 'dispatch', date: '2026-10-15', plannedUnits: 300 })).toBe(1)   // the saved plan is untouched
 })
 
 test('the window opens on the most recent Wednesday (today if it is one)', async () => {
