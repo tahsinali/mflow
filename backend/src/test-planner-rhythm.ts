@@ -53,7 +53,7 @@ test('small machine: at most dailyMax packs a day, the rest goes to that day\'s 
   }))
   const wed = r.cells.filter(c => c.date === WED && c.step === 'filling_casing')
   expect(wed).toHaveLength(1)                                                   // one cell, both people on it
-  expect(r.cells.find(c => c.date === FRI && c.step === 'dispatch')).toMatchObject({ plannedUnits: 2100, assignees: [] })   // filled Wed → dispatched on its due day
+  expect(r.cells.find(c => c.date === WED && c.step === 'dispatch')).toMatchObject({ plannedUnits: 2100, assignees: [] })   // filled → dispatched that day
   expect(wed[0].plannedUnits).toBe(1500 + 600)                                  // machine capped at 1,500; 600 by hand
   expect(wed[0].assignees.sort()).toEqual(['laxmi', 'shobha'])
   expect(r.overflow).toEqual([])
@@ -209,7 +209,7 @@ test('fillAhead: a family fills only orders due today + N days; one beyond the l
   const at = (date: string) => r.cells.find(c => c.date === date && c.step === 'filling_casing')?.plannedUnits ?? 0
   expect(at(WED)).toBe(300)
   expect(at(THU)).toBe(300)
-  // Wed packs Wed + Thu, but each ships on its own day: 100 Wed, 200 Thu (packed Wed) + 300 Fri (packed Thu).
+  // A fillAhead family (NOICE) ships each order on its own due day: Wed packs Wed + Thu, 100 goes Wed, 200 Thu.
   const out = (date: string) => r.cells.find(c => c.date === date && c.step === 'dispatch')?.plannedUnits ?? 0
   expect([out(WED), out(THU), out(FRI)]).toEqual([100, 200, 0])   // Fri is past this 2-day window
   expect(r.overflow).toEqual([])

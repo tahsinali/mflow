@@ -50,7 +50,7 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
           <div className="min-w-0 text-sm">
             <h3 className="font-display text-base font-bold">{f.name}</h3>
             <p>{teamName(f.teamId)} · {FILLING_LABEL[f.filling]} · steps: {[...f.steps.map(s => STEP_LABEL[s]), 'Filling'].join(' → ')}</p>
-            <p className="text-xs text-ink-soft">{(n => `${n} product${n === 1 ? '' : 's'}`)(data.products.filter(p => p.familyId === f.id && !p.ourSku.endsWith('~roll')).length)} · orders: raw by {f.buyers.raw ? personName(f.buyers.raw, names) : 'nobody'}, packing by {f.buyers.pack ? personName(f.buyers.pack, names) : 'nobody'}{f.fillAhead != null ? ` · fills orders ${AHEAD_LABEL(f.fillAhead)}` : ''}</p>
+            <p className="text-xs text-ink-soft">{(n => `${n} product${n === 1 ? '' : 's'}`)(data.products.filter(p => p.familyId === f.id && !p.ourSku.endsWith('~roll')).length)} · orders: raw by {f.buyers.raw ? personName(f.buyers.raw, names) : 'nobody'}, packing by {f.buyers.pack ? personName(f.buyers.pack, names) : 'nobody'}{f.fillAhead != null ? ` · fills orders ${AHEAD_LABEL(f.fillAhead)}, each dispatched on its due date` : ''}</p>
           </div>
           <div className="flex gap-2">
             <button type="button" className={`${btn} px-2.5`} aria-label={`Move ${f.name} up`} disabled={i === 0} onClick={() => void move(i, -1)}>↑</button>
@@ -80,7 +80,7 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
             <label className={`flex flex-col gap-1 ${eyebrow}`}>Packing material ordered by{buyerSelect('pack')}</label>
             <label className={`flex flex-col gap-1 ${eyebrow}`}>Each fill packs orders
               <select className={field} value={draft.fillAhead ?? ''} onChange={e => setDraft({ ...draft, fillAhead: e.target.value === '' ? null : Number(e.target.value) })}>
-                {[null, 0, 1, 2, 3].map(n => <option key={String(n)} value={n ?? ''}>{AHEAD_LABEL(n)}{n == null ? ' (as far as the hours go)' : ''}</option>)}
+                {[null, 0, 1, 2, 3].map(n => <option key={String(n)} value={n ?? ''}>{AHEAD_LABEL(n)}{n == null ? ' (as far as the hours go) · dispatched the day filled' : ' · dispatched on the due date'}</option>)}
               </select>
             </label>
           </div>
