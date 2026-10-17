@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '../api/client'
 import SegmentedControl from '../ui/SegmentedControl'
 import PlanGrid from './PlanGrid'
@@ -21,6 +21,12 @@ import { readPersisted, usePersisted, usePersistedSet, writePersisted } from './
 import './planner.css'
 
 const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still short'], ['soon', 'Due in next 3 days'], ['behind', 'Behind or missing actuals'], ['today', 'Dispatch today']]
+// The tab is in the address (?view=roster, ?view=sheet&date=…) so a view can be bookmarked or shared and
+// back / forward step between tabs (Tahsin 2026-10-17). No view in the address = the tab you were last on.
+type Tab = 'grid' | 'sheet' | 'board' | 'progress'
+const VIEW: Record<Tab, string> = { grid: 'grid', board: 'roster', sheet: 'sheet', progress: 'progress' }
+const tabOfView = (v: string | null): Tab | null => (Object.keys(VIEW) as Tab[]).find(t => VIEW[t] === v) ?? null
+const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s)
 const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
 
 type CellBody = { ourSku: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; assignees: string[] }
@@ -44,10 +50,27 @@ export default function TaskPlannerPage() {
   const [toast, setToast] = useState<string | null>(null)
   const [toastUndo, setToastUndo] = useState(false)
   const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
-  const [tab, setTab] = usePersisted<'grid' | 'sheet' | 'board' | 'progress'>('tab', 'grid')
+  const [params, setParams] = useSearchParams()
+  const tab: Tab = tabOfView(params.get('view')) ?? readPersisted<Tab>('tab', 'grid')
   const [filling, setFilling] = useState(false)
   const [taskEdit, setTaskEdit] = useState<{ date: string; task: PlanTask | null } | null>(null)
-  const [sheetDate, setSheetDate] = usePersisted<string | null>('sheetDate', null)
+  const [savedDate, setSavedDate] = usePersisted<string | null>('sheetDate', null)
+  const sheetDate = tab === 'sheet' && isDay(params.get('date')) ? params.get('date') : savedDate
+  // A tab change is a new history entry; picking another day on the Day sheet replaces it.
+  const goRef = useRef<(t: Tab, date?: string | null, replace?: boolean) => void>(() => {})
+  goRef.current = (t, date, replace = false) => {
+    writePersisted('tab', t)
+    if (date !== undefined) setSavedDate(date)
+    const d = date !== undefined ? date : sheetDate
+    const next = new URLSearchParams(params)
+    next.set('view', VIEW[t])
+    if (t === 'sheet' && d) next.set('date', d); else next.delete('date')
+    setParams(next, { replace })
+  }
+  const setTab = useCallback((t: Tab) => goRef.current(t), [])
+  const setSheetDate = useCallback((d: string | null) => goRef.current('sheet', d, true), [])
+  // Opened with no view in the address: write the one being shown, without adding a history entry.
+  useEffect(() => { if (!tabOfView(params.get('view'))) goRef.current(tab, undefined, true) }, [params, tab])
   const [condensed, setCondensed] = useState(false)   // print view of the grid
   const [offWarn, setOffWarn] = useState<{ product: string; items: OffRhythm[] } | null>(null)
   const anchor = useRef<string | null>(null)   // fixed corner of a Shift selection
@@ -294,7 +317,7 @@ export default function TaskPlannerPage() {
   clickRef.current = clickCell
   const onCellClick = useCallback((key: string, e: MouseEvent<HTMLButtonElement>) => clickRef.current(key, e), [])
   const onToggleOpen = useCallback((s: string) => setOpen(o => { const n = new Set(o); if (n.has(s)) n.delete(s); else n.add(s); return n }), [])
-  const onDaySheet = useCallback((d: string) => { setSheetDate(d); setTab('sheet'); setSelected(new Set()) }, [])
+  const onDaySheet = useCallback((d: string) => { goRef.current('sheet', d); setSelected(new Set()) }, [])
 
   const toggleStep = async (ourSku: string, step: Step, on: boolean) => {
     const planned = data?.products.find(r => r.ourSku === ourSku)?.steps.find(s => s.step === step)?.cells
