@@ -270,7 +270,7 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
   const small = (t: ReactNode) => <small className="ml-0.5 text-[10px] font-medium opacity-75">{t}</small>
   let q: ReactNode = null
   if (c && tone !== 'empty') {
-    q = date <= today && c.doneUnits != null ? <>{c.doneUnits}{small(`/ ${c.plannedUnits} ${c.shipped ? 'shipped' : 'done'}`)}{step === 'dispatch' && <ActualBy shipped={c.shipped} />}{c.movedFrom?.length ? <span className="block text-[10px] font-medium text-ink-soft">planned {c.movedFrom.map(fmtWeekday).join(', ')}</span> : null}</>
+    q = date <= today && c.doneUnits != null ? <>{c.doneUnits}{small(`/ ${c.plannedUnits} ${c.shipped ? 'shipped' : 'done'}`)}{step === 'dispatch' && <ActualBy shipped={c.shipped} />}{c.movedFrom?.length ? <span className="block text-[10px] font-medium text-ink-soft">planned {c.movedFrom.map(m => fmtWeekday(m.date)).join(', ')}</span> : null}</>
       : date < today ? <>{c.plannedUnits}{small('done?')}</>
       : <>{c.plannedUnits || '—'}{(step === 'mixing' || step === 'grinding') && packSizeGrams ? small(`${(c.plannedUnits * packSizeGrams / 1000).toLocaleString('en-IN')} kg`) : null}</>
   }

@@ -187,13 +187,21 @@ export default function TaskPlannerPage() {
     const c = row && cellOf(row, at.step, at.date)
     // A dispatch planned where there was none brings its prep the day before (prepForDispatch); a filling planned
     // where there was none is dispatched the same day (dispatchForFill) — what is filled goes out that day.
-    const prep = !row || c?.plannedUnits ? []
+    // Editing a dispatch that went on another day makes the move real: the plan days it came from give up what
+    // moved (they are saved as shown now), so the plan is not counted on both days (Tahsin 2026-10-17, option 2).
+    // Its actual comes from the recorded dispatches, so no typed count is saved over it.
+    const moves = at.step === 'dispatch' && row ? (c?.movedFrom ?? []) : []
+    const moveOff: BatchPatch[] = moves.map(m => { const f = cellOf(row!, 'dispatch', m.date); return { ourSku: at.ourSku, step: 'dispatch', date: m.date, plannedUnits: f?.plannedUnits ?? 0, assignees: f?.assignees ?? [] } })
+    const moveBack: BatchPatch[] = moves.map(m => { const f = cellOf(row!, 'dispatch', m.date); return { ourSku: at.ourSku, step: 'dispatch', date: m.date, plannedUnits: (f?.plannedUnits ?? 0) + m.units, assignees: f?.assignees ?? [] } })
+    if (c?.shipped) v = { ...v, doneUnits: null }
+    const prep = !row || c?.plannedUnits || c?.shipped ? []
       : at.step === 'dispatch' ? prepForDispatch(row, at.date, v.plannedUnits, data.today)
       : at.step === 'filling_casing' ? dispatchForFill(row, at.date, v.plannedUnits) : []
     const entry: UndoEntry = {
       label: prep.length ? (at.step === 'dispatch' ? 'the dispatch and its prep' : 'the filling and its dispatch') : 'the cell edit',
-      cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] },
-      patches: prep.map(p => ({ ...p, plannedUnits: 0 })),
+      // Undo of a made-real move: the ship day back to what it held before (the moved units leave it), the plan days back.
+      cell: { ...at, plannedUnits: (c?.plannedUnits ?? 0) - moves.reduce((a, m) => a + m.units, 0), doneUnits: c?.shipped ? null : c?.doneUnits ?? null, assignees: c?.assignees ?? [] },
+      patches: [...prep.map(p => ({ ...p, plannedUnits: 0 })), ...moveBack],
     }
     remember(entry)
     showNow([{ ...at, ...v }, ...prep])
@@ -202,6 +210,7 @@ export default function TaskPlannerPage() {
     if (off.length) setOffWarn({ product: row!.displayName, items: off })
     if (prep.length) say(`Also planned ${prep.map(p => STEP_LABEL[p.step]).join(', ')} on ${fmtDay(prep[0].date)} — cut and paste (Ctrl/Cmd+X, V) to move ${prep.length > 1 ? 'them' : 'it'}`, true)
     queueSave(async () => {
+      if (moveOff.length) await apiPost('/planner/cells/batch', { cells: moveOff })
       await apiPut('/planner/cells', { ...at, ...v })
       if (prep.length) await apiPost('/planner/cells/batch', { cells: prep })
     }).then(

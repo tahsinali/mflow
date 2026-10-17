@@ -16,8 +16,8 @@ export interface Person { userId: string; name: string }
 // splits into machineUnits + handUnits. fromRhythm: written by Fill from rhythm and not edited since; bySystem: made
 // by the app (rhythm or auto-planned prep) and not edited by hand since.
 // shipped: a Dispatch cell whose actual comes from recorded dispatches (challans), not a typed count.
-// movedFrom: the plan days whose dispatch went out on this day instead.
-export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean; shipped?: boolean; movedFrom?: string[] }
+// movedFrom: the plan days (and units) whose dispatch went out on this day instead — the saved plan is still there.
+export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean; shipped?: boolean; movedFrom?: { date: string; units: number }[] }
 export interface StepDto { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: CellDto[] }
 export interface SoChipDto { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean }
 export interface PlannerRowDto {
@@ -134,7 +134,10 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
         const from = at(m.from)
         from.plannedUnits -= m.units
         to.plannedUnits += m.units
-        to.movedFrom = [...new Set([...(to.movedFrom ?? []), m.from])].sort()
+        const mf = to.movedFrom ?? []
+        const x = mf.find(y => y.date === m.from)
+        if (x) x.units += m.units; else mf.push({ date: m.from, units: m.units })
+        to.movedFrom = mf.sort((a, b) => a.date.localeCompare(b.date))
       }
     }
     // A plan day emptied by the move, with nothing else on it, goes.

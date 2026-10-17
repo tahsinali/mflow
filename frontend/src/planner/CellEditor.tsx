@@ -73,11 +73,18 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
       <label className={`flex flex-col gap-1 ${eyebrow}`}>Planned (units)
         <input className={numField} inputMode="numeric" placeholder="0" value={planned} onChange={e => setPlanned(digits(e.target.value))} />
       </label>
-      {date <= today && (
+      {date <= today && (c?.shipped ? (
+        // Recorded dispatches are the actual; a typed count would never show, so there is none to type.
+        <div className="flex flex-col gap-1">
+          <span className={eyebrow}>Actually shipped</span>
+          <span className="font-mono text-base font-bold">{(c.doneUnits ?? 0).toLocaleString('en-IN')}</span>
+          <span className="text-xs text-ink-soft">From the recorded dispatches{c.movedFrom?.length ? ` · planned ${c.movedFrom.map(m => fmtDayMonth(m.date)).join(', ')}; saving moves that plan here` : ''}.</span>
+        </div>
+      ) : (
         <label className={`flex flex-col gap-1 ${eyebrow}`}>Actually done
           <input className={numField} inputMode="numeric" placeholder="not entered yet" value={done} onChange={e => setDone(digits(e.target.value))} />
         </label>
-      )}
+      ))}
       <div className={eyebrow}>Assigned to</div>
       <PersonPicker people={people} guests={guests} value={who} onChange={setWho} />
       <div className="flex justify-end gap-2">

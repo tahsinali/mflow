@@ -48,7 +48,7 @@ test('plan grid: Dispatch follows the shipments — a late one carries its plan 
   const after = (await buildPlanner(ORG, '2026-10-14', NOW)).products.find(r => r.ourSku === 'MS-A')!.steps.find(x => x.step === 'dispatch')!.cells
   expect(after.map(c => [c.date, c.plannedUnits, c.doneUnits, !!c.shipped, c.movedFrom ?? null])).toEqual([
     ['2026-10-16', 300, 300, true, null],
-    ['2026-10-17', 300, 350, true, ['2026-10-15']],
+    ['2026-10-17', 300, 350, true, [{ date: '2026-10-15', units: 300 }]],
   ])
   expect(await PlanCell.countDocuments({ orgId: ORG, step: 'dispatch', date: '2026-10-15', plannedUnits: 300 })).toBe(1)   // the saved plan is untouched
 })
