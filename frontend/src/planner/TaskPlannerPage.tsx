@@ -24,7 +24,8 @@ const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: 
 type CellBody = { ourSku: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; assignees: string[] }
 // What a change overwrote (Decision 9). A bulk change keeps the plan + people of the cells it changed;
 // a cell edit keeps the whole cell, actual included.
-type UndoEntry = { label: string; patches: BatchPatch[] } | { label: string; cell: CellBody }
+// A new dispatch with its prep keeps both: the dispatch cell whole (its actual too) and the prep cells' plan.
+type UndoEntry = { label: string; patches?: BatchPatch[]; cell?: CellBody }
 
 const typing = () => {
   const t = document.activeElement as HTMLElement | null
@@ -132,8 +133,9 @@ export default function TaskPlannerPage() {
     if (!e) { say('Nothing to undo'); return }
     try {
       await saves.current.catch(() => undefined)
-      if ('cell' in e) await apiPut('/planner/cells', e.cell)
-      else for (let i = 0; i < e.patches.length; i += 500) await apiPost('/planner/cells/batch', { cells: e.patches.slice(i, i + 500) })
+      if (e.cell) await apiPut('/planner/cells', e.cell)
+      const ps = e.patches ?? []
+      for (let i = 0; i < ps.length; i += 500) await apiPost('/planner/cells/batch', { cells: ps.slice(i, i + 500) })
       await reload()
       say(`Undid ${e.label}${undoStack.current.length ? ` · ${undoStack.current.length} more to undo` : ''}`)
     } catch (err) { setErr(errorText(err)) }
@@ -148,9 +150,11 @@ export default function TaskPlannerPage() {
     const c = row && cellOf(row, at.step, at.date)
     // A dispatch planned where there was none brings its prep the day before (prepForDispatch).
     const prep = row && at.step === 'dispatch' && !c?.plannedUnits ? prepForDispatch(row, at.date, v.plannedUnits, data.today) : []
-    const entry: UndoEntry = prep.length
-      ? { label: 'the dispatch and its prep', patches: [{ ...at, plannedUnits: c?.plannedUnits ?? 0, assignees: c?.assignees ?? [] }, ...prep.map(p => ({ ...p, plannedUnits: 0 }))] }
-      : { label: 'the cell edit', cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] } }
+    const entry: UndoEntry = {
+      label: prep.length ? 'the dispatch and its prep' : 'the cell edit',
+      cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] },
+      patches: prep.map(p => ({ ...p, plannedUnits: 0 })),
+    }
     remember(entry)
     showNow([{ ...at, ...v }, ...prep])
     closeEditor()
@@ -485,8 +489,11 @@ export default function TaskPlannerPage() {
                 <li key={i.step}><b>{STEP_LABEL[i.step]}</b> on {fmtDay(i.date)} · rhythm runs it {i.runsOn.length ? i.runsOn.map(d => WEEKDAY[d]).join(', ') : 'on no day'}</li>
               ))}
             </ul>
-            <div className="text-xs text-ink-faint">It is saved as planned. Move the cells (Ctrl/Cmd+X, V) or undo if it should change.</div>
-            <div className="flex justify-end"><button type="button" className={btnPrimary} autoFocus onClick={() => setOffWarn(null)}>OK</button></div>
+            <div className="text-xs text-ink-faint">It is saved as planned. Move the cells (Ctrl/Cmd+X, V), or undo it.</div>
+            <div className="flex justify-end gap-2">
+              <button type="button" className={btn} onClick={() => { setOffWarn(null); setToast(null); void undo() }}>Undo the dispatch</button>
+              <button type="button" className={btnPrimary} autoFocus onClick={() => setOffWarn(null)}>OK, keep it</button>
+            </div>
           </div>
         </div>
       )}
