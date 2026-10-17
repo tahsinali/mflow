@@ -12,8 +12,8 @@ import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
 import { STEP_LABEL, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
-import { addDays, fmtDateMonth, fmtDayMonth } from './dates'
-import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
+import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
+import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, prepForDispatch, rectKeys, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
 import { byFamily, cellOf, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import './planner.css'
@@ -144,11 +144,19 @@ export default function TaskPlannerPage() {
     const at = parseCellKey(editing.key)
     const row = data.products.find(r => r.ourSku === at.ourSku)
     const c = row && cellOf(row, at.step, at.date)
-    const entry: UndoEntry = { label: 'the cell edit', cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] } }
+    // A dispatch planned where there was none brings its prep the day before (prepForDispatch).
+    const prep = row && at.step === 'dispatch' && !c?.plannedUnits ? prepForDispatch(row, at.date, v.plannedUnits, data.today) : []
+    const entry: UndoEntry = prep.length
+      ? { label: 'the dispatch and its prep', patches: [{ ...at, plannedUnits: c?.plannedUnits ?? 0, assignees: c?.assignees ?? [] }, ...prep.map(p => ({ ...p, plannedUnits: 0 }))] }
+      : { label: 'the cell edit', cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] } }
     remember(entry)
-    showNow([{ ...at, ...v }])
+    showNow([{ ...at, ...v }, ...prep])
     closeEditor()
-    queueSave(() => apiPut('/planner/cells', { ...at, ...v })).then(
+    if (prep.length) say(`Also planned ${prep.map(p => STEP_LABEL[p.step]).join(', ')} on ${fmtDay(prep[0].date)} — cut and paste (Ctrl/Cmd+X, V) to move them`, true)
+    queueSave(async () => {
+      await apiPut('/planner/cells', { ...at, ...v })
+      if (prep.length) await apiPost('/planner/cells/batch', { cells: prep })
+    }).then(
       () => reload(),
       e => { undoStack.current = undoStack.current.filter(x => x !== entry); setErr(errorText(e)); void reload() },
     )

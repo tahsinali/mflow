@@ -1,5 +1,6 @@
 import type { PlannerRow, Step } from './types'
 import { cellKey, cellOf, hasWork, parseCellKey } from './view'
+import { addDays } from './dates'
 
 // Spreadsheet-style bulk entry, as pure functions over (visible sub-task row × visible day). Every
 // result is a list of PARTIAL patches for POST /planner/cells/batch — a field left out keeps its value
@@ -119,4 +120,16 @@ export function undoPatches(before: PlannerRow[], after: PlannerRow[]): BatchPat
     out.push({ ...parseCellKey(key), plannedUnits: b?.plannedUnits ?? 0, assignees: [...(b?.assignees ?? [])] })
   }
   return out
+}
+
+/** A new dispatch brings its prep with it: every other step ticked for the product (stickering, batch-coding,
+ *  filling…) is planned for the same units the day before — today at the earliest, since a past day would only
+ *  raise "actual not entered". Nobody is assigned, and a step already planned that day is left alone; the
+ *  cells are ordinary ones, so they move with cut / paste like any other. */
+export function prepForDispatch(row: PlannerRow, date: string, units: number, today: string): BatchPatch[] {
+  if (units <= 0) return []
+  const day = [addDays(date, -1), today].sort()[1]
+  return row.steps
+    .filter(s => s.on && s.step !== 'dispatch' && !hasWork(cellOf(row, s.step, day)))
+    .map(s => ({ ourSku: row.ourSku, step: s.step, date: day, plannedUnits: units, assignees: [] }))
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches } from './bulk'
+import { assignPatches, clearPatches, prepForDispatch, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches } from './bulk'
 import { cellKey } from './view'
 import type { PlannerRow, Step } from './types'
 
@@ -85,4 +85,16 @@ test('undo: every changed cell back to its earlier plan + people; untouched cell
     { ourSku: 'A', step: 'filling_casing', date: D[0], plannedUnits: 10, assignees: ['u1'] },
   ])
   expect(undoPatches(before, before)).toEqual([])
+})
+
+test('prepForDispatch: every other ticked step, same units, the day before; skips planned cells; never before today', () => {
+  const r = product('A', { filling_casing: [{ date: '2026-10-19', plannedUnits: 50 }] })
+  r.steps.find(s => s.step === 'stickering')!.on = true
+  r.steps.find(s => s.step === 'batch_coding')!.on = true
+  expect(prepForDispatch(r, '2026-10-20', 300, '2026-10-17')).toEqual([
+    { ourSku: 'A', step: 'batch_coding', date: '2026-10-19', plannedUnits: 300, assignees: [] },
+    { ourSku: 'A', step: 'stickering', date: '2026-10-19', plannedUnits: 300, assignees: [] },
+  ])   // filling already planned on the 19th: left alone
+  expect(prepForDispatch(r, '2026-10-17', 300, '2026-10-17').map(p => p.date)).toEqual(['2026-10-17', '2026-10-17', '2026-10-17'])
+  expect(prepForDispatch(r, '2026-10-20', 0, '2026-10-17')).toEqual([])
 })
