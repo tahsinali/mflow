@@ -44,6 +44,10 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     ...data.teams.map(t => ({ id: t.id as string | null, name: t.name, ids: t.members })),
     { id: null, name: 'Others', ids: [...busyPeople].filter(u => !data.teams.some(t => t.members.includes(u))) },
   ].filter(g => g.ids.length)
+  // Everyone else on the roster (and named guests) last, so + Add reaches anyone, not only the planned.
+  const listed = new Set(groups.flatMap(g => g.ids))
+  const rest = [...data.people.map(p => p.userId), ...data.guests].filter(u => !listed.has(u)).sort((a, b) => who(a).localeCompare(who(b)))
+  if (rest.length) groups.push({ id: null, name: 'Nothing planned this week', ids: rest })
   const q = search.trim().toLowerCase()
   const shown = q ? groups.map(g => ({ ...g, ids: g.ids.filter(id => who(id).toLowerCase().includes(q)) })).filter(g => g.ids.length) : groups
   const capOf = (id: string, d: string) => data.hours.people.find(p => p.id === id)?.cap[data.dates.indexOf(d)] ?? 8

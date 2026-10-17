@@ -7,7 +7,8 @@ import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 // From the week board: add to one person's day what they tell you at the end of it — packs of a product they
 // did (planned or not), or a task. Packs ADD to the cell's count: a cell is one count shared by its people,
 // so asking each person in turn and adding what each says gives the total. The person joins the cell.
-export interface WorkAdd { ourSku: string; step: Step; date: string; units: number; person: string }
+// target: the cell's planned units, when typed (left blank = the plan stays as it is).
+export interface WorkAdd { ourSku: string; step: Step; date: string; units: number; person: string; target: number | null }
 export interface TaskAdd { date: string; task: string; hours: number; person: string; done: boolean }
 
 export default function AddForPerson({ data, person, name, date, onWork, onTask, onClose }: {
@@ -32,6 +33,9 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
   const st: Step | '' = step && steps.includes(step) ? step : (steps.find(s => row?.steps.find(x => x.step === s)?.cells.some(c => c.date === date && c.assignees.includes(person))) ?? steps.find(s => s === 'filling_casing') ?? steps[0] ?? '')
   const cell = row && st ? row.steps.find(s => s.step === st)?.cells.find(c => c.date === date) : undefined
   const [units, setUnits] = useState<number | null>(null)
+  const [target, setTarget] = useState<{ key: string; n: number | null } | null>(null)
+  const cellKey = `${sku}|${st}`
+  const tgt = target?.key === cellKey ? target.n : (cell?.plannedUnits || null)
   const [task, setTask] = useState('')
   const [hours, setHours] = useState(1)
   const [done, setDone] = useState(canCount)
@@ -42,7 +46,7 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
       <form className={`${popover} flex w-full max-w-md flex-col gap-3 p-4`} onClick={e => e.stopPropagation()}
         onSubmit={e => {
           e.preventDefault()
-          if (mode === 'work' && okWork) onWork({ ourSku: row!.ourSku, step: st as Step, date, units: units!, person })
+          if (mode === 'work' && okWork) onWork({ ourSku: row!.ourSku, step: st as Step, date, units: units!, person, target: tgt != null && tgt !== (cell?.plannedUnits ?? 0) ? tgt : null })
           if (mode === 'task' && task.trim()) onTask({ date, task: task.trim(), hours, person, done })
         }}>
         <div className="flex items-baseline justify-between gap-2">
@@ -71,11 +75,15 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
               <label className={`flex w-28 flex-col gap-1 ${eyebrow}`}>Packs
                 <NumberField integer min={0} className={field} value={units} onValue={setUnits} aria-label="Packs done" />
               </label>
+              <label className={`flex w-28 flex-col gap-1 ${eyebrow}`}>Target
+                <NumberField integer min={0} className={field} value={tgt} onValue={n => setTarget({ key: cellKey, n })} aria-label="Target packs" />
+              </label>
             </div>
           )}
           {row && st && (
             <span className="-mt-1 text-xs text-ink-soft">
               {cell ? <>Planned {cell.plannedUnits.toLocaleString('en-IN')}{cell.doneUnits != null ? <>, {cell.doneUnits.toLocaleString('en-IN')} counted so far</> : ''}. </> : 'Not planned that day. '}
+              {tgt != null && tgt !== (cell?.plannedUnits ?? 0) ? <>Target becomes <b>{tgt.toLocaleString('en-IN')}</b>. </> : ''}
               {units ? <>Count becomes <b>{((cell?.doneUnits ?? 0) + units).toLocaleString('en-IN')}</b>{cell?.assignees.includes(person) ? '' : `, and ${name} joins it`}.</> : 'What you type is added to the count.'}
             </span>
           )}
