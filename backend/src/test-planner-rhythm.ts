@@ -130,7 +130,7 @@ test('hours: small machine limited by its rhythm hours, the rest by hand; prep s
   ], new Map([['P', q]]), [B])).toEqual([{ ourSku: 'P', step: 'mixing', units: 160, by: WED }])
 })
 
-test('hours: a machine run is shared by the people on it, changeovers too', async () => {
+test('hours: everyone on a machine run carries all of it, changeovers too (5 h with 4 people = 5 h each)', async () => {
   const { planHours } = await import('./services/plannerHours')
   const F = fam('F', { filling: 'ffs' })
   const a = { ourSku: 'A', familyId: 'F', packSizeGrams: 1000, onRolls: false }, b = { ourSku: 'B', familyId: 'F', packSizeGrams: 1000, onRolls: true }
@@ -139,8 +139,9 @@ test('hours: a machine run is shared by the people on it, changeovers too', asyn
     { ourSku: 'B', step: 'filling_casing', date: WED, plannedUnits: 600, assignees: ['m', 'n'] },    // 600 / 600 = 1 h
   ], new Map([['A', a], ['B', b]]), [F], settings, [])
   expect(h.ffs.hours[0]).toBe(7.5)                       // 6 + 1 + one 0.5 h changeover
-  expect(h.people.get('m')).toEqual([3.75])              // half of it each
-  expect(h.cells.get(`A|filling_casing|${WED}`)!.byPerson.get('n')).toBe(3)
+  expect(h.people.get('m')).toEqual([7.5])               // the whole run each
+  expect(h.people.get('n')).toEqual([7.5])
+  expect(h.cells.get(`A|filling_casing|${WED}`)!.byPerson.get('n')).toBe(6)
 })
 
 test('an All-families stickering slot does every family\'s pouch prep, earliest fill first, and skips rolls', () => {

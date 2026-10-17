@@ -180,8 +180,8 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   const loadOn = (weekday: number) => {
     const by = new Map<string, number>()
     // Hand slots: the hours are each person's (two people for 4 h = 4 h each, double the output).
-    // Machine slots: machine hours, shared by the people on it.
-    for (const s of data.rhythm) if (s.weekday === weekday) for (const a of s.assignees) by.set(a, (by.get(a) ?? 0) + (s.how === 'hand' ? s.hours : s.hours / s.assignees.length))
+    // Machine slots: each person on the machine is busy for all of its hours (5 h with 4 people = 5 h each).
+    for (const s of data.rhythm) if (s.weekday === weekday) for (const a of s.assignees) by.set(a, (by.get(a) ?? 0) + s.hours)
     return [...by].sort((a, b) => personName(a[0], names).localeCompare(personName(b[0], names)))
   }
   // A render function, not a component: a component defined in here would be a new type every render, so the
@@ -373,8 +373,8 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
         {draft.kind === 'routine' ? 'Prints on these people’s day sheets every week.'
           : draft.familyId === ALL ? 'Pouch prep for every family that does this step, in one go. Fill from rhythm gives this slot the stickers / batch codes for all filling planned on or after this day (earliest first, rolls skipped), one line per product with its count, as far as these hours go. Hours are each person’s.'
           : draft.how === 'hand' ? 'Hours are each person’s: two people for 4 h = 4 h each, double the output (speed is per person). Fill from rhythm puts in as many packs as fit, earliest due first; the rest shows as not filled in time.'
-          : draft.how === 'small' ? 'Machine hours, shared by the people on it (two people on 6 h = 3 h each). At most the daily maximum goes on the machine; the rest needs a by-hand filling slot the same day.'
-          : 'Machine hours, shared by the people on it (two people on 6 h = 3 h each). Products packed from film fill at the automatic speed, pre-made pouches at the semi-automatic speed, and each product switch costs the changeover time.'}
+          : draft.how === 'small' ? 'Machine hours: each person on it is busy for all of them (two people on 6 h = 6 h each). At most the daily maximum goes on the machine; the rest needs a by-hand filling slot the same day.'
+          : 'Machine hours: each person on it is busy for all of them (two people on 6 h = 6 h each). Products packed from film fill at the automatic speed, pre-made pouches at the semi-automatic speed, and each product switch costs the changeover time.'}
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
         <span className={eyebrow}>{draft.id ? 'Also copy to' : 'Also add on'}</span>

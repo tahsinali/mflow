@@ -252,7 +252,7 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
             {!!c!.hours && date >= today && (
               <span className="text-[10px] font-medium text-ink-soft">
                 {c!.machine === 'small' && c!.handUnits ? `machine ${c!.machineUnits} + ${c!.handUnits} by hand · ` : c!.machine === 'ffs' ? 'FFS · ' : c!.machine === 'small' ? 'machine · ' : ''}
-                {fmtHours(c!.hours)} h{!c!.machine && c!.assignees.length > 1 ? ' each' : c!.machine && c!.assignees.length > 1 ? ` machine, ${fmtHours(c!.hours! / c!.assignees.length)} h each` : ''}
+                {fmtHours(c!.hours)} h{c!.assignees.length > 1 ? ' each' : ''}
               </span>
             )}
             <span className="flex flex-wrap gap-0.5">

@@ -7,7 +7,8 @@ import type { FamilyCfg, SettingsCfg, RateRow } from './plannerConfig'
 // product at a time (so a flavour stays in one run), and never fill an order after its due date:
 //   - by hand:        hours × the family's hand rate × people. A hand slot's hours are EACH person's: speed is per
 //                     person, so two people for 4 h make double (Tahsin 2026-10-17, final). Machine slots differ:
-//                     the machine sets the speed, so its hours are machine hours, shared by the people on it
+//                     the machine sets the speed, so its hours are machine hours — and each person on it is busy for
+//                     all of them (Tahsin 2026-10-17: 5 h with 4 people = 5 h off each person's day)
 //   - FFS:            machine hours at the roll or pouch rate for the pack size; every switch of product within
 //                     the day (across that day's FFS slots) costs the changeover time
 //   - small machine:  machine hours, and at most `dailyMax` packs a day across its slots — the rest waits for

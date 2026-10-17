@@ -4,12 +4,12 @@ import type { FamilyCfg, SettingsCfg } from './plannerConfig'
 
 // How long the plan takes (rhythm plan, decision 11). Pure. For each cell, per day:
 //   - hand work: units ÷ rate ÷ people, and each person on it carries that share
-//   - FFS filling: machine hours at the roll / pouch rate, SHARED by the people on it (Tahsin 2026-10-16: two
-//     people on a 6 h run is 3 h each, not 6 h each); each switch of product that day adds the changeover to the
-//     machine, shared the same way by that day's crew
+//   - FFS filling: machine hours at the roll / pouch rate, and EVERY person on it carries the full run (Tahsin
+//     2026-10-17: a 5 h job with 4 people takes 5 h out of each of their days); each switch of product that day
+//     adds the changeover to the machine and to each of that day's crew
 //   - small-machine filling: that day's spice packs go on the machine up to the daily max and up to the
-//     machine hours the rhythm gives it that weekday (no slot = no hour limit), in product order; the rest by hand. Machine hours are shared by the people the rhythm puts on the machine that weekday (else the
-//     first person); hand hours are shared by the others (else by the operators)
+//     machine hours the rhythm gives it that weekday (no slot = no hour limit), in product order; the rest by hand. Each person the rhythm puts on the machine that weekday (else the
+//     first person) carries the full machine hours; the by-hand rest is split among the others (else the operators)
 // Products in no family have no rates, so they add no hours.
 
 export interface HoursCell { ourSku: string; step: Step; date: string; plannedUnits: number; assignees: string[] }
@@ -55,11 +55,10 @@ export function planHours(dates: string[], cells: HoursCell[], products: Map<str
       if (c.step === 'filling_casing' && f.filling === 'ffs') {
         const rate = packsPerHour('filling_casing', 'ffs', f, p, s)
         const h = rate ? c.plannedUnits / rate : 0
-        const share = h / Math.max(1, c.assignees.length)
-        out.cells.set(hoursKey(c), { hours: h, machine: 'ffs', machineUnits: c.plannedUnits, handUnits: 0, byPerson: new Map(c.assignees.map(a => [a, share])) })
+        out.cells.set(hoursKey(c), { hours: h, machine: 'ffs', machineUnits: c.plannedUnits, handUnits: 0, byPerson: new Map(c.assignees.map(a => [a, h])) })
         out.ffs.hours[i] += h
         if (!ffsSkus.includes(c.ourSku)) ffsSkus.push(c.ourSku)
-        for (const a of c.assignees) { add(a, i, share); ffsCrew.add(a) }
+        for (const a of c.assignees) { add(a, i, h); ffsCrew.add(a) }
         continue
       }
       if (c.step === 'filling_casing' && f.filling === 'small') {
@@ -79,7 +78,7 @@ export function planHours(dates: string[], cells: HoursCell[], products: Map<str
         if (!ops.length && c.assignees.length) ops = [c.assignees[0]]
         const hands = c.assignees.filter(a => !ops.includes(a))
         const bump = (a: string, h: number) => { add(a, i, h); cell.byPerson.set(a, (cell.byPerson.get(a) ?? 0) + h) }
-        for (const a of ops) bump(a, mh / ops.length)
+        for (const a of ops) bump(a, mh)
         for (const a of (hands.length ? hands : ops)) bump(a, hh / (hands.length || ops.length || 1))
         continue
       }
@@ -92,7 +91,7 @@ export function planHours(dates: string[], cells: HoursCell[], products: Map<str
     out.ffs.changeovers[i] = Math.max(0, ffsSkus.length - 1)
     const co = out.ffs.changeovers[i] * s.ffs.changeoverHours
     out.ffs.hours[i] += co
-    for (const a of ffsCrew) add(a, i, co / ffsCrew.size)
+    for (const a of ffsCrew) add(a, i, co)
   })
   return out
 }
