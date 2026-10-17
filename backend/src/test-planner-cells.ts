@@ -109,3 +109,15 @@ test('people not in MFlow: assigned by name, never roster-checked; a blank name 
   expect(r).toEqual({ applied: 1, skipped: [] })
   expect((await get('2026-10-16')).assignees).toEqual([a, 'name:Ravi K'])
 })
+
+test('who made it: auto-planned keeps source auto; a done count keeps it; a hand edit clears it', async () => {
+  await setup()
+  const date = '2026-10-15'
+  await applyPatches(ORG, 'mgr', [{ ...base, date, plannedUnits: 50, assignees: [], auto: true }], NOW)
+  expect((await get(date)).source).toBe('auto')
+  await applyPatches(ORG, 'mgr', [{ ...base, date, doneUnits: 40 }], NOW)                 // output recorded, plan untouched
+  expect(await get(date)).toMatchObject({ source: 'auto', plannedUnits: 50, doneUnits: 40 })
+  await applyPatches(ORG, 'mgr', [{ ...base, date, plannedUnits: 60 }], NOW)               // a person changed the plan
+  expect((await get(date)).source).toBeUndefined()
+  expect(parsePatch({ ...base, date, auto: 'yes' }, false)).toBeNull()
+})

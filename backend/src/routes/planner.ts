@@ -134,7 +134,7 @@ router.post('/fill', requireAuth, async (req, res) => {
 })
 
 // ---- tasks with no product (routine, material orders) ----------------------------------------------
-const taskDto = (t: any) => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, fromRhythm: t.source === 'rhythm', done: !!t.done })
+const taskDto = (t: any) => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, fromRhythm: t.source === 'rhythm', bySystem: t.source === 'rhythm' || t.source === 'auto', done: !!t.done })
 function taskPeople(raw: unknown): string[] | null {
   if (!Array.isArray(raw) || raw.length > 30) return null
   const out: string[] = []
@@ -214,7 +214,7 @@ router.post('/families/:id/material', requireAuth, async (req, res) => {
     const neededBy = first ? shiftDate(first.date, -1) : null
     const buyer = material === 'raw' ? fam.buyers?.raw : fam.buyers?.pack
     const label = `ORDER ${what?.trim() || (material === 'raw' ? 'raw material' : 'packing material')} for ${fam.name}`
-    const t = await PlanTask.create({ ...key, date: today, task: label, assignees: buyer ? [buyer] : [], hours: 0.5, neededBy, updatedBy: res.locals.uid })
+    const t = await PlanTask.create({ ...key, date: today, task: label, assignees: buyer ? [buyer] : [], hours: 0.5, neededBy, source: 'auto', updatedBy: res.locals.uid })
     res.json({ ok: true, task: taskDto(t) })
   } catch (err) { console.error('[planner] material box failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
 })

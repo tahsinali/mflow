@@ -12,8 +12,9 @@ import { openDemand, closedDemand, ensurePlannerProducts, mostCommon, type Produ
 
 export interface Person { userId: string; name: string }
 // hours: per person for hand work, machine hours for a machine fill. A small-machine fill over the daily max
-// splits into machineUnits + handUnits. fromRhythm: written by Fill from rhythm and not edited since.
-export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean }
+// splits into machineUnits + handUnits. fromRhythm: written by Fill from rhythm and not edited since; bySystem: made
+// by the app (rhythm or auto-planned prep) and not edited by hand since.
+export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean }
 export interface StepDto { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: CellDto[] }
 export interface SoChipDto { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean }
 export interface PlannerRowDto {
@@ -24,7 +25,7 @@ export interface PlannerRowDto {
   familyId: string | null; onRolls: boolean
 }
 // guests = 'name:<Name>' assignees (people not in MFlow) used in the last 60 days, so the picker offers them again.
-export interface TaskDto { id: string; date: string; kind: 'routine' | 'order'; task: string; assignees: string[]; hours: number; familyId: string | null; material: 'raw' | 'pack' | null; neededBy: string | null; forStart: string | null; fromRhythm: boolean; done: boolean }
+export interface TaskDto { id: string; date: string; kind: 'routine' | 'order'; task: string; assignees: string[]; hours: number; familyId: string | null; material: 'raw' | 'pack' | null; neededBy: string | null; forStart: string | null; fromRhythm: boolean; bySystem: boolean; done: boolean }
 export interface PersonHoursDto { id: string; hours: number[]; cap: number[]; teamId: string | null }
 // One order line the plan does not fill by its date (rhythm plan, decision 7).
 export interface ShortDto { ourSku: string; displayName: string; familyId: string | null; target: string; units: number; brand: string; poNumbers: string[] }
@@ -102,7 +103,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     const list = cellsOf.get(k) ?? []
     const h = hrs.cells.get(hoursKey(c))
     list.push({ date: c.date, plannedUnits: c.plannedUnits ?? 0, doneUnits: c.doneUnits ?? null, assignees: c.assignees ?? [],
-      hours: h?.hours ?? 0, machine: h?.machine ?? null, machineUnits: h?.machineUnits ?? 0, handUnits: h?.handUnits ?? 0, fromRhythm: c.source === 'rhythm' })
+      hours: h?.hours ?? 0, machine: h?.machine ?? null, machineUnits: h?.machineUnits ?? 0, handUnits: h?.handUnits ?? 0, fromRhythm: c.source === 'rhythm', bySystem: c.source === 'rhythm' || c.source === 'auto' })
     cellsOf.set(k, list)
   }
   for (const list of cellsOf.values()) list.sort((a, b) => a.date.localeCompare(b.date))
@@ -179,7 +180,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     hasRhythm: (slots as any[]).length > 0,
     rhythmWork: (slots as any[]).filter(x => x.kind === 'work' && x.familyId && x.step).map(x => ({ weekday: x.weekday, familyId: String(x.familyId), step: x.step, packSizes: x.packSizes ?? [] })),
     hours: { people: hoursPeople, ffs: hrs.ffs, small: { ...hrs.small, dailyMax: cfg.settings.small.dailyMax } },
-    tasks: (tasks as any[]).map(t => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, fromRhythm: t.source === 'rhythm', done: !!t.done })),
+    tasks: (tasks as any[]).map(t => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, fromRhythm: t.source === 'rhythm', bySystem: t.source === 'rhythm' || t.source === 'auto', done: !!t.done })),
     short,
     prepShort: prepShortfalls(dates, today, windowCells, engineProducts, cfg.families).map(x => ({ ...x, displayName: rows.find(r => r.ourSku === x.ourSku)?.displayName ?? x.ourSku, familyId: engineProducts.get(x.ourSku)?.familyId ?? null })),
   }

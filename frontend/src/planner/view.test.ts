@@ -36,7 +36,12 @@ test('withPatches: shows an edit at once and leaves other products untouched', (
     { ourSku: 'A', step: 'dispatch', date: '2026-10-16', plannedUnits: 5 },
   ])
   expect(next.products[1]).toBe(data.products[1])
-  expect(next.products[0].steps[0].cells).toEqual([cell('2026-10-15', 10, ['u1', 'u2']), cell('2026-10-16', 5)])
+  // A person's edit: the tile shows the person icon at once. The app's own (auto) keeps the system icon.
+  expect(next.products[0].steps[0].cells).toEqual([{ ...cell('2026-10-15', 10, ['u1', 'u2']), bySystem: false }, { ...cell('2026-10-16', 5), bySystem: false }])
+  const auto = withPatches(data, [{ ourSku: 'B', step: 'dispatch', date: '2026-10-17', plannedUnits: 7, auto: true }])
+  expect(auto.products[1].steps[0].cells[1]).toMatchObject({ plannedUnits: 7, bySystem: true })
+  const sys = { ...data, products: [row('A', [{ ...cell('2026-10-15', 10), bySystem: true } as any])] }
+  expect(withPatches(sys, [{ ourSku: 'A', step: 'dispatch', date: '2026-10-15', doneUnits: 9 }]).products[0].steps[0].cells[0].bySystem).toBe(true)   // a count keeps it
   expect(data.products[0].steps[0].cells).toHaveLength(1)   // the old plan is not mutated (undo diffs it)
 })
 

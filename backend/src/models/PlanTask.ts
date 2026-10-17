@@ -15,7 +15,7 @@ const PlanTaskSchema = new mongoose.Schema({
   neededBy: { type: String, default: null },
   // A material order belongs to the planner window it was ticked in (its first day), so the box knows its state.
   forStart: { type: String, default: null },
-  source: { type: String, enum: ['rhythm', null], default: null },
+  source: { type: String, enum: ['rhythm', 'auto', null], default: null },   // 'auto': a material order raised by its box
   done: { type: Boolean, default: false },
   updatedBy: { type: String, required: true },
 }, { timestamps: true })

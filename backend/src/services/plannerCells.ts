@@ -17,6 +17,7 @@ export const MAX_BATCH = 500
 export interface CellPatch {
   ourSku: string; step: Step; date: string
   plannedUnits?: number; doneUnits?: number | null; assignees?: string[]; addAssignees?: boolean
+  auto?: boolean   // planned by the app, not a person (prep before a new dispatch): the tile shows the system icon
 }
 export type PatchError = 'unknown_product' | 'step_off' | 'done_in_future' | 'unknown_assignee' | 'duplicate_cell'
 
@@ -40,6 +41,7 @@ export function parsePatch(raw: unknown, allowDone: boolean): CellPatch | null {
     p.assignees = [...new Set(list as string[])]
   }
   if (b.addAssignees !== undefined) { if (typeof b.addAssignees !== 'boolean') return null; p.addAssignees = b.addAssignees }
+  if (b.auto !== undefined) { if (typeof b.auto !== 'boolean') return null; p.auto = b.auto }
   return p
 }
 
@@ -80,7 +82,12 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
     const filter = { orgId, ourSku: p.ourSku, step: p.step, date: p.date }
     if (!plannedUnits && !assignees.length && doneUnits == null) ops.push({ deleteOne: { filter } })
     // A hand edit takes the cell over from the rhythm: a later refill leaves it alone (rhythm plan, decision 6).
-    else ops.push({ updateOne: { filter, update: { $set: { plannedUnits, doneUnits, assignees, updatedBy: uid }, $unset: { source: 1 } }, upsert: true } })
+    // 'auto' (planned by the app) is also kept by a refill, but shows the system icon until someone edits it.
+    // Entering only a done count records output; it does not change the plan, so the cell keeps who made it.
+    else ops.push({ updateOne: { filter, update: p.auto
+      ? { $set: { plannedUnits, doneUnits, assignees, updatedBy: uid, source: 'auto' } }
+      : p.plannedUnits === undefined && p.assignees === undefined ? { $set: { doneUnits, updatedBy: uid } }
+      : { $set: { plannedUnits, doneUnits, assignees, updatedBy: uid }, $unset: { source: 1 } }, upsert: true } })
   })
   if (ops.length) await PlanCell.bulkWrite(ops, { ordered: false })
   return { applied: ops.length, skipped }

@@ -92,8 +92,8 @@ test('prepForDispatch: every other ticked step, same units, the day before; skip
   r.steps.find(s => s.step === 'stickering')!.on = true
   r.steps.find(s => s.step === 'batch_coding')!.on = true
   expect(prepForDispatch(r, '2026-10-20', 300, '2026-10-17')).toEqual([
-    { ourSku: 'A', step: 'batch_coding', date: '2026-10-19', plannedUnits: 300, assignees: [] },
-    { ourSku: 'A', step: 'stickering', date: '2026-10-19', plannedUnits: 300, assignees: [] },
+    { ourSku: 'A', step: 'batch_coding', date: '2026-10-19', plannedUnits: 300, assignees: [], auto: true },
+    { ourSku: 'A', step: 'stickering', date: '2026-10-19', plannedUnits: 300, assignees: [], auto: true },
   ])   // filling already planned on the 19th: left alone
   expect(prepForDispatch(r, '2026-10-17', 300, '2026-10-17').map(p => p.date)).toEqual(['2026-10-17', '2026-10-17', '2026-10-17'])
   expect(prepForDispatch(r, '2026-10-20', 0, '2026-10-17')).toEqual([])

@@ -13,6 +13,7 @@ export const STEP_LABEL: Record<Step, string> = {
 export interface Cell {
   date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]
   hours?: number; machine?: 'ffs' | 'small' | null; machineUnits?: number; handUnits?: number; fromRhythm?: boolean
+  bySystem?: boolean   // made by the app (Fill from rhythm, or prep before a new dispatch) and not edited by hand since
 }
 export interface StepRow { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: Cell[] }
 export interface SoChip { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean }
@@ -27,7 +28,7 @@ export interface Person { userId: string; name: string }
 export type Filling = 'hand' | 'ffs' | 'small'
 export interface FamilyLite { id: string; name: string; teamId: string | null; filling: Filling; steps: Step[]; buyers: { raw: string | null; pack: string | null } }
 export interface Team { id: string; name: string; members: string[]; hours: number[]; buffer: { weekday: number; hours: number } | null; sort: number }
-export interface PlanTask { id: string; date: string; kind: 'routine' | 'order'; task: string; assignees: string[]; hours: number; familyId: string | null; material: 'raw' | 'pack' | null; neededBy: string | null; forStart: string | null; fromRhythm: boolean; done: boolean }
+export interface PlanTask { id: string; date: string; kind: 'routine' | 'order'; task: string; assignees: string[]; hours: number; familyId: string | null; material: 'raw' | 'pack' | null; neededBy: string | null; forStart: string | null; fromRhythm: boolean; bySystem?: boolean; done: boolean }
 export interface PersonHours { id: string; hours: number[]; cap: number[]; teamId: string | null }
 export interface PrepShort { ourSku: string; displayName: string; familyId: string | null; step: Step; units: number; by: string }
 export interface Short { ourSku: string; displayName: string; familyId: string | null; target: string; units: number; brand: string; poNumbers: string[] }
@@ -66,6 +67,6 @@ export const FILLING_LABEL: Record<Filling, string> = { hand: 'By hand', ffs: 'F
 
 // ---- Progress (backend services/plannerProgress.ts) ---------------------------------------------------
 export type OrderStatus = 'ready' | 'unknown' | 'on_track' | 'short'
-export interface ProgressProduct { ourSku: string; displayName: string; familyId: string | null; planned: number; packed: number; notCounted: number; dispatched: { brand: string; units: number }[] }
+export interface ProgressProduct { ourSku: string; displayName: string; familyId: string | null; planned: number; packed: number; notCounted: number; dispatchPlanned?: number; dispatched: { brand: string; units: number }[] }
 export interface ProgressOrder { key: string; due: string; remaining: number; dispatched: number; packed: number; toPack: number; plannedAhead: number; status: OrderStatus; short: number; missing: string[]; ourSku: string; displayName: string; brand: string; poNumbers: string[] }
 export interface ProgressResponse { from: string; to: string; today: string; lines: { total: number; counted: number }; products: ProgressProduct[]; orders: ProgressOrder[] }

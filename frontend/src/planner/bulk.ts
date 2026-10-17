@@ -8,7 +8,7 @@ import { addDays } from './dates'
 export type GridPos = { ourSku: string; step: Step }
 export type ClipCell = { plannedUnits: number; assignees: string[] }
 export type Block = (ClipCell | null)[][]
-export interface BatchPatch { ourSku: string; step: Step; date: string; plannedUnits?: number; assignees?: string[]; addAssignees?: boolean }
+export interface BatchPatch { ourSku: string; step: Step; date: string; plannedUnits?: number; assignees?: string[]; addAssignees?: boolean; auto?: boolean }
 
 const rowIndex = (rows: GridPos[], key: string) => { const p = parseCellKey(key); return rows.findIndex(r => r.ourSku === p.ourSku && r.step === p.step) }
 
@@ -131,7 +131,7 @@ export function prepForDispatch(row: PlannerRow, date: string, units: number, to
   const day = [addDays(date, -1), today].sort()[1]
   return row.steps
     .filter(s => s.on && s.step !== 'dispatch' && !hasWork(cellOf(row, s.step, day)))
-    .map(s => ({ ourSku: row.ourSku, step: s.step, date: day, plannedUnits: units, assignees: [] }))
+    .map(s => ({ ourSku: row.ourSku, step: s.step, date: day, plannedUnits: units, assignees: [], auto: true }))
 }
 
 export interface OffRhythm { step: Step; date: string; runsOn: number[] }   // runsOn: weekdays the rhythm does run it

@@ -12,8 +12,9 @@ const PlanCellSchema = new mongoose.Schema({
   plannedUnits: { type: Number, default: 0, min: 0 },
   assignees: { type: [String], default: [] },       // Firebase uids (User.firebaseUid), or 'name:<Name>' for people not in MFlow
   doneUnits: { type: Number, default: null, min: 0 },
-  // 'rhythm' = written by Fill from rhythm, so a refill may replace it. Any hand edit clears it.
-  source: { type: String, enum: ['rhythm', null], default: null },
+  // Who made it: 'rhythm' = Fill from rhythm (a refill may replace it); 'auto' = planned by the app (prep before a
+  // new dispatch; a refill keeps it). Any hand edit clears it, so the tile's icon turns from system to person.
+  source: { type: String, enum: ['rhythm', 'auto', null], default: null },
   updatedBy: { type: String, required: true },
 }, { timestamps: true })
 

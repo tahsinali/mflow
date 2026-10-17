@@ -49,7 +49,8 @@ export function orderProgress(sos: Pick<SoDemand, 'key' | 'target' | 'remainingU
   })
 }
 
-export interface ProgressProduct { ourSku: string; displayName: string; familyId: string | null; planned: number; packed: number; notCounted: number; dispatched: { brand: string; units: number }[] }
+// dispatchPlanned: Dispatch cells planned over the range (past days and today), to set against challans = fill rate.
+export interface ProgressProduct { ourSku: string; displayName: string; familyId: string | null; planned: number; packed: number; notCounted: number; dispatchPlanned: number; dispatched: { brand: string; units: number }[] }
 export interface ProgressOrder extends OrderLine { ourSku: string; displayName: string; brand: string; poNumbers: string[] }
 export interface ProgressResponse {
   from: string; to: string; today: string
@@ -98,7 +99,8 @@ export async function buildProgress(orgId: string, from: string, to: string, now
 
   // Packed vs planned (filling) per product over the range, past days and today.
   const fill = cells.filter(c => c.step === 'filling_casing' && inRange(c.date) && c.date <= today && (c.plannedUnits ?? 0) > 0)
-  const skus = [...new Set([...fill.map(c => c.ourSku as string), ...dispatched.keys()])]
+  const disp = cells.filter(c => c.step === 'dispatch' && inRange(c.date) && c.date <= today && (c.plannedUnits ?? 0) > 0)
+  const skus = [...new Set([...fill.map(c => c.ourSku as string), ...disp.map(c => c.ourSku as string), ...dispatched.keys()])]
   const out: ProgressProduct[] = skus.map(s => {
     const mine = fill.filter(c => c.ourSku === s)
     return {
@@ -107,6 +109,7 @@ export async function buildProgress(orgId: string, from: string, to: string, now
       packed: mine.reduce((a, c) => a + (c.doneUnits ?? 0), 0),
       // Today included: until a count comes in, today's plan is 'not counted yet', not a shortfall.
       notCounted: mine.filter(c => c.doneUnits == null && c.date <= today).reduce((a, c) => a + c.plannedUnits, 0),
+      dispatchPlanned: disp.filter(c => c.ourSku === s).reduce((a, c) => a + c.plannedUnits, 0),
       dispatched: [...(dispatched.get(s) ?? new Map())].map(([brand, units]) => ({ brand, units })).sort((a, b) => b.units - a.units),
     }
   }).sort((a, b) => a.displayName.localeCompare(b.displayName))

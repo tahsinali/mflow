@@ -331,7 +331,7 @@ export default function TaskPlannerPage() {
     setData(d => d && {
       ...d,
       tasks: on
-        ? [...d.tasks, { id: `pending-${familyId}-${m}`, date: d.today, kind: 'order', task: `ORDER ${m === 'raw' ? 'raw material' : 'packing material'}`, assignees: [], hours: 0.5, familyId, material: m, neededBy: null, forStart: start, fromRhythm: false, done: false }]
+        ? [...d.tasks, { id: `pending-${familyId}-${m}`, date: d.today, kind: 'order', task: `ORDER ${m === 'raw' ? 'raw material' : 'packing material'}`, assignees: [], hours: 0.5, familyId, material: m, neededBy: null, forStart: start, fromRhythm: false, bySystem: true, done: false }]
         : d.tasks.filter(t => !(t.kind === 'order' && t.familyId === familyId && t.material === m && t.forStart === start)),
     })
     say(on ? 'Order task added to the buyer’s day sheet' : 'Order task removed')

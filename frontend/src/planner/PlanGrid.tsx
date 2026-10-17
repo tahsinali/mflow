@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react'
+import { AlertTriangle, Bot, ChevronDown, ChevronRight, UserRound } from 'lucide-react'
 import Badge from '../ui/Badge'
 import { OPTIONAL_STEPS, STEP_LABEL, FILLING_LABEL, type FamilyLite, type Person, type PlannerResponse, type PlannerRow, type Step } from './types'
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
@@ -229,6 +229,17 @@ interface CellProps {
 }
 
 // Memoised on plain values: a click or an edit re-renders only the cells it changed.
+// Who made a tile: the app (Fill from rhythm, prep before a new dispatch) or a person. Any hand edit makes it a person's.
+export function MadeBy({ bySystem, className = '' }: { bySystem?: boolean; className?: string }) {
+  const Icon = bySystem ? Bot : UserRound
+  return (
+    <span title={bySystem ? 'Planned by the system' : 'Entered or edited by hand'} aria-label={bySystem ? 'Planned by the system' : 'Entered by hand'}
+      className={`pointer-events-none inline-flex print:hidden ${bySystem ? 'text-accent-ink' : 'text-ink-faint'} ${className}`}>
+      <Icon size={11} strokeWidth={2.25} aria-hidden />
+    </span>
+  )
+}
+
 const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today, isSel, isTarget, lastTarget, packSizeGrams, label, onCellClick, onCellOpen }: CellProps) {
   const tone = cellTone(c, today)
   const late = hasWork(c) && !!lastTarget && date > lastTarget
@@ -245,9 +256,10 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
         aria-label={label}
         onClick={e => onCellClick(key, e)}
         onDoubleClick={e => onCellOpen?.(key, e.currentTarget.getBoundingClientRect())}
-        className={`planner-slot flex min-h-[50px] w-full flex-col justify-center gap-0.5 rounded-xl px-1.5 py-1 text-left text-xs ${TONE_CLASS[tone]} ${tone === 'empty' ? 'items-center' : ''} ${late ? 'shadow-[inset_0_0_0_2px_var(--color-bad)]' : ''} ${isSel ? 'outline-2 outline-offset-0 outline-accent' : ''}`}>
+        className={`planner-slot relative flex min-h-[50px] w-full flex-col justify-center gap-0.5 rounded-xl px-1.5 py-1 text-left text-xs ${TONE_CLASS[tone]} ${tone === 'empty' ? 'items-center' : ''} ${late ? 'shadow-[inset_0_0_0_2px_var(--color-bad)]' : ''} ${isSel ? 'outline-2 outline-offset-0 outline-accent' : ''}`}>
         {tone === 'empty' ? '+' : (
           <>
+            <MadeBy bySystem={c!.bySystem} className="absolute right-1 top-1" />
             <span className="font-mono text-[15px] font-bold">{q}</span>
             {!!c!.hours && date >= today && (
               <span className="text-[10px] font-medium text-ink-soft">
@@ -409,7 +421,8 @@ function TasksBody({ tasks, days, today, who, condensed, onOpen }: {
             <div className="flex flex-col gap-1">
               {tasks.filter(t => t.date === d).map(t => (
                 <button key={t.id} type="button" disabled={!onOpen} onClick={() => onOpen?.(d, t)}
-                  className={`flex flex-col rounded-lg border px-1.5 py-1 text-left text-[11px] ${t.kind === 'order' ? 'border-warn bg-warn-soft' : 'border-line bg-surface-solid'} ${t.done ? 'opacity-60' : ''}`}>
+                  className={`relative flex flex-col rounded-lg border px-1.5 py-1 pr-4 text-left text-[11px] ${t.kind === 'order' ? 'border-warn bg-warn-soft' : 'border-line bg-surface-solid'} ${t.done ? 'opacity-60' : ''}`}>
+                  <MadeBy bySystem={t.bySystem} className="absolute right-1 top-1" />
                   <span className={`${t.kind === 'order' ? 'font-bold' : 'italic'} ${t.done ? 'line-through' : ''}`}>{t.task}</span>
                   <span className="text-ink-soft">{t.assignees.length ? t.assignees.map(who).join(', ') : 'nobody'}{t.hours ? ` · ${fmtHours(t.hours)} h` : ''}</span>
                 </button>
