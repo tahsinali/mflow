@@ -99,3 +99,13 @@ test('a product whose only order this week is past its date keeps its row', asyn
   const p = (await buildPlanner(ORG, '2026-10-12', NOW)).products.find(r => r.ourSku === 'MS-B')!
   expect(p).toMatchObject({ requiredUnits: 0, sos: [], shortSteps: [], closedSos: [{ target: '2026-10-14', units: 40 }] })
 })
+
+test('closed flags stay inside the window, however far back it starts', async () => {
+  await seed()
+  await PoDraft.create({ orgId: ORG, clientName: 'Zepto', clientGstin: 'G1', status: 'completed', createdBy: 'seed', poNumber: 'PO-AUG',
+    dispatchTargetDate: new Date('2026-08-20T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 30, productLabel: 'Sharbati Atta 1kg', packSizeGrams: 1000 }] })
+  await PoDraft.create({ orgId: ORG, clientName: 'Zepto', clientGstin: 'G1', status: 'completed', createdBy: 'seed', poNumber: 'PO-OCT',
+    dispatchTargetDate: new Date('2026-10-13T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 30, productLabel: 'Sharbati Atta 1kg', packSizeGrams: 1000 }] })
+  const aug = await buildPlanner(ORG, '2026-08-17', NOW)
+  expect(aug.products.find(r => r.ourSku === 'MS-A')!.closedSos.map(s => s.poNumbers[0])).toEqual(['PO-AUG'])
+})

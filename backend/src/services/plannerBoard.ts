@@ -61,7 +61,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   const { tz, today } = await plannerToday(orgId, now)
   const from = start ?? today
   const dates = windowDates(from)
-  const [open, closed] = await Promise.all([openDemand(orgId, tz, now), closedDemand(orgId, tz, from, today)])
+  const [open, closed] = await Promise.all([openDemand(orgId, tz, now), closedDemand(orgId, tz, from, dates[dates.length - 1], today)])
   // A product whose only orders this window are past their date still gets its row, for the closed flag
   // and the work already done for it. No open orders = nothing to cover, so it is never short.
   const demand = [...open, ...closed.filter(c => !open.some(o => o.ourSku === c.ourSku)).map(c => ({ ...c, sos: [] }))]
