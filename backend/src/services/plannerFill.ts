@@ -19,7 +19,8 @@ import { fillFromRhythm, type EngineDemand, type EngineSlot } from './plannerRhy
 export interface FillOverflow { familyId: string; ourSku: string; displayName: string; step: Step; units: number; by: string; brand: string | null; poNumbers: string[] }
 export interface FillResult { days: number; cells: number; tasks: number; kept: number; overflow: FillOverflow[] }
 
-export async function runFill(orgId: string, uid: string, start: string, now: Date = new Date()): Promise<FillResult> {
+// dryRun: work it all out and write nothing (to preview a rhythm change).
+export async function runFill(orgId: string, uid: string, start: string, now: Date = new Date(), dryRun = false): Promise<FillResult> {
   const { tz, today } = await plannerToday(orgId, now)
   const dates = windowDates(start).filter(d => d >= today)
   if (!dates.length) return { days: 0, cells: 0, tasks: 0, kept: 0, overflow: [] }
@@ -71,6 +72,13 @@ export async function runFill(orgId: string, uid: string, start: string, now: Da
   const here = (date: string) => (u: string) => isGuest(u) || (!!worker.get(u) && employedOn(worker.get(u)!, date))
   const write = result.cells.filter(c => !heldKeys.has(`${c.ourSku}|${c.step}|${c.date}`))
 
+  const so = new Map(rows.flatMap(r => r.sos.map(s => [s.key, s] as const)))
+  const overflowOut = () => result.overflow.map(o => {
+    const s = o.soKey ? so.get(o.soKey) : undefined
+    return { ...o, displayName: prodOf.get(o.ourSku)?.displayName ?? o.ourSku, brand: s?.brand ?? null, poNumbers: s?.poNumbers ?? [] }
+  })
+  if (dryRun) return { days: dates.length, cells: write.length, tasks: result.tasks.length, kept: result.cells.length - write.length, overflow: overflowOut() }
+
   await PlanCell.deleteMany({ orgId, date: { $in: dates }, source: 'rhythm', doneUnits: null })
   if (write.length) await PlanCell.bulkWrite(write.map(c => ({
     updateOne: {
@@ -86,12 +94,5 @@ export async function runFill(orgId: string, uid: string, start: string, now: Da
   await PlanTask.deleteMany({ orgId, date: { $in: dates }, kind: 'routine', source: 'rhythm' })
   if (tasks.length) await PlanTask.insertMany(tasks.map(t => ({ orgId, date: t.date, kind: 'routine', task: t.task, assignees: t.assignees.filter(here(t.date)), hours: t.hours, source: 'rhythm', updatedBy: uid })))
 
-  const so = new Map(rows.flatMap(r => r.sos.map(s => [s.key, s] as const)))
-  return {
-    days: dates.length, cells: write.length, tasks: tasks.length, kept: result.cells.length - write.length,
-    overflow: result.overflow.map(o => {
-      const s = o.soKey ? so.get(o.soKey) : undefined
-      return { ...o, displayName: prodOf.get(o.ourSku)?.displayName ?? o.ourSku, brand: s?.brand ?? null, poNumbers: s?.poNumbers ?? [] }
-    }),
-  }
+  return { days: dates.length, cells: write.length, tasks: tasks.length, kept: result.cells.length - write.length, overflow: overflowOut() }
 }
