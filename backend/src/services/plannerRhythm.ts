@@ -18,7 +18,7 @@ import type { FamilyCfg, SettingsCfg, RateRow } from './plannerConfig'
 // A slot with pack sizes runs only those sizes, one after the other in its order (all of the first size's open
 // demand, earliest due first, then the next) — two sizes a day keeps the FFS changeovers down. An order whose size
 // is not run before its due date shows as not filled in time.
-// Every fill is dispatched the same day (a Dispatch cell, same units).
+// Every fill is dispatched on its order's due date (a Dispatch cell, same units).
 // Then each prep / grinding / mixing slot takes what those fills need, on or before the fill day, earliest
 // slot first. Pouch prep is skipped for rolls. Whatever finds no room is overflow.
 
@@ -73,7 +73,7 @@ export function cellHours(step: Step, units: number, how: EngineSlot['how'], fam
   return how === 'hand' ? units / rate / Math.max(1, people) : units / rate
 }
 
-interface Fill { ourSku: string; date: string; units: number }
+interface Fill { ourSku: string; date: string; units: number; due: string }
 
 export function fillFromRhythm(inp: EngineInput): EngineResult {
   const fam = new Map(inp.families.map(f => [f.id, f]))
@@ -127,13 +127,15 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
           if (slot.how === 'small') smallLeft -= take
           if (slot.how === 'ffs') ffsLast = d.ourSku
           put(d.ourSku, 'filling_casing', date, take, slot.assignees)
-          fills.push({ ourSku: d.ourSku, date, units: take })
+          fills.push({ ourSku: d.ourSku, date, units: take, due: d.target })
         }
       }
     }
   }
-  // Whatever is filled goes out the same day (Tahsin 2026-10-17): a Dispatch cell for every fill, nobody assigned.
-  for (const f of fills) put(f.ourSku, 'dispatch', f.date, f.units, [])
+  // What is filled for an order goes out on that order's due date (Tahsin 2026-10-17: NOICE packs today + tomorrow,
+  // but each batch ships on its own day). A Dispatch cell per fill, nobody assigned; a due date past the last day
+  // is left for that window's own plan.
+  for (const f of fills) if (inp.dates.includes(f.due)) put(f.ourSku, 'dispatch', f.due, f.units, [])
   const lastDay = inp.dates[inp.dates.length - 1]
   const later = (d: EngineDemand) => { const a = fam.get(prod.get(d.ourSku)!.familyId)!.fillAhead; return a != null && !!lastDay && daysBetween(lastDay, d.target) > a }
   for (const d of left) if (d.units > 0 && !later(d)) overflow.push({ familyId: prod.get(d.ourSku)!.familyId, ourSku: d.ourSku, step: 'filling_casing', units: d.units, soKey: d.soKey, by: d.target })
