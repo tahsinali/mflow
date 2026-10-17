@@ -87,7 +87,7 @@ test('an order past its date stays on its day as a closed flag, not planned', as
   expect(p.requiredUnits).toBe(100)   // the late order is not demand
   expect(p.sos.map(s => s.target)).toEqual(['2026-10-16'])
   expect(p.closedSos).toMatchObject([{ target: '2026-10-13', units: 30, poNumbers: ['PO-OLD'] }])
-  // Viewed from today, nothing before today is shown, so no closed flags.
+  // Viewed from today, nothing before today is shown (and nothing due today is closed), so no closed flags.
   expect((await buildPlanner(ORG, undefined, NOW)).products[0].closedSos).toEqual([])
 })
 
@@ -108,4 +108,15 @@ test('closed flags stay inside the window, however far back it starts', async ()
     dispatchTargetDate: new Date('2026-10-13T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 30, productLabel: 'Sharbati Atta 1kg', packSizeGrams: 1000 }] })
   const aug = await buildPlanner(ORG, '2026-08-17', NOW)
   expect(aug.products.find(r => r.ourSku === 'MS-A')!.closedSos.map(s => s.poNumbers[0])).toEqual(['PO-AUG'])
+})
+
+test('an order due today that is already completed shows as a closed flag on today; an open one stays red', async () => {
+  await seed()
+  await PoDraft.create({ orgId: ORG, clientName: 'Moksh', clientGstin: 'G1', status: 'completed', createdBy: 'seed', poNumber: 'PO-DONE',
+    dispatchTargetDate: new Date('2026-10-15T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 25, productLabel: 'Sharbati Atta 1kg', packSizeGrams: 1000 }] })
+  await PoDraft.create({ orgId: ORG, clientName: 'Moksh', clientGstin: 'G1', status: 'review', createdBy: 'seed', poNumber: 'PO-OPEN',
+    dispatchTargetDate: new Date('2026-10-15T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 10, productLabel: 'Sharbati Atta 1kg', packSizeGrams: 1000 }] })
+  const p = (await buildPlanner(ORG, undefined, NOW)).products.find(r => r.ourSku === 'MS-A')!
+  expect(p.closedSos).toMatchObject([{ target: '2026-10-15', units: 25, poNumbers: ['PO-DONE'] }])
+  expect(p.sos.map(s => s.poNumbers[0]).sort()).toEqual(['PO-1', 'PO-OPEN'])
 })

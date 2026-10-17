@@ -58,13 +58,19 @@ export async function openDemand(orgId: string, tz: string, now: Date = new Date
 // "closed" flags on their day, so a past day of the week does not lose its orders (Tahsin, 2026-10-17).
 // Open, completed or expired alike — shipped or not, the date has passed. Discarded runs never were orders.
 // `to` is the window's last day: the query never reaches past the 7 days on screen, however far back `from` is.
+// Today too, once an order due today is completed or expired: it is no longer open (no red flag), but its day
+// still shows it (Tahsin 2026-10-17: a Moksh batch due today, completed at 14:20, vanished from today).
 export async function closedDemand(orgId: string, tz: string, from: string, to: string, today: string): Promise<ProductDemand[]> {
   const end = to < today ? to : dayKeyBefore(today)
-  if (from > end) return []
+  const withToday = from <= today && today <= to
+  const last = withToday ? today : end
+  if (from > last) return []
   const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES, 'completed', 'expired'] },
-    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${end}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } })
+    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${last}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } })
+  // Due today: only the ones already closed (an open one is a red flag, not a grey one).
+  const closedToday = new Set(drafts.filter(d => !(OPEN_SO_STATUSES as readonly string[]).includes(String(d.get('status')))).map(d => String(d._id)))
   return (await demandOf(orgId, tz, drafts))
-    .map(r => ({ ...r, sos: r.sos.filter(s => !!s.target && s.target >= from && s.target <= end) }))
+    .map(r => ({ ...r, sos: r.sos.filter(s => !!s.target && s.target >= from && (s.target <= end || (withToday && s.target === today && closedToday.has(s.key)))) }))
     .filter(r => r.sos.length > 0)
 }
 

@@ -284,7 +284,7 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
 const MACHINE_DAY = 24
 
 const poTitle = (pos: string[]) => (pos.length ? `PO ${pos.join(', ')}` : 'No PO number')
-const closedTitle = (pos: string[]) => `Closed: past its due date, no longer planned · ${poTitle(pos)}`
+const closedTitle = (pos: string[]) => `Closed: completed, or past its due date — no longer planned · ${poTitle(pos)}`
 
 // A family's header: name, how it is filled, its Raw / Pack order boxes, and per day the filling planned and
 // the orders due (one flag per client; hover lists the PO numbers).
