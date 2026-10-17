@@ -86,10 +86,13 @@ function parseFamily(b: any): Record<string, unknown> | null {
   if (!keys.every(k => num(r[k], 0.01, 100_000))) return null
   const raw = person(b.buyers?.raw ?? null), pack = person(b.buyers?.pack ?? null)
   if (raw === undefined || pack === undefined) return null
+  // Left out = unchanged (a page from before this field keeps the stored value).
+  if (b.fillAhead !== undefined && b.fillAhead !== null && !(Number.isInteger(b.fillAhead) && b.fillAhead >= 0 && b.fillAhead <= 14)) return null
   return {
     name: b.name.trim(), teamId: b.teamId ?? null, steps: [...new Set(b.steps as string[])], filling: b.filling,
     rates: Object.fromEntries(keys.map(k => [k, r[k]])), buyers: { raw, pack },
     ...(num(b.sort, -1000, 1000) ? { sort: b.sort } : {}),
+    ...(b.fillAhead !== undefined ? { fillAhead: b.fillAhead } : {}),
   }
 }
 async function teamOk(orgId: string, teamId: unknown) {

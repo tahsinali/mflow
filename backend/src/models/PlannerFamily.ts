@@ -6,6 +6,7 @@ import mongoose from 'mongoose'
 //   filling  — how it is filled: by hand, on the FFS (rolls = auto, pouches = semi) or on the small machine
 //   rates    — per person per hour: packs for stickering / batch-coding / hand filling, kg for grinding / mixing
 //   buyers   — who places a raw-material / packing-material order when the family's box is ticked
+//   fillAhead — fill only orders due within N days of the fill day (null = any)
 const PlannerFamilySchema = new mongoose.Schema({
   orgId: { type: String, required: true },
   name: { type: String, required: true },
@@ -20,6 +21,9 @@ const PlannerFamilySchema = new mongoose.Schema({
     hand_filling: { type: Number, default: 120 },
   },
   buyers: { raw: { type: String, default: null }, pack: { type: String, default: null } },
+  // Fill only orders due within this many days after the fill day (1 = today + tomorrow, for NOICE's daily
+  // batches). null = any open order, as far as the hours go.
+  fillAhead: { type: Number, default: null, min: 0, max: 14 },
   sort: { type: Number, default: 0 },
 }, { timestamps: true })
 

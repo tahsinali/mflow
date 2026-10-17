@@ -7,8 +7,9 @@ import { btn, btnPrimary, eyebrow, field } from './ui'
 
 type Run = (fn: () => Promise<unknown>) => Promise<boolean>
 type Draft = Omit<Family, 'id'> & { id?: string }
-const blank = (): Draft => ({ name: '', teamId: null, steps: [], filling: 'hand', buyers: { raw: null, pack: null }, sort: 0,
+const blank = (): Draft => ({ name: '', teamId: null, steps: [], filling: 'hand', buyers: { raw: null, pack: null }, sort: 0, fillAhead: null,
   rates: { stickering: 500, batch_coding: 800, grinding: 200, mixing: 200, hand_filling: 120 } })
+const AHEAD_LABEL = (n: number | null | undefined) => n == null ? 'any open order' : n === 0 ? 'due today only' : n === 1 ? 'due today + tomorrow' : `due today + ${n} days`
 const RATE_LABEL: [keyof Family['rates'], string][] = [
   ['stickering', 'Stickering, packs/h'], ['batch_coding', 'Batch-coding, packs/h'], ['grinding', 'Grinding, kg/h'], ['mixing', 'Mixing, kg/h'], ['hand_filling', 'Filling by hand, pouches/h'],
 ]
@@ -21,7 +22,7 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
   const [q, setQ] = useState('')
   const save = async () => {
     if (!draft) return
-    const body = { name: draft.name, teamId: draft.teamId, steps: draft.steps, filling: draft.filling, rates: draft.rates, buyers: draft.buyers, sort: draft.sort }
+    const body = { name: draft.name, teamId: draft.teamId, steps: draft.steps, filling: draft.filling, rates: draft.rates, buyers: draft.buyers, sort: draft.sort, fillAhead: draft.fillAhead ?? null }
     if (await run(() => (draft.id ? apiPut(`/planner/families/${draft.id}`, body) : apiPost('/planner/families', body)))) setDraft(null)
   }
   const move = async (i: number, by: -1 | 1) => {
@@ -49,7 +50,7 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
           <div className="min-w-0 text-sm">
             <h3 className="font-display text-base font-bold">{f.name}</h3>
             <p>{teamName(f.teamId)} · {FILLING_LABEL[f.filling]} · steps: {[...f.steps.map(s => STEP_LABEL[s]), 'Filling'].join(' → ')}</p>
-            <p className="text-xs text-ink-soft">{(n => `${n} product${n === 1 ? '' : 's'}`)(data.products.filter(p => p.familyId === f.id && !p.ourSku.endsWith('~roll')).length)} · orders: raw by {f.buyers.raw ? personName(f.buyers.raw, names) : 'nobody'}, packing by {f.buyers.pack ? personName(f.buyers.pack, names) : 'nobody'}</p>
+            <p className="text-xs text-ink-soft">{(n => `${n} product${n === 1 ? '' : 's'}`)(data.products.filter(p => p.familyId === f.id && !p.ourSku.endsWith('~roll')).length)} · orders: raw by {f.buyers.raw ? personName(f.buyers.raw, names) : 'nobody'}, packing by {f.buyers.pack ? personName(f.buyers.pack, names) : 'nobody'}{f.fillAhead != null ? ` · fills orders ${AHEAD_LABEL(f.fillAhead)}` : ''}</p>
           </div>
           <div className="flex gap-2">
             <button type="button" className={`${btn} px-2.5`} aria-label={`Move ${f.name} up`} disabled={i === 0} onClick={() => void move(i, -1)}>↑</button>
@@ -77,6 +78,11 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
             </label>
             <label className={`flex flex-col gap-1 ${eyebrow}`}>Raw material ordered by{buyerSelect('raw')}</label>
             <label className={`flex flex-col gap-1 ${eyebrow}`}>Packing material ordered by{buyerSelect('pack')}</label>
+            <label className={`flex flex-col gap-1 ${eyebrow}`}>Each fill packs orders
+              <select className={field} value={draft.fillAhead ?? ''} onChange={e => setDraft({ ...draft, fillAhead: e.target.value === '' ? null : Number(e.target.value) })}>
+                {[null, 0, 1, 2, 3].map(n => <option key={String(n)} value={n ?? ''}>{AHEAD_LABEL(n)}{n == null ? ' (as far as the hours go)' : ''}</option>)}
+              </select>
+            </label>
           </div>
           <div className="flex flex-col gap-1.5"><span className={eyebrow}>Steps before filling</span>
             <div className="flex flex-wrap gap-1.5">

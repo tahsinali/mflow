@@ -1,4 +1,4 @@
-import { POUCH_PREP, weekdayOf, type Step } from './plannerMath'
+import { POUCH_PREP, weekdayOf, daysBetween, type Step } from './plannerMath'
 import type { FamilyCfg, SettingsCfg, RateRow } from './plannerConfig'
 
 // Fill from rhythm (rhythm plan, decision 5). Pure: no I/O, every rule unit-tested in test-planner-rhythm.
@@ -12,6 +12,8 @@ import type { FamilyCfg, SettingsCfg, RateRow } from './plannerConfig'
 //                     the day (across that day's FFS slots) costs the changeover time
 //   - small machine:  machine hours, and at most `dailyMax` packs a day across its slots — the rest waits for
 //                     a by-hand filling slot (machine slots are filled before hand slots each day)
+// A family with fillAhead fills only orders due within that many days of the fill day (NOICE: today + tomorrow,
+// one batch arrives a day, due 3 days on). An order beyond the last day + fillAhead is for a later fill, not late.
 // A slot with pack sizes runs only those sizes, one after the other in its order (all of the first size's open
 // demand, earliest due first, then the next) — two sizes a day keeps the FFS changeovers down. An order whose size
 // is not run before its due date shows as not filled in time.
@@ -106,6 +108,7 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
         for (const d of queue) {
           if (hours <= EPS) break
           if (d.units <= 0 || d.target < date || prod.get(d.ourSku)!.familyId !== f.id) continue
+          if (f.fillAhead != null && daysBetween(date, d.target) > f.fillAhead) continue
           const p = prod.get(d.ourSku)!
           const rate = packsPerHour('filling_casing', slot.how, f, p, inp.settings) * (slot.how === 'hand' ? Math.max(1, slot.assignees.length) : 1)
           if (rate <= 0) continue
@@ -127,7 +130,9 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
       }
     }
   }
-  for (const d of left) if (d.units > 0) overflow.push({ familyId: prod.get(d.ourSku)!.familyId, ourSku: d.ourSku, step: 'filling_casing', units: d.units, soKey: d.soKey, by: d.target })
+  const lastDay = inp.dates[inp.dates.length - 1]
+  const later = (d: EngineDemand) => { const a = fam.get(prod.get(d.ourSku)!.familyId)!.fillAhead; return a != null && !!lastDay && daysBetween(lastDay, d.target) > a }
+  for (const d of left) if (d.units > 0 && !later(d)) overflow.push({ familyId: prod.get(d.ourSku)!.familyId, ourSku: d.ourSku, step: 'filling_casing', units: d.units, soKey: d.soKey, by: d.target })
 
   // ---- prep / grinding / mixing for those fills, on or before the fill day ---------------------------
   // Fills are taken in date order across all families, so a shared 'All families' slot (pouch prep for every

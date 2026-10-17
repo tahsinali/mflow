@@ -189,3 +189,23 @@ test('FFS pack sizes: a slot runs only its sizes, in its order, ahead of earlier
   expect(at('S1~roll', THU)).toBe(1200)
   expect(r.overflow).toEqual([{ familyId: 'N', ourSku: 'S4~roll', step: 'filling_casing', units: 100, soKey: 'd', by: FRI }])
 })
+
+test('fillAhead: a family fills only orders due today + N days; one beyond the last day + N is not overflow', () => {
+  const SAT = '2026-10-24'
+  const r = fillFromRhythm(base({
+    dates: [WED, THU],
+    families: [fam('N', { filling: 'ffs', fillAhead: 1 })],
+    products: [{ ourSku: 'S1~roll', familyId: 'N', packSizeGrams: 1000, onRolls: true }],
+    slots: [slot(3, 'N', 'filling_casing', 8, ['m'], 'ffs'), slot(4, 'N', 'filling_casing', 8, ['m'], 'ffs')],
+    demand: [
+      { ourSku: 'S1~roll', soKey: 'wed', target: WED, units: 100 },
+      { ourSku: 'S1~roll', soKey: 'thu', target: THU, units: 200 },
+      { ourSku: 'S1~roll', soKey: 'fri', target: FRI, units: 300 },   // Wed + 1 = Thu: waits for Thu's fill
+      { ourSku: 'S1~roll', soKey: 'sat', target: SAT, units: 400 },   // after Thu + 1: a later fill, not late
+    ],
+  }))
+  const at = (date: string) => r.cells.find(c => c.date === date)?.plannedUnits ?? 0
+  expect(at(WED)).toBe(300)
+  expect(at(THU)).toBe(300)
+  expect(r.overflow).toEqual([])
+})

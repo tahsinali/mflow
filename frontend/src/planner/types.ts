@@ -46,7 +46,8 @@ export interface CopyWeekResult { applied: number; skipped: { index: number; err
 
 // ---- Rhythm & setup page (backend routes/plannerSetup.ts) ----------------------------------------------
 export interface FamilyRates { stickering: number; batch_coding: number; grinding: number; mixing: number; hand_filling: number }
-export interface Family extends FamilyLite { rates: FamilyRates; sort: number }
+// fillAhead: fill only orders due within N days of the fill day (1 = today + tomorrow); null = any open order.
+export interface Family extends FamilyLite { rates: FamilyRates; sort: number; fillAhead?: number | null }
 export interface RateRow { packSizeGrams: number; roll?: number; pouch?: number; rate?: number }
 export interface PlannerSettings {
   ffs: { rates: RateRow[]; changeoverHours: number }
