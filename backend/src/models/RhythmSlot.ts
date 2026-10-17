@@ -15,6 +15,9 @@ const RhythmSlotSchema = new mongoose.Schema({
   task: { type: String, default: null },
   assignees: { type: [String], default: [] },
   hours: { type: Number, required: true, min: 0.25, max: 24 },
+  // Filling only: the pack sizes (grams) this slot runs, in running order (e.g. NOICE 400 g then 5 kg, to keep
+  // changeovers down). Empty = any size, earliest due first.
+  packSizes: { type: [Number], default: [] },
   updatedBy: { type: String, required: true },
 }, { timestamps: true })
 

@@ -72,7 +72,9 @@ const FAMILY_COLORS = ['#3d6fe0', '#e0742f', '#169c6f', '#c9449c', '#8358d1', '#
 // One stickering / batch-coding slot for every family's products at once (backend ALL_FAMILIES).
 const ALL = 'all'
 type SlotBody = Omit<RhythmSlot, 'id'>
-const bodyOf = (s: RhythmSlot | SlotBody): SlotBody => ({ weekday: s.weekday, kind: s.kind, familyId: s.familyId, step: s.step, how: s.how, task: s.task, assignees: [...s.assignees], hours: s.hours })
+const bodyOf = (s: RhythmSlot | SlotBody): SlotBody => ({ weekday: s.weekday, kind: s.kind, familyId: s.familyId, step: s.step, how: s.how, task: s.task, assignees: [...s.assignees], hours: s.hours, packSizes: [...(s.packSizes ?? [])] })
+// 400 → '400 g', 5000 → '5 kg'.
+const fmtSize = (g: number) => (g >= 1000 && g % 100 === 0 ? `${g / 1000} kg` : `${g} g`)
 const typingNow = () => { const t = document.activeElement as HTMLElement | null; return !!t && ['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) }
 
 function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
@@ -96,17 +98,19 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     if (s.familyId === ALL) return `${STEP_LABEL[s.step as Step]} · All families`
     const f = fam(s.familyId)
     const where = s.step === 'filling_casing' ? (s.how === 'hand' ? ' by hand' : ` on ${FILLING_LABEL[s.how].replace(' machine', '')}`) : ''
-    return `${STEP_LABEL[s.step as Step]} · ${f?.name ?? 'removed family'}${where}`
+    const sizes = s.packSizes?.length ? ` · ${s.packSizes.map(fmtSize).join(' → ')}` : ''
+    return `${STEP_LABEL[s.step as Step]} · ${f?.name ?? 'removed family'}${where}${sizes}`
   }
   const startWork = (weekday: number, team: string | null) => {
     const f = famsOf(team)[0]
     if (!f) return
-    setDraft({ weekday, kind: 'work', team, familyId: f.id, step: 'filling_casing', how: f.filling === 'hand' ? 'hand' : f.filling, task: null, assignees: [], hours: 4 })
+    setDraft({ weekday, kind: 'work', team, familyId: f.id, step: 'filling_casing', how: f.filling === 'hand' ? 'hand' : f.filling, task: null, assignees: [], hours: 4, packSizes: [] })
   }
   const save = async () => {
     if (!draft) return
     const body = { weekday: draft.weekday, kind: draft.kind, familyId: draft.kind === 'work' ? draft.familyId : null, step: draft.kind === 'work' ? draft.step : null,
-      how: draft.kind === 'work' ? draft.how : 'hand', task: draft.kind === 'routine' ? draft.task : null, assignees: draft.assignees, hours: draft.hours }
+      how: draft.kind === 'work' ? draft.how : 'hand', task: draft.kind === 'routine' ? draft.task : null, assignees: draft.assignees, hours: draft.hours,
+      packSizes: draft.kind === 'work' && draft.step === 'filling_casing' ? draft.packSizes ?? [] : [] }
     const copies = alsoOn.filter(d => d !== draft.weekday)
     if (await run(async () => {
       await (draft.id ? apiPut(`/planner/rhythm/${draft.id}`, body) : apiPost('/planner/rhythm', body))
@@ -252,12 +256,12 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
                 <span data-day="1" className={eyebrow} title="Stickering or batch-coding for every product that needs it, in one slot. Fill from rhythm lists each product with its count.">All families · pouch prep</span>
                 {data.rhythm.filter(s => s.kind === 'work' && s.weekday === wd && s.familyId === ALL).map(slotButton)}
                 <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
-                  onClick={() => setDraft({ weekday: wd, kind: 'work', team: null, familyId: ALL, step: 'stickering', how: 'hand', task: null, assignees: [], hours: 2 })}>+ prep slot</button>
+                  onClick={() => setDraft({ weekday: wd, kind: 'work', team: null, familyId: ALL, step: 'stickering', how: 'hand', task: null, assignees: [], hours: 2, packSizes: [] })}>+ prep slot</button>
               </div>
               <span data-day="1" className={eyebrow}>Routine</span>
               {data.rhythm.filter(s => s.kind === 'routine' && s.weekday === wd).map(slotButton)}
               <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
-                onClick={() => setDraft({ weekday: wd, kind: 'routine', team: null, familyId: null, step: null, how: 'hand', task: '', assignees: [], hours: 1 })}>+ routine task</button>
+                onClick={() => setDraft({ weekday: wd, kind: 'routine', team: null, familyId: null, step: null, how: 'hand', task: '', assignees: [], hours: 1, packSizes: [] })}>+ routine task</button>
               <div data-day="1" className="mt-1 flex flex-col gap-0.5 border-t border-line pt-1.5 text-[11px]">
                 {loadOn(wd).map(([p, h]) => (
                   <span key={p} data-day="1" className={`flex justify-between gap-1 ${h > cap(p, wd) ? 'font-bold text-bad' : 'text-ink-soft'}`}>
@@ -285,6 +289,10 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
   const steps: Step[] = draft.familyId === ALL ? ['stickering', 'batch_coding'] : f ? [...f.steps, 'filling_casing'] : ['filling_casing']
   const hows: SlotHow[] = draft.step === 'filling_casing' && f ? (f.filling === 'hand' ? ['hand'] : [f.filling, 'hand']) : ['hand']
   const set = (p: Partial<Draft>) => setDraft({ ...draft, ...p })
+  // The family's pack sizes, for a filling slot that runs only some of them (in the order clicked).
+  const sizesHere = [...new Set(data.products.filter(p => p.familyId === draft.familyId && p.packSizeGrams).map(p => p.packSizeGrams!))].sort((a, b) => a - b)
+  const picked = draft.packSizes ?? []
+  const toggleSize = (g: number) => set({ packSizes: picked.includes(g) ? picked.filter(x => x !== g) : [...picked, g] })
   const team = data.teams.find(t => t.id === (f?.teamId ?? draft.team))
   const people = team ? [...data.people.filter(p => team.members.includes(p.userId)), ...data.people.filter(p => !team.members.includes(p.userId))] : data.people
   // Opened from a slot far down the week: bring the form into view.
@@ -311,7 +319,7 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
             <label className={`flex flex-col gap-1 ${eyebrow}`}>Family
               <select className={field} value={draft.familyId ?? ''} onChange={e => {
                 const nf = data.families.find(x => x.id === e.target.value)
-                set(e.target.value === ALL ? { familyId: ALL, step: 'stickering', how: 'hand' } : { familyId: e.target.value, step: 'filling_casing', how: nf && nf.filling !== 'hand' ? nf.filling : 'hand' })
+                set(e.target.value === ALL ? { familyId: ALL, step: 'stickering', how: 'hand', packSizes: [] } : { familyId: e.target.value, step: 'filling_casing', how: nf && nf.filling !== 'hand' ? nf.filling : 'hand', packSizes: [] })
               }}>
                 {data.families.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
                 <option value={ALL}>All families (stickering / batch-coding)</option>
@@ -320,7 +328,7 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
             <label className={`flex flex-col gap-1 ${eyebrow}`}>Step
               <select className={field} value={draft.step ?? 'filling_casing'} onChange={e => {
                 const step = e.target.value as Step
-                set({ step, how: step === 'filling_casing' && f && f.filling !== 'hand' ? f.filling : 'hand' })
+                set({ step, how: step === 'filling_casing' && f && f.filling !== 'hand' ? f.filling : 'hand', packSizes: [] })
               }}>
                 {steps.map(s => <option key={s} value={s}>{STEP_LABEL[s]}</option>)}
               </select>
@@ -336,6 +344,27 @@ function SlotEditor({ data, draft, setDraft, alsoOn, setAlsoOn, onSave, onRemove
           <NumberField min={0.25} max={24} step={0.25} className={field} value={draft.hours} onValue={n => set({ hours: n })} />
         </label>
       </div>
+      {draft.kind === 'work' && draft.step === 'filling_casing' && sizesHere.length > 1 && (
+        <div className="mt-3 flex flex-col gap-1.5">
+          <span className={eyebrow}>Pack sizes, in running order</span>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            {[...picked.filter(g => sizesHere.includes(g)), ...sizesHere.filter(g => !picked.includes(g))].map(g => {
+              const i = picked.indexOf(g)
+              return (
+                <button key={g} type="button" onClick={() => toggleSize(g)} aria-pressed={i >= 0}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-bold ${i >= 0 ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-ink-soft'}`}>
+                  {i >= 0 && <span className="font-mono">{i + 1}.</span>}{fmtSize(g)}
+                </button>
+              )
+            })}
+            {picked.length > 0 && <button type="button" className="ml-1 text-accent-ink underline" onClick={() => set({ packSizes: [] })}>Any size</button>}
+          </div>
+          <span className="text-xs text-ink-faint">
+            {picked.length ? `Runs only ${picked.map(fmtSize).join(', then ')} this day — all their open orders, earliest due first. Click in the order the machine should run them.`
+              : 'Any size, earliest due first. Click sizes to limit this day to them (in the order clicked) and cut changeovers.'}
+          </span>
+        </div>
+      )}
       <div className="mt-3 flex max-w-xl flex-col gap-1.5">
         <span className={eyebrow}>People</span>
         <PersonPicker people={people} guests={data.guests} value={draft.assignees} onChange={a => set({ assignees: a })} />

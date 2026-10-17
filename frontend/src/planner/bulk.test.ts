@@ -110,3 +110,11 @@ test('offRhythm: prep on a weekday the family rhythm does not run it; an all-fam
   expect(offRhythm({ ...r, familyId: null }, prep, work)).toEqual([])
   expect(offRhythm(r, prep, [])).toEqual([])
 })
+
+test('offRhythm: a filling slot limited to pack sizes only covers products of those sizes', () => {
+  const r = { ...product('A', {}), familyId: 'N', packSizeGrams: 1000 }
+  const prep = [{ ourSku: 'A', step: 'filling_casing' as Step, date: '2026-10-19', plannedUnits: 10, assignees: [] }]   // Mon
+  const work = [{ weekday: 1, familyId: 'N', step: 'filling_casing' as Step, packSizes: [400, 5000] }, { weekday: 2, familyId: 'N', step: 'filling_casing' as Step, packSizes: [5000, 1000] }]
+  expect(offRhythm(r, prep, work)).toEqual([{ step: 'filling_casing', date: '2026-10-19', runsOn: [2] }])
+  expect(offRhythm({ ...r, packSizeGrams: 400 }, prep, work)).toEqual([])
+})

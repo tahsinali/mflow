@@ -35,7 +35,7 @@ export interface PlannerResponse {
   families: Pick<FamilyCfg, 'id' | 'name' | 'teamId' | 'filling' | 'steps' | 'buyers'>[]; teams: TeamCfg[]
   buffers: { teamId: string; weekday: number; hours: number }[]; buffer: { teamId: string | null; weekday: number; hours: number }; hasRhythm: boolean
   // Which family steps the rhythm runs on which weekday (familyId 'all' = pouch prep for every family).
-  rhythmWork: { weekday: number; familyId: string; step: Step }[]
+  rhythmWork: { weekday: number; familyId: string; step: Step; packSizes: number[] }[]
   hours: { people: PersonHoursDto[]; ffs: { hours: number[]; runs: number[]; changeovers: number[] }; small: { hours: number[]; units: number[]; dailyMax: number } }
   tasks: TaskDto[]; short: ShortDto[]; prepShort: PrepShortDto[]
 }
@@ -177,7 +177,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     // Old single-buffer shape, only so a page loaded before this deploy keeps working until it reloads.
     buffer: (b => (b ? { teamId: b.id, ...b.buffer! } : { teamId: null, weekday: 2, hours: 0 }))(cfg.teams.find(t => t.buffer)),
     hasRhythm: (slots as any[]).length > 0,
-    rhythmWork: (slots as any[]).filter(x => x.kind === 'work' && x.familyId && x.step).map(x => ({ weekday: x.weekday, familyId: String(x.familyId), step: x.step })),
+    rhythmWork: (slots as any[]).filter(x => x.kind === 'work' && x.familyId && x.step).map(x => ({ weekday: x.weekday, familyId: String(x.familyId), step: x.step, packSizes: x.packSizes ?? [] })),
     hours: { people: hoursPeople, ffs: hrs.ffs, small: { ...hrs.small, dailyMax: cfg.settings.small.dailyMax } },
     tasks: (tasks as any[]).map(t => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, fromRhythm: t.source === 'rhythm', done: !!t.done })),
     short,

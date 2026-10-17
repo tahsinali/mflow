@@ -34,7 +34,7 @@ export interface Short { ourSku: string; displayName: string; familyId: string |
 export interface PlannerResponse {
   today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRow[]; lastWeekHasPlan: boolean
   families: FamilyLite[]; teams: Team[]; buffers: { teamId: string; weekday: number; hours: number }[]; hasRhythm: boolean
-  rhythmWork?: { weekday: number; familyId: string; step: Step }[]   // optional: absent from a backend deployed before it
+  rhythmWork?: { weekday: number; familyId: string; step: Step; packSizes?: number[] }[]   // optional: absent from a backend deployed before it
   hours: { people: PersonHours[]; ffs: { hours: number[]; runs: number[]; changeovers: number[] }; small: { hours: number[]; units: number[]; dailyMax: number } }
   tasks: PlanTask[]; short: Short[]; prepShort: PrepShort[]
 }
@@ -54,7 +54,8 @@ export interface PlannerSettings {
   buffer: { teamId: string | null; weekday: number; hours: number }
 }
 export type SlotHow = 'hand' | 'ffs' | 'small'
-export interface RhythmSlot { id: string; weekday: number; kind: 'work' | 'routine'; familyId: string | null; step: Step | null; how: SlotHow; task: string | null; assignees: string[]; hours: number }
+// packSizes (filling only): grams this slot runs, in running order; empty = any size.
+export interface RhythmSlot { id: string; weekday: number; kind: 'work' | 'routine'; familyId: string | null; step: Step | null; how: SlotHow; task: string | null; assignees: string[]; hours: number; packSizes: number[] }
 export interface SetupProduct { ourSku: string; displayName: string; familyId: string | null; onRolls: boolean; packSizeGrams: number | null
   // Per client: packed from film (rolls, auto) or pre-made pouches (semi) on the FFS — SKU Catalog's 'Packed from rolls'.
   packing: { clientGstin: string; client: string; onRolls: boolean }[] }

@@ -271,8 +271,15 @@ router.put('/settings', requireAuth, async (req, res) => {
 // ---- the weekly rhythm ---------------------------------------------------------------------------------
 export const slotDto = (s: any) => ({
   id: String(s._id), weekday: s.weekday, kind: s.kind, familyId: s.familyId ?? null, step: s.step ?? null,
-  how: s.how ?? 'hand', task: s.task ?? null, assignees: s.assignees ?? [], hours: s.hours,
+  how: s.how ?? 'hand', task: s.task ?? null, assignees: s.assignees ?? [], hours: s.hours, packSizes: s.packSizes ?? [],
 })
+
+/** Pack sizes in grams, in running order: whole numbers, no repeats, at most 10. Absent = none. null = malformed. */
+function packSizesOf(raw: unknown): number[] | null {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw) || raw.length > 10 || !raw.every(g => Number.isInteger(g) && g > 0 && g <= 100_000)) return null
+  return new Set(raw).size === raw.length ? raw as number[] : null
+}
 
 async function parseSlot(orgId: string, b: any): Promise<Record<string, unknown> | 'invalid' | 'unknown_family'> {
   if (!b || typeof b !== 'object' || !Number.isInteger(b.weekday) || !num(b.weekday, 0, 6) || !num(b.hours, 0.25, 24)) return 'invalid'
@@ -296,7 +303,9 @@ async function parseSlot(orgId: string, b: any): Promise<Record<string, unknown>
   // Filling: by hand always works; a machine only when it is the family's machine. Other steps are by hand.
   const how = b.how ?? 'hand'
   if (!['hand', 'ffs', 'small'].includes(how) || (how !== 'hand' && (b.step !== 'filling_casing' || how !== fam.filling))) return 'invalid'
-  return { weekday: b.weekday, kind: 'work', familyId: b.familyId, step: b.step, how, assignees, hours: b.hours, task: null }
+  const packSizes = packSizesOf(b.packSizes)
+  if (!packSizes || (packSizes.length && b.step !== 'filling_casing')) return 'invalid'
+  return { weekday: b.weekday, kind: 'work', familyId: b.familyId, step: b.step, how, assignees, hours: b.hours, task: null, packSizes }
 }
 
 router.post('/rhythm', requireAuth, async (req, res) => {
@@ -323,7 +332,7 @@ router.post('/rhythm/copy-day', requireAuth, async (req, res) => {
     if (replace) await RhythmSlot.deleteMany({ orgId, weekday: { $in: targets } })
     const docs = targets.flatMap(weekday => src.map(s => ({
       orgId, weekday, kind: s.kind, familyId: s.familyId ?? null, step: s.step ?? null, how: s.how ?? 'hand',
-      task: s.task ?? null, assignees: s.assignees ?? [], hours: s.hours, updatedBy: res.locals.uid,
+      task: s.task ?? null, assignees: s.assignees ?? [], hours: s.hours, packSizes: s.packSizes ?? [], updatedBy: res.locals.uid,
     })))
     if (docs.length) await RhythmSlot.insertMany(docs)
     res.json({ ok: true, copied: docs.length })

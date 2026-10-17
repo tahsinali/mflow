@@ -62,7 +62,7 @@ export async function runFill(orgId: string, uid: string, start: string, now: Da
     dates,
     products: prods.map(p => ({ ourSku: p.ourSku, familyId: String(p.familyId), packSizeGrams: p.packSizeGrams ?? null, onRolls: !!p.onRolls })),
     families: cfg.families, settings: cfg.settings,
-    slots: (slots as any[]).map(s => ({ id: String(s._id), weekday: s.weekday, kind: s.kind, familyId: s.familyId ?? null, step: s.step ?? null, how: s.how ?? 'hand', task: s.task ?? null, assignees: s.assignees ?? [], hours: s.hours }) as EngineSlot),
+    slots: (slots as any[]).map(s => ({ id: String(s._id), weekday: s.weekday, kind: s.kind, familyId: s.familyId ?? null, step: s.step ?? null, how: s.how ?? 'hand', task: s.task ?? null, assignees: s.assignees ?? [], hours: s.hours, packSizes: s.packSizes ?? [] }) as EngineSlot),
     demand: need,
   })
 

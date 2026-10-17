@@ -12,12 +12,16 @@ import type { FamilyCfg, SettingsCfg, RateRow } from './plannerConfig'
 //                     the day (across that day's FFS slots) costs the changeover time
 //   - small machine:  machine hours, and at most `dailyMax` packs a day across its slots — the rest waits for
 //                     a by-hand filling slot (machine slots are filled before hand slots each day)
+// A slot with pack sizes runs only those sizes, one after the other in its order (all of the first size's open
+// demand, earliest due first, then the next) — two sizes a day keeps the FFS changeovers down. An order whose size
+// is not run before its due date shows as not filled in time.
 // Then each prep / grinding / mixing slot takes what those fills need, on or before the fill day, earliest
 // slot first. Pouch prep is skipped for rolls. Whatever finds no room is overflow.
 
 export interface EngineProduct { ourSku: string; familyId: string; packSizeGrams: number | null; onRolls: boolean }
 export interface EngineDemand { ourSku: string; soKey: string; target: string; units: number }
-export interface EngineSlot { id: string; weekday: number; kind: 'work' | 'routine'; familyId: string | null; step: Step | null; how: 'hand' | 'ffs' | 'small'; task: string | null; assignees: string[]; hours: number }
+// packSizes (filling only): the sizes this slot runs, in running order; empty = any size.
+export interface EngineSlot { id: string; weekday: number; kind: 'work' | 'routine'; familyId: string | null; step: Step | null; how: 'hand' | 'ffs' | 'small'; task: string | null; assignees: string[]; hours: number; packSizes?: number[] }
 export interface EngineInput {
   dates: string[]                // days to fill, ascending (today or later)
   products: EngineProduct[]
@@ -97,7 +101,9 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
       const slots = slotsOn(date, f.id, 'filling_casing').sort((a, b) => order[a.how] - order[b.how])
       for (const slot of slots) {
         let hours = slot.hours
-        for (const d of left) {
+        const sizes = slot.packSizes ?? []
+        const queue = sizes.length ? sizes.flatMap(g => left.filter(d => prod.get(d.ourSku)!.packSizeGrams === g)) : left
+        for (const d of queue) {
           if (hours <= EPS) break
           if (d.units <= 0 || d.target < date || prod.get(d.ourSku)!.familyId !== f.id) continue
           const p = prod.get(d.ourSku)!

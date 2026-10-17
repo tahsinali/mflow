@@ -137,10 +137,12 @@ export function prepForDispatch(row: PlannerRow, date: string, units: number, to
 export interface OffRhythm { step: Step; date: string; runsOn: number[] }   // runsOn: weekdays the rhythm does run it
 /** Prep placed on a weekday the rhythm does not run that step for the product's family. Only for a product in a
  *  family (the rhythm is by family) and once a rhythm exists; an 'all' slot counts for stickering / batch-coding. */
-export function offRhythm(row: PlannerRow, prep: BatchPatch[], work: { weekday: number; familyId: string; step: Step }[]): OffRhythm[] {
+export function offRhythm(row: PlannerRow, prep: BatchPatch[], work: { weekday: number; familyId: string; step: Step; packSizes?: number[] }[]): OffRhythm[] {
   if (!row.familyId || !work.length) return []
   return prep.flatMap(p => {
-    const runsOn = [...new Set(work.filter(w => w.step === p.step && (w.familyId === row.familyId || (w.familyId === 'all' && (p.step === 'stickering' || p.step === 'batch_coding')))).map(w => w.weekday))].sort()
+    // A filling slot limited to pack sizes only runs this product if its size is one of them.
+    const sizeOk = (w: { packSizes?: number[] }) => !w.packSizes?.length || (row.packSizeGrams != null && w.packSizes.includes(row.packSizeGrams))
+    const runsOn = [...new Set(work.filter(w => w.step === p.step && sizeOk(w) && (w.familyId === row.familyId || (w.familyId === 'all' && (p.step === 'stickering' || p.step === 'batch_coding')))).map(w => w.weekday))].sort()
     return runsOn.includes(new Date(`${p.date}T00:00:00Z`).getUTCDay()) ? [] : [{ step: p.step, date: p.date, runsOn }]
   })
 }

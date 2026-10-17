@@ -164,3 +164,28 @@ test('an All-families stickering slot does every family\'s pouch prep, earliest 
   expect(st.map(c => [c.ourSku, c.date, c.plannedUnits, c.assignees])).toEqual([['PAN', WED, 200, ['laxmi']], ['TUR', WED, 200, ['laxmi']]])
   expect(r.overflow.filter(o => o.step === 'stickering')).toEqual([])
 })
+
+test('FFS pack sizes: a slot runs only its sizes, in its order, ahead of earlier-due other sizes; an unrun size is overflow', () => {
+  const sized = (weekday: number, hours: number, packSizes: number[]): EngineSlot => ({ ...slot(weekday, 'N', 'filling_casing', hours, ['m'], 'ffs'), packSizes })
+  const r = fillFromRhythm(base({
+    families: [fam('N', { filling: 'ffs' })],
+    products: [
+      { ourSku: 'S1~roll', familyId: 'N', packSizeGrams: 1000, onRolls: true },
+      { ourSku: 'S5~roll', familyId: 'N', packSizeGrams: 5000, onRolls: true },
+      { ourSku: 'S4~roll', familyId: 'N', packSizeGrams: 400, onRolls: true },
+    ],
+    // Wed: 5 kg then 1 kg, 1.5 h — 5 kg takes 1 h, the switch 0.5 h, so no 1 kg. Thu: 1 kg only.
+    slots: [sized(3, 1.5, [5000, 1000]), sized(4, 2, [1000])],
+    demand: [
+      { ourSku: 'S1~roll', soKey: 'a', target: THU, units: 600 },
+      { ourSku: 'S5~roll', soKey: 'b', target: FRI, units: 300 },
+      { ourSku: 'S1~roll', soKey: 'c', target: FRI, units: 600 },
+      { ourSku: 'S4~roll', soKey: 'd', target: FRI, units: 100 },     // 400 g is never run: not filled in time
+    ],
+  }))
+  const at = (sku: string, date: string) => r.cells.find(c => c.ourSku === sku && c.date === date && c.step === 'filling_casing')?.plannedUnits ?? 0
+  expect(at('S5~roll', WED)).toBe(300)
+  expect(at('S1~roll', WED)).toBe(0)
+  expect(at('S1~roll', THU)).toBe(1200)
+  expect(r.overflow).toEqual([{ familyId: 'N', ourSku: 'S4~roll', step: 'filling_casing', units: 100, soKey: 'd', by: FRI }])
+})
