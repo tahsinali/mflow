@@ -34,6 +34,7 @@ export interface Short { ourSku: string; displayName: string; familyId: string |
 export interface PlannerResponse {
   today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRow[]; lastWeekHasPlan: boolean
   families: FamilyLite[]; teams: Team[]; buffers: { teamId: string; weekday: number; hours: number }[]; hasRhythm: boolean
+  rhythmWork?: { weekday: number; familyId: string; step: Step }[]   // optional: absent from a backend deployed before it
   hours: { people: PersonHours[]; ffs: { hours: number[]; runs: number[]; changeovers: number[] }; small: { hours: number[]; units: number[]; dailyMax: number } }
   tasks: PlanTask[]; short: Short[]; prepShort: PrepShort[]
 }

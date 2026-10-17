@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { assignPatches, clearPatches, prepForDispatch, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches } from './bulk'
+import { assignPatches, clearPatches, offRhythm, prepForDispatch, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches } from './bulk'
 import { cellKey } from './view'
 import type { PlannerRow, Step } from './types'
 
@@ -97,4 +97,16 @@ test('prepForDispatch: every other ticked step, same units, the day before; skip
   ])   // filling already planned on the 19th: left alone
   expect(prepForDispatch(r, '2026-10-17', 300, '2026-10-17').map(p => p.date)).toEqual(['2026-10-17', '2026-10-17', '2026-10-17'])
   expect(prepForDispatch(r, '2026-10-20', 0, '2026-10-17')).toEqual([])
+})
+
+test('offRhythm: prep on a weekday the family rhythm does not run it; an all-families slot covers pouch prep', () => {
+  const r = { ...product('A', {}), familyId: 'F' }
+  const prep = [
+    { ourSku: 'A', step: 'stickering' as Step, date: '2026-10-19', plannedUnits: 10, assignees: [] },      // Mon
+    { ourSku: 'A', step: 'filling_casing' as Step, date: '2026-10-19', plannedUnits: 10, assignees: [] },
+  ]
+  const work = [{ weekday: 1, familyId: 'all', step: 'stickering' as Step }, { weekday: 3, familyId: 'F', step: 'filling_casing' as Step }, { weekday: 1, familyId: 'G', step: 'filling_casing' as Step }]
+  expect(offRhythm(r, prep, work)).toEqual([{ step: 'filling_casing', date: '2026-10-19', runsOn: [3] }])
+  expect(offRhythm({ ...r, familyId: null }, prep, work)).toEqual([])
+  expect(offRhythm(r, prep, [])).toEqual([])
 })

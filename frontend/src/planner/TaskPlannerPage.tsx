@@ -11,9 +11,9 @@ import WeekBoard, { type DoneEntry } from './WeekBoard'
 import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
-import { STEP_LABEL, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
+import { STEP_LABEL, WEEKDAY, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
-import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, prepForDispatch, rectKeys, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
+import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
 import { byFamily, cellOf, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import './planner.css'
@@ -46,6 +46,7 @@ export default function TaskPlannerPage() {
   const [taskEdit, setTaskEdit] = useState<{ date: string; task: PlanTask | null } | null>(null)
   const [sheetDate, setSheetDate] = useState<string | null>(null)
   const [condensed, setCondensed] = useState(false)   // print view of the grid
+  const [offWarn, setOffWarn] = useState<{ product: string; items: OffRhythm[] } | null>(null)
   const anchor = useRef<string | null>(null)   // fixed corner of a Shift selection
   const cursor = useRef<string | null>(null)   // the cell the arrow keys move from
   const clip = useRef<{ block: Block; tsv: string } | null>(null)
@@ -152,6 +153,8 @@ export default function TaskPlannerPage() {
     remember(entry)
     showNow([{ ...at, ...v }, ...prep])
     closeEditor()
+    const off = row ? offRhythm(row, prep, data.rhythmWork ?? []) : []
+    if (off.length) setOffWarn({ product: row!.displayName, items: off })
     if (prep.length) say(`Also planned ${prep.map(p => STEP_LABEL[p.step]).join(', ')} on ${fmtDay(prep[0].date)} — cut and paste (Ctrl/Cmd+X, V) to move them`, true)
     queueSave(async () => {
       await apiPut('/planner/cells', { ...at, ...v })
@@ -239,6 +242,7 @@ export default function TaskPlannerPage() {
   // counts only. Re-binds each render so the handlers see current state.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (offWarn) { if (e.key === 'Escape') setOffWarn(null); return }   // the rhythm warning is open: no grid keys behind it
       if (tab !== 'grid' || editing || typing()) return   // the editor and inputs keep their own keys (incl. undo)
       const mod = e.ctrlKey || e.metaKey
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); void undo() }
@@ -263,7 +267,7 @@ export default function TaskPlannerPage() {
       else if (/^[0-9]$/.test(e.key) && !mod && !e.altKey && selected.size === 1) { e.preventDefault(); openEditor([...selected][0], undefined, e.key) }
     }
     const onPaste = (e: ClipboardEvent) => {
-      if (tab !== 'grid' || editing || typing() || !selected.size) return
+      if (tab !== 'grid' || editing || offWarn || typing() || !selected.size) return
       const text = e.clipboardData?.getData('text/plain') ?? ''
       e.preventDefault()
       if (clip.current && text.trim() === clip.current.tsv.trim()) paste(clip.current.block, true)
@@ -468,6 +472,22 @@ export default function TaskPlannerPage() {
           onPaste={() => clip.current ? paste(clip.current.block, true) : say('Copy some cells first, or press Ctrl+V to paste from Excel')}
           onClear={clearSel} onDone={() => setSelected(new Set())}
           onAssign={(who, replace) => void runBatch(assignPatches(selected, who, replace), `${replace ? 'Set' : 'Added'} ${who.length ? `${who.length} ${who.length === 1 ? 'person' : 'people'}` : 'nobody'} on ${plural(selected.size)}`, 'the assignment')} />
+      )}
+
+      {offWarn && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/30 p-4 print:hidden" onMouseDown={() => setOffWarn(null)}>
+          <div role="alertdialog" aria-label="Not on the rhythm" className={`${popover} flex w-full max-w-sm flex-col gap-3 p-4`} onMouseDown={e => e.stopPropagation()}>
+            <div className="font-display text-sm font-bold">⚠ This dispatch doesn't fit the weekly rhythm</div>
+            <div className="text-xs text-ink-faint">{offWarn.product} — the prep was planned the day before, on a day the rhythm doesn't run it:</div>
+            <ul className="flex flex-col gap-1 text-xs">
+              {offWarn.items.map(i => (
+                <li key={i.step}><b>{STEP_LABEL[i.step]}</b> on {fmtDay(i.date)} · rhythm runs it {i.runsOn.length ? i.runsOn.map(d => WEEKDAY[d]).join(', ') : 'on no day'}</li>
+              ))}
+            </ul>
+            <div className="text-xs text-ink-faint">It is saved as planned. Move the cells (Ctrl/Cmd+X, V) or undo if it should change.</div>
+            <div className="flex justify-end"><button type="button" className={btnPrimary} autoFocus onClick={() => setOffWarn(null)}>OK</button></div>
+          </div>
+        </div>
       )}
 
       {toast && (

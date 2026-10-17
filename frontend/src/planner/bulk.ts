@@ -133,3 +133,14 @@ export function prepForDispatch(row: PlannerRow, date: string, units: number, to
     .filter(s => s.on && s.step !== 'dispatch' && !hasWork(cellOf(row, s.step, day)))
     .map(s => ({ ourSku: row.ourSku, step: s.step, date: day, plannedUnits: units, assignees: [] }))
 }
+
+export interface OffRhythm { step: Step; date: string; runsOn: number[] }   // runsOn: weekdays the rhythm does run it
+/** Prep placed on a weekday the rhythm does not run that step for the product's family. Only for a product in a
+ *  family (the rhythm is by family) and once a rhythm exists; an 'all' slot counts for stickering / batch-coding. */
+export function offRhythm(row: PlannerRow, prep: BatchPatch[], work: { weekday: number; familyId: string; step: Step }[]): OffRhythm[] {
+  if (!row.familyId || !work.length) return []
+  return prep.flatMap(p => {
+    const runsOn = [...new Set(work.filter(w => w.step === p.step && (w.familyId === row.familyId || (w.familyId === 'all' && (p.step === 'stickering' || p.step === 'batch_coding')))).map(w => w.weekday))].sort()
+    return runsOn.includes(new Date(`${p.date}T00:00:00Z`).getUTCDay()) ? [] : [{ step: p.step, date: p.date, runsOn }]
+  })
+}
