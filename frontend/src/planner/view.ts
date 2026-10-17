@@ -52,17 +52,31 @@ export function visibleProducts(data: PlannerResponse, o: { query: string; filte
 export const dispatchToday = (r: PlannerRow, today: string): boolean =>
   (cellOf(r, 'dispatch', today)?.plannedUnits ?? 0) > 0 || r.sos.some(s => s.target === today)
 
-/** Per day, across every product: dispatch planned, and done (null = no actual entered yet on any of them). */
-export function dispatchTotals(rows: PlannerRow[], dates: string[]): Map<string, { planned: number; done: number | null }> {
-  const out = new Map(dates.map(d => [d, { planned: 0, done: null as number | null }]))
-  for (const r of rows) for (const c of r.steps.find(s => s.step === 'dispatch')?.cells ?? []) {
+// The step filter above the grid: one kind of work across every product (Tahsin 2026-10-17: "how am I doing for
+// each task type"). 'all' = every step, the summary row on Dispatch.
+export type StepFilter = Step | 'all'
+
+/** One step only: products that do it, each showing just that step's row. */
+export function narrowToStep(rows: PlannerRow[], step: StepFilter): PlannerRow[] {
+  if (step === 'all') return rows
+  return rows.filter(r => r.inCatalog && r.steps.some(s => s.step === step && s.on)).map(r => ({ ...r, steps: r.steps.filter(s => s.step === step) }))
+}
+
+/** Per day, across every product, for one step: planned, done (null = no actual entered yet on any of them), and
+ *  notEntered = planned units on cells with no actual yet (so a missing count does not read as behind). */
+export type DayTotal = { planned: number; done: number | null; notEntered: number }
+export function stepTotals(rows: PlannerRow[], dates: string[], step: Step = 'dispatch'): Map<string, DayTotal> {
+  const out = new Map(dates.map(d => [d, { planned: 0, done: null as number | null, notEntered: 0 }]))
+  for (const r of rows) for (const s of r.steps) if (s.step === step && s.on) for (const c of s.cells) {
     const t = out.get(c.date)
     if (!t) continue
     t.planned += c.plannedUnits
     if (c.doneUnits != null) t.done = (t.done ?? 0) + c.doneUnits
+    else t.notEntered += c.plannedUnits
   }
   return out
 }
+export const dispatchTotals = (rows: PlannerRow[], dates: string[]) => stepTotals(rows, dates, 'dispatch')
 
 const ERRORS: Record<string, string> = {
   done_in_future: 'Actual counts can only be entered for today or earlier.',

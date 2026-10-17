@@ -5,7 +5,7 @@ import Badge from '../ui/Badge'
 import { OPTIONAL_STEPS, STEP_LABEL, FILLING_LABEL, type FamilyLite, type Person, type PlannerResponse, type PlannerRow, type Step } from './types'
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
 import { cellTone, TONE_CLASS } from './cellTone'
-import { cellKey, cellOf, fmtHours, hasWork, personName, shownDates, shownSteps } from './view'
+import { cellKey, cellOf, fmtHours, hasWork, personName, shownDates, shownSteps, type DayTotal } from './view'
 import type { Cell } from './types'
 import { btn, eyebrow } from './ui'
 
@@ -28,7 +28,9 @@ export interface PlanGridProps {
   onMaterial?: (familyId: string, material: 'raw' | 'pack', on: boolean) => void
   onTaskOpen?: (date: string, task: PlannerResponse['tasks'][number] | null) => void
   // Dispatch planned vs done per day across ALL products (not just the filtered rows).
-  dispatchTotals?: Map<string, { planned: number; done: number | null }>
+  dispatchTotals?: Map<string, DayTotal>
+  // Which step those totals are for (the step filter; Dispatch when showing all steps). Family headers follow it.
+  totalsStep?: Step
 }
 
 const todayBg = 'bg-warn-soft/40'
@@ -81,7 +83,7 @@ function PlanGrid(p: PlanGridProps) {
           <tbody>
             <tr>
               <td className="sticky left-0 z-10 border-b-2 border-r border-line bg-surface-solid px-3 py-2 align-middle">
-                <div className={eyebrow}>Dispatch · all products</div>
+                <div className={eyebrow}>{STEP_LABEL[p.totalsStep ?? 'dispatch']} · all products</div>
                 <div className="text-[11px] text-ink-faint">target · actual</div>
                 {/* The days shown, summed. Actual only exists up to today, so it is set against the target up to today too. */}
                 {(() => {
@@ -89,10 +91,12 @@ function PlanGrid(p: PlanGridProps) {
                   const target = ts.reduce((a, x) => a + (x.t?.planned ?? 0), 0)
                   const dueSoFar = ts.filter(x => x.d <= p.today).reduce((a, x) => a + (x.t?.planned ?? 0), 0)
                   const actual = ts.filter(x => x.d <= p.today).reduce((a, x) => a + (x.t?.done ?? 0), 0)
+                  const notEntered = ts.filter(x => x.d <= p.today).reduce((a, x) => a + (x.t?.notEntered ?? 0), 0)
                   return (
                     <div className="mt-1 text-[11px] leading-tight text-ink">
                       <b>Total {target.toLocaleString('en-IN')}</b> · actual <b className={actual >= dueSoFar ? 'text-good' : 'text-warn'}>{actual.toLocaleString('en-IN')}</b>
                       {dueSoFar !== target && <span className="block text-ink-faint">of {dueSoFar.toLocaleString('en-IN')} due up to today</span>}
+                      {notEntered > 0 && <span className="block text-warn">{notEntered.toLocaleString('en-IN')} not entered yet</span>}
                     </div>
                   )
                 })()}
@@ -117,7 +121,7 @@ function PlanGrid(p: PlanGridProps) {
           const fam = p.families?.find(f => f.id === r.familyId) ?? null
           const newGroup = !!p.families?.length && (i === 0 || p.rows[i - 1].familyId !== r.familyId)
           return [
-            newGroup && <FamilyHead key={`fam-${r.familyId ?? 'none'}`} fam={fam} rows={p.rows.filter(x => x.familyId === r.familyId)} days={days} today={p.today}
+            newGroup && <FamilyHead key={`fam-${r.familyId ?? 'none'}`} fam={fam} rows={p.rows.filter(x => x.familyId === r.familyId)} days={days} today={p.today} headStep={p.totalsStep && p.totalsStep !== 'dispatch' ? p.totalsStep : 'filling_casing'}
               start={p.start} tasks={p.tasks} condensed={p.condensed} onMaterial={p.onMaterial} />,
             <ProductBody key={r.ourSku} r={r} days={days} open={p.isOpen(r.ourSku)} who={who} today={p.today} condensed={p.condensed}
               pulse={p.pulse === r.ourSku} selected={selKeysOf(p.selected, r.ourSku)} inFamily={!!fam}
@@ -308,8 +312,8 @@ const closedTitle = (pos: string[]) => `Closed: completed, or past its due date 
 
 // A family's header: name, how it is filled, its Raw / Pack order boxes, and per day the filling planned and
 // the orders due (one flag per client; hover lists the PO numbers).
-function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMaterial }: {
-  fam: FamilyLite | null; rows: PlannerRow[]; days: string[]; today: string; start?: string
+function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMaterial, headStep = 'filling_casing' }: {
+  fam: FamilyLite | null; rows: PlannerRow[]; days: string[]; today: string; start?: string; headStep?: Step
   tasks?: PlannerResponse['tasks']; condensed: boolean; onMaterial?: PlanGridProps['onMaterial']
 }) {
   const box = (m: 'raw' | 'pack') => !!tasks?.some(t => t.kind === 'order' && t.familyId === fam?.id && t.material === m && t.forStart === start)
@@ -332,7 +336,7 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
           ) : <div className="mt-1 text-[11px] text-ink-faint">Put these in a family on the Rhythm page to plan them from the rhythm.</div>}
         </td>
         {days.map(d => {
-          const filled = rows.reduce((a, r) => a + (cellOf(r, 'filling_casing', d)?.plannedUnits ?? 0), 0)
+          const filled = rows.reduce((a, r) => a + (cellOf(r, headStep, d)?.plannedUnits ?? 0), 0)
           const byBrand = (sos: (r: PlannerRow) => PlannerRow['sos']) => {
             const due = new Map<string, { units: number; pos: Set<string> }>()
             for (const r of rows) for (const s of sos(r)) if (s.target === d) {
@@ -344,7 +348,7 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
           const due = byBrand(r => r.sos), closed = byBrand(r => r.closedSos ?? [])
           return (
             <td key={d} className={`border-r border-t-2 border-line bg-surface-solid px-1 py-1.5 text-center align-top ${d === today ? todayBg : ''}`}>
-              {filled > 0 && <span className="block text-[11px] font-bold text-ink-soft">Filling {filled.toLocaleString('en-IN')}</span>}
+              {filled > 0 && <span className="block text-[11px] font-bold text-ink-soft">{headStep === 'filling_casing' ? 'Filling' : STEP_LABEL[headStep]} {filled.toLocaleString('en-IN')}</span>}
               {[...due].map(([brand, x]) => (
                 <span key={brand} className="planner-flag" title={poTitle([...x.pos])}>⚑ {brand} · {x.units.toLocaleString('en-IN')}</span>
               ))}

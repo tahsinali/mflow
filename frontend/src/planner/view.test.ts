@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { cellKey, dispatchToday, dispatchTotals, parseCellKey, withPatches } from './view'
+import { cellKey, dispatchToday, dispatchTotals, narrowToStep, parseCellKey, stepTotals, withPatches } from './view'
 import type { PlannerResponse, PlannerRow } from './types'
 import { addDays, fmtDay } from './dates'
 import { cellTone } from './cellTone'
@@ -58,7 +58,26 @@ test('dispatch today filter + dispatch totals across products', () => {
   const c = row('C', [], T), d = row('D', [{ date: '2026-10-18', plannedUnits: 9, doneUnits: null }])
   expect([a, b, c, d].filter(r => dispatchToday(r, T)).map(r => r.ourSku)).toEqual(['A', 'B', 'C'])
   const t = dispatchTotals([a, b, c, d], [T, '2026-10-18', '2026-10-19'])
-  expect(t.get(T)).toEqual({ planned: 120, done: 80 })
-  expect(t.get('2026-10-18')).toEqual({ planned: 59, done: null })
-  expect(t.get('2026-10-19')).toEqual({ planned: 0, done: null })
+  expect(t.get(T)).toEqual({ planned: 120, done: 80, notEntered: 20 })
+  expect(t.get('2026-10-18')).toEqual({ planned: 59, done: null, notEntered: 59 })
+  expect(t.get('2026-10-19')).toEqual({ planned: 0, done: null, notEntered: 0 })
+})
+
+test('step filter: only products that do the step, each with just that row; totals follow the step', () => {
+  const c = (date: string, plannedUnits: number, doneUnits: number | null) => ({ date, plannedUnits, doneUnits, assignees: [] })
+  const mk = (ourSku: string, stickering: boolean): PlannerRow => ({
+    ourSku, displayName: ourSku, inCatalog: true, packSizeGrams: null, requiredUnits: 0, requiredKg: null, sos: [], shortSteps: [],
+    firstTarget: null, lastTarget: null, behind: false, familyId: null, onRolls: !stickering,
+    steps: [
+      { step: 'stickering', on: stickering, short: false, behindUnits: 0, missingActuals: 0, cells: stickering ? [c('2026-10-15', 300, 250), c('2026-10-16', 200, null)] : [] },
+      { step: 'filling_casing', on: true, short: false, behindUnits: 0, missingActuals: 0, cells: [c('2026-10-15', 500, 500)] },
+    ],
+  })
+  const rows = [mk('POUCH', true), mk('ROLL', false)]
+  expect(narrowToStep(rows, 'all')).toBe(rows)
+  const st = narrowToStep(rows, 'stickering')
+  expect(st.map(r => [r.ourSku, r.steps.map(s => s.step)])).toEqual([['POUCH', ['stickering']]])   // rolls are never stickered
+  const t = stepTotals(rows, ['2026-10-15', '2026-10-16'], 'stickering')
+  expect(t.get('2026-10-15')).toEqual({ planned: 300, done: 250, notEntered: 0 })
+  expect(t.get('2026-10-16')).toEqual({ planned: 200, done: null, notEntered: 200 })
 })

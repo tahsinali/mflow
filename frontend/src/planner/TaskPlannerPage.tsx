@@ -12,10 +12,10 @@ import type { TaskAdd, WorkAdd } from './AddForPerson'
 import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
-import { STEP_LABEL, WEEKDAY, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
+import { STEPS, STEP_LABEL, WEEKDAY, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
-import { byFamily, cellOf, dispatchTotals, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
+import { byFamily, cellOf, errorText, gridRows, hasWork, narrowToStep, parseCellKey, stepTotals, visibleProducts, withPatches, type Filter, type LocalPatch, type StepFilter } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import { readPersisted, usePersisted, usePersistedSet, writePersisted } from './persist'
 import './planner.css'
@@ -129,9 +129,20 @@ export default function TaskPlannerPage() {
     setEditing(null); setSelected(new Set()); setCondensed(true); requestAnimationFrame(() => requestAnimationFrame(() => window.print()))
   }
 
-  const rows = useMemo(() => (data ? byFamily(visibleProducts(data, { query, filter, only: null, condensed }), data.families.map(f => f.id)) : []), [data, query, filter, condensed])
-  const totals = useMemo(() => (data ? dispatchTotals(data.products, data.dates) : undefined), [data])
-  const isOpen = useCallback((s: string) => condensed || open.has(s), [open, condensed])
+  // Step filter: in the address (&step=stickering) like the tab, else the last one used. Picking one shows only that
+  // step's row under every product that does it, already open, and the summary row follows it.
+  const stepParam = params.get('step')
+  const step: StepFilter = (STEPS as readonly string[]).includes(stepParam ?? '') ? stepParam as Step : stepParam === 'all' ? 'all' : readPersisted<StepFilter>('step', 'all')
+  const setStep = (s: StepFilter) => {
+    writePersisted('step', s)
+    const next = new URLSearchParams(params)
+    if (s === 'all') next.delete('step'); else next.set('step', s)
+    setParams(next, { replace: true })
+  }
+  const rows = useMemo(() => (data ? byFamily(narrowToStep(visibleProducts(data, { query, filter, only: null, condensed }), step), data.families.map(f => f.id)) : []), [data, query, filter, condensed, step])
+  const totalsStep: Step = step === 'all' ? 'dispatch' : step
+  const totals = useMemo(() => (data ? stepTotals(data.products, data.dates, totalsStep) : undefined), [data, totalsStep])
+  const isOpen = useCallback((s: string) => condensed || step !== 'all' || open.has(s), [open, condensed, step])
   // The visible sub-task rows: every bulk action and arrow move addresses (vRows × visible days) only.
   const vRows = useMemo(() => gridRows(rows, isOpen, false, data?.dates ?? []), [rows, isOpen, data?.dates])
 
@@ -451,6 +462,10 @@ export default function TaskPlannerPage() {
               <select className={field} aria-label="Show" value={filter} onChange={e => setFilter(e.target.value as Filter)}>
                 {FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
+              <select className={`${field} ${step !== 'all' ? 'border-accent font-bold text-accent-ink' : ''}`} aria-label="Step" value={step} onChange={e => setStep(e.target.value as StepFilter)}>
+                <option value="all">All steps</option>
+                {STEPS.map(s => <option key={s} value={s}>{STEP_LABEL[s]} only</option>)}
+              </select>
               <button type="button" className={btn} onClick={() => setOpen(new Set(data.products.map(r => r.ourSku)))}>Expand all</button>
               <button type="button" className={btn} onClick={() => setOpen(new Set())}>Collapse all</button>
               <span className="text-xs text-ink-faint">{data.products.length} products · {shortCount} still short · showing {rows.length}</span>
@@ -489,7 +504,7 @@ export default function TaskPlannerPage() {
           <PlanGrid
             rows={rows} dates={data.dates} today={data.today} people={data.people}
             families={data.families} start={data.start} tasks={data.tasks} hours={data.hours} teams={data.teams} buffers={data.buffers} onMaterial={onMaterial} onTaskOpen={onTaskOpen}
-            isOpen={isOpen} condensed={condensed} pulse={null} selected={selected} dispatchTotals={totals}
+            isOpen={isOpen} condensed={condensed} pulse={null} selected={selected} dispatchTotals={totals} totalsStep={totalsStep}
             onToggleOpen={onToggleOpen}
             onToggleStep={onToggleStep}
             onCellClick={onCellClick}
