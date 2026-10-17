@@ -92,7 +92,7 @@ export default function ProgressView({ start, today, onStart }: { start: string;
               <div className={card}><span className={eyebrow}>Packed vs plan</span><b className="block font-display text-2xl">{counted ? pct(packed, counted) : '—'}</b>
                 <span className="text-xs text-ink-faint">{counted ? `${n(packed)} packed of ${n(counted)} planned on the lines counted` : 'nothing counted yet'}</span></div>
               <div className={card}><span className={eyebrow}>Lines counted</span><b className="block font-display text-2xl">{data.lines.counted} / {data.lines.total}</b>
-                <span className="text-xs text-ink-faint">{!data.lines.total ? 'nothing planned up to today' : data.lines.total - data.lines.counted ? `${data.lines.total - data.lines.counted} still to enter on the week board` : 'all in'}</span></div>
+                <span className="text-xs text-ink-faint">{!data.lines.total ? 'nothing planned up to today' : data.lines.total - data.lines.counted ? `${data.lines.total - data.lines.counted} still to enter on the manpower plan` : 'all in'}</span></div>
               <div className={card}><span className={eyebrow}>Orders at risk</span><b className={`block font-display text-2xl ${risk ? 'text-bad' : ''}`}>{risk}</b><span className="text-xs text-ink-faint">late, short, or closed without shipping all</span></div>
             </div>
 
