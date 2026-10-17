@@ -222,11 +222,13 @@ router.post('/families/:id/material', requireAuth, async (req, res) => {
 // Progress: packed vs planned and dispatched over [from, to] (default yesterday), and open orders on track.
 router.get('/progress', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
-  const { from, to } = req.query
-  if ((from !== undefined && !isDateKey(from)) || (to !== undefined && !isDateKey(to))) return res.status(400).json({ error: 'invalid_date' })
+  // `start` = the planner's 7-day window (the grid's start date); from / to kept for a page loaded before it.
+  const { from, to, start } = req.query
+  if ((from !== undefined && !isDateKey(from)) || (to !== undefined && !isDateKey(to)) || (start !== undefined && !isDateKey(start))) return res.status(400).json({ error: 'invalid_date' })
   try {
     const { today } = await plannerToday(res.locals.orgId)
-    const f = (from as string | undefined) ?? shiftDate(today, -1), t = (to as string | undefined) ?? f
+    const f = (start as string | undefined) ?? (from as string | undefined) ?? shiftDate(today, -1)
+    const t = start ? shiftDate(start as string, 6) : (to as string | undefined) ?? f
     if (t < f || daysBetween(f, t) > 31) return res.status(400).json({ error: 'invalid_date' })
     res.json(await buildProgress(res.locals.orgId, f, t))
   } catch (err) { console.error('[planner] progress failed', err); res.status(500).json({ error: 'planner_load_failed' }) }

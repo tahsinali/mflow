@@ -18,6 +18,7 @@ import type { FamilyCfg, SettingsCfg, RateRow } from './plannerConfig'
 // A slot with pack sizes runs only those sizes, one after the other in its order (all of the first size's open
 // demand, earliest due first, then the next) — two sizes a day keeps the FFS changeovers down. An order whose size
 // is not run before its due date shows as not filled in time.
+// Every fill is dispatched the same day (a Dispatch cell, same units).
 // Then each prep / grinding / mixing slot takes what those fills need, on or before the fill day, earliest
 // slot first. Pouch prep is skipped for rolls. Whatever finds no room is overflow.
 
@@ -131,6 +132,8 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
       }
     }
   }
+  // Whatever is filled goes out the same day (Tahsin 2026-10-17): a Dispatch cell for every fill, nobody assigned.
+  for (const f of fills) put(f.ourSku, 'dispatch', f.date, f.units, [])
   const lastDay = inp.dates[inp.dates.length - 1]
   const later = (d: EngineDemand) => { const a = fam.get(prod.get(d.ourSku)!.familyId)!.fillAhead; return a != null && !!lastDay && daysBetween(lastDay, d.target) > a }
   for (const d of left) if (d.units > 0 && !later(d)) overflow.push({ familyId: prod.get(d.ourSku)!.familyId, ourSku: d.ourSku, step: 'filling_casing', units: d.units, soKey: d.soKey, by: d.target })

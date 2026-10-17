@@ -74,6 +74,18 @@ export async function closedDemand(orgId: string, tz: string, from: string, to: 
     .filter(r => r.sos.length > 0)
 }
 
+// Every order due in [from, to] — open, completed or expired (discarded runs never were orders) — for Progress:
+// what was ordered and what has shipped, per order run (batch). statusOf: each run's PoDraft status.
+export async function windowOrders(orgId: string, tz: string, from: string, to: string): Promise<{ rows: ProductDemand[]; statusOf: Map<string, string> }> {
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES, 'completed', 'expired'] },
+    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } })
+  const statusOf = new Map(drafts.map(d => [String(d._id), String(d.get('status'))]))
+  const rows = (await demandOf(orgId, tz, drafts))
+    .map(r => ({ ...r, sos: r.sos.filter(s => !!s.target && s.target >= from && s.target <= to) }))
+    .filter(r => r.sos.length > 0)
+  return { rows, statusOf }
+}
+
 async function demandOf(orgId: string, tz: string, drafts: any[]): Promise<ProductDemand[]> {
   if (!drafts.length) return []
   const members = drafts.flatMap(d => memberPosFromDraft(d).map(m => ({ draft: d, poNumber: m.poNumber, clientGstin: m.clientGstin })))

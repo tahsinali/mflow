@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { assignPatches, clearPatches, offRhythm, prepForDispatch, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches } from './bulk'
+import { assignPatches, clearPatches, dispatchForFill, offRhythm, prepForDispatch, copyBlock, parseTsv, pastePatches, rectKeys, stepKey, undoPatches } from './bulk'
 import { cellKey } from './view'
 import type { PlannerRow, Step } from './types'
 
@@ -117,4 +117,11 @@ test('offRhythm: a filling slot limited to pack sizes only covers products of th
   const work = [{ weekday: 1, familyId: 'N', step: 'filling_casing' as Step, packSizes: [400, 5000] }, { weekday: 2, familyId: 'N', step: 'filling_casing' as Step, packSizes: [5000, 1000] }]
   expect(offRhythm(r, prep, work)).toEqual([{ step: 'filling_casing', date: '2026-10-19', runsOn: [2] }])
   expect(offRhythm({ ...r, packSizeGrams: 400 }, prep, work)).toEqual([])
+})
+
+test('dispatchForFill: a new filling is dispatched the same day, unless that day already has a dispatch', () => {
+  const r = product('A', { dispatch: [{ date: '2026-10-20', plannedUnits: 5 }] })
+  expect(dispatchForFill(r, '2026-10-19', 300)).toEqual([{ ourSku: 'A', step: 'dispatch', date: '2026-10-19', plannedUnits: 300, assignees: [], auto: true }])
+  expect(dispatchForFill(r, '2026-10-20', 300)).toEqual([])
+  expect(dispatchForFill(r, '2026-10-19', 0)).toEqual([])
 })

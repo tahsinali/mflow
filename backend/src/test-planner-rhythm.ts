@@ -51,8 +51,9 @@ test('small machine: at most dailyMax packs a day, the rest goes to that day\'s 
     slots: [slot(3, 'S', 'filling_casing', 6, ['laxmi']), slot(3, 'S', 'filling_casing', 8, ['shobha'], 'small')],
     demand: [{ ourSku: 'TURMERIC', soKey: 'hp', target: FRI, units: 2100 }],
   }))
-  const wed = r.cells.filter(c => c.date === WED)
+  const wed = r.cells.filter(c => c.date === WED && c.step === 'filling_casing')
   expect(wed).toHaveLength(1)                                                   // one cell, both people on it
+  expect(r.cells.find(c => c.date === WED && c.step === 'dispatch')).toMatchObject({ plannedUnits: 2100, assignees: [] })   // filled → dispatched that day
   expect(wed[0].plannedUnits).toBe(1500 + 600)                                  // machine capped at 1,500; 600 by hand
   expect(wed[0].assignees.sort()).toEqual(['laxmi', 'shobha'])
   expect(r.overflow).toEqual([])

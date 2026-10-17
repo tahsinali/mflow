@@ -67,6 +67,9 @@ export const FILLING_LABEL: Record<Filling, string> = { hand: 'By hand', ffs: 'F
 
 // ---- Progress (backend services/plannerProgress.ts) ---------------------------------------------------
 export type OrderStatus = 'ready' | 'unknown' | 'on_track' | 'short'
-export interface ProgressProduct { ourSku: string; displayName: string; familyId: string | null; planned: number; packed: number; notCounted: number; dispatchPlanned?: number; dispatched: { brand: string; units: number }[] }
+export interface ProgressProduct { ourSku: string; displayName: string; familyId: string | null; planned: number; packed: number; notCounted: number; plannedLater?: number; dispatchPlanned?: number; dispatched: { brand: string; units: number }[] }
+export type RunState = 'late' | 'closed_short' | 'short' | 'unknown' | 'on_track' | 'ready' | 'dispatched'
+export interface RunItem { ourSku: string; displayName: string; ordered: number; dispatched: number; toPack: number; short: number; status: OrderStatus | null }
+export interface ProgressRun { key: string; channel: string; poNumbers: string[]; due: string; poStatus: string; state: RunState; ordered: number; dispatched: number; short: number; missing: string[]; items: RunItem[] }
 export interface ProgressOrder { key: string; due: string; remaining: number; dispatched: number; packed: number; toPack: number; plannedAhead: number; status: OrderStatus; short: number; missing: string[]; ourSku: string; displayName: string; brand: string; poNumbers: string[] }
-export interface ProgressResponse { from: string; to: string; today: string; lines: { total: number; counted: number }; products: ProgressProduct[]; orders: ProgressOrder[] }
+export interface ProgressResponse { from: string; to: string; today: string; lines: { total: number; counted: number }; products: ProgressProduct[]; orders: ProgressOrder[]; runs?: ProgressRun[] }

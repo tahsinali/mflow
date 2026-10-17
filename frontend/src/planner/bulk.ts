@@ -134,6 +134,13 @@ export function prepForDispatch(row: PlannerRow, date: string, units: number, to
     .map(s => ({ ourSku: row.ourSku, step: s.step, date: day, plannedUnits: units, assignees: [], auto: true }))
 }
 
+/** What is filled goes out the same day: a new filling brings a Dispatch cell for the same units on that day,
+ *  unless that day's dispatch is already planned. Planned by the app (system icon), nobody assigned. */
+export function dispatchForFill(row: PlannerRow, date: string, units: number): BatchPatch[] {
+  if (units <= 0 || hasWork(cellOf(row, 'dispatch', date))) return []
+  return [{ ourSku: row.ourSku, step: 'dispatch', date, plannedUnits: units, assignees: [], auto: true }]
+}
+
 export interface OffRhythm { step: Step; date: string; runsOn: number[] }   // runsOn: weekdays the rhythm does run it
 /** Prep placed on a weekday the rhythm does not run that step for the product's family. Only for a product in a
  *  family (the rhythm is by family) and once a rhythm exists; an 'all' slot counts for stickering / batch-coding. */

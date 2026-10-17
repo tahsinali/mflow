@@ -13,7 +13,7 @@ import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
 import { STEP_LABEL, WEEKDAY, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
-import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
+import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
 import { byFamily, cellOf, dispatchTotals, errorText, gridRows, hasWork, parseCellKey, visibleProducts, withPatches, type Filter, type LocalPatch } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import './planner.css'
@@ -148,19 +148,22 @@ export default function TaskPlannerPage() {
     const at = parseCellKey(editing.key)
     const row = data.products.find(r => r.ourSku === at.ourSku)
     const c = row && cellOf(row, at.step, at.date)
-    // A dispatch planned where there was none brings its prep the day before (prepForDispatch).
-    const prep = row && at.step === 'dispatch' && !c?.plannedUnits ? prepForDispatch(row, at.date, v.plannedUnits, data.today) : []
+    // A dispatch planned where there was none brings its prep the day before (prepForDispatch); a filling planned
+    // where there was none is dispatched the same day (dispatchForFill) — what is filled goes out that day.
+    const prep = !row || c?.plannedUnits ? []
+      : at.step === 'dispatch' ? prepForDispatch(row, at.date, v.plannedUnits, data.today)
+      : at.step === 'filling_casing' ? dispatchForFill(row, at.date, v.plannedUnits) : []
     const entry: UndoEntry = {
-      label: prep.length ? 'the dispatch and its prep' : 'the cell edit',
+      label: prep.length ? (at.step === 'dispatch' ? 'the dispatch and its prep' : 'the filling and its dispatch') : 'the cell edit',
       cell: { ...at, plannedUnits: c?.plannedUnits ?? 0, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] },
       patches: prep.map(p => ({ ...p, plannedUnits: 0 })),
     }
     remember(entry)
     showNow([{ ...at, ...v }, ...prep])
     closeEditor()
-    const off = row ? offRhythm(row, prep, data.rhythmWork ?? []) : []
+    const off = row && at.step === 'dispatch' ? offRhythm(row, prep, data.rhythmWork ?? []) : []
     if (off.length) setOffWarn({ product: row!.displayName, items: off })
-    if (prep.length) say(`Also planned ${prep.map(p => STEP_LABEL[p.step]).join(', ')} on ${fmtDay(prep[0].date)} — cut and paste (Ctrl/Cmd+X, V) to move them`, true)
+    if (prep.length) say(`Also planned ${prep.map(p => STEP_LABEL[p.step]).join(', ')} on ${fmtDay(prep[0].date)} — cut and paste (Ctrl/Cmd+X, V) to move ${prep.length > 1 ? 'them' : 'it'}`, true)
     queueSave(async () => {
       await apiPut('/planner/cells', { ...at, ...v })
       if (prep.length) await apiPost('/planner/cells/batch', { cells: prep })
@@ -451,7 +454,8 @@ export default function TaskPlannerPage() {
       )}
 
       {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} />}
-      {tab === 'progress' && <ProgressView today={data.today} />}
+      {/* Same window as the grid: moving it here moves the grid too. */}
+      {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} />}
 
       {taskEdit && (
         <TaskEditor key={taskEdit.task?.id ?? `new-${taskEdit.date}`} date={taskEdit.date} task={taskEdit.task} people={data.people} guests={data.guests}

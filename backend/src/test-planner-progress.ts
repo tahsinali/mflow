@@ -46,6 +46,16 @@ test('progress: packed vs planned, dispatched by client from challans (rolls on 
   expect(r.lines).toEqual({ total: 1, counted: 1 })
   // 3,600 ordered, 1,000 shipped → 2,600 open; 1,050 packed − 1,000 shipped = 50 on hand; 1,200 today + 1,000 Sat planned → short 350.
   expect(r.orders[0]).toMatchObject({ ourSku: 'MS-A~roll', remaining: 2600, packed: 50, toPack: 2550, plannedAhead: 2200, status: 'short', short: 350, poNumbers: ['NOI-1'] })
+  // Order runs due in the window, with fill and state; a completed run due in the window is still listed.
+  await PoDraft.create({ orgId: ORG, clientName: 'NOICE', clientGstin: 'NOICE', status: 'completed', createdBy: 'seed', poNumber: 'NOI-0',
+    dispatchTargetDate: new Date('2026-10-16T07:30:00Z'), lines: [{ clientSku: 'N1', qty: 500, productLabel: 'Sharbati 5kg', packSizeGrams: 5000 }] })
+  const w = await buildProgress(ORG, '2026-10-16', '2026-10-22', NOW)
+  expect(w.runs.map(x => [x.poNumbers.join(','), x.due, x.state, x.ordered, x.dispatched])).toEqual([
+    ['NOI-0', '2026-10-16', 'closed_short', 500, 0],
+    ['NOI-1', '2026-10-17', 'short', 3600, 1000],
+  ])
+  expect(w.runs[1].items[0]).toMatchObject({ ourSku: 'MS-A~roll', ordered: 3600, dispatched: 1000, short: 350, status: 'short' })
+  expect(w.products[0]).toMatchObject({ plannedLater: 1000 })   // Sat's filling, after today
   expectDenied(await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).get('/api/planner/progress'))
   expect((await as({ roles: ['supervisor'], orgId: ORG, uid: 's' }).get('/api/planner/progress?from=2026-10-15&to=2026-12-31')).status).toBe(400)
 })

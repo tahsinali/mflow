@@ -3,7 +3,7 @@ import PlanTask from '../models/PlanTask'
 import PlannerProduct from '../models/PlannerProduct'
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import ClientSkuMapping from '../models/ClientSkuMapping'
-import { openDemand, mostCommon, tidyClientName, type SoDemand } from './plannerDemand'
+import { openDemand, windowOrders, mostCommon, tidyClientName, type SoDemand } from './plannerDemand'
 import { plannerToday } from './plannerBoard'
 import { shortNameMap } from './clientShortNames'
 import { localDateKey } from './attendance'
@@ -50,18 +50,28 @@ export function orderProgress(sos: Pick<SoDemand, 'key' | 'target' | 'remainingU
 }
 
 // dispatchPlanned: Dispatch cells planned over the range (past days and today), to set against challans = fill rate.
-export interface ProgressProduct { ourSku: string; displayName: string; familyId: string | null; planned: number; packed: number; notCounted: number; dispatchPlanned: number; dispatched: { brand: string; units: number }[] }
+// plannedLater: filling planned on the window's days after today (nothing packed yet, so shown apart).
+export interface ProgressProduct { ourSku: string; displayName: string; familyId: string | null; planned: number; packed: number; notCounted: number; plannedLater: number; dispatchPlanned: number; dispatched: { brand: string; units: number }[] }
+
+// Orders due in the window, one per order run (a batch of POs with one due date — Moksh sends 5 a day), grouped
+// on screen by channel. Shipped = all challans against the run's POs (not only this window's), so fill % is the
+// order's real fill. state, worst first: late (open, past due) · closed_short (completed / expired, not all shipped)
+// · short · unknown (a count missing) · on_track · ready (packed) · dispatched (all shipped).
+export type RunState = 'late' | 'closed_short' | 'short' | 'unknown' | 'on_track' | 'ready' | 'dispatched'
+export interface RunItem { ourSku: string; displayName: string; ordered: number; dispatched: number; toPack: number; short: number; status: OrderStatus | null }
+export interface ProgressRun { key: string; channel: string; poNumbers: string[]; due: string; poStatus: string; state: RunState; ordered: number; dispatched: number; short: number; missing: string[]; items: RunItem[] }
 export interface ProgressOrder extends OrderLine { ourSku: string; displayName: string; brand: string; poNumbers: string[] }
 export interface ProgressResponse {
   from: string; to: string; today: string
   lines: { total: number; counted: number }
   products: ProgressProduct[]
   orders: ProgressOrder[]
+  runs: ProgressRun[]
 }
 
 export async function buildProgress(orgId: string, from: string, to: string, now: Date = new Date()): Promise<ProgressResponse> {
   const { tz, today } = await plannerToday(orgId, now)
-  const [demand, cells, tasks, challans, products, shortNames] = await Promise.all([
+  const [demand, cells, tasks, challans, products, shortNames, inWindow] = await Promise.all([
     openDemand(orgId, tz, now),
     // No upper bound: an order's on-track check needs the filling planned up to its due date, however far ahead.
     PlanCell.find({ orgId, date: { $gte: shiftDate([from, today].sort()[0], -60) } }).lean() as Promise<any[]>,
@@ -71,6 +81,7 @@ export async function buildProgress(orgId: string, from: string, to: string, now
       .select('clientGstin dispatchedAt lines.clientSku lines.dispatchedUnits').lean() as Promise<any[]>,
     PlannerProduct.find({ orgId }).select('ourSku displayName familyId').lean() as Promise<any[]>,
     shortNameMap(orgId),
+    windowOrders(orgId, tz, from, to),
   ])
   const prod = new Map(products.map(p => [p.ourSku as string, p]))
   const inRange = (d: string) => d >= from && d <= to
@@ -97,10 +108,11 @@ export async function buildProgress(orgId: string, from: string, to: string, now
     if (m?.productLabel) labelOf.set(key, [...(labelOf.get(key) ?? []), m.productLabel])
   }
 
-  // Packed vs planned (filling) per product over the range, past days and today.
+  // Packed vs planned (filling) per product over the range, past days and today; later days only as planned.
   const fill = cells.filter(c => c.step === 'filling_casing' && inRange(c.date) && c.date <= today && (c.plannedUnits ?? 0) > 0)
+  const later = cells.filter(c => c.step === 'filling_casing' && inRange(c.date) && c.date > today && (c.plannedUnits ?? 0) > 0)
   const disp = cells.filter(c => c.step === 'dispatch' && inRange(c.date) && c.date <= today && (c.plannedUnits ?? 0) > 0)
-  const skus = [...new Set([...fill.map(c => c.ourSku as string), ...disp.map(c => c.ourSku as string), ...dispatched.keys()])]
+  const skus = [...new Set([...fill.map(c => c.ourSku as string), ...later.map(c => c.ourSku as string), ...disp.map(c => c.ourSku as string), ...dispatched.keys()])]
   const out: ProgressProduct[] = skus.map(s => {
     const mine = fill.filter(c => c.ourSku === s)
     return {
@@ -110,6 +122,7 @@ export async function buildProgress(orgId: string, from: string, to: string, now
       // Today included: until a count comes in, today's plan is 'not counted yet', not a shortfall.
       notCounted: mine.filter(c => c.doneUnits == null && c.date <= today).reduce((a, c) => a + c.plannedUnits, 0),
       dispatchPlanned: disp.filter(c => c.ourSku === s).reduce((a, c) => a + c.plannedUnits, 0),
+      plannedLater: later.filter(c => c.ourSku === s).reduce((a, c) => a + c.plannedUnits, 0),
       dispatched: [...(dispatched.get(s) ?? new Map())].map(([brand, units]) => ({ brand, units })).sort((a, b) => b.units - a.units),
     }
   }).sort((a, b) => a.displayName.localeCompare(b.displayName))
@@ -126,5 +139,33 @@ export async function buildProgress(orgId: string, from: string, to: string, now
   }
   const rank: Record<OrderStatus, number> = { short: 0, unknown: 1, on_track: 2, ready: 3 }
   orders.sort((a, b) => rank[a.status] - rank[b.status] || a.due.localeCompare(b.due) || a.displayName.localeCompare(b.displayName))
-  return { from, to, today, lines, products: out, orders }
+
+  // Order runs due in the window, with each open line's on-track status from above.
+  const lineOf = new Map(orders.map(o => [`${o.key}|${o.ourSku}`, o]))
+  const runs = new Map<string, ProgressRun>()
+  for (const r of inWindow.rows) {
+    const name = prod.get(r.ourSku)?.displayName ?? mostCommon(r.labels) ?? r.ourSku
+    for (const s of r.sos) {
+      const run = runs.get(s.key) ?? { key: s.key, channel: s.brand, poNumbers: [], due: s.target!, poStatus: inWindow.statusOf.get(s.key) ?? 'review', state: 'on_track' as RunState, ordered: 0, dispatched: 0, short: 0, missing: [], items: [] }
+      runs.set(s.key, run)
+      for (const po of s.poNumbers) if (!run.poNumbers.includes(po)) run.poNumbers.push(po)
+      const line = lineOf.get(`${s.key}|${r.ourSku}`)
+      run.items.push({ ourSku: r.ourSku, displayName: name, ordered: s.orderedUnits, dispatched: s.dispatchedUnits, toPack: line?.toPack ?? 0, short: line?.short ?? 0, status: line?.status ?? null })
+      run.ordered += s.orderedUnits
+      run.dispatched += s.dispatchedUnits
+      if (line?.status === 'short') run.short += line.short   // a "can't tell" line's shortfall is not known yet
+      for (const m of line?.missing ?? []) if (!run.missing.includes(m)) run.missing.push(m)
+    }
+  }
+  for (const run of runs.values()) {
+    run.items.sort((a, b) => a.displayName.localeCompare(b.displayName))
+    const open = (OPEN as readonly string[]).includes(run.poStatus)
+    const all = run.dispatched >= run.ordered
+    const has = (st: OrderStatus) => run.items.some(i => i.status === st)
+    run.state = all ? 'dispatched' : !open ? 'closed_short' : run.due < today ? 'late'
+      : has('short') ? 'short' : has('unknown') ? 'unknown' : run.items.every(i => i.status === 'ready' || i.ordered <= i.dispatched) ? 'ready' : 'on_track'
+  }
+  const runList = [...runs.values()].sort((a, b) => a.channel.localeCompare(b.channel) || a.due.localeCompare(b.due) || a.poNumbers.join().localeCompare(b.poNumbers.join()))
+  return { from, to, today, lines, products: out, orders, runs: runList }
 }
+const OPEN = ['review', 'created'] as const
