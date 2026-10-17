@@ -3,31 +3,36 @@ import { STEP_LABEL, type PlannerResponse, type Step } from './types'
 import { fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
 import { fmtHours, personName } from './view'
 import { btn, btnPrimary } from './ui'
+import AddForPerson, { type TaskAdd, type WorkAdd } from './AddForPerson'
 
 // The week by person: on screen, where the day sheets' counts are ticked off; printed, the wall chart.
 // Each line is one planned cell or task. A cell two people share is ONE count — it shows on both rows and a
 // change on either updates both, and the plan grid's actual (it is the same PlanCell).
 //   ✓ = done as planned · a number = partly done · ✗ = not done. Today and earlier only.
+// + Add on a person's day records what they say they did (packs, planned or not) or adds a task.
 export interface DoneEntry { ourSku: string; step: Step; date: string; doneUnits: number }
 type Line =
   | { kind: 'work'; key: string; ourSku: string; step: Step; date: string; label: string; planned: number; done: number | null; people: string[]; hours: number }
   | { kind: 'routine' | 'order'; key: string; id: string; date: string; label: string; done: boolean; people: string[]; hours: number }
 
-export default function WeekBoard({ data, onDone, onTaskDone }: {
+export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask }: {
   data: PlannerResponse
   onDone: (entries: DoneEntry[]) => Promise<void>
   onTaskDone: (id: string, done: boolean) => Promise<void>
+  onAddWork: (w: WorkAdd) => Promise<void>
+  onAddTask: (t: TaskAdd) => Promise<void>
 }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const who = (u: string) => personName(u, names)
   const [busy, setBusy] = useState<string | null>(null)
   const [typed, setTyped] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
+  const [adding, setAdding] = useState<{ person: string; date: string } | null>(null)
 
   const lines = useMemo(() => {
     const out: Line[] = []
     for (const r of data.products) for (const s of r.steps) if (s.on) for (const c of s.cells)
-      if (c.plannedUnits > 0 && c.assignees.length)
+      if ((c.plannedUnits > 0 || (c.doneUnits ?? 0) > 0) && c.assignees.length)
         out.push({ kind: 'work', key: `${r.ourSku}|${s.step}|${c.date}`, ourSku: r.ourSku, step: s.step, date: c.date, label: `${STEP_LABEL[s.step]} · ${r.displayName}`, planned: c.plannedUnits, done: c.doneUnits, people: c.assignees, hours: c.hours ?? 0 })
     for (const t of data.tasks) if (t.assignees.length)
       out.push({ kind: t.kind, key: t.id, id: t.id, date: t.date, label: t.task, done: t.done, people: t.assignees, hours: t.hours })
@@ -104,7 +109,12 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
                     const open = ls.filter(l => (l.kind === 'work' ? l.done == null : !l.done)).length
                     return (
                       <td key={d} className={`border-b border-r border-line p-1.5 align-top print:border-neutral-400 ${off ? 'bg-surface-alt text-ink-faint' : d === data.today ? 'bg-warn-soft/30' : ''}`}>
-                        {off ? 'Off' : (
+                        {off ? (
+                          <div className="flex items-center justify-between gap-1">
+                            <span>Off</span>
+                            <button type="button" className="text-[10px] font-bold text-accent-ink hover:underline print:hidden" onClick={() => setAdding({ person: id, date: d })}>+ Add</button>
+                          </div>
+                        ) : (
                           <div className="flex flex-col gap-1">
                             {ls.map(l => {
                               const others = l.people.filter(p => p !== id)
@@ -113,18 +123,20 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
                                 <div key={l.key} className={`rounded-lg border px-1.5 py-1 ${tone(l)} print:border-0 print:bg-transparent print:p-0`}>
                                   <div className={`${l.kind === 'order' ? 'font-bold' : l.kind === 'routine' ? 'italic' : ''}`}>
                                     {l.label}
-                                    {l.kind === 'work' && <b className="font-mono"> {l.done != null && past ? `${l.done.toLocaleString('en-IN')} / ` : ''}{l.planned.toLocaleString('en-IN')}</b>}
+                                    {l.kind === 'work' && (l.planned > 0
+                                      ? <b className="font-mono"> {l.done != null && past ? `${l.done.toLocaleString('en-IN')} / ` : ''}{l.planned.toLocaleString('en-IN')}</b>
+                                      : <><b className="font-mono"> {(l.done ?? 0).toLocaleString('en-IN')}</b> <span className="text-[10px] text-ink-faint">not planned</span></>)}
                                   </div>
                                   {others.length > 0 && <div className="text-[10px] text-accent-ink print:text-black">↔ with {others.map(who).join(', ')}{l.kind === 'work' ? ' · one count' : ''}</div>}
                                   {past && (
                                     <div className="mt-1 flex items-center gap-1 print:hidden">
-                                      <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
+                                      {!(l.kind === 'work' && l.planned === 0) && <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
                                         disabled={busy === l.key} aria-label={`Done: ${l.label}`} title="Done as planned"
-                                        onClick={() => void (l.kind === 'work' ? setWork(l, l.planned) : run(l.key, () => onTaskDone(l.id, true)))}>✓</button>
+                                        onClick={() => void (l.kind === 'work' ? setWork(l, l.planned) : run(l.key, () => onTaskDone(l.id, true)))}>✓</button>}
                                       {l.kind === 'work' && (
                                         <input inputMode="numeric" aria-label={`Partly done: ${l.label}`} placeholder="part"
                                           className="h-6 w-14 rounded-md border border-line bg-surface-solid px-1 text-right font-mono text-[11px] text-ink"
-                                          value={typed[l.key] ?? (l.done != null && l.done > 0 && l.done < l.planned ? String(l.done) : '')}
+                                          value={typed[l.key] ?? (l.done != null && l.done > 0 && (l.done < l.planned || l.planned === 0) ? String(l.done) : '')}
                                           onChange={e => setTyped(t => ({ ...t, [l.key]: e.target.value }))}
                                           onBlur={e => { const v = e.target.value.replace(/,/g, '').trim(); if (v !== '' && Number(v) !== l.done) void setWork(l, Math.max(0, Math.round(Number(v) || 0))) }}
                                           onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
@@ -150,6 +162,7 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
                                 )}
                               </div>
                             )}
+                            <button type="button" className="self-start text-[10px] font-bold text-accent-ink hover:underline print:hidden" onClick={() => setAdding({ person: id, date: d })}>+ Add</button>
                           </div>
                         )}
                       </td>
@@ -163,6 +176,12 @@ export default function WeekBoard({ data, onDone, onTaskDone }: {
           </tbody>
         </table>
       </div>
+      {adding && (
+        <AddForPerson key={`${adding.person}|${adding.date}`} data={data} person={adding.person} name={who(adding.person)} date={adding.date}
+          onClose={() => setAdding(null)}
+          onWork={w => { setAdding(null); void onAddWork(w) }}
+          onTask={t => { setAdding(null); void onAddTask(t) }} />
+      )}
     </section>
   )
 }

@@ -8,6 +8,7 @@ import SelectionBar from './SelectionBar'
 import CopyWeek from './CopyWeek'
 import DaySheet from './DaySheet'
 import WeekBoard, { type DoneEntry } from './WeekBoard'
+import type { TaskAdd, WorkAdd } from './AddForPerson'
 import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
@@ -368,6 +369,27 @@ export default function TaskPlannerPage() {
       await reload()
     } catch (e) { setErr(errorText(e)); void reload() }
   }
+  // Week board + Add: packs a person says they did ADD to the cell's count, and they join the cell. If they are
+  // already on it only the count changes (the cell keeps who made it, rhythm or hand).
+  const addWork = async (w: WorkAdd) => {
+    if (!data) return
+    const cell = data.products.find(r => r.ourSku === w.ourSku)?.steps.find(s => s.step === w.step)?.cells.find(c => c.date === w.date)
+    const doneUnits = (cell?.doneUnits ?? 0) + w.units
+    try {
+      if (cell?.assignees.includes(w.person)) await queueSave(() => apiPost('/planner/cells/done', { cells: [{ ourSku: w.ourSku, step: w.step, date: w.date, doneUnits }] }))
+      else await queueSave(() => apiPut('/planner/cells', { ourSku: w.ourSku, step: w.step, date: w.date, plannedUnits: cell?.plannedUnits ?? 0, doneUnits, assignees: [...(cell?.assignees ?? []), w.person] }))
+      say(`${w.units.toLocaleString('en-IN')} ${STEP_LABEL[w.step].toLowerCase()} added`)
+      await reload()
+    } catch (e) { setErr(errorText(e)); void reload() }
+  }
+  const addTask = async (t: TaskAdd) => {
+    try {
+      const made = await queueSave(() => apiPost<PlanTask>('/planner/tasks', { date: t.date, task: t.task, assignees: [t.person], hours: t.hours }))
+      if (t.done) await queueSave(() => apiPatch(`/planner/tasks/${made.id}/done`, { done: true }))
+      say('Task added')
+      await reload()
+    } catch (e) { setErr(errorText(e)); void reload() }
+  }
   const taskDone = async (id: string, done: boolean) => {
     try { await queueSave(() => apiPatch(`/planner/tasks/${id}/done`, { done })); await reload() } catch (e) { setErr(errorText(e)) }
   }
@@ -453,7 +475,7 @@ export default function TaskPlannerPage() {
         </section>
       )}
 
-      {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} />}
+      {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onAddWork={addWork} onAddTask={addTask} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} />}
 

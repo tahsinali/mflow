@@ -1,0 +1,99 @@
+import { useMemo, useState } from 'react'
+import { STEP_LABEL, type PlannerResponse, type Step } from './types'
+import { fmtDayMonth } from './dates'
+import NumberField from './NumberField'
+import { btn, btnPrimary, eyebrow, field, popover } from './ui'
+
+// From the week board: add to one person's day what they tell you at the end of it — packs of a product they
+// did (planned or not), or a task. Packs ADD to the cell's count: a cell is one count shared by its people,
+// so asking each person in turn and adding what each says gives the total. The person joins the cell.
+export interface WorkAdd { ourSku: string; step: Step; date: string; units: number; person: string }
+export interface TaskAdd { date: string; task: string; hours: number; person: string; done: boolean }
+
+export default function AddForPerson({ data, person, name, date, onWork, onTask, onClose }: {
+  data: PlannerResponse; person: string; name: string; date: string
+  onWork: (w: WorkAdd) => void; onTask: (t: TaskAdd) => void; onClose: () => void
+}) {
+  const canCount = date <= data.today
+  const [mode, setMode] = useState<'work' | 'task'>(canCount ? 'work' : 'task')
+  const [find, setFind] = useState('')
+  const products = useMemo(() => data.products
+    .filter(r => r.inCatalog && r.steps.some(s => s.on))
+    .sort((a, b) => a.displayName.localeCompare(b.displayName)), [data.products])
+  // The person's own lines that day first: what they were planned on is the likeliest answer.
+  const mine = new Set(data.products.filter(r => r.steps.some(s => s.cells.some(c => c.date === date && c.assignees.includes(person)))).map(r => r.ourSku))
+  const shown = products
+    .filter(r => !find.trim() || r.displayName.toLowerCase().includes(find.trim().toLowerCase()) || r.ourSku.toLowerCase().includes(find.trim().toLowerCase()))
+    .sort((a, b) => Number(mine.has(b.ourSku)) - Number(mine.has(a.ourSku)))
+  const [sku, setSku] = useState<string>('')
+  const row = products.find(r => r.ourSku === sku) ?? null
+  const steps = row ? row.steps.filter(s => s.on).map(s => s.step) : []
+  const [step, setStep] = useState<Step | ''>('')
+  const st: Step | '' = step && steps.includes(step) ? step : (steps.find(s => row?.steps.find(x => x.step === s)?.cells.some(c => c.date === date && c.assignees.includes(person))) ?? steps.find(s => s === 'filling_casing') ?? steps[0] ?? '')
+  const cell = row && st ? row.steps.find(s => s.step === st)?.cells.find(c => c.date === date) : undefined
+  const [units, setUnits] = useState<number | null>(null)
+  const [task, setTask] = useState('')
+  const [hours, setHours] = useState(1)
+  const [done, setDone] = useState(canCount)
+
+  const okWork = !!row && !!st && units != null && units > 0
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 p-4 print:hidden" onClick={onClose}>
+      <form className={`${popover} flex w-full max-w-md flex-col gap-3 p-4`} onClick={e => e.stopPropagation()}
+        onSubmit={e => {
+          e.preventDefault()
+          if (mode === 'work' && okWork) onWork({ ourSku: row!.ourSku, step: st as Step, date, units: units!, person })
+          if (mode === 'task' && task.trim()) onTask({ date, task: task.trim(), hours, person, done })
+        }}>
+        <div className="flex items-baseline justify-between gap-2">
+          <h2 className="font-display text-base font-bold">Add for {name}</h2>
+          <span className="text-xs text-ink-faint">{fmtDayMonth(date)}</span>
+        </div>
+        <div className="flex gap-1">
+          <button type="button" className={mode === 'work' ? btnPrimary : btn} disabled={!canCount} title={canCount ? undefined : 'Counts are for today or earlier'} onClick={() => setMode('work')}>Packs they did</button>
+          <button type="button" className={mode === 'task' ? btnPrimary : btn} onClick={() => setMode('task')}>A task</button>
+        </div>
+
+        {mode === 'work' ? (<>
+          <label className={`flex flex-col gap-1 ${eyebrow}`}>Product
+            <input autoFocus className={field} placeholder="Type to find a product" value={find} onChange={e => setFind(e.target.value)} />
+            <select size={6} className={`${field} normal-case`} value={sku} onChange={e => { setSku(e.target.value); setStep('') }} aria-label="Product">
+              {shown.map(r => <option key={r.ourSku} value={r.ourSku}>{mine.has(r.ourSku) ? '★ ' : ''}{r.displayName}</option>)}
+            </select>
+          </label>
+          {row && (
+            <div className="flex flex-wrap items-end gap-3">
+              <label className={`flex flex-col gap-1 ${eyebrow}`}>Step
+                <select className={`${field} normal-case`} value={st} onChange={e => setStep(e.target.value as Step)}>
+                  {steps.map(s => <option key={s} value={s}>{STEP_LABEL[s]}</option>)}
+                </select>
+              </label>
+              <label className={`flex w-28 flex-col gap-1 ${eyebrow}`}>Packs
+                <NumberField integer min={0} className={field} value={units} onValue={setUnits} aria-label="Packs done" />
+              </label>
+            </div>
+          )}
+          {row && st && (
+            <span className="-mt-1 text-xs text-ink-soft">
+              {cell ? <>Planned {cell.plannedUnits.toLocaleString('en-IN')}{cell.doneUnits != null ? <>, {cell.doneUnits.toLocaleString('en-IN')} counted so far</> : ''}. </> : 'Not planned that day. '}
+              {units ? <>Count becomes <b>{((cell?.doneUnits ?? 0) + units).toLocaleString('en-IN')}</b>{cell?.assignees.includes(person) ? '' : `, and ${name} joins it`}.</> : 'What you type is added to the count.'}
+            </span>
+          )}
+        </>) : (<>
+          <label className={`flex flex-col gap-1 ${eyebrow}`}>Task
+            <input autoFocus className={field} maxLength={120} value={task} placeholder="e.g. Cleaned the grinder" onChange={e => setTask(e.target.value)} />
+          </label>
+          <label className={`flex w-28 flex-col gap-1 ${eyebrow}`}>Hours
+            <NumberField min={0} max={24} step={0.25} className={field} value={hours} onValue={setHours} />
+          </label>
+          {canCount && <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={done} onChange={e => setDone(e.target.checked)} /> Done</label>}
+        </>)}
+
+        <div className="flex gap-2">
+          <button type="submit" className={btnPrimary} disabled={mode === 'work' ? !okWork : !task.trim()}>Add</button>
+          <button type="button" className={btn} onClick={onClose}>Cancel</button>
+        </div>
+      </form>
+    </div>
+  )
+}
