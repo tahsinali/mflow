@@ -541,7 +541,7 @@ router.post('/finalize', requireAuth, async (req, res) => {
   // Auto-close a PO once every ITEM on it is delivered. Keyed by PO, not by job: a dispatch is recorded
   // against the order and its lines usually carry no job, so the old `for (const jobId of jobIds)` loop
   // ran zero times (jobIds is .filter(Boolean)) and a fully-delivered PO sat open forever.
-  // maybeCompletePoByNumber self-guards on status:'created', so POs just closed above are skipped.
+  // maybeCompletePoByNumber skips a PO that is already closed, so POs just closed above are left alone.
   for (const kv of new Set(challans.map(c => `${((c.get('poNumbers') as string[]) ?? [])[0]}|||${c.get('clientGstin')}`))) {
     const [po, g] = kv.split('|||')
     if (!po) continue

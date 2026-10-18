@@ -5,7 +5,6 @@ import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import Challan from './models/Challan'
 import PoCloseout from './models/PoCloseout'
-import { maybeCompletePo } from './services/poExpiry'   // still exported, just no longer auto-called
 
 const op = (org: string) => ({ roles: ['plant_manager'], orgId: org })
 

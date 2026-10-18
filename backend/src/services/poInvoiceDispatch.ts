@@ -6,7 +6,7 @@ import { assignChallanNo } from './challanNumber'
 import { gstMode } from './gst'
 import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from './accountEntries'
 import { isPoClosed } from './dispatchOps'
-import { maybeCompletePoByNumber } from './poExpiry'
+import { maybeCompletePoByNumber, isFullyShipped } from './poExpiry'
 import { issueInvoice, buildInvoiceSnapshot } from './invoiceIssue'
 import { reReconcilePoGrn } from './grnReceipt'
 import { getPoDispatchLines, amendBlocker } from './poDispatchDetail'
@@ -307,22 +307,15 @@ export async function commitAmend(
   }
 }
 
-// Reverse of completeIfDelivered: a PO marked completed that no longer has every ordered unit
-// dispatched goes back to 'created', and its close-out snapshots are cleared (isPoClosed is just
-// "does a PoCloseout exist", so a stale one would keep blocking further dispatch).
+// Reverse of the fully-shipped close: a correction that takes THIS PO back below what was ordered reopens it
+// (isPoClosed is just "does a PoCloseout exist", so a stale one would keep blocking further dispatch), and its run
+// goes back to the status it had before it closed.
 async function uncompletePoIfShort(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
+  if (!(await isPoClosed(orgId, poNumber, clientGstin))) return
   const po = await draftForMemberPo(orgId, poNumber, clientGstin)
-  if (!po || po.get('status') !== 'completed') return
-  let short = false
-  for (const m of memberPosFromDraft(po)) {
-    const ordered = orderedForPoBySku(po, m.poNumber)
-    if (!ordered.size) continue
-    const delivered = await dispatchedToPo(orgId, m.poNumber, m.clientGstin)
-    for (const [sku, qty] of ordered) if ((delivered.get(sku) ?? 0) < qty) { short = true; break }
-    if (short) break
+  if (!po || (await isFullyShipped(orgId, po, poNumber, clientGstin))) return
+  await PoCloseout.deleteOne({ orgId, poNumber, clientGstin })
+  if (po.get('status') === 'completed') {
+    await PoDraft.updateOne({ _id: po._id }, { $set: { status: (po.get('statusBeforeClose') as string) || 'review' }, $unset: { statusBeforeClose: 1 } })
   }
-  if (!short) return
-  po.set('status', 'created')
-  await po.save()
-  await PoCloseout.deleteMany({ orgId, poNumber: { $in: memberPosFromDraft(po).map((m: any) => m.poNumber) } })
 }

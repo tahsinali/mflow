@@ -96,7 +96,7 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
     setBusy(true); setErr(''); setMsg('')
     try {
       await apiPost('/challans/reopen-po', { poNumber: r.poNumber, clientGstin: r.clientGstin })
-      setMsg(`Reopened ${r.poNumber}. Production jobs cancelled when it was closed stay cancelled — re-create the work if it is still needed.`)
+      setMsg(`Reopened ${r.poNumber}.`)
       setReopenAsk(null)
       await load()
     } catch { setErr(`Could not reopen ${r.poNumber}.`) } finally { setBusy(false) }

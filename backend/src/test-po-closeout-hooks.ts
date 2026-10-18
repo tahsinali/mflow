@@ -6,12 +6,12 @@ import ProductionJob from './models/ProductionJob'
 import PoCloseout from './models/PoCloseout'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
-import { maybeCompletePo, sweepExpiredPos, reopenPo } from './services/poExpiry'
+import { maybeCompletePoByNumber, sweepExpiredPos, reopenPo } from './services/poExpiry'
 import { refreshCloseoutReconForChallan } from './services/poCloseout'
 
 const ORG = 'test-closeout-hooks'
 
-test('maybeCompletePo writes a snapshot when the last job dispatches', async () => {
+test('a fully shipped PO writes its close-out snapshot', async () => {
   await connectDB()
   await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG })])
   const job = await ProductionJob.create({ orgId: ORG, product: 'Ragi', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), status: 'dispatched', createdBy: 'seed',
@@ -23,7 +23,7 @@ test('maybeCompletePo writes a snapshot when the last job dispatches', async () 
     orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-A'], status: 'dispatched', gstMode: 'inter',
     createdBy: 'seed', lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }],
   })
-  await maybeCompletePo(ORG, String(job._id))
+  await maybeCompletePoByNumber(ORG, 'PO-A', 'G1')
   expect((await PoDraft.findById(draft._id))!.get('status')).toBe('completed')
   const snap = await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-A' }).lean()
   expect(snap!.closeReason).toBe('all_dispatched')

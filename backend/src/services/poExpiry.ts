@@ -7,8 +7,8 @@ import SubLot from '../models/SubLot'
 import PackTally from '../models/PackTally'
 import ProductConfig from '../models/ProductConfig'
 import PoCloseout from '../models/PoCloseout'
-import { writeCloseoutsForRun, memberPosFromDraft } from './poCloseout'
-import { orderedForPoBySku, dispatchedToPo, draftForMemberPo } from './dispatchOps'
+import { memberPosFromDraft } from './poCloseout'
+import { orderedForPoBySku, dispatchedToPo, draftForMemberPo, closeMemberPo, isPoClosed } from './dispatchOps'
 import { reconcileReceivableCreditForPo } from './accountEntries'
 
 // 00:00 IST (UTC+5:30) for the IST day containing `now`, as a UTC Date.
@@ -43,7 +43,7 @@ export function startOfWeekIST(now: Date = new Date()): Date {
 // expired POs here arrived by inbound email, where poExpiryDate is auto-set from an LLM's read of
 // the PDF with nobody confirming it (the model calls the parsed value "untrusted" for that reason).
 //
-// Contrast maybeCompletePo, which DOES close automatically: "every ordered unit was delivered" is
+// Contrast maybeCompletePoByNumber, which DOES close automatically: "every ordered unit was delivered" is
 // arithmetic with no judgement in it. This isn't.
 export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): Promise<{ expiredPoIds: string[] }> {
   const filter: Record<string, unknown> = {
@@ -85,54 +85,29 @@ export async function reopenPo(
   return po
 }
 
-// A PO closes when every ITEM on it has been delivered in full — ordered units vs dispatched units,
-// per SKU, on every member PO. That is the whole rule; the other way to close one is a manager doing
-// it by hand (closeMemberPo).
-//
-// Jobs are deliberately NOT consulted. This used to close a PO once all its non-cancelled jobs read
-// `status: 'dispatched'`, but a job earns that status from refreshJobDispatchState when it ships what
-// it PACKED (`total >= packed`) — not what was ordered. So a job that packed 24 of 428 and shipped all
-// 24 was "dispatched", and the PO closed itself. That auto-closed 43 live POs short of their ordered
-// quantity (PO-117424: ordered 6900, delivered 5054, a ₹118k gap) with nobody deciding to accept the
-// short. Measuring delivery against the order directly also drops the cancelled/superseded filtering
-// and the makeup bookkeeping — none of which the order cares about.
-export async function maybeCompletePo(orgId: string, jobId: string): Promise<void> {
-  const po = await PoDraft.findOne({ orgId, createdJobIds: jobId, status: 'created' })
-  if (!po) return
-  return completeIfDelivered(orgId, po)
-}
-
-// Same rule, reached by PO number instead of by job. This is the entry point dispatch uses: a dispatch
-// is recorded against the ORDER and its challan lines usually carry no job at all, so there is no job
-// to look the PO up by. (Found in dev, not by the suite: the job-keyed entry above meant a job-free
-// dispatch delivered every unit and the PO still sat open, because nothing could call it.)
-export async function maybeCompletePoByNumber(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
+// A PO closes when every ITEM on it has shipped in full — ordered units vs dispatched units, per SKU — the moment
+// that ONE PO is done, whatever its run's status (review or created) and whatever the other POs in its run are doing
+// (Tahsin 2026-10-18: PO 36023910006131 shipped in full but sat open — its run was still in review, and a sibling PO
+// had shipped nothing). The run completes once all its POs are closed (closeMemberPo). Jobs are not consulted: they
+// are being deprecated, and a job's "dispatched" status measured what it PACKED, not what was ordered.
+// The only other way a PO closes is a person, on the Dispatcher's Open POs view.
+export async function maybeCompletePoByNumber(orgId: string, poNumber: string, clientGstin: string, now: Date = new Date()): Promise<boolean> {
   const po = await draftForMemberPo(orgId, poNumber, clientGstin)
-  if (!po || po.get('status') !== 'created') return
-  return completeIfDelivered(orgId, po)
+  if (!po || !['review', 'created'].includes(po.get('status') as string)) return false
+  if (await isPoClosed(orgId, poNumber, clientGstin)) return false
+  if (!(await isFullyShipped(orgId, po, poNumber, clientGstin))) return false
+  await closeMemberPo(orgId, String(po._id), poNumber, clientGstin, 'system', now, 'Fully shipped')
+  try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
+  return true
 }
 
-async function completeIfDelivered(orgId: string, po: any): Promise<void> {
-
-  for (const m of memberPosFromDraft(po)) {
-    const ordered = orderedForPoBySku(po, m.poNumber)
-    // No ordered lines = nothing to measure fulfilment against (a manual-create draft whose lines
-    // haven't been entered yet). Never auto-close those; they close by hand.
-    if (!ordered.size) return
-    const delivered = await dispatchedToPo(orgId, m.poNumber, m.clientGstin)
-    for (const [sku, qty] of ordered) {
-      if ((delivered.get(sku) ?? 0) < qty) return   // this item still owes units — PO stays open
-    }
-  }
-
-  po.set('status', 'completed')
-  await po.save()
-  try {
-    await writeCloseoutsForRun(orgId, String(po._id), 'all_dispatched')
-    for (const m of memberPosFromDraft(po)) {
-      try { await reconcileReceivableCreditForPo(orgId, m.poNumber, m.clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
-    }
-  } catch (e) { console.error('[closeout snapshot write - complete]', e) }
+// No ordered lines = nothing to measure against (a manual draft whose lines are not entered yet): never "fully shipped".
+export async function isFullyShipped(orgId: string, po: any, poNumber: string, clientGstin: string): Promise<boolean> {
+  const ordered = orderedForPoBySku(po, poNumber)
+  if (!ordered.size) return false
+  const delivered = await dispatchedToPo(orgId, poNumber, clientGstin)
+  for (const [sku, qty] of ordered) if ((delivered.get(sku) ?? 0) < qty) return false
+  return true
 }
 
 type LeftBehindSummary = {
@@ -205,5 +180,5 @@ export async function summarizeLeftBehindBatch(orgId: string, pos: any[]): Promi
 }
 
 // No date closes a PO (Tahsin 2026-10-18, after a day of expiry rules closing orders the client still held open):
-// it closes when every ordered unit has shipped (completeIfDelivered), or a person closes it on the Dispatcher's
+// it closes when every ordered unit has shipped (maybeCompletePoByNumber), or a person closes it on the Dispatcher's
 // Open POs view (services/openPoBook).

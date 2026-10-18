@@ -9,7 +9,7 @@ const op = (org: string) => ({ roles: ['plant_manager'], orgId: org })
 
 describe('POST /api/challans/close-po', () => {
   beforeAll(async () => { await connectDB() })
-  it('closes an open member PO (snapshot + cancels its single-PO job), rejects a second close', async () => {
+  it('closes an open member PO (snapshot, job untouched), rejects a second close', async () => {
     const org = await makeOrg()
     const draft = await PoDraft.create({ orgId: org, poNumber: 'PO-C', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
       sourcePos: [{ poNumber: 'PO-C', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] }] })
@@ -21,7 +21,7 @@ describe('POST /api/challans/close-po', () => {
     const snap = await PoCloseout.findOne({ orgId: org, poNumber: 'PO-C' })
     expect(snap).not.toBeNull()
     expect(snap!.get('closeNote')).toBe('Client cancelled the balance')
-    expect((await ProductionJob.findById(job._id))!.get('status')).toBe('cancelled')
+    expect((await ProductionJob.findById(job._id))!.get('status')).toBe('completed')
     const again = await as(op(org)).post('/api/challans/close-po').send({ poNumber: 'PO-C', clientGstin: 'G1', reason: 'retry' })
     expect(again.status).toBe(409); expect(again.body.error).toBe('po_closed')
   })

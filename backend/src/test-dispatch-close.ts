@@ -9,7 +9,7 @@ import { closeMemberPo } from './services/dispatchOps'
 
 const ORG = 'disp-close-test'
 
-test('closeMemberPo: snapshot written, single-PO open job cancelled, run completes when last PO closes', async () => {
+test('closeMemberPo: snapshot written, jobs left alone, run completes when last PO closes', async () => {
   await connectDB()
   await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG })])
   const draft = await PoDraft.create({ orgId: ORG, poNumber: 'PO-A', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
@@ -19,7 +19,7 @@ test('closeMemberPo: snapshot written, single-PO open job cancelled, run complet
   await draft.updateOne({ createdJobIds: [job._id] })
   await closeMemberPo(ORG, String(draft._id), 'PO-A', 'G1')
   expect(await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-A' })).not.toBeNull()
-  expect((await ProductionJob.findById(job._id))!.get('status')).toBe('cancelled')   // single-PO open job cancelled
+  expect((await ProductionJob.findById(job._id))!.get('status')).toBe('completed')   // jobs are not touched (being deprecated)
   expect((await PoDraft.findById(draft._id))!.get('status')).toBe('completed')        // last (only) member PO closed
 })
 
@@ -48,7 +48,7 @@ test('closeMemberPo: consolidated run with DIFFERENT clientGstins per member PO 
 
 const ORG3 = 'disp-close-makeup-cleanup-test'
 
-test('closeMemberPo: closing short does FULL cleanup on an open makeup child (expire tasks + reverse parent accounting)', async () => {
+test('closeMemberPo: closing never touches jobs or their floor tasks (jobs are being deprecated — Tahsin 2026-10-18)', async () => {
   await connectDB()
   await Promise.all([PoDraft.deleteMany({ orgId: ORG3 }), ProductionJob.deleteMany({ orgId: ORG3 }), PoCloseout.deleteMany({ orgId: ORG3 }), Challan.deleteMany({ orgId: ORG3 }), Task.deleteMany({ orgId: ORG3 })])
   const draft = await PoDraft.create({ orgId: ORG3, poNumber: 'PO-C', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
@@ -62,18 +62,12 @@ test('closeMemberPo: closing short does FULL cleanup on an open makeup child (ex
     sourceAllocations: [{ poNumber: 'PO-C', clientGstin: 'G1', units: 100 }], parentJobId: parent._id })
   await parent.updateOne({ makeupChildJobIds: [child._id], remainderJobId: child._id })
   await draft.updateOne({ createdJobIds: [parent._id, child._id] })
-  // The child has a live floor task that must not survive the close.
   await Task.create({ orgId: ORG3, jobId: child._id, taskType: 'packing', roleRequired: 'packer', sequence: 1, status: 'ready' })
 
   await closeMemberPo(ORG3, String(draft._id), 'PO-C', 'G1', 'mgr-uid')
 
-  const c = (await ProductionJob.findById(child._id))!
-  expect(c.get('status')).toBe('cancelled')            // child cancelled on close
-  expect(c.get('closedReason')).toBe('po_closed')      // stamped with reason/by (audit trail)
-  expect(c.get('closedBy')).toBe('mgr-uid')
-  expect((await Task.findOne({ orgId: ORG3, jobId: child._id }))!.get('status')).toBe('expired')  // floor task dropped
-  const p = (await ProductionJob.findById(parent._id))!
-  expect(p.get('makeupSpawnedUnits')).toBe(0)          // parent accounting reversed
-  expect((p.get('makeupChildJobIds') as any[]).length).toBe(0)
-  expect(p.get('remainderJobId')).toBeFalsy()
+  expect(await PoCloseout.findOne({ orgId: ORG3, poNumber: 'PO-C' })).not.toBeNull()
+  expect((await ProductionJob.findById(child._id))!.get('status')).toBe('in_progress')
+  expect((await Task.findOne({ orgId: ORG3, jobId: child._id }))!.get('status')).toBe('ready')
+  expect((await ProductionJob.findById(parent._id))!.get('makeupSpawnedUnits')).toBe(40)
 })

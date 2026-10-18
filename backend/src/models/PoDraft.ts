@@ -90,6 +90,7 @@ const PoDraftSchema = new mongoose.Schema({
   // here (until bufferUntil) so same-client/same-day POs group into one run, then the promotion sweep
   // either creates jobs (all SKUs confirmed + date known) or drops it to `review` for a human.
   status: { type: String, enum: ['buffering', 'review', 'created', 'discarded', 'expired', 'completed'], default: 'review' },
+  statusBeforeClose: { type: String },   // review|created when its last PO closed — what a reopen restores
   // When a buffering run's grouping window closes (firstPO + bufferMinutes). The promotion sweep picks
   // up buffering drafts past this instant. Null on non-buffering drafts.
   bufferUntil: { type: Date },

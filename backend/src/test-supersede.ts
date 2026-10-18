@@ -4,7 +4,7 @@ import ProductionJob from './models/ProductionJob'
 import PoDraft from './models/PoDraft'
 import Challan from './models/Challan'
 import { maybeSupersedeParent } from './services/makeup'
-import { maybeCompletePo } from './services/poExpiry'
+import { maybeCompletePoByNumber } from './services/poExpiry'
 import { makeJob, makeTask, makePoDraft } from './test/http'
 
 const ORG = 'org-supersede'
@@ -36,7 +36,7 @@ describe('maybeSupersedeParent', () => {
 })
 
 // A superseded parent can't block its PO — but that's now true by construction rather than by a
-// filter: maybeCompletePo measures delivered units against ordered units and never looks at a job's
+// filter: maybeCompletePoByNumber measures delivered units against ordered units and never looks at a job's
 // status at all. What matters is that the child actually SHIPPED the order.
 describe('a superseded parent does not block PO completion', () => {
   it('closes the PO when the makeup child delivered the full ordered quantity', async () => {
@@ -52,7 +52,7 @@ describe('a superseded parent does not block PO completion', () => {
       dispatchedAt: new Date(), createdBy: 'seed',
       lines: [{ jobId: child._id, clientSku: 'S1', dispatchedUnits: 60, unitSellPrice: 10 }],
     })
-    await maybeCompletePo(ORG, String(child._id))
+    await maybeCompletePoByNumber(ORG, 'PO-SUP', 'G-SUP')
     expect((await PoDraft.findById(po._id).lean())!.status).toBe('completed')
   })
 
@@ -69,7 +69,7 @@ describe('a superseded parent does not block PO completion', () => {
       dispatchedAt: new Date(), createdBy: 'seed',
       lines: [{ jobId: child._id, clientSku: 'S1', dispatchedUnits: 40, unitSellPrice: 10 }],
     })
-    await maybeCompletePo(ORG, String(child._id))
+    await maybeCompletePoByNumber(ORG, 'PO-SUP2', 'G-SUP')
     expect((await PoDraft.findById(po._id).lean())!.status).toBe('created')
   })
 })

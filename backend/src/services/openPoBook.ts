@@ -123,16 +123,14 @@ export async function closePos(orgId: string, uid: string, pos: { poNumber: stri
   return { closed, skipped }
 }
 
-// Undo a close: the PO is open again (and its run, if the close had completed it). Production jobs the close
-// cancelled stay cancelled — the floor may already have moved on; re-create work from the order if it is needed.
+// Undo a close: the PO is open again, and its run back to the status it had before it closed (review if unknown).
 export async function reopenMemberPo(orgId: string, poNumber: string, clientGstin: string): Promise<'ok' | 'not_closed' | 'not_found'> {
   if (!(await isPoClosed(orgId, poNumber, clientGstin))) return 'not_closed'
   const draft = await draftForMemberPo(orgId, poNumber, clientGstin)
   if (!draft) return 'not_found'
   await PoCloseout.deleteOne({ orgId, poNumber, clientGstin })
   if (['completed', 'expired'].includes(String(draft.get('status')))) {
-    const hasJobs = ((draft.get('createdJobIds') as any[]) ?? []).length > 0
-    await PoDraft.updateOne({ _id: draft._id }, { $set: { status: hasJobs ? 'created' : 'review' }, $unset: { expiredAt: 1 } })
+    await PoDraft.updateOne({ _id: draft._id }, { $set: { status: (draft.get('statusBeforeClose') as string) || 'review' }, $unset: { expiredAt: 1, statusBeforeClose: 1 } })
   }
   try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
   return 'ok'

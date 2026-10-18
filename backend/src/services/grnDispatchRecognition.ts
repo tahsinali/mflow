@@ -16,7 +16,7 @@ import { draftForMemberPo, isPoClosed } from './dispatchOps'
 //
 // It does NOT close the PO. One PO is commonly delivered over several GRNs, so a GRN coming back says
 // a delivery happened, not that the order is finished. Closure is the fulfilment rule's job
-// (maybeCompletePo): every item delivered, or a manager closing it by hand.
+// (maybeCompletePoByNumber): every item delivered, or a manager closing it by hand.
 //
 // Dispatched qty = the PO's ORDERED qty (our best record of what shipped); reconcile then still surfaces a
 // genuine short/over delivery against the GRN as a discrepancy rather than silently forcing a match.
@@ -114,7 +114,7 @@ export async function recognizeDispatchFromGrn(
   // Deliberately does NOT close the PO. A GRN coming back is not evidence the order is finished — we
   // ship against one PO over several deliveries and 23 of our POs are receipted by more than one GRN
   // (one by six). Closing here sealed the PO on the FIRST of them, cancelling its remaining open jobs.
-  // Closure belongs to the fulfilment rule (maybeCompletePo): every item delivered, or a manager
+  // Closure belongs to the fulfilment rule (maybeCompletePoByNumber): every item delivered, or a manager
   // closing it by hand.
   //
   // The close was also doing duty as a double-dispatch seal, because a job-less line used to be
