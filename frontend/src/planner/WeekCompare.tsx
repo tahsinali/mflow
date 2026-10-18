@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiGet } from '../api/client'
+import { getProgress } from './progressFetch'
 import type { ProgressResponse } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { eyebrow, withPack } from './ui'
@@ -27,7 +27,7 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   useEffect(() => {
     if (given) return
     let live = true
-    apiGet<ProgressResponse>(`/planner/progress?start=${start}`).then(r => { if (live) setOwn({ start, data: r }) }, () => {})
+    getProgress(start).then(r => { if (live) setOwn({ start, data: r }) }, () => {})
     return () => { live = false }
   }, [start, given])
   const cur = given ?? (own?.start === start ? own.data : null)
@@ -36,7 +36,7 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   const m = measures.includes(picked) ? picked : measures[0]
   useEffect(() => {
     let live = true
-    apiGet<ProgressResponse>(`/planner/progress?start=${prevStart}`).then(r => { if (live) setPrev({ start: prevStart, data: r }) }, () => {})
+    getProgress(prevStart).then(r => { if (live) setPrev({ start: prevStart, data: r }) }, () => {})
     return () => { live = false }
   }, [prevStart])
   const last = prev?.start === prevStart ? prev.data : null

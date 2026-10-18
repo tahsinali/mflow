@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { usePersisted } from './persist'
-import { apiGet } from '../api/client'
 import type { OrderStatus, ProgressResponse, ProgressRun, RunState } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { btn, eyebrow, field } from './ui'
 import WeekCompare from './WeekCompare'
+import { getProgress } from './progressFetch'
 
 // What got done over the planner's 7-day window, and how each order due in it is doing. Same window as the grid
 // (one start date for both tabs). Packed = filling counts from the week board; dispatched = challans. A day with
@@ -42,7 +42,7 @@ export default function ProgressView({ start, today, onStart, families = [], siz
   useEffect(() => {
     let live = true
     setData(null)
-    apiGet<ProgressResponse>(`/planner/progress?start=${start}`)
+    getProgress(start)
       .then(r => { if (live) { setData(r); setErr(null) } })
       .catch(() => { if (live) setErr('Could not load progress.') })
     return () => { live = false }

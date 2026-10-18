@@ -12,6 +12,7 @@ import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
 import PlanWeek from './PlanWeek'
 import WeekCompare from './WeekCompare'
+import { defaultWeekStart, getProgress } from './progressFetch'
 import { STEPS, STEP_LABEL, WEEKDAY, type Cell, type PlannerResponse, type PlanTask, type Share, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
@@ -107,8 +108,14 @@ export default function TaskPlannerPage() {
       return r
     } catch { setErr('Could not load the plan. Check the connection and reload.'); return null }
   }, [])
-  // Come back to the window you left (this tab only); the server clamps a start it will not show.
-  useEffect(() => { void load(readPersisted<string | undefined>('windowStart', undefined)) }, [load])
+  // Come back to the window you left (this tab only); the server clamps a start it will not show. Opening on Incoming
+  // demand or Progress, their week (and the one before) is asked for at the same time as the plan, not after it.
+  useEffect(() => {
+    const start = readPersisted<string | undefined>('windowStart', undefined)
+    if (tab === 'demand' || tab === 'progress') { const s = start ?? defaultWeekStart(); void getProgress(s).catch(() => {}); if (tab === 'demand') void getProgress(addDays(s, -7)).catch(() => {}) }
+    void load(start)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load])
   const reload = useCallback(() => load(shownStart.current), [load])
   // Show a change before the server has it.
   const showNow = (patches: LocalPatch[]) => { version.current++; setData(d => d && withPatches(d, patches)) }
@@ -578,12 +585,12 @@ export default function TaskPlannerPage() {
               each its own pill, like Rhythm & setup. */}
           <nav aria-label="Views" className="inline-flex flex-wrap items-center gap-2">
             {TAB_GROUPS.map(g => (
-              <span key={g.label || 'demand'} className="inline-flex items-center gap-0.5 rounded-full bg-surface-alt p-1 backdrop-blur-lg">
+              <span key={g.label || 'demand'} className={`inline-flex items-center gap-0.5 rounded-full bg-surface-alt p-1 backdrop-blur-lg ${g.tabs.some(t => t.value === tab) ? 'ring-2 ring-accent/40' : ''}`}>
                 {g.label && <span className="px-1.5 text-[10px] font-bold uppercase tracking-wide text-ink-faint">{g.label}</span>}
                 {g.tabs.map(t => (
                   <button key={t.value} type="button" title={TAB_SAYS[t.value]} aria-current={tab === t.value ? 'page' : undefined}
                     onClick={() => { setTab(t.value); setEditing(null); setSelected(new Set()) }}
-                    className={`rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${tab === t.value ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'}`}>
+                    className={`rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${tab === t.value ? 'bg-accent text-white shadow-md' : 'text-ink-soft hover:bg-surface hover:text-ink'}`}>
                     {t.label}
                   </button>
                 ))}
