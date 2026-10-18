@@ -242,7 +242,9 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
                     <td className={`${td} font-display font-bold whitespace-nowrap`}>{r.poNumber}</td>
                     <td className={`${td} text-ink-soft`}>{r.client}</td>
                     <td className={`${td} whitespace-nowrap`}>{new Date(r.closedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
-                    <td className={`${td} text-ink-soft`}>{r.closedBy ?? '—'}</td>
+                    <td className={`${td} text-ink-soft`} title={r.closedBy === 'system' ? 'MFlow closed it itself: every ordered unit had shipped.' : r.closedBy ? undefined : 'Closed before MFlow recorded who closes a PO (e.g. the 18 Oct bulk close).'}>
+                      {r.closedBy === 'system' ? 'MFlow (fully shipped)' : r.closedBy ?? '—'}
+                    </td>
                     <td className={`${td} text-ink-soft max-w-[22rem]`}>{r.note ?? (r.shippedUnits >= r.orderedUnits ? 'Fully shipped' : '—')}</td>
                     <td className={`${td} text-right whitespace-nowrap`}>{n(r.shippedUnits)} of {n(r.orderedUnits)}</td>
                     <td className={`${td} text-right whitespace-nowrap`}>

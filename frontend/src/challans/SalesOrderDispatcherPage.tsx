@@ -37,11 +37,12 @@ interface DetailGrn {
 }
 interface Detail { _id: string; grns: DetailGrn[] }
 
-const grnBadge: Record<GrnStatus, { tone: BadgeTone; label: string }> = {
-  awaiting_dispatch: { tone: 'neutral', label: 'not shipped' },
-  awaiting_grn: { tone: 'warn', label: 'awaiting GRN' },
-  discrepancy: { tone: 'bad', label: 'discrepancy' },
-  reconciled: { tone: 'good', label: 'reconciled' },
+// hint = the hover text; it states the rule grn-overview derives the status by (routes/challans.ts).
+const grnBadge: Record<GrnStatus, { tone: BadgeTone; label: string; hint: string }> = {
+  awaiting_dispatch: { tone: 'neutral', label: 'not shipped', hint: 'Nothing dispatched yet, so no GRN is expected.' },
+  awaiting_grn: { tone: 'warn', label: 'awaiting GRN', hint: "Dispatched, but the client's GRN hasn't come in yet." },
+  discrepancy: { tone: 'bad', label: 'discrepancy', hint: "The GRN doesn't match what we dispatched: an item was received short, in excess or not at all, or the received value differs from the dispatched value by more than ₹1. Expand the row to see the GRN's lines." },
+  reconciled: { tone: 'good', label: 'reconciled', hint: 'The GRN matches what we dispatched: every item received in the same quantity, and the received value within ₹1 of the dispatched value.' },
 }
 // Open: before target / past target, still valid / past expiry (out of the plan, waiting to be closed).
 // Closed: everything shipped / closed with a balance never shipped — the hover says how and when.
@@ -577,7 +578,7 @@ export default function SalesOrderDispatcherPage() {
             <th className={thNum} onClick={() => sortBy('receivedValue')}>Received{sortArrow('receivedValue')}</th>
             <th className={thNum} onClick={() => sortBy('variance')} title="Dispatched minus received — the value not yet acknowledged by a GRN.">Variance{sortArrow('variance')}</th>
             <th className={thNum} onClick={() => sortBy('fillRate')} title="Accepted ÷ demand, once a GRN is in.">Fill %{sortArrow('fillRate')}</th>
-            <th className={`${th} text-right cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('dispatchedAt')}>Dispatched On{sortArrow('dispatchedAt')}</th>
+            <th className={`${th} text-right cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('dispatchedAt')}>Invoice PDF{sortArrow('dispatchedAt')}</th>
             <th className={th}></th>
           </tr></thead>
           <tbody>
@@ -647,7 +648,7 @@ export default function SalesOrderDispatcherPage() {
                     <Badge tone={poStateBadge[r.poState].tone}>{poStateBadge[r.poState].label}</Badge>
                   </td>
                   <td className={td}>
-                    <Badge tone={grnBadge[r.grnStatus].tone}>{grnBadge[r.grnStatus].label}</Badge>
+                    <span title={grnBadge[r.grnStatus].hint}><Badge tone={grnBadge[r.grnStatus].tone}>{grnBadge[r.grnStatus].label}</Badge></span>
                     {r.grnCount > 1 && <span className="text-[11px] text-ink-faint ml-1">×{r.grnCount}</span>}
                     {r.grnReceivedAt && <div className="text-[11px] text-ink-faint whitespace-nowrap mt-0.5" title={r.grnCount > 1 ? 'When the latest GRN arrived' : 'When the GRN arrived'}>{fmtDateTime(r.grnReceivedAt)}</div>}
                   </td>
