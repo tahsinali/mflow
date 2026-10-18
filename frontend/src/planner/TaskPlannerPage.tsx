@@ -24,15 +24,15 @@ import './planner.css'
 const TAB_GROUPS: { label: string; tabs: { value: Tab; label: string }[] }[] = [
   { label: '', tabs: [{ value: 'demand', label: 'Incoming demand' }] },
   { label: 'Plan', tabs: [{ value: 'grid', label: 'By product' }, { value: 'board', label: 'By person' }] },
+  { label: 'Act', tabs: [{ value: 'sheet', label: 'Task sheet' }] },
   { label: 'Track', tabs: [{ value: 'progress', label: 'Progress' }] },
-  { label: 'Print', tabs: [{ value: 'sheet', label: 'Task sheet' }] },
 ]
 const TAB_SAYS: Record<Tab, string> = {
   demand: 'Incoming demand: units ordered by category this week against last — where the load went up, and where it eased',
   grid: 'Plan by product: what each product needs, day by day, and what is still short for its orders · milling is planned in the Milling Planner',
   board: 'Plan by person: give people work, move it between days, see their hours and overtime, tick off what was done',
   progress: 'Track: what was packed and shipped against the plan and the orders',
-  sheet: "Print: each person's tasks for one day, to hand out on the floor",
+  sheet: "Act: each person's tasks for one day, to print and hand out on the floor",
 }
 const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still short'], ['soon', 'Due in next 3 days'], ['behind', 'Behind or missing actuals'], ['today', 'Dispatch today']]
 // The tab is in the address (?view=roster, ?view=sheet&date=…) so a view can be bookmarked or shared and
@@ -575,10 +575,11 @@ export default function TaskPlannerPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/task-planner/rhythm" className={btn}>Rhythm &amp; setup</Link>
-          {/* Grouped by what each view is for: two ways to plan the same week, then track, then print. */}
-          <nav aria-label="Views" className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-full bg-surface-alt p-1 backdrop-blur-lg">
+          {/* In the order the week runs (Tahsin 2026-10-18): incoming demand, plan (two views of one plan), act, track —
+              each its own pill, like Rhythm & setup. */}
+          <nav aria-label="Views" className="inline-flex flex-wrap items-center gap-2">
             {TAB_GROUPS.map(g => (
-              <span key={g.label} className="inline-flex items-center gap-0.5">
+              <span key={g.label || 'demand'} className="inline-flex items-center gap-0.5 rounded-full bg-surface-alt p-1 backdrop-blur-lg">
                 {g.label && <span className="px-1.5 text-[10px] font-bold uppercase tracking-wide text-ink-faint">{g.label}</span>}
                 {g.tabs.map(t => (
                   <button key={t.value} type="button" title={TAB_SAYS[t.value]} aria-current={tab === t.value ? 'page' : undefined}
