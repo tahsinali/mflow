@@ -253,10 +253,8 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     <section>
       <div className="mb-3 flex flex-wrap items-end justify-between gap-2 print:hidden">
         <p className="max-w-3xl text-xs text-ink-faint">
-          Plan by person: <b>+ Add</b> gives someone a target or a task, click a line to change it, and <b>Needs someone</b> lists
-          planned work nobody is on yet. Then tick off each day from the count sheet: <b>✓</b> done as planned, a number if partly done,
-          <b>✗</b> not done. A line two people share is one target and one count, on both cards. Everything here is the plan grid’s
-          too. Print the wall chart for the team's week on one page, or person sheets for one page each.
+          <b>+ Add</b> gives someone a target or a task · click a line to change, move or delete it · <b>Needs someone</b> is work
+          nobody is on · tick off with <b>✓</b>, a number, or <b>✗</b>. A line two people share is one target and one count.
           <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 print:hidden">
             {([['planned', 'Planned / not counted yet'], ['met', 'Done'], ['under', 'Part done'], ['zero', 'None done'], ['nodone', 'Past, not counted']] as [Tone, string][]).map(([t, n]) => (
               <span key={t} className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-4 rounded border ${CARD_TONE[t]}`} />{n}</span>

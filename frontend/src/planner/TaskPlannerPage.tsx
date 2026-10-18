@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '../api/client'
-import SegmentedControl from '../ui/SegmentedControl'
 import PlanGrid from './PlanGrid'
 import CellEditor from './CellEditor'
 import SelectionBar from './SelectionBar'
@@ -20,6 +19,18 @@ import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import { readPersisted, usePersisted, usePersistedSet, writePersisted } from './persist'
 import './planner.css'
 
+// The views, grouped by what each is for. By product and By person are two views of the same plan.
+const TAB_GROUPS: { label: string; tabs: { value: Tab; label: string }[] }[] = [
+  { label: 'Plan', tabs: [{ value: 'grid', label: 'By product' }, { value: 'board', label: 'By person' }] },
+  { label: 'Track', tabs: [{ value: 'progress', label: 'Progress' }] },
+  { label: 'Print', tabs: [{ value: 'sheet', label: 'Task sheet' }] },
+]
+const TAB_SAYS: Record<Tab, string> = {
+  grid: 'Plan by product: what each product needs, day by day, and what is still short for its orders · milling is planned in the Milling Planner',
+  board: 'Plan by person: give people work, move it between days, see their hours and overtime, tick off what was done',
+  progress: 'Track: what was packed and shipped against the plan and the orders',
+  sheet: "Print: each person's tasks for one day, to hand out on the floor",
+}
 const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still short'], ['soon', 'Due in next 3 days'], ['behind', 'Behind or missing actuals'], ['today', 'Dispatch today']]
 // The tab is in the address (?view=roster, ?view=sheet&date=…) so a view can be bookmarked or shared and
 // back / forward step between tabs (Tahsin 2026-10-17). No view in the address = the tab you were last on.
@@ -483,12 +494,26 @@ export default function TaskPlannerPage() {
       <header className="flex flex-wrap items-start justify-between gap-3 print:hidden">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight">Task Planner</h1>
-          <p className="text-xs leading-relaxed text-ink-faint">Who does what, each day · milling is planned in the Milling Planner</p>
+          {/* What the open view is for — the pills say which group it is in (Tahsin 2026-10-18). */}
+          <p className="text-xs leading-relaxed text-ink-faint">{TAB_SAYS[tab]}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/task-planner/rhythm" className={btn}>Rhythm &amp; setup</Link>
-          <SegmentedControl options={[{ value: 'grid', label: 'Plan grid' }, { value: 'board', label: 'Weekly roster' }, { value: 'sheet', label: 'Print Task Sheet' }, { value: 'progress', label: 'Progress' }]} value={tab}
-            onChange={v => { setTab(v); setEditing(null); setSelected(new Set()) }} />
+          {/* Grouped by what each view is for: two ways to plan the same week, then track, then print. */}
+          <nav aria-label="Views" className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-full bg-surface-alt p-1 backdrop-blur-lg">
+            {TAB_GROUPS.map(g => (
+              <span key={g.label} className="inline-flex items-center gap-0.5">
+                <span className="px-1.5 text-[10px] font-bold uppercase tracking-wide text-ink-faint">{g.label}</span>
+                {g.tabs.map(t => (
+                  <button key={t.value} type="button" title={TAB_SAYS[t.value]} aria-current={tab === t.value ? 'page' : undefined}
+                    onClick={() => { setTab(t.value); setEditing(null); setSelected(new Set()) }}
+                    className={`rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${tab === t.value ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'}`}>
+                    {t.label}
+                  </button>
+                ))}
+              </span>
+            ))}
+          </nav>
         </div>
       </header>
       {err && <p role="alert" className="text-xs text-bad">{err}</p>}
