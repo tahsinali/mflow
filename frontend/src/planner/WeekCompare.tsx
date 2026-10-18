@@ -108,7 +108,7 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
               {rows.map(r => (
                 <tr key={r.id || 'none'} className="border-t border-line-soft">
                   <td className="py-1.5 pr-2 font-bold">{r.label}{ongoing && daily(r.label) && (
-                    <span className="ml-1 cursor-help font-normal text-ink-faint" title="Does not include orders which may arrive later this week">ⓘ</span>)}</td>
+                    <span className="ml-1 cursor-help font-normal text-ink-faint" title="All orders for the week may not have arrived. Please check yourself.">ⓘ</span>)}</td>
                   <td className="text-right font-mono">{n(r.now.packs)}{r.now.kg ? <span className="block text-[10px] text-ink-faint">{r.now.sized ? '' : '~'}{n(r.now.kg)} kg</span> : null}</td>
                   <td className="text-right font-mono text-ink-soft">{n(r.was.packs)}{r.was.kg ? <span className="block text-[10px] text-ink-faint">{r.was.sized ? '' : '~'}{n(r.was.kg)} kg</span> : null}</td>
                   {delta(r.now.packs, r.was.packs)}
