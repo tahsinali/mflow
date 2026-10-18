@@ -28,8 +28,11 @@ export default function RhythmPage() {
   useEffect(() => { void load() }, [load])
   // Every save reloads the whole set-up: it is small, and one source of truth beats patching local copies.
   const run = useCallback(async (fn: () => Promise<unknown>) => {
-    try { await fn(); await load(); return true } catch (e) { setErr(errorText(e)); return false }
+    try { await fn(); await load(); return true } catch (e) { setErr(errorText(e)); void load(); return false }
   }, [load])
+  // Rhythm edits show at once (cut / delete / drag / paste), then save and reload behind — a slow database made
+  // each one wait 15–40 s for the save and the reload (Tahsin 2026-10-18). A refused save reloads the truth.
+  const showNow = useCallback((f: (rhythm: RhythmSlot[]) => RhythmSlot[]) => setData(d => d && { ...d, rhythm: f(d.rhythm) }), [])
 
   if (!data) return <div className="p-4 text-sm text-ink-soft">{err ?? 'Loading the rhythm…'}</div>
   return (
@@ -53,7 +56,7 @@ export default function RhythmPage() {
           {!data.families.length ? <button type="button" className="font-bold text-accent-ink underline" onClick={() => setTab('families')}>Families</button> : null}, then add slots here.
         </p>
       )}
-      {tab === 'rhythm' && <RhythmTab data={data} run={run} />}
+      {tab === 'rhythm' && <RhythmTab data={data} run={run} showNow={showNow} />}
       {tab === 'families' && <SetupFamilies data={data} run={run} onMachines={() => setTab('machines')} />}
       {tab === 'teams' && <SetupTeams data={data} run={run} />}
       {tab === 'machines' && <SetupMachines data={data} run={run} />}
@@ -78,7 +81,7 @@ const bodyOf = (s: RhythmSlot | SlotBody): SlotBody => ({ weekday: s.weekday, ki
 const fmtSize = (g: number) => (g >= 1000 && g % 100 === 0 ? `${g / 1000} kg` : `${g} g`)
 const typingNow = () => { const t = document.activeElement as HTMLElement | null; return !!t && ['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) }
 
-function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
+function RhythmTab({ data, run, showNow }: { data: SetupResponse; run: Run; showNow: (f: (rhythm: RhythmSlot[]) => RhythmSlot[]) => void }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const [draft, setDraft] = useState<Draft | null>(null)
   const [alsoOn, setAlsoOn] = useState<number[]>([])        // copy the slot being saved to these weekdays too
@@ -130,7 +133,10 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     if (!clip.current.length) { setToast('Copy a slot first: select it and press Ctrl/Cmd+C'); return }
     if (day == null) { setToast('Click the day to paste into first'); return }
     let made: RhythmSlot[] = []
-    if (await run(async () => { made = (await apiPost<{ slots: RhythmSlot[] }>('/planner/rhythm/batch', { slots: clip.current.map(b => ({ ...b, weekday: day })) })).slots })) {
+    const bodies = clip.current.map(b => ({ ...b, weekday: day }))
+    showNow(r => [...r, ...bodies.map((b, i) => ({ ...b, id: `tmp-${Date.now()}-${i}` }))])
+    setToast(`Pasting ${plural(bodies.length)} on ${WEEKDAY[day]}…`)
+    if (await run(async () => { made = (await apiPost<{ slots: RhythmSlot[] }>('/planner/rhythm/batch', { slots: bodies })).slots })) {
       undoStack.current = [...undoStack.current.slice(-19), { label: 'the paste', created: made.map(s => s.id) }]
       setSelected(new Set(made.map(s => s.id)))
       setToast(`Pasted ${plural(made.length)} on ${WEEKDAY[day]} · Ctrl/Cmd+Z to undo`)
@@ -141,6 +147,9 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     const ids = [...selected]
     if (!ids.length) return
     if (cut) clip.current = data.rhythm.filter(s => selected.has(s.id)).map(bodyOf)
+    showNow(r => r.filter(s => !ids.includes(s.id)))
+    setSelected(new Set())
+    setToast(cut ? `Cut ${plural(ids.length)} · click a day, then Ctrl/Cmd+V` : `Removing ${plural(ids.length)}…`)
     let gone: RhythmSlot[] = []
     if (await run(async () => { gone = (await apiPost<{ deleted: RhythmSlot[] }>('/planner/rhythm/delete', { ids })).deleted })) {
       undoStack.current = [...undoStack.current.slice(-19), { label: cut ? 'the cut' : 'the delete', deleted: gone.map(bodyOf) }]
@@ -164,6 +173,7 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     const moving = slots.filter(s => copy || s.weekday !== weekday)
     if (!moving.length) return
     if (copy) {
+      showNow(r => [...r, ...moving.map((s, i) => ({ ...bodyOf(s), weekday, id: `tmp-${Date.now()}-${i}` }))])
       let made: RhythmSlot[] = []
       if (await run(async () => { made = (await apiPost<{ slots: RhythmSlot[] }>('/planner/rhythm/batch', { slots: moving.map(s => ({ ...bodyOf(s), weekday })) })).slots })) {
         undoStack.current = [...undoStack.current.slice(-19), { label: 'the copy', created: made.map(s => s.id) }]
@@ -172,6 +182,8 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
       }
       return
     }
+    const ids = new Set(moving.map(s => s.id))
+    showNow(r => r.map(s => (ids.has(s.id) ? { ...s, weekday } : s)))
     if (await run(() => Promise.all(moving.map(s => apiPut(`/planner/rhythm/${s.id}`, { ...bodyOf(s), weekday }))))) {
       undoStack.current = [...undoStack.current.slice(-19), { label: 'the move', moved: moving.map(s => ({ id: s.id, was: bodyOf(s) })) }]
       setToast(`Moved ${plural(moving.length)} to ${WEEKDAY[weekday]} · Ctrl/Cmd+Z to undo`)
