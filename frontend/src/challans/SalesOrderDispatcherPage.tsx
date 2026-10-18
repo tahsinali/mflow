@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { apiGet, apiPost, apiDelete, apiDownloadFile } from '../api/client'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { useAuth } from '../auth/AuthContext'
@@ -11,6 +11,7 @@ import FillRing from '../ui/FillRing'
 import SegmentedControl from '../ui/SegmentedControl'
 import { buttonClasses } from '../ui/Button'
 import DateRangePicker from '../ui/DateRangePicker'
+import OpenPosView from './OpenPosView'
 
 // ── Dispatcher — every PO, dispatch/GRN state, and close-out in one table ────────────────────
 type GrnStatus = 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled'
@@ -89,6 +90,11 @@ function friendlyGrnError(code: string): string {
 // own page (GrnUploadFormPage.tsx at /upload-grn), linked from here rather than a separate nav item.
 export default function SalesOrderDispatcherPage() {
   const { user } = useAuth()
+  // Two views: the day's dispatch board, and Open POs — where POs are closed (OpenPosView). ?view=open&q=<PO> deep-links
+  // the second (the planner's "POs in this plan" links here).
+  const [params] = useSearchParams()
+  const [view, setView] = useStickyState('grn.view', 'board') as ['board' | 'open', (v: 'board' | 'open') => void]
+  useEffect(() => { if (params.get('view') === 'open') setView('open') }, [params]) // eslint-disable-line react-hooks/exhaustive-deps
   const canDelete = !!user && (user.roles.includes('plant_manager') || user.roles.includes('ops_manager'))   // matches DELETE /po/:id's own gate
   const [overview, setOverview] = useState<OverviewRow[]>([])
   const [allClients, setAllClients] = useState<string[]>([])   // every client in the org, from the server — the dropdown's options
@@ -414,6 +420,9 @@ export default function SalesOrderDispatcherPage() {
           <a href="/upload-grn" className={buttonClasses('ghost')}>+ Upload a GRN for an existing Sales Order</a>
         </div>
       </div>
+      <SegmentedControl className="mb-3" value={view} onChange={setView}
+        options={[{ value: 'board', label: 'Dispatch board' }, { value: 'open', label: 'Open POs · close' }]} />
+      {view === 'open' ? <OpenPosView initialQuery={params.get('q') ?? ''} /> : <>
       <p className="text-xs text-ink-faint mb-3 leading-relaxed">
         Every PO and where its GRN stands. <b className="text-ink-soft">Period</b> reads a PO by the day it
         actually shipped — so a PO due yesterday but dispatched this morning sits under Today. A PO that
@@ -760,6 +769,7 @@ export default function SalesOrderDispatcherPage() {
             className={buttonClasses('ghost')}>Next</button>
         </div>
       )}
+      </>}
     </div>
   )
 }

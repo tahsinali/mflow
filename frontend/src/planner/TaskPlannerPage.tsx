@@ -12,7 +12,7 @@ import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
 import PlanWeek from './PlanWeek'
 import WeekCompare from './WeekCompare'
-import PoDatesToCheck from './PoDatesToCheck'
+import PlanPos from './PlanPos'
 import { defaultWeekStart, getProgress } from './progressFetch'
 import { STEPS, STEP_LABEL, WEEKDAY, type Cell, type PlannerResponse, type PlanTask, type Share, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
@@ -673,7 +673,7 @@ export default function TaskPlannerPage() {
             <span className="font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
             <button type="button" className={btn} aria-label="Next 7 days" title="The next 7 days" onClick={() => void load(addDays(data.start, 7))}>›</button>
           </div>
-          <PoDatesToCheck />
+          <PlanPos />
           <WeekCompare key={data.start} start={data.start} measures={['ordered']} trend families={data.families}
             sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} familyOf={sku => data.products.find(r => r.ourSku === sku)?.familyId ?? null} />
         </section>

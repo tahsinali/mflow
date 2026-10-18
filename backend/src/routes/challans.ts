@@ -25,6 +25,8 @@ import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { shortNameMap } from '../services/clientShortNames'
 import { getPoDispatchLines } from '../services/poDispatchDetail'
+import { openPoBook, recentlyClosedPos, closePos, reopenMemberPo, CLOSE_REASONS } from '../services/openPoBook'
+import { plannerToday } from '../services/plannerBoard'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -863,6 +865,50 @@ router.get('/by-po', requireAuth, async (req, res) => {
     dispatchedAt: c.dispatchedAt ?? c.createdAt ?? null,
   }))
   res.json({ dispatches })
+})
+
+// Open POs view (Dispatcher): every open client PO, whether the Task Planner counts it, and the recently closed
+// ones — closing is a person's call here, never a date rule (services/openPoBook).
+router.get('/open-pos', requireAuth, async (_req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const { tz } = await plannerToday(res.locals.orgId)
+    res.json({ ...(await openPoBook(res.locals.orgId, tz)), reasons: CLOSE_REASONS })
+  } catch (e) { console.error('[open-pos] load failed', e); res.status(500).json({ error: 'open_pos_failed' }) }
+})
+
+router.get('/closed-pos', requireAuth, async (_req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  try { res.json({ rows: await recentlyClosedPos(res.locals.orgId) }) }
+  catch (e) { console.error('[closed-pos] load failed', e); res.status(500).json({ error: 'closed_pos_failed' }) }
+})
+
+// Close one or many POs with one reason. Each is closed on its own (closeMemberPo); ones already closed are skipped.
+router.post('/close-pos', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : ''
+  const raw = Array.isArray(req.body?.pos) ? req.body.pos : []
+  const pos = raw
+    .filter((p: any) => typeof p?.poNumber === 'string' && p.poNumber.trim() && typeof p?.clientGstin === 'string')
+    .map((p: any) => ({ poNumber: p.poNumber.trim(), clientGstin: p.clientGstin.trim() }))
+    .slice(0, 300)
+  if (!reason) return res.status(400).json({ error: 'reason_required' })
+  if (!pos.length) return res.status(400).json({ error: 'po_required' })
+  try { res.json(await closePos(res.locals.orgId, res.locals.uid, pos, reason)) }
+  catch (e) { console.error('[close-pos] failed', e); res.status(500).json({ error: 'close_failed' }) }
+})
+
+router.post('/reopen-po', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const poNumber = typeof req.body?.poNumber === 'string' ? req.body.poNumber.trim() : ''
+  const clientGstin = typeof req.body?.clientGstin === 'string' ? req.body.clientGstin.trim() : ''
+  if (!poNumber || !clientGstin) return res.status(400).json({ error: 'po_required' })
+  try {
+    const r = await reopenMemberPo(res.locals.orgId, poNumber, clientGstin)
+    if (r === 'not_closed') return res.status(409).json({ error: 'not_closed' })
+    if (r === 'not_found') return res.status(404).json({ error: 'not_found' })
+    res.json({ ok: true })
+  } catch (e) { console.error('[reopen-po] failed', e); res.status(500).json({ error: 'reopen_failed' }) }
 })
 
 // Standalone per-PO close (no dispatch required): the shared primitive the Review page and the

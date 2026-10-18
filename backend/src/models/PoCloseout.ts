@@ -13,6 +13,7 @@ const PoCloseoutSchema = new mongoose.Schema({
   // null for the automatic paths (fully dispatched, expiry sweep, GRN-recognition seal).
   closeNote: { type: String, default: null },
   closedAt: { type: Date, required: true },
+  closedBy: { type: String, default: null },                       // firebase uid, or 'system' for an automatic close
   runPoLabel: String,                                              // the consolidated "A + B" it came from
   sourceRunDraftId: { type: mongoose.Schema.Types.ObjectId, ref: 'PoDraft' },
   orderedUnits: { type: Number, default: 0 },

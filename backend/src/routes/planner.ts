@@ -9,7 +9,6 @@ import { parsePatch, applyPatches, moveCell, MAX_BATCH, type PatchError, type Mo
 import { runFill } from '../services/plannerFill'
 import { planWeek } from '../services/plannerLikeLastWeek'
 import { demandTrend } from '../services/plannerDemandTrend'
-import { poDatesToCheck } from '../services/poExpiry'
 import { buildProgress } from '../services/plannerProgress'
 import PlanTask from '../models/PlanTask'
 import PlannerFamily from '../models/PlannerFamily'
@@ -246,14 +245,6 @@ router.post('/families/:id/material', requireAuth, async (req, res) => {
 })
 
 // Progress: packed vs planned and dispatched over [from, to] (default yesterday), and open orders on track.
-// Open POs with an expiry date that cannot be right: not closed automatically, listed for a person (poDatesToCheck).
-router.get('/po-dates-to-check', requireAuth, async (_req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
-  try { res.json(await poDatesToCheck(res.locals.orgId)) }
-  catch (err) { console.error('[planner] po dates failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
-})
-
-// Incoming demand, the last 8 windows ending with `start`'s: units and kg ordered per window (stored; see demandTrend).
 router.get('/demand-trend', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const start = req.query.start
