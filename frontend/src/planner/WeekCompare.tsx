@@ -68,14 +68,15 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   const lastU = last ? units(last, prevStart, addDays(prevStart, 6)) : new Map<string, number>()
   const rows = [...families.map(f => f.id), ''].map(id => ({ id, label: id ? name.get(id)! : 'No category', now: sum(curU, id), was: sum(lastU, id) }))
     .filter(r => r.now.packs || r.was.packs)
-  // Product level (Tahsin 2026-10-18): the same columns per product, grouped under its category in the same order.
+    // Biggest this week first, then last week (Tahsin 2026-10-18).
+    .sort((a, b) => b.now.packs - a.now.packs || b.was.packs - a.was.packs || a.label.localeCompare(b.label))
+  // Product level (Tahsin 2026-10-18): the same columns per product, with its category.
   const label = new Map<string, string>()
   for (const d of [last, cur]) { for (const p of d?.products ?? []) label.set(p.ourSku, p.displayName); for (const r of d?.runs ?? []) for (const i of r.items) label.set(i.ourSku, i.displayName) }
-  const famIdx = (sku: string) => { const f = famOf.get(sku) ?? ''; const i = families.findIndex(x => x.id === f); return i < 0 ? families.length : i }
   const prodRows = [...new Set([...curU.keys(), ...lastU.keys()])]
     .map(sku => ({ sku, name: withPack(label.get(sku) ?? sku.split(':').pop()!, sizeOf(sku)), cat: name.get(famOf.get(sku) ?? '') ?? 'No category', now: curU.get(sku) ?? 0, was: lastU.get(sku) ?? 0, g: sizeOf(sku) }))
     .filter(x => x.now || x.was)
-    .sort((a, b) => famIdx(a.sku) - famIdx(b.sku) || a.name.localeCompare(b.name))
+    .sort((a, b) => b.now - a.now || b.was - a.was || a.name.localeCompare(b.name))
   const total = rows.reduce((a, r) => ({ now: a.now + r.now.packs, was: a.was + r.was.packs, nowKg: a.nowKg + r.now.kg, wasKg: a.wasKg + r.was.kg }), { now: 0, was: 0, nowKg: 0, wasKg: 0 })
   // Every order due in all 7 days, each week. A channel that sends a PO every day (NOICE) may still add some to a week
   // not over yet — a tooltip on its row says so (Tahsin 2026-10-18).
@@ -137,8 +138,8 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
           <table className="mt-1 w-full min-w-[720px] text-[13px] tabular-nums">
             <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right">Last week</th><th className="text-right">This week</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
             <tbody>
-              {prodRows.map((x, i) => (
-                <tr key={x.sku} className={`border-t ${i > 0 && prodRows[i - 1].cat !== x.cat ? 'border-line' : 'border-line-soft'}`}>
+              {prodRows.map(x => (
+                <tr key={x.sku} className="border-t border-line-soft">
                   <td className="py-1.5 pr-2 font-bold">{x.name}</td>
                   <td className="pr-2 text-xs text-ink-soft">{x.cat}{ongoing && daily(x.cat) && (
                     <span className="ml-1 cursor-help text-ink-faint" title="All orders for the week may not have arrived. Please check yourself.">ⓘ</span>)}</td>
