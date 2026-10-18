@@ -597,9 +597,9 @@ export default function SalesOrderDispatcherPage() {
                     {canDelete && (
                       <button type="button" disabled={deleting === r.draftId}
                         className="block mt-0.5 text-[11px] font-sans font-semibold text-bad hover:underline disabled:text-ink-faint"
-                        title="Delete this Sales Order and every job/task it created."
+                        title="Delete this Sales Order."
                         onClick={() => deletePo(r)}>
-                        {deleting === r.draftId ? 'deleting…' : '✕ delete PO + jobs'}
+                        {deleting === r.draftId ? 'deleting…' : '✕ delete PO'}
                       </button>
                     )}
                   </td>
