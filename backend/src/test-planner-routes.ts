@@ -65,25 +65,6 @@ test('POST /cells/batch: no actuals, size cap, partial success', async () => {
   expect(r.body).toEqual({ applied: 1, skipped: [{ index: 1, error: 'step_off' }] })
 })
 
-test('POST /copy-week: last week into this one, through the same checks, never the actual', async () => {
-  const ramesh = await setup()
-  await ClientSkuMapping.create({ orgId: A, clientGstin: 'G1', clientSku: 'S1', ourSku: 'MS-A', productLabel: 'A', status: 'confirmed' })
-  await PoDraft.create({ orgId: A, clientName: 'Blinkit', clientGstin: 'G1', status: 'review', createdBy: 'seed', poNumber: 'PO-1',
-    dispatchTargetDate: new Date(Date.now() + 5 * 864e5), lines: [{ clientSku: 'S1', qty: 100 }] })
-  const t = today(), lastWeek = shiftDate(t, -7)
-  await PlanCell.create({ orgId: A, ourSku: 'MS-A', step: 'dispatch', date: lastWeek, plannedUnits: 40, doneUnits: 38, assignees: [ramesh], updatedBy: 's' })
-  await PlanCell.create({ orgId: A, ourSku: 'MS-A', step: 'stickering', date: lastWeek, plannedUnits: 9, updatedBy: 's' })   // step not ticked now
-  const body = { from: lastWeek, to: t, withCounts: true, replace: false }
-  const r = await sup().post('/api/planner/copy-week').send(body)
-  expect(r.status).toBe(200)
-  expect(r.body).toEqual({ applied: 1, skipped: [{ index: 1, error: 'step_off' }], kept: 0, past: 0, notInPlan: 0 })
-  expect(await PlanCell.findOne({ orgId: A, step: 'dispatch', date: t }).lean()).toMatchObject({ plannedUnits: 40, assignees: [ramesh], doneUnits: null, updatedBy: 'sup' })
-  expect((await sup().post('/api/planner/copy-week').send(body)).body).toMatchObject({ applied: 0, kept: 1 })   // re-run is harmless
-  expect((await sup().post('/api/planner/copy-week').send({ ...body, to: shiftDate(t, -4) })).status).toBe(400)  // not whole weeks
-  expect((await sup().post('/api/planner/copy-week').send({ ...body, withCounts: 'yes' })).status).toBe(400)
-  expectDenied(await as({ roles: ['packer'], orgId: A, uid: 'p' }).post('/api/planner/copy-week').send(body))
-})
-
 test('untick keeps past', async () => {
   await setup()
   const y = shiftDate(today(), -1), t = shiftDate(today(), 1)

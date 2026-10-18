@@ -45,7 +45,6 @@ export interface FillResult { days: number; cells: number; tasks: number; kept: 
 export interface DayTask { ourSku: string; displayName: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; hours: number; with: string[] }
 export interface DayOtherTask { id: string; kind: 'routine' | 'order'; task: string; hours: number; neededBy: string | null; done: boolean; with: string[] }
 export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[]; other: DayOtherTask[] }
-export interface CopyWeekResult { applied: number; skipped: { index: number; error: string }[]; kept: number; past: number; notInPlan: number }
 
 // ---- Rhythm & setup page (backend routes/plannerSetup.ts) ----------------------------------------------
 export interface FamilyRates { stickering: number; batch_coding: number; grinding: number; mixing: number; hand_filling: number }

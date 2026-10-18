@@ -4,7 +4,7 @@ import PlannerProduct from './models/PlannerProduct'
 import PlanCell from './models/PlanCell'
 import WorkerWage from './models/WorkerWage'
 import { makeUser } from './test/http'
-import { parsePatch, applyPatches, weekCopyPatches } from './services/plannerCells'
+import { parsePatch, applyPatches } from './services/plannerCells'
 import type { Step } from './services/plannerMath'
 
 const ORG = 'planner-cells'
@@ -70,35 +70,6 @@ test('per-cell rejections are reported, the rest still apply', async () => {
   ])
   expect((await get('2026-10-16')).plannedUnits).toBe(50)
   expect(await applyPatches(ORG, 'mgr', [], NOW)).toEqual({ applied: 0, skipped: [] })
-})
-
-test('weekCopyPatches: same weekday a week on; counts optional; keeps planned cells unless replace; skips past days and products with no open orders', () => {
-  const w = (ourSku: string, step: any, date: string, plannedUnits: number, assignees: string[] = []) => ({ ourSku, step, date, plannedUnits, assignees })
-  // Window Mon 12 → Sun 18, today Thu 15; source = Mon 5 → Sun 11.
-  const source = [
-    w('MS-A', 'filling_casing', '2026-10-08', 100, ['u1']),   // → Thu 15 (today)
-    w('MS-A', 'dispatch', '2026-10-09', 50),                   // → Fri 16, no people
-    w('MS-A', 'filling_casing', '2026-10-10', 70, ['u2']),    // → Sat 17, already planned there
-    w('MS-A', 'filling_casing', '2026-10-05', 10, ['u1']),    // → Mon 12, before today
-    w('MS-GONE', 'dispatch', '2026-10-09', 5),                 // no open orders now
-  ]
-  const target = [w('MS-A', 'filling_casing', '2026-10-17', 30, ['u3'])]
-  const o = { from: '2026-10-05', to: '2026-10-12', today: '2026-10-15', inPlan: new Set(['MS-A']) }
-  expect(weekCopyPatches(source, target, { ...o, withCounts: true, replace: false })).toEqual({
-    patches: [
-      { ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', plannedUnits: 100, assignees: ['u1'] },
-      { ourSku: 'MS-A', step: 'dispatch', date: '2026-10-16', plannedUnits: 50, assignees: [] },
-    ],
-    kept: 1, past: 1, notInPlan: 1,
-  })
-  // People only + overwrite: a cell with no people has nothing to copy; the planned Sat 17 is replaced.
-  expect(weekCopyPatches(source, target, { ...o, withCounts: false, replace: true })).toEqual({
-    patches: [
-      { ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', assignees: ['u1'] },
-      { ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-17', assignees: ['u2'] },
-    ],
-    kept: 0, past: 1, notInPlan: 0,
-  })
 })
 
 test('people not in MFlow: assigned by name, never roster-checked; a blank name is malformed', async () => {

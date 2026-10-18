@@ -5,7 +5,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { isOptionalStep, isStep, isDateKey, daysBetween, weekStartFor } from '../services/plannerMath'
 import { shiftDate } from '../services/attendanceCalendar'
 import { buildPlanner, buildDaySheet, plannerToday } from '../services/plannerBoard'
-import { parsePatch, applyPatches, copyWeek, moveCell, MAX_BATCH, type PatchError, type MoveError } from '../services/plannerCells'
+import { parsePatch, applyPatches, moveCell, MAX_BATCH, type PatchError, type MoveError } from '../services/plannerCells'
 import { runFill } from '../services/plannerFill'
 import { planWeek } from '../services/plannerLikeLastWeek'
 import { buildProgress } from '../services/plannerProgress'
@@ -94,23 +94,6 @@ router.post('/cells/done', requireAuth, async (req, res) => {
   if (patches.some(p => p === null)) return res.status(400).json({ error: 'invalid_value' })
   try { res.json(await applyPatches(res.locals.orgId, res.locals.uid, patches as NonNullable<typeof patches[number]>[])) }
   catch (err) { console.error('[planner] done counts failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
-})
-
-// Copy a whole week's plan forward (Decision 7). Whole weeks only, so Monday lands on Monday.
-router.post('/copy-week', requireAuth, async (req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
-  const { from, to, withCounts, replace } = req.body ?? {}
-  if (!isDateKey(from) || !isDateKey(to) || typeof withCounts !== 'boolean' || typeof replace !== 'boolean') {
-    return res.status(400).json({ error: 'invalid_value' })
-  }
-  const gap = daysBetween(from, to)
-  if (gap < 7 || gap % 7 !== 0) return res.status(400).json({ error: 'invalid_value' })
-  try {
-    res.json(await copyWeek(res.locals.orgId, res.locals.uid, { from, to, withCounts, replace }))
-  } catch (err) {
-    console.error('[planner] copy week failed', err)
-    res.status(500).json({ error: 'planner_copy_failed' })
-  }
 })
 
 // Tick / untick an optional step. Unticking removes that step's plan for today and later; past days

@@ -1,9 +1,8 @@
 import PlanCell from '../models/PlanCell'
 import PlannerProduct from '../models/PlannerProduct'
-import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
+import { enrolledWorkers, employedOn } from './attendanceCalendar'
 import PlannerFamily from '../models/PlannerFamily'
-import { isStep, isDateKey, windowDates, daysBetween, isGuest, normalizeGuest, stepOn, type Step } from './plannerMath'
-import { openDemand } from './plannerDemand'
+import { isStep, isDateKey, isGuest, normalizeGuest, stepOn, type Step } from './plannerMath'
 import { plannerToday } from './plannerBoard'
 
 // Every write to the plan — a single cell from the editor, or a paste / bulk assign / clear / copy last week
@@ -91,49 +90,6 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
   })
   if (ops.length) await PlanCell.bulkWrite(ops, { ordered: false })
   return { applied: ops.length, skipped }
-}
-
-export interface WeekCell { ourSku: string; step: Step; date: string; plannedUnits: number; assignees: string[] }
-export interface CopyWeekOpts { from: string; to: string; withCounts: boolean; replace: boolean }
-
-// "Copy last week": each busy cell of the source week → the same weekday in the target week.
-// People always, counts optionally, actuals never. A target cell that already has a plan is kept
-// unless `replace`, so running it twice is harmless. Days before today are skipped (they would only
-// raise "actual not entered"), and so are products with no open orders now: they have no grid row,
-// so a copied cell would be invisible yet still print on someone's day sheet.
-export function weekCopyPatches(source: WeekCell[], target: WeekCell[], o: CopyWeekOpts & { today: string; inPlan: Set<string> }) {
-  const shift = daysBetween(o.from, o.to)
-  const busy = (c: WeekCell) => c.plannedUnits > 0 || c.assignees.length > 0
-  const have = new Map(target.map(c => [`${c.ourSku}|${c.step}|${c.date}`, c]))
-  const patches: CellPatch[] = []
-  let kept = 0, past = 0, notInPlan = 0
-  for (const c of source) {
-    if (!busy(c) || (!o.withCounts && !c.assignees.length)) continue   // nothing to copy
-    if (!o.inPlan.has(c.ourSku)) { notInPlan++; continue }
-    const date = shiftDate(c.date, shift)
-    if (date < o.today) { past++; continue }
-    const t = have.get(`${c.ourSku}|${c.step}|${date}`)
-    if (t && busy(t) && !o.replace) { kept++; continue }
-    patches.push(o.withCounts
-      ? { ourSku: c.ourSku, step: c.step, date, plannedUnits: c.plannedUnits, assignees: [...c.assignees] }
-      : { ourSku: c.ourSku, step: c.step, date, assignees: [...c.assignees] })
-  }
-  patches.sort((a, b) => a.date.localeCompare(b.date) || a.ourSku.localeCompare(b.ourSku) || a.step.localeCompare(b.step))
-  return { patches, kept, past, notInPlan }
-}
-
-export async function copyWeek(orgId: string, uid: string, o: CopyWeekOpts, now: Date = new Date()) {
-  const { tz, today } = await plannerToday(orgId, now)
-  const src = windowDates(o.from), dst = windowDates(o.to)
-  const [demand, source, target] = await Promise.all([
-    openDemand(orgId, tz, now),
-    PlanCell.find({ orgId, date: { $gte: src[0], $lte: src[6] } }).select('ourSku step date plannedUnits assignees').lean(),
-    PlanCell.find({ orgId, date: { $gte: dst[0], $lte: dst[6] } }).select('ourSku step date plannedUnits assignees').lean(),
-  ])
-  const inPlan = new Set(demand.filter(r => r.inCatalog).map(r => r.ourSku))
-  const { patches, ...counts } = weekCopyPatches(source as any[], target as any[], { ...o, today, inPlan })
-  // Same checks as every other write: a person who has left, or a step no longer ticked, is refused.
-  return { ...(await applyPatches(orgId, uid, patches, now)), ...counts }
 }
 
 export type MoveError = PatchError | 'not_found' | 'nothing_to_move' | 'move_to_past' | 'same_day'
