@@ -69,10 +69,10 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   const rows = [...families.map(f => f.id), ''].map(id => ({ id, label: id ? name.get(id)! : 'No category', now: sum(curU, id), was: sum(lastU, id) }))
     .filter(r => r.now.packs || r.was.packs)
   const total = rows.reduce((a, r) => ({ now: a.now + r.now.packs, was: a.was + r.was.packs, nowKg: a.nowKg + r.now.kg, wasKg: a.wasKg + r.was.kg }), { now: 0, was: 0, nowKg: 0, wasKg: 0 })
-  // A week not over yet is till date: orders due on its remaining days may still come in (Tahsin 2026-10-18). By due
-  // date, a channel that orders a few days ahead (NOICE: due 3 days after it arrives) is usually already complete.
-  const end = addDays(start, 6)
-  const tillDate = cur.today >= start && cur.today < end
+  // Every order due in all 7 days, each week. A channel that sends a PO every day (NOICE) may still add some to a week
+  // not over yet — a tooltip on its row says so (Tahsin 2026-10-18).
+  const ongoing = cur.today >= start && cur.today < addDays(start, 6)
+  const daily = (label: string) => /noice/i.test(label)
   const n = (x: number) => Math.round(x).toLocaleString('en-IN')
   const delta = (now: number, was: number) => {
     const d = now - was
@@ -100,21 +100,15 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
         {fmtDayMonth(start)} – {fmtDayMonth(addDays(start, 6))} against {fmtDayMonth(prevStart)} – {fmtDayMonth(addDays(prevStart, 6))}. {MEASURES.find(x => x[0] === m)![2]}, in packs
         (kg below where pack sizes are known). <span className="text-warn">Amber</span> = more than last week, <span className="text-good-ink">green</span> = less.
       </p>
-      {tillDate && (
-        <p className="mt-1.5 rounded-lg bg-warn-soft px-2.5 py-1.5 text-xs text-ink">
-          <b>This week is till date ({fmtDayMonth(cur.today)})</b> — orders due on its remaining days ({fmtDayMonth(addDays(cur.today, 1))} – {fmtDayMonth(end)})
-          can still come in, so this week may still grow; last week's is complete. Counted by due date: NOICE orders arrive 3 days before they are
-          due, so NOICE's for this week are already in.
-        </p>
-      )}
       {!last ? <p className="mt-2 text-sm text-ink-faint">Loading last week…</p> : (
         <div className="mt-2 overflow-x-auto">
           <table className="w-full min-w-[640px] text-[13px] tabular-nums">
-            <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right">{tillDate ? `This week · till ${fmtDayMonth(cur.today)}` : 'This week'}</th><th className="text-right">Last week</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
+            <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right">This week</th><th className="text-right">Last week</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
             <tbody>
               {rows.map(r => (
                 <tr key={r.id || 'none'} className="border-t border-line-soft">
-                  <td className="py-1.5 pr-2 font-bold">{r.label}</td>
+                  <td className="py-1.5 pr-2 font-bold">{r.label}{ongoing && daily(r.label) && (
+                    <span className="ml-1 cursor-help font-normal text-ink-faint" title="Does not include orders which may arrive later this week">ⓘ</span>)}</td>
                   <td className="text-right font-mono">{n(r.now.packs)}{r.now.kg ? <span className="block text-[10px] text-ink-faint">{r.now.sized ? '' : '~'}{n(r.now.kg)} kg</span> : null}</td>
                   <td className="text-right font-mono text-ink-soft">{n(r.was.packs)}{r.was.kg ? <span className="block text-[10px] text-ink-faint">{r.was.sized ? '' : '~'}{n(r.was.kg)} kg</span> : null}</td>
                   {delta(r.now.packs, r.was.packs)}
