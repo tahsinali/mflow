@@ -1,0 +1,192 @@
+import PlanCell from '../models/PlanCell'
+import PlanTask from '../models/PlanTask'
+import { fillContext } from './plannerFill'
+import { fillFromRhythm, type EngineCell, type EngineOverflow, type EngineProduct, type EngineSlot } from './plannerRhythm'
+import { planHours, hoursKey } from './plannerHours'
+import { hrHours, capOn } from './plannerConfig'
+import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
+import { weekdayOf, type Step } from './plannerMath'
+
+// Plan like last week (Tahsin 2026-10-18): the same people on the same kinds of work on the same weekdays as the
+// 7 days before, with the quantities from the open orders. Then say what that costs: overtime per person per day,
+// work that does not fit even with overtime, people booked on their day off.
+//
+//   1. Crews. Each of last week's lines is a (weekday, family, step, how) — how = FFS / small machine / by hand —
+//      and each person's share of their day on it (from the plan's hours). Dispatch crews per (weekday, family).
+//   2. Slots. Next week, each crew becomes a one-week slot: hours = the crew's average of (their day × their share).
+//      A day off next week drops the person — unless they worked that weekday last week too, then they are kept for
+//      the hours they did (and flagged as booked on a day off).
+//   3. Fill twice with the rhythm engine: within the day, then what did not fit with up to OT_MAX more hours per
+//      person on the same slots, earliest day first. What still does not fit is uncovered.
+//   4. Routine tasks: last week's, on the same weekday, unless that day already has the same task.
+// dryRun = the preview; otherwise it writes like Fill from rhythm: hand-edited lines and lines with a count are
+// kept; the app's earlier output (rhythm / auto) in those days is replaced. Days before today are never touched.
+
+export const OT_MAX = 2   // overtime hours a person may be given in one day before work counts as uncovered
+
+export interface LikeOt { person: string; date: string; hours: number; cap: number }
+export interface LikeUncovered { ourSku: string; displayName: string; packSizeGrams: number | null; step: Step; units: number; by: string; brand: string | null }
+export interface LikeResult {
+  from: string; to: string; days: number; cells: number; tasks: number; kept: number
+  crews: number                 // last week's crews found
+  fromRhythm: string[]          // days whose weekday had no work last week: planned from the weekly rhythm
+  ot: LikeOt[]                  // planned hours over the person's day
+  offDay: { person: string; date: string; hours: number }[]
+  uncovered: LikeUncovered[]
+}
+
+type Prod = EngineProduct & { displayName: string }
+
+export async function planLikeLastWeek(orgId: string, uid: string, start: string, now: Date = new Date(), dryRun = true): Promise<LikeResult> {
+  const ctx = await fillContext(orgId, start, now, ['rhythm', 'auto'])
+  const { dates, cfg, prodOf, rows, heldKeys, held, need, here } = ctx
+  const last = Array.from({ length: 7 }, (_, i) => shiftDate(start, i - 7))
+  const empty: LikeResult = { from: last[0], to: last[6], days: 0, cells: 0, tasks: 0, kept: 0, crews: 0, fromRhythm: [], ot: [], offDay: [], uncovered: [] }
+  if (!dates.length) return empty
+
+  const fam = new Map(cfg.families.map(f => [f.id, f]))
+  const prods = new Map<string, Prod>([...prodOf.values()].map((p: any) => [p.ourSku as string, { ourSku: p.ourSku, familyId: String(p.familyId), packSizeGrams: p.packSizeGrams ?? null, onRolls: !!p.onRolls, displayName: p.displayName ?? p.ourSku }]))
+  const engineProducts = new Map<string, EngineProduct>([...prods.values()].map(p => [p.ourSku, p]))
+  const rhythm = (ctx.slots as any[]).map(x => ({ weekday: x.weekday, familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', assignees: x.assignees ?? [], hours: x.hours }))
+
+  const [lastCells, lastTasks, hr, workers] = await Promise.all([
+    PlanCell.find({ orgId, ourSku: { $in: [...prods.keys()] }, date: { $gte: last[0], $lte: last[6] }, plannedUnits: { $gt: 0 }, 'assignees.0': { $exists: true } }).lean() as Promise<any[]>,
+    PlanTask.find({ orgId, kind: 'routine', date: { $gte: last[0], $lte: last[6] }, 'assignees.0': { $exists: true } }).lean() as Promise<any[]>,
+    hrHours(orgId, [...last, ...dates]),
+    enrolledWorkers(orgId),
+  ])
+  const wOf = new Map(workers.map(w => [w.userId, w]))
+  const employed = (u: string, d: string) => { const w = wOf.get(u); return !w || employedOn(w, d) }
+  const cap = (u: string, d: string) => capOn(u, d, hr, cfg.teams, employed)
+
+  // ---- 1. last week's crews -------------------------------------------------------------------------
+  const work = lastCells.map(c => ({ ourSku: c.ourSku, step: c.step as Step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: (c.assignees ?? []) as string[] }))
+  const hrs = planHours(last, work.filter(c => c.step !== 'dispatch'), engineProducts, cfg.families, cfg.settings, rhythm)
+  type Crew = { weekday: number; familyId: string; step: Step; how: EngineSlot['how']; people: Map<string, number> }   // person → hours last week
+  const crews = new Map<string, Crew>()
+  const dayHours = new Map<string, number>()   // person|weekday → hours last week (work + tasks)
+  const dispatchCrew = new Map<string, Set<string>>()   // weekday|family → people
+  for (const c of work) {
+    const p = prods.get(c.ourSku)
+    if (!p) continue
+    const wd = weekdayOf(c.date)
+    if (c.step === 'dispatch') {
+      const k = `${wd}|${p.familyId}`
+      const set = dispatchCrew.get(k) ?? new Set<string>()
+      for (const a of c.assignees) set.add(a)
+      dispatchCrew.set(k, set)
+      continue
+    }
+    const h = hrs.cells.get(hoursKey(c))
+    const f = fam.get(p.familyId)
+    for (const a of c.assignees) {
+      const mine = h?.byPerson.get(a) ?? 0
+      // Filling: on the family's machine, or by hand; a small-machine family's hand part is a hand slot.
+      const how: EngineSlot['how'] = c.step !== 'filling_casing' ? 'hand'
+        : f?.filling === 'ffs' ? 'ffs'
+        : f?.filling === 'small' && h?.machine === 'small' && (h.machineUnits > 0) && mine >= (h.hours - 1e-9) ? 'small' : 'hand'
+      const k = `${wd}|${p.familyId}|${c.step}|${how}`
+      const crew = crews.get(k) ?? { weekday: wd, familyId: p.familyId, step: c.step, how, people: new Map() }
+      crew.people.set(a, (crew.people.get(a) ?? 0) + mine)
+      crews.set(k, crew)
+      dayHours.set(`${a}|${wd}`, (dayHours.get(`${a}|${wd}`) ?? 0) + mine)
+    }
+  }
+  for (const t of lastTasks) for (const a of t.assignees ?? []) dayHours.set(`${a}|${weekdayOf(t.date)}`, (dayHours.get(`${a}|${weekdayOf(t.date)}`) ?? 0) + (t.hours ?? 0))
+
+  // ---- 2. next week's slots -------------------------------------------------------------------------
+  // A person's day next week: their hours, or — on a day off they worked last week — what they did then.
+  const budget = (a: string, d: string) => { const c = cap(a, d); return c > 0 ? c : (dayHours.get(`${a}|${weekdayOf(d)}`) ?? 0) }
+  const slotsFor = (extra: (a: string, d: string) => number): EngineSlot[] => {
+    const out: EngineSlot[] = []
+    for (const d of dates) for (const [k, c] of crews) {
+      if (c.weekday !== weekdayOf(d)) continue
+      const people = [...c.people.entries()].filter(([a]) => here(d)(a) && budget(a, d) > 0)
+      if (!people.length) continue
+      // Each person's share of their day on this work, times their day next week (or the overtime allowance).
+      const hours = people.reduce((s, [a, h]) => s + extra(a, d) * (h / Math.max(1e-9, dayHours.get(`${a}|${c.weekday}`) ?? 0)), 0) / people.length
+      if (hours < 0.05) continue
+      out.push({ id: `${k}|${d}`, weekday: c.weekday, kind: 'work', familyId: c.familyId, step: c.step, how: c.how, task: null, assignees: people.map(([a]) => a), hours })
+    }
+    return out
+  }
+  // A weekday with no crews last week (nothing planned that day) falls back to the weekly rhythm's slots for it.
+  const fromRhythm = dates.filter(d => ![...crews.values()].some(c => c.weekday === weekdayOf(d)))
+  const rhythmSlots = (extra: boolean): EngineSlot[] => (ctx.slots as any[])
+    .filter(x => x.kind === 'work' && fromRhythm.some(d => weekdayOf(d) === x.weekday))
+    .map(x => ({ id: `r${extra ? 'ot' : ''}|${x._id}`, weekday: x.weekday, kind: 'work', familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', task: null,
+      assignees: (x.assignees ?? []) as string[], hours: extra ? OT_MAX : x.hours, packSizes: x.packSizes ?? [] }))
+  const engine = (slots: EngineSlot[], demand: typeof need, prepNeeds: { ourSku: string; step: Step; by: string; units: number }[] = []) =>
+    fillFromRhythm({ dates, products: [...engineProducts.values()], families: cfg.families, settings: cfg.settings, slots, demand, prepNeeds })
+
+  // ---- 3. fill: in the day, then the rest with overtime ---------------------------------------------
+  const first = engine([...slotsFor(budget), ...rhythmSlots(false)], need)
+  // Overtime pass: the filling that did not fit, and the prep still owed for this pass's and the first pass's fills.
+  const rest = first.overflow.filter(o => o.step === 'filling_casing' && o.soKey).map(o => ({ ourSku: o.ourSku, soKey: o.soKey!, target: o.by, units: o.units }))
+  const owed = first.overflow.filter(o => o.step !== 'filling_casing').map(o => ({ ourSku: o.ourSku, step: o.step, by: o.by, units: o.units }))
+  const second = rest.length || owed.length ? engine([...slotsFor(() => OT_MAX), ...rhythmSlots(true)], rest, owed) : { cells: [], tasks: [], overflow: [] as EngineOverflow[] }
+  const merged = new Map<string, EngineCell>()
+  for (const c of [...first.cells, ...second.cells]) {
+    const k = hoursKey(c)
+    const m = merged.get(k) ?? { ...c, plannedUnits: 0, assignees: [] }
+    m.plannedUnits += c.plannedUnits
+    for (const a of c.assignees) if (!m.assignees.includes(a)) m.assignees.push(a)
+    merged.set(k, m)
+  }
+  for (const c of merged.values()) if (c.step === 'dispatch') c.assignees = [...(dispatchCrew.get(`${weekdayOf(c.date)}|${prods.get(c.ourSku)?.familyId}`) ?? [])]
+  const cells = [...merged.values()].map(c => ({ ...c, assignees: c.assignees.filter(here(c.date)) }))
+  const write = cells.filter(c => !heldKeys.has(hoursKey(c)))
+  const uncoveredRaw = second.overflow.length || rest.length || owed.length ? second.overflow : first.overflow
+
+  // ---- 4. routine tasks ----------------------------------------------------------------------------
+  const inWin = new Set(dates)
+  const have = await PlanTask.find({ orgId, date: { $in: dates } }).select('date task').lean() as any[]
+  const haveKey = new Set(have.map(t => `${t.date}|${t.task}`))
+  const tasks = lastTasks.map(t => ({ date: shiftDate(t.date, 7), task: t.task as string, assignees: ((t.assignees ?? []) as string[]), hours: t.hours ?? 0 }))
+    .filter(t => inWin.has(t.date) && !haveKey.has(`${t.date}|${t.task}`))
+    .map(t => ({ ...t, assignees: t.assignees.filter(here(t.date)) }))
+
+  // ---- what it costs: hours against each person's day ---------------------------------------------
+  const keptCells = held.map((c: any) => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [] }))
+  const after = planHours(dates, [...keptCells, ...write].filter(c => c.step !== 'dispatch'), engineProducts, cfg.families, cfg.settings, rhythm)
+  const keptTasks = await PlanTask.find({ orgId, date: { $in: dates } }).select('date assignees hours').lean() as any[]
+  for (const t of [...keptTasks, ...tasks]) {
+    const i = dates.indexOf(t.date)
+    if (i < 0 || !t.hours) continue
+    for (const a of t.assignees ?? []) { const row = after.people.get(a) ?? dates.map(() => 0); row[i] += t.hours; after.people.set(a, row) }
+  }
+  const ot: LikeOt[] = [], offDay: LikeResult['offDay'] = []
+  for (const [a, row] of after.people) dates.forEach((d, i) => {
+    const h = row[i], c = cap(a, d)
+    if (h <= 0.05) return
+    if (c === 0) offDay.push({ person: a, date: d, hours: round1(h) })
+    else if (h > c + 0.05) ot.push({ person: a, date: d, hours: round1(h - c), cap: c })
+  })
+  const so = new Map(rows.flatMap(r => r.sos.map(s => [s.key, s] as const)))
+  // One line per product, step and day (an order's lines were each their own).
+  const unc = new Map<string, LikeUncovered>()
+  for (const o of uncoveredRaw) {
+    const k = `${o.ourSku}|${o.step}|${o.by}`
+    const u = unc.get(k) ?? { ourSku: o.ourSku, displayName: prods.get(o.ourSku)?.displayName ?? o.ourSku, packSizeGrams: prods.get(o.ourSku)?.packSizeGrams ?? null, step: o.step, units: 0, by: o.by, brand: o.soKey ? so.get(o.soKey)?.brand ?? null : null }
+    u.units += o.units
+    unc.set(k, u)
+  }
+  const uncovered = [...unc.values()].sort((a, b) => a.by.localeCompare(b.by) || b.units - a.units)
+
+  const result: LikeResult = { from: last[0], to: last[6], days: dates.length, cells: write.length, tasks: tasks.length, kept: cells.length - write.length, crews: crews.size, fromRhythm,
+    ot: ot.sort((x, y) => x.date.localeCompare(y.date) || y.hours - x.hours), offDay: offDay.sort((x, y) => x.date.localeCompare(y.date)), uncovered }
+  if (dryRun) return result
+
+  await PlanCell.deleteMany({ orgId, date: { $in: dates }, source: { $in: ['rhythm', 'auto'] }, doneUnits: null })
+  if (write.length) await PlanCell.bulkWrite(write.map(c => ({
+    updateOne: {
+      filter: { orgId, ourSku: c.ourSku, step: c.step, date: c.date },
+      update: { $set: { plannedUnits: c.plannedUnits, assignees: c.assignees, doneUnits: null, source: 'auto', updatedBy: uid } },
+      upsert: true,
+    },
+  })), { ordered: false })
+  if (tasks.length) await PlanTask.insertMany(tasks.map(t => ({ orgId, date: t.date, kind: 'routine', task: t.task, assignees: t.assignees, hours: t.hours, source: 'auto', updatedBy: uid })))
+  return result
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10

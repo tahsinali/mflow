@@ -12,6 +12,7 @@ import type { TaskAdd, WorkAdd } from './AddForPerson'
 import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
+import LikeLastWeek from './LikeLastWeek'
 import { STEPS, STEP_LABEL, WEEKDAY, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
@@ -53,6 +54,7 @@ export default function TaskPlannerPage() {
   const [params, setParams] = useSearchParams()
   const tab: Tab = tabOfView(params.get('view')) ?? readPersisted<Tab>('tab', 'grid')
   const [filling, setFilling] = useState(false)
+  const [likeOpen, setLikeOpen] = useState(false)
   const [taskEdit, setTaskEdit] = useState<{ date: string; task: PlanTask | null } | null>(null)
   const [savedDate, setSavedDate] = usePersisted<string | null>('sheetDate', null)
   const sheetDate = tab === 'sheet' && isDay(params.get('date')) ? params.get('date') : savedDate
@@ -565,6 +567,7 @@ export default function TaskPlannerPage() {
                   title="Plan these days from the weekly rhythm and the open orders. Cells you edited by hand are kept.">{filling ? 'Filling…' : '↻ Fill from rhythm'}</button>
               : <Link to="/task-planner/rhythm" className={btn}>Set up the weekly rhythm</Link>}
             {/* The one place to copy last week's plan. Highlighted while this week is still empty and last week has a plan. */}
+          <button type="button" className={btn} title="Plan these 7 days with the people of the 7 days before and the open orders — preview first (overtime, days off, what does not fit)" onClick={() => setLikeOpen(true)}>Plan like last week</button>
           <CopyWeek key={data.start} primary={windowEmpty && data.lastWeekHasPlan && !data.hasRhythm} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />
             <button type="button" className={btn} aria-label="Previous 7 days" onClick={() => load(addDays(data.start, -7))}>‹</button>
             <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>
@@ -589,10 +592,14 @@ export default function TaskPlannerPage() {
       )}
 
       {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onAddWork={addWork} onAddTask={addTask}
-        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d) => void pasteLine(l, p, d)} onStart={s => void load(s)} />}
+        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d) => void pasteLine(l, p, d)} onStart={s => void load(s)} onLikeLastWeek={() => setLikeOpen(true)} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} />}
 
+      {likeOpen && (
+        <LikeLastWeek data={data} onClose={() => setLikeOpen(false)}
+          onDone={r => { setLikeOpen(false); say(`Planned ${r.cells} lines${r.tasks ? ` and ${r.tasks} tasks` : ''} like last week`); void reload() }} />
+      )}
       {taskEdit && (
         <TaskEditor key={taskEdit.task?.id ?? `new-${taskEdit.date}`} date={taskEdit.date} today={data.today} task={taskEdit.task} people={data.people} guests={data.guests}
           onSave={v => void saveTask(v)} onDelete={taskEdit.task ? () => void deleteTask(taskEdit.task!.id) : undefined} onClose={() => setTaskEdit(null)} />

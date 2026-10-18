@@ -19,15 +19,18 @@ import { fillFromRhythm, type EngineDemand, type EngineSlot } from './plannerRhy
 export interface FillOverflow { familyId: string; ourSku: string; displayName: string; step: Step; units: number; by: string; brand: string | null; poNumbers: string[] }
 export interface FillResult { days: number; cells: number; tasks: number; kept: number; overflow: FillOverflow[] }
 
-// dryRun: work it all out and write nothing (to preview a rhythm change).
-export async function runFill(orgId: string, uid: string, start: string, now: Date = new Date(), dryRun = false): Promise<FillResult> {
+// What a fill of the window starting `start` works from: the days still to plan (today on), the families' products,
+// open orders, what is already in the plan, and what is still to fill — each order's remaining units, earliest due
+// first, less filling done or planned by hand (and before the window, less what has shipped). Shared by Fill from
+// rhythm and Plan like last week.
+// replaces: the sources this run rewrites (its own earlier output); every other cell in the window is kept.
+export async function fillContext(orgId: string, start: string, now: Date, replaces: ('rhythm' | 'auto')[] = ['rhythm']) {
   const { tz, today } = await plannerToday(orgId, now)
   const dates = windowDates(start).filter(d => d >= today)
-  if (!dates.length) return { days: 0, cells: 0, tasks: 0, kept: 0, overflow: [] }
   const [cfg, slots, demand, products, workers] = await Promise.all([
     loadPlannerConfig(orgId),
     RhythmSlot.find({ orgId }).lean(),
-    openDemand(orgId, tz, now),
+    dates.length ? openDemand(orgId, tz, now) : Promise.resolve([]),
     PlannerProduct.find({ orgId, familyId: { $ne: null } }).select('ourSku displayName familyId packSizeGrams onRolls').lean(),
     enrolledWorkers(orgId),
   ])
@@ -35,15 +38,14 @@ export async function runFill(orgId: string, uid: string, start: string, now: Da
   const prods = (products as any[]).filter(p => famIds.has(String(p.familyId)))
   const prodOf = new Map(prods.map(p => [p.ourSku as string, p]))
   const rows = demand.filter(r => prodOf.has(r.ourSku))
-  const earliest = [dates[0], ...rows.flatMap(r => r.sos.map(s => s.receivedOn))].sort()[0]
-  const existing = prodOf.size
+  const earliest = [dates[0] ?? today, ...rows.flatMap(r => r.sos.map(s => s.receivedOn))].sort()[0]
+  const existing = prodOf.size && dates.length
     ? await PlanCell.find({ orgId, ourSku: { $in: [...prodOf.keys()] }, date: { $gte: earliest, $lte: dates[dates.length - 1] } }).lean() as any[]
     : []
   const inWindow = new Set(dates)
-  const held = existing.filter(c => inWindow.has(c.date) && (c.source !== 'rhythm' || c.doneUnits != null))
+  const held = existing.filter(c => inWindow.has(c.date) && (!replaces.includes(c.source) || c.doneUnits != null))
   const heldKeys = new Set(held.map(c => `${c.ourSku}|${c.step}|${c.date}`))
 
-  // What is still to fill: each order's remaining units, earliest due first, less filling already counted.
   const need: EngineDemand[] = []
   for (const r of rows) {
     const from = r.sos.map(s => s.receivedOn).sort()[0]
@@ -58,6 +60,16 @@ export async function runFill(orgId: string, uid: string, start: string, now: Da
       if (units > 0 && s.target) need.push({ ourSku: r.ourSku, soKey: s.key, target: s.target, units })
     }
   }
+  // A person who has left by that date is dropped from it, as every other planner write would refuse them.
+  const worker = new Map(workers.map(w => [w.userId, w]))
+  const here = (date: string) => (u: string) => isGuest(u) || (!!worker.get(u) && employedOn(worker.get(u)!, date))
+  return { tz, today, dates, cfg, slots: slots as any[], prods, prodOf, rows, held, heldKeys, need, here }
+}
+
+// dryRun: work it all out and write nothing (to preview a rhythm change).
+export async function runFill(orgId: string, uid: string, start: string, now: Date = new Date(), dryRun = false): Promise<FillResult> {
+  const { dates, cfg, slots, prods, prodOf, rows, heldKeys, need, here } = await fillContext(orgId, start, now)
+  if (!dates.length) return { days: 0, cells: 0, tasks: 0, kept: 0, overflow: [] }
 
   const result = fillFromRhythm({
     dates,
@@ -67,9 +79,6 @@ export async function runFill(orgId: string, uid: string, start: string, now: Da
     demand: need,
   })
 
-  // A person who has left by that date is dropped from it, as every other planner write would refuse them.
-  const worker = new Map(workers.map(w => [w.userId, w]))
-  const here = (date: string) => (u: string) => isGuest(u) || (!!worker.get(u) && employedOn(worker.get(u)!, date))
   const write = result.cells.filter(c => !heldKeys.has(`${c.ourSku}|${c.step}|${c.date}`))
 
   const so = new Map(rows.flatMap(r => r.sos.map(s => [s.key, s] as const)))

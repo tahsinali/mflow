@@ -7,6 +7,7 @@ import { shiftDate } from '../services/attendanceCalendar'
 import { buildPlanner, buildDaySheet, plannerToday } from '../services/plannerBoard'
 import { parsePatch, applyPatches, copyWeek, moveCell, MAX_BATCH, type PatchError, type MoveError } from '../services/plannerCells'
 import { runFill } from '../services/plannerFill'
+import { planLikeLastWeek } from '../services/plannerLikeLastWeek'
 import { buildProgress } from '../services/plannerProgress'
 import PlanTask from '../models/PlanTask'
 import PlannerFamily from '../models/PlannerFamily'
@@ -135,6 +136,16 @@ router.patch('/products/:ourSku/steps', requireAuth, async (req, res) => {
     console.error('[planner] step toggle failed', err)
     res.status(500).json({ error: 'planner_step_failed' })
   }
+})
+
+// Plan like last week: the 7 days from `start` with the crews of the 7 days before and the open orders' quantities.
+// apply false = the preview (overtime, uncovered work, people on a day off); true = write it.
+router.post('/like-last-week', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const { start, apply } = req.body ?? {}
+  if (!isDateKey(start) || typeof apply !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  try { res.json(await planLikeLastWeek(res.locals.orgId, res.locals.uid, start, new Date(), !apply)) }
+  catch (err) { console.error('[planner] like last week failed', err); res.status(500).json({ error: 'planner_fill_failed' }) }
 })
 
 // Fill from rhythm (rhythm plan, decision 5): the 7 days from `start`, today onward.

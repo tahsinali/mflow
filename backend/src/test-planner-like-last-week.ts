@@ -1,0 +1,77 @@
+import { test, expect } from 'vitest'
+import { connectDB } from './db'
+import PoDraft from './models/PoDraft'
+import ClientSkuMapping from './models/ClientSkuMapping'
+import PlannerProduct from './models/PlannerProduct'
+import PlannerFamily from './models/PlannerFamily'
+import PlannerTeam from './models/PlannerTeam'
+import PlanCell from './models/PlanCell'
+import PlanTask from './models/PlanTask'
+import WorkerWage from './models/WorkerWage'
+import { makeUser, as } from './test/http'
+import { buildPlanner } from './services/plannerBoard'
+import { planLikeLastWeek, OT_MAX } from './services/plannerLikeLastWeek'
+
+const ORG = 'planner-like'
+const NOW = new Date('2026-10-15T06:00:00Z')   // Thu 15 Oct, 11:30 IST
+const THU = '2026-10-15', FRI = '2026-10-16', LAST_THU = '2026-10-08', LAST_FRI = '2026-10-09'
+
+async function worker(name: string, wage: Record<string, unknown> = {}) {
+  const u = await makeUser(ORG, { displayName: name, joinedOn: new Date('2026-01-01') })
+  await WorkerWage.create({ orgId: ORG, userId: u.get('firebaseUid'), effectiveMonth: '2026-01', createdBy: 'seed', ...wage })
+  return String(u.get('firebaseUid'))
+}
+
+// FirstClub orders 2,000 of MS-A (pouches) and NOICE 300 on rolls, both due Sat 17. Last Thursday Ramesh ran the FFS
+// on MS-A and Bharat stickered it; last Friday Bharat did the stock count. Ramesh works 6 h and is off on Fridays.
+async function seed() {
+  await connectDB()
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'FC', clientSku: 'S1', ourSku: 'MS-A', productLabel: 'Sharbati 1kg', packSizeGrams: 1000, status: 'confirmed' })
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'NOICE', clientSku: 'N1', ourSku: 'MS-A', productLabel: 'Sharbati 1kg', packSizeGrams: 1000, status: 'confirmed', onRolls: true })
+  const due = new Date('2026-10-17T07:30:00Z')
+  await PoDraft.create({ orgId: ORG, clientName: 'FirstClub', clientGstin: 'FC', status: 'review', createdBy: 'seed', poNumber: 'FC-1', dispatchTargetDate: due, lines: [{ clientSku: 'S1', qty: 2000, productLabel: 'Sharbati 1kg', packSizeGrams: 1000 }] })
+  await PoDraft.create({ orgId: ORG, clientName: 'NOICE', clientGstin: 'NOICE', status: 'review', createdBy: 'seed', poNumber: 'NOI-1', dispatchTargetDate: due, lines: [{ clientSku: 'N1', qty: 300, productLabel: 'Sharbati 1kg', packSizeGrams: 1000 }] })
+  const ramesh = await worker('Ramesh', { dailyHours: 6, weeklyOffDay: 5 }), bharat = await worker('Bharat')
+  await buildPlanner(ORG, undefined, NOW)
+  const team = await PlannerTeam.create({ orgId: ORG, name: 'Flours', members: [ramesh, bharat], hours: [8, 8, 8, 8, 8, 8, 8] })
+  const fam = await PlannerFamily.create({ orgId: ORG, name: 'Flours', teamId: String(team._id), steps: ['stickering'], filling: 'ffs' })
+  await PlannerProduct.updateMany({ orgId: ORG }, { $set: { familyId: String(fam._id) } })
+  await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'filling_casing', date: LAST_THU, plannedUnits: 500, doneUnits: 500, assignees: [ramesh], updatedBy: 'seed' })
+  await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'stickering', date: LAST_THU, plannedUnits: 500, doneUnits: 500, assignees: [bharat], updatedBy: 'seed' })
+  await PlanTask.create({ orgId: ORG, date: LAST_FRI, kind: 'routine', task: 'Stock count', assignees: [bharat], hours: 1, updatedBy: 'seed' })
+  return { ramesh, bharat }
+}
+
+test('plan like last week: same crews, order quantities, overtime then uncovered; preview writes nothing', async () => {
+  const { ramesh, bharat } = await seed()
+  // Thu: Ramesh's whole day was FFS → a 6 h FFS slot = 1,500 of MS-A at 250/h; the other 500 needs 2 h overtime;
+  // the 300 on rolls finds no room even then (Fri he is off and did not work last Friday).
+  const preview = await planLikeLastWeek(ORG, 'sup', THU, NOW, true)
+  expect(await PlanCell.countDocuments({ orgId: ORG, date: { $gte: THU } })).toBe(0)
+  expect(preview).toMatchObject({ from: LAST_THU, crews: 2, tasks: 1 })
+  expect(preview.ot).toEqual([{ person: ramesh, date: THU, hours: OT_MAX, cap: 6 }])
+  expect(preview.uncovered).toEqual([expect.objectContaining({ ourSku: 'MS-A~roll', step: 'filling_casing', units: 300, brand: 'Noice' })])
+  expect(preview.offDay).toEqual([])
+
+  const done = await planLikeLastWeek(ORG, 'sup', THU, NOW, false)
+  expect(done.cells).toBe(preview.cells)
+  const fill = await PlanCell.find({ orgId: ORG, date: THU, step: 'filling_casing' }).lean() as any[]
+  expect(fill.map(c => [c.ourSku, c.plannedUnits, c.assignees, c.source])).toEqual([['MS-A', 2000, [ramesh], 'auto']])
+  const stick = await PlanCell.findOne({ orgId: ORG, date: THU, step: 'stickering' }).lean() as any
+  expect(stick).toMatchObject({ ourSku: 'MS-A', plannedUnits: 2000, assignees: [bharat] })
+  expect(await PlanTask.find({ orgId: ORG, date: FRI }).lean()).toEqual([expect.objectContaining({ task: 'Stock count', assignees: [bharat], source: 'auto' })])
+
+  // Again: its own output is replaced, the copied task is not doubled, a hand edit is kept.
+  await PlanCell.updateOne({ orgId: ORG, date: THU, step: 'stickering' }, { $set: { plannedUnits: 100 }, $unset: { source: 1 } })
+  await planLikeLastWeek(ORG, 'sup', THU, NOW, false)
+  expect(await PlanTask.countDocuments({ orgId: ORG, date: FRI })).toBe(1)
+  expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'stickering' }).lean()).toMatchObject({ plannedUnits: 100 })
+})
+
+test('route: planner editors only; apply must be a boolean', async () => {
+  await connectDB()
+  const r = await as({ roles: ['miller'], orgId: ORG, uid: 'm' }).post('/api/planner/like-last-week').send({ start: THU, apply: false })
+  expect(r.status).toBe(403)
+  const bad = await as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' }).post('/api/planner/like-last-week').send({ start: THU })
+  expect(bad.status).toBe(400)
+})

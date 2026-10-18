@@ -19,7 +19,7 @@ export type Line =
   | { kind: 'work'; key: string; ourSku: string; step: Step; date: string; label: string; planned: number; done: number | null; people: string[]; hours: number }
   | { kind: 'routine' | 'order'; key: string; id: string; date: string; label: string; done: boolean; people: string[]; hours: number }
 
-export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask, onGiveTo, onPaste, onStart }: {
+export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask, onGiveTo, onPaste, onStart, onLikeLastWeek }: {
   data: PlannerResponse
   onDone: (entries: DoneEntry[]) => Promise<void>
   onTaskDone: (id: string, done: boolean) => Promise<void>
@@ -31,6 +31,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   onGiveTo: (line: { key: string } | { taskId: string }, person: string) => void
   onPaste: (line: Line, person: string, date: string) => void
   onStart: (start: string) => void   // the same 7-day window as the plan grid (one window, both tabs)
+  onLikeLastWeek: () => void
 }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const who = (u: string) => personName(u, names)
@@ -283,6 +284,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
             <span className="px-1 font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
             <button type="button" className={btn} aria-label="Next 7 days" title="Show the next 7 days" onClick={() => onStart(addDays(data.start, 7))}>›</button>
           </div>
+          <button type="button" className={btn} title="Plan these 7 days with the people of the 7 days before and the open orders — preview first (overtime, days off, what does not fit)" onClick={onLikeLastWeek}>Plan like last week</button>
           <input type="search" aria-label="Find a person" placeholder="Find a person…" value={search}
             onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setSearch('') }}
             className="h-9 w-48 rounded-xl border border-line bg-surface-solid px-3 text-sm text-ink" />

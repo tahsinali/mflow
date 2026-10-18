@@ -33,6 +33,9 @@ export interface EngineInput {
   settings: SettingsCfg
   slots: EngineSlot[]
   demand: EngineDemand[]         // what is still to be filled, net of filling already done / planned by hand
+  // Prep still owed for fills planned elsewhere (Plan like last week's overtime pass): taken like a fill's prep,
+  // on or before `by`, after this run's own fills. No filling or dispatch comes of it.
+  prepNeeds?: { ourSku: string; step: Step; by: string; units: number }[]
 }
 export interface EngineCell { ourSku: string; step: Step; date: string; plannedUnits: number; assignees: string[] }
 export interface EngineTask { date: string; task: string; assignees: string[]; hours: number }
@@ -149,7 +152,9 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
   // product in one go) serves the earliest fills first. A slot's hours are shared by every fill it serves.
   const room = new Map<string, number>()   // slot id + date → hours left
   for (const step of ['stickering', 'batch_coding', 'grinding', 'mixing'] as Step[]) {
-    const mine = fills
+    const owed = (inp.prepNeeds ?? []).filter(x => x.step === step && prod.has(x.ourSku) && fam.has(prod.get(x.ourSku)!.familyId))
+      .map(x => ({ ourSku: x.ourSku, date: x.by, units: x.units, due: x.by }))
+    const mine = [...fills, ...owed]
       .map((fill, i) => ({ fill, i, p: prod.get(fill.ourSku)!, f: fam.get(prod.get(fill.ourSku)!.familyId)! }))
       .filter(x => x.f.steps.includes(step) && !(x.p.onRolls && POUCH_PREP.includes(step)))
       .sort((a, b) => a.fill.date.localeCompare(b.fill.date) || inp.families.indexOf(a.f) - inp.families.indexOf(b.f) || a.i - b.i)
