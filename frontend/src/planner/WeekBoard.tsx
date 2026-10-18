@@ -207,8 +207,8 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                                       : <><b className="font-mono"> {(l.done ?? 0).toLocaleString('en-IN')}</b> <span className="text-[10px] text-ink-faint">not planned</span></>)}
                                   </div>
                                   {others.length > 0 && <div className="text-[10px] text-accent-ink print:text-black">↔ with {others.map(who).join(', ')}{l.kind === 'work' ? ' · one count' : ''}</div>}
-                                  <button type="button" className={`text-[10px] font-bold hover:underline print:hidden ${clip?.key === l.key ? 'text-accent-ink' : 'text-ink-faint'}`}
-                                    onClick={() => setClip(clip?.key === l.key ? null : l)}>{clip?.key === l.key ? 'Copied ✓' : 'Copy'}</button>
+                                  <button type="button" className={`mt-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold print:hidden ${clip?.key === l.key ? 'border-accent bg-accent text-white' : 'border-line bg-surface-solid text-accent-ink hover:border-accent'}`}
+                                    onClick={() => setClip(clip?.key === l.key ? null : l)}>{clip?.key === l.key ? 'Copied ✓' : '⧉ Copy'}</button>
                                   {past && (
                                     <div className="mt-1 flex items-center gap-1 print:hidden">
                                       {!(l.kind === 'work' && l.planned === 0) && <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
