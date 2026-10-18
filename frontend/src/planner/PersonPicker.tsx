@@ -25,7 +25,7 @@ export default function PersonPicker({ people, guests, value, onChange }: Props)
   const otherGuests = guests.filter(g => !value.includes(g))
   return (
     <>
-      <select className={field} aria-label="Add a person" value=""
+      <select className={field} aria-label="Add a person" title="Add a person; pick the last option for someone not in MFlow" value=""
         onChange={e => { const v = e.target.value; if (v === NEW) setTyping(true); else if (v) add(v) }}>
         <option value="">{value.length ? 'Add another person…' : 'Choose a person…'}</option>
         {people.filter(p => !value.includes(p.userId)).map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}
@@ -42,14 +42,14 @@ export default function PersonPicker({ people, guests, value, onChange }: Props)
           <input autoFocus className={`${field} min-w-0 flex-1`} maxLength={40} placeholder="Name, e.g. Ravi (contract)"
             aria-label="Name of a person not in MFlow" value={text} onChange={e => setText(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTyped() } }} />
-          <button type="button" className={btn} onClick={addTyped} disabled={!text.trim()}>Add</button>
+          <button type="button" className={btn} title="Add this name" onClick={addTyped} disabled={!text.trim()}>Add</button>
         </div>
       )}
       {value.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {value.map(u => (
             <button key={u} type="button" onClick={() => onChange(value.filter(x => x !== u))}
-              aria-label={`Remove ${personName(u, names)}`} className={personChip}>{personName(u, names)} ×</button>
+              aria-label={`Remove ${personName(u, names)}`} title={`Remove ${personName(u, names)}`} className={personChip}>{personName(u, names)} ×</button>
           ))}
         </div>
       )}

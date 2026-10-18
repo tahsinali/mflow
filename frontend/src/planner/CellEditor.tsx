@@ -92,7 +92,7 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
       <PersonPicker people={people} guests={guests} value={who} onChange={setWho} />
       {onMove && left > 0 && (
         <label className={`flex flex-col gap-1 ${eyebrow}`}>{c?.doneUnits != null ? `Move what's left (${left.toLocaleString('en-IN')}) to` : 'Move to another day'}
-          <select className="rounded-lg border border-line bg-surface-solid px-2 py-1 text-xs normal-case text-ink" value=""
+          <select className="rounded-lg border border-line bg-surface-solid px-2 py-1 text-xs normal-case text-ink" title="Moves what is left to that day, adding to anything already planned there; the people go with it" value=""
             onChange={e => { if (e.target.value) onMove(e.target.value) }}>
             <option value="">Pick a day…</option>
             {moveDays(today, date).map(d => <option key={d} value={d}>{fmtDayMonth(d)}{d === today ? ' · today' : ''}</option>)}
@@ -104,7 +104,7 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
             (Task 12). An actual is history; to correct one, edit the "Actually done" box instead. */}
         <button type="button" onClick={() => onSave({ plannedUnits: 0, doneUnits: c?.doneUnits ?? null, assignees: [] })}
           className={`${btn} text-bad`} title="Removes the plan and the people; a count already entered stays">Delete</button>
-        <button type="submit" className={btnPrimary}>Done</button>
+        <button type="submit" className={btnPrimary} title="Save and close">Done</button>
       </div>
     </form>
   )

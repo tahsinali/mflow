@@ -66,8 +66,8 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
           <span className="text-xs text-ink-faint">{fmtDayMonth(date)}</span>
         </div>
         <div className="flex gap-1">
-          <button type="button" className={mode === 'work' ? btnPrimary : btn} onClick={() => setMode('work')}>{canCount ? 'Packs (target / done)' : 'Packs target'}</button>
-          <button type="button" className={mode === 'task' ? btnPrimary : btn} onClick={() => setMode('task')}>A task</button>
+          <button type="button" className={mode === 'work' ? btnPrimary : btn} title={canCount ? 'Packs of a product: set a target, or record how many they did' : 'Packs of a product: set a target for the day'} onClick={() => setMode('work')}>{canCount ? 'Packs (target / done)' : 'Packs target'}</button>
+          <button type="button" className={mode === 'task' ? btnPrimary : btn} title="A task with no product, e.g. cleaning the grinder" onClick={() => setMode('task')}>A task</button>
         </div>
 
         {mode === 'work' ? (<>
@@ -134,8 +134,10 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
         </div>
 
         <div className="flex gap-2">
-          <button type="submit" className={btnPrimary} disabled={mode === 'work' ? !okWork : !task.trim()}>Add</button>
-          <button type="button" className={btn} onClick={onClose}>Cancel</button>
+          <button type="submit" className={btnPrimary} disabled={mode === 'work' ? !okWork : !task.trim()}
+            title={mode === 'task' ? (task.trim() ? 'Add the task' : 'Type the task first')
+              : okWork ? 'Save it' : !row ? 'Pick a product first' : canCount ? 'Type a target, or the packs done' : 'Type a target'}>Add</button>
+          <button type="button" className={btn} title="Close without saving" onClick={onClose}>Cancel</button>
         </div>
       </form>
     </div>

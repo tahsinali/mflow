@@ -34,7 +34,7 @@ export default function TaskEditor({ date, today, task, people, guests, onSave, 
         {/* Move: carry an unfinished task over, or pull it earlier (Tahsin 2026-10-18). Saves with Save. */}
         {task && (
           <label className={`flex flex-col gap-1 ${eyebrow}`}>Day
-            <select className={`${field} normal-case`} value={v.date} onChange={e => setV({ ...v, date: e.target.value })}>
+            <select className={`${field} normal-case`} title="Move the task to another day (saves with Save)" value={v.date} onChange={e => setV({ ...v, date: e.target.value })}>
               <option value={date}>{fmtDayMonth(date)} (as now)</option>
               {moveDays(today, date).map(d => <option key={d} value={d}>{fmtDayMonth(d)}{d === today ? ' · today' : ''}</option>)}
             </select>
@@ -44,9 +44,9 @@ export default function TaskEditor({ date, today, task, people, guests, onSave, 
           <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={v.done} onChange={e => setV({ ...v, done: e.target.checked })} /> Done</label>
         )}
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className={btnPrimary} disabled={!v.task.trim()}>{task ? 'Save' : 'Add'}</button>
-          <button type="button" className={btn} onClick={onClose}>Cancel</button>
-          {onDelete && <button type="button" className={`${btn} ml-auto text-bad`} onClick={onDelete}>Delete</button>}
+          <button type="submit" className={btnPrimary} disabled={!v.task.trim()} title={v.task.trim() ? 'Save and close' : 'Type the task first'}>{task ? 'Save' : 'Add'}</button>
+          <button type="button" className={btn} title="Close without saving" onClick={onClose}>Cancel</button>
+          {onDelete && <button type="button" className={`${btn} ml-auto text-bad`} title="Delete this task for everyone on it" onClick={onDelete}>Delete</button>}
         </div>
       </form>
     </div>

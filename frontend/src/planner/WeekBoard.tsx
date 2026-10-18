@@ -48,7 +48,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   const pasteHere = (id: string, d: string) => !!clip && (d >= data.today || d === clip.date) && !(clip.date === d && clip.people.includes(id))
   const pasteBtn = (id: string, d: string) => pasteHere(id, d) && (
     <button type="button" className="self-start rounded-md border border-dashed border-accent px-1.5 py-0.5 text-[10px] font-bold text-accent-ink hover:bg-accent-soft print:hidden"
-      title={`Paste ${clip!.label} for ${who(id)} on ${fmtDayMonth(d)}`} onClick={() => onPaste(clip!, id, d)}>Paste</button>
+      title={`Paste ${clip!.label} for ${who(id)} on ${fmtDayMonth(d)}${clip!.kind === 'work' ? ' — if that line is already planned that day, its target stays and they join it' : ''}`} onClick={() => onPaste(clip!, id, d)}>Paste</button>
   )
 
   const lines = useMemo(() => {
@@ -156,14 +156,14 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
         {clip && (
           <div className="flex items-center gap-2 rounded-xl border border-accent bg-accent-soft px-3 py-1.5 text-xs text-accent-ink">
             <span>Copied <b>{clip.label}</b>{clip.kind === 'work' && clip.planned > 0 ? ` · ${clip.planned.toLocaleString('en-IN')}` : ''} — click <b>Paste</b> on a day</span>
-            <button type="button" className="font-bold hover:underline" onClick={() => setClip(null)}>Done</button>
+            <button type="button" className="font-bold hover:underline" title="Stop pasting: clears what you copied (Esc does the same)" onClick={() => setClip(null)}>Done</button>
           </div>
         )}
         <div className="flex items-center gap-2">
           <input type="search" aria-label="Find a person" placeholder="Find a person…" value={search}
             onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setSearch('') }}
             className="h-9 w-48 rounded-xl border border-line bg-surface-solid px-3 text-sm text-ink" />
-          <button type="button" className={btnPrimary} onClick={() => window.print()}>Print wall chart</button>
+          <button type="button" className={btnPrimary} title="Print this week: one person per page, only people with work this week" onClick={() => window.print()}>Print wall chart</button>
         </div>
       </div>
       <div className="overflow-x-auto rounded-2xl border border-line bg-surface-solid print:overflow-visible print:rounded-none print:border-0">
@@ -193,13 +193,13 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                     <div className="flex flex-col gap-1">
                       {unassigned.filter(u => u.date === d).map(u => (
                         <div key={u.key} className={`rounded-lg border border-l-4 border-dashed border-warn bg-surface-solid px-1.5 py-1 ${u.step ? STEP_STRIPE[u.step] : TASK_STRIPE.routine}`}>
-                          <button type="button" title="Edit" className="text-left hover:underline"
+                          <button type="button" title="Open it: change the target, add people, move it to another day or delete it" className="text-left hover:underline"
                             onClick={e => {
                               if (!u.taskId) onOpenCell(u.key, e.currentTarget.getBoundingClientRect())
                               else { const t = data.tasks.find(x => x.id === u.taskId); if (t) onOpenTask(t.date, t) }
                             }}>{u.label}</button>
                           {u.planned > 0 && <b className="font-mono"> {u.planned.toLocaleString('en-IN')}</b>}
-                          <select aria-label={`Give ${u.label} to`} value="" className="mt-1 block h-6 w-full rounded-md border border-line bg-surface-solid px-1 text-[11px] text-ink"
+                          <select aria-label={`Give ${u.label} to`} title="Pick a person: the line moves onto their card" value="" className="mt-1 block h-6 w-full rounded-md border border-line bg-surface-solid px-1 text-[11px] text-ink"
                             onChange={e => { const p = e.target.value; if (p) onGiveTo(u.taskId ? { taskId: u.taskId } : { key: u.key }, p) }}>
                             <option value="">Give to…</option>
                             {everyone.map(p => <option key={p} value={p}>{who(p)}</option>)}
@@ -244,7 +244,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                           <div className="flex items-center justify-between gap-1">
                             <span>Off</span>
                             {pasteBtn(id, d)}
-                            <button type="button" className="text-[10px] font-bold text-accent-ink hover:underline print:hidden" onClick={() => setAdding({ person: id, date: d })}>+ Add</button>
+                            <button type="button" className="text-[10px] font-bold text-accent-ink hover:underline print:hidden" title={`Give ${who(id)} a target or a task for ${fmtDayMonth(d)}, or record packs they did`} onClick={() => setAdding({ person: id, date: d })}>+ Add</button>
                           </div>
                         ) : (
                           <div className="flex flex-col gap-1">
@@ -255,7 +255,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                               return (
                                 <div key={l.key} className={`rounded-lg border px-1.5 py-1 ${tone(l)} print:border-0 print:bg-transparent print:p-0`}>
                                   <div className={`${l.kind === 'order' ? 'font-bold' : l.kind === 'routine' ? 'italic' : ''}`}>
-                                    <button type="button" title="Edit" className="text-left hover:underline print:no-underline"
+                                    <button type="button" title="Open it: change the target, the count or the people, move it to another day, or delete it" className="text-left hover:underline print:no-underline"
                                       onClick={e => {
                                         if (l.kind === 'work') onOpenCell(l.key, e.currentTarget.getBoundingClientRect())
                                         else { const t = data.tasks.find(x => x.id === l.id); if (t) onOpenTask(t.date, t) }
@@ -266,14 +266,15 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                                   </div>
                                   {others.length > 0 && <div className="text-[10px] text-accent-ink print:text-black">↔ with {others.map(who).join(', ')}{l.kind === 'work' ? ' · one count' : ''}</div>}
                                   <button type="button" className={`mt-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold print:hidden ${clip?.key === l.key ? 'border-accent bg-accent text-white' : 'border-line bg-surface-solid text-accent-ink hover:border-accent'}`}
+                                    title={clip?.key === l.key ? 'Copied — click Paste on any day to add it there. Click again to stop.' : 'Copy this line, then click Paste on another day or person to repeat it'}
                                     onClick={() => setClip(clip?.key === l.key ? null : l)}>{clip?.key === l.key ? 'Copied ✓' : '⧉ Copy'}</button>
                                   {past && (
                                     <div className="mt-1 flex items-center gap-1 print:hidden">
                                       {!(l.kind === 'work' && l.planned === 0) && <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
-                                        disabled={busy === l.key} aria-label={`Done: ${l.label}`} title="Done as planned"
+                                        disabled={busy === l.key} aria-label={`Done: ${l.label}`} title={l.kind === 'work' ? `Done as planned: count it as ${l.planned.toLocaleString('en-IN')}` : 'Mark the task done'}
                                         onClick={() => void (l.kind === 'work' ? setWork(l, l.planned) : run(l.key, () => onTaskDone(l.id, true)))}>✓</button>}
                                       {l.kind === 'work' && (
-                                        <input inputMode="numeric" aria-label={`Partly done: ${l.label}`} placeholder="part"
+                                        <input inputMode="numeric" aria-label={`Partly done: ${l.label}`} title="Partly done: type how many packs were done, then Enter" placeholder="part"
                                           className="h-6 w-14 rounded-md border border-line bg-surface-solid px-1 text-right font-mono text-[11px] text-ink"
                                           value={typed[l.key] ?? (l.done != null && l.done > 0 && (l.done < l.planned || l.planned === 0) ? String(l.done) : '')}
                                           onChange={e => setTyped(t => ({ ...t, [l.key]: e.target.value }))}
@@ -281,7 +282,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                                           onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
                                       )}
                                       <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done === 0 : false) ? 'border-bad bg-bad text-white' : 'bg-surface-solid text-ink-soft hover:border-bad'}`}
-                                        disabled={busy === l.key} aria-label={`Not done: ${l.label}`} title="Not done"
+                                        disabled={busy === l.key} aria-label={`Not done: ${l.label}`} title={l.kind === 'work' ? 'Not done: count it as 0' : 'Mark the task not done'}
                                         onClick={() => void (l.kind === 'work' ? setWork(l, 0) : run(l.key, () => onTaskDone(l.id, false)))}>✗</button>
                                     </div>
                                   )}
@@ -305,7 +306,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                                   {d <= data.today ? ` · ${open ? `${open} not counted` : 'all counted'}` : ''}
                                 </span>
                                 {d <= data.today && open > 0 && (
-                                  <button type="button" className={`${btn} px-2 py-0.5 text-[10px] print:hidden`} disabled={busy === `${id}|${d}`} onClick={() => void allAsPlanned(id, d)}>✓ all</button>
+                                  <button type="button" className={`${btn} px-2 py-0.5 text-[10px] print:hidden`} title={`Everything ${who(id)} has not counted on ${fmtDayMonth(d)}: lines done as planned, tasks done`} disabled={busy === `${id}|${d}`} onClick={() => void allAsPlanned(id, d)}>✓ all</button>
                                 )}
                               </div>
                             )}
