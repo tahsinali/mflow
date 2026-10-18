@@ -102,12 +102,17 @@ export async function recognizeDispatchFromGrn(
   // pricing, and dispatchedForPo off the tag — the same path the manual backfill proved out.
   const doc = {
     orgId, clientGstin, clientName: (draft.get('clientName') as string) ?? null,
-    poNumbers: [poNumber], challanNo: externalInvoiceNo, externalInvoiceNo,
+    poNumbers: [poNumber], challanNo: externalInvoiceNo, externalInvoiceNo, grnDispatchRef: REF(poNumber),
     gstMode: mode, status: 'dispatched', lines,
     dispatchedBy: uid, dispatchedAt, createdBy: uid, isTest: !!gr.isTest,
     createdAt: dispatchedAt, updatedAt: new Date(),
   }
-  const ins = await Challan.collection.insertOne(doc as any)
+  // The unique {orgId, grnDispatchRef} index makes this the race-proof guard: a concurrent second recognition for
+  // the same PO fails here, before any receivable is booked.
+  await Challan.createIndexes()
+  let ins
+  try { ins = await Challan.collection.insertOne(doc as any) }
+  catch (e: any) { if (e?.code === 11000) return { ok: false, error: 'already_recognised' }; throw e }
   const challanId = ins.insertedId
 
   try { await upsertReceivableForChallan(orgId, { ...doc, _id: challanId }) } catch (e) { console.error('[grn-dispatch ar]', e) }

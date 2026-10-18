@@ -268,7 +268,7 @@ export async function processInboundGrn(
           uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
           fileHash, fileUrl: null, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedLines: parsed.lines,
           source: 'inbound_email', sourceEmailFrom: extractEmail(evt.from), sourceEmailId: evt.emailId,
-        })
+        }, false, { autoDispatch: true })
         if (!r.ok) {
           // A re-forward of an already-filed GRN (same numbers, different bytes) — skip quietly, don't double-count.
           if (r.error === 'duplicate_content') return { status: 'skipped', reason: 'duplicate_content' }

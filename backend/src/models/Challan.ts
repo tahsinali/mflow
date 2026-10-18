@@ -42,6 +42,7 @@ const ChallanSchema = new mongoose.Schema({
   invoiceNo: String,   // assigned at dispatch
   ewayBillNo: String,        // external e-way bill number (generated outside MFlow; legally required >Rs.50k)
   externalInvoiceNo: String, // optional external/accounting invoice number for this consignment
+  grnDispatchRef: String,    // set only on a dispatch recorded from a GRN (GRNDISP-<PO>) — unique, see the index below
   // Where externalInvoiceNo came from: keyed at dispatch, or read off the client's GRN copy later (filling a
   // blank / GRNDISP-* placeholder, or a human confirming the GRN's number on the B2B Billing register), or
   // typed in on the Credit Notes screen to fill a placeholder the debit note's original invoice sat on.
@@ -107,6 +108,10 @@ ChallanSchema.index({ orgId: 1, poNumbers: 1 })
 // (dispatchAttribution's rule, and the purge's Challan scoping). Unindexed this was the slowest
 // branch of the grn-overview priced-lines query — 421ms of its 462ms.
 ChallanSchema.index({ orgId: 1, 'lines.jobId': 1 })
+
+// One GRN-recorded dispatch per PO, enforced by the database: two GRNs filed for the same PO at the same moment
+// both pass grnDispatchRecognition's "nothing dispatched yet" check, and only this stops the second booking.
+ChallanSchema.index({ orgId: 1, grnDispatchRef: 1 }, { unique: true, partialFilterExpression: { grnDispatchRef: { $type: 'string' } } })
 
 // The statuses that mean a challan HAS physically shipped: 'dispatched' plus the post-GRN states
 // 'reconciled'/'discrepancy' (a GRN upload flips a dispatched challan to one of these, but the goods

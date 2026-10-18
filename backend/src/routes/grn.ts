@@ -145,7 +145,7 @@ router.post('/commit', requireAuth, async (req, res) => {
         fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null,
         parsedInvoiceNos: cached.parsedInvoiceNos ?? [],
         parsedLines: cached.parsedLines ?? [],
-      }, it?.confirmDuplicate === true)   // operator ticked "add anyway" past the content-dup warning
+      }, it?.confirmDuplicate === true, { autoDispatch: true })   // operator ticked "add anyway" past the content-dup warning
       if (r.ok) {
         // Also file it for B2B Billing. Non-fatal: the PO commit already succeeded; the backfill re-runs it.
         try {

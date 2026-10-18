@@ -107,6 +107,7 @@ export function grnContentSig(lines: { clientSku: string; receivedQty: number; d
 // allowDuplicateContent overrides the content-dedup guard (a human confirming a genuine identical reship).
 export async function commitGrn(
   orgId: string, poNumber: string, clientGstin: string, entry: GrnCommitEntry, allowDuplicateContent = false,
+  opts: { autoDispatch?: boolean } = {},
 ): Promise<{ ok: boolean; error?: string; receiptId?: string; autoDispatch?: AutoDispatch }> {
   // Org-wide dedup: reject if this exact file was already committed to ANY PO, not just this one — the
   // resolve preview flags it too, this is the authoritative server-side guard (also covers a mis-picked PO).
@@ -140,6 +141,9 @@ export async function commitGrn(
   await recomputeAndSave(doc, orgId, poNumber, clientGstin)
   // No dispatch on record for this PO → record it from the PO's order lines (see autoRecordDispatchFromGrn).
   // Loaded lazily: grnDispatchRecognition imports this module.
+  // Opt-in: only a GRN actually arriving (email or the GRN upload page) does this — never a migration or backfill
+  // re-filing old GRNs.
+  if (!opts.autoDispatch) return { ok: true, receiptId: String(doc._id) }
   const { autoRecordDispatchFromGrn } = await import('./grnDispatchRecognition')
   const autoDispatch = await autoRecordDispatchFromGrn(orgId, poNumber, clientGstin)
   return { ok: true, receiptId: String(doc._id), autoDispatch }
