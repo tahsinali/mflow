@@ -284,14 +284,15 @@ function RhythmTab({ data, run, showNow }: { data: SetupResponse; run: Run; show
         </div>
       )}
       <p className="text-xs text-ink-faint">Click a slot to select it (Shift / Cmd-click for more) · double-click or Enter to edit · <b>drag</b> a slot to another day (hold <b>Option/Alt</b> to copy) · <b>Ctrl/Cmd+C</b> to copy or <b>Ctrl/Cmd+X</b> to cut, click a day, <b>Ctrl/Cmd+V</b> to paste · <b>Delete</b> removes · <b>Ctrl/Cmd+Z</b> undoes.</p>
-      <div className="overflow-x-auto rounded-2xl border border-line bg-surface p-3 backdrop-blur-lg">
+      {/* Scrolls inside its own box (fit to the window) so the day names stay pinned at its top (Tahsin 2026-10-18). */}
+      <div className="max-h-[calc(100vh-120px)] overflow-auto rounded-2xl border border-line bg-surface-solid px-3 pb-3">
         {/* One band per team, then All families, Routine and each person's hours — a labelled divider across the
             whole week, so a band's slots line up from Monday to Sunday (Tahsin 2026-10-18). Click a day's empty
             space (or its name) to pick it for a paste. */}
         <div className="grid min-w-[1050px] grid-cols-7 gap-x-2">
           {DAY_ORDER.map(wd => (
             <h3 key={wd} data-day="1" onClick={() => { setTarget(wd); setSelected(new Set()) }} {...dropZone(wd)}
-              className={`cursor-pointer rounded-t-xl border-b border-line pb-1 pt-1 text-center font-display text-sm font-bold ${dropDay === wd ? 'bg-accent-soft' : target === wd ? 'bg-accent-soft/40' : ''}`}>{WEEKDAY[wd]}</h3>
+              className={`sticky top-0 z-20 cursor-pointer border-b border-line pb-1.5 pt-3 text-center font-display text-sm font-bold ${dropDay === wd ? 'bg-accent-soft' : target === wd ? 'bg-accent-soft' : 'bg-surface-solid'}`}>{WEEKDAY[wd]}</h3>
           ))}
           {(() => {
             // Each band splits into one row per step (Stickering … Filling/Casing), so a step sits on one line from Monday
