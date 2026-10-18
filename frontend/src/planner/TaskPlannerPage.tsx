@@ -7,7 +7,7 @@ import CellEditor from './CellEditor'
 import SelectionBar from './SelectionBar'
 import CopyWeek from './CopyWeek'
 import DaySheet from './DaySheet'
-import WeekBoard, { type DoneEntry } from './WeekBoard'
+import WeekBoard, { type DoneEntry, type Line } from './WeekBoard'
 import type { TaskAdd, WorkAdd } from './AddForPerson'
 import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
@@ -15,7 +15,7 @@ import TaskEditor from './TaskEditor'
 import { STEPS, STEP_LABEL, WEEKDAY, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
-import { byFamily, cellOf, errorText, gridRows, hasWork, narrowToStep, parseCellKey, stepTotals, visibleProducts, withPatches, type Filter, type LocalPatch, type StepFilter } from './view'
+import { byFamily, cellKey, cellOf, errorText, gridRows, hasWork, narrowToStep, parseCellKey, stepTotals, visibleProducts, withPatches, type Filter, type LocalPatch, type StepFilter } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import { readPersisted, usePersisted, usePersistedSet, writePersisted } from './persist'
 import './planner.css'
@@ -414,6 +414,26 @@ export default function TaskPlannerPage() {
       await reload()
     } catch (e) { setErr(errorText(e)); void reload() }
   }
+  // Duty roster Paste: the copied line or task on another person's day. The crew comes along when pasted on
+  // one of its own people (Mithun's FFS line onto Mithun's Tuesday brings Navratan); anyone else gets it alone.
+  // A product line that day already planned keeps its target — the people join it; never a silent overwrite.
+  const pasteLine = async (l: Line, person: string, date: string) => {
+    if (!data) return
+    const people = l.people.includes(person) ? l.people : [person]
+    if (l.kind !== 'work') {
+      try {
+        await queueSave(() => apiPost('/planner/tasks', { date, task: l.label, assignees: people, hours: l.hours }))
+        say(`Pasted on ${fmtDayMonth(date)}`)
+        await reload()
+      } catch (e) { setErr(errorText(e)) }
+      return
+    }
+    const row = data.products.find(r => r.ourSku === l.ourSku)
+    const c = row && cellOf(row, l.step, date)
+    const assignees = [...new Set([...(c?.assignees ?? []), ...people])]
+    saveCell({ plannedUnits: c?.plannedUnits || l.planned, doneUnits: c?.doneUnits ?? null, assignees }, cellKey(l.ourSku, l.step, date))
+    if (c?.plannedUnits) say(`Already planned ${c.plannedUnits.toLocaleString('en-IN')} on ${fmtDayMonth(date)} — kept; ${people.length > 1 ? 'they join' : 'joined'}`, true)
+  }
   // Duty roster "Needs someone": give an unassigned line or task to one person.
   const giveTo = async (line: { key: string } | { taskId: string }, person: string) => {
     if (!data) return
@@ -557,7 +577,7 @@ export default function TaskPlannerPage() {
       )}
 
       {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onAddWork={addWork} onAddTask={addTask}
-        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} />}
+        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d) => void pasteLine(l, p, d)} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} />}
 

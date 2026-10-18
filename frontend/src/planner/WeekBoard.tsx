@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { STEP_LABEL, type PlannerResponse, type PlanTask, type Step } from './types'
 import { fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
 import { fmtHours, personName } from './view'
@@ -11,12 +11,13 @@ import AddForPerson, { type TaskAdd, type WorkAdd } from './AddForPerson'
 // change on either updates both, and the plan grid's actual (it is the same PlanCell).
 //   ✓ = done as planned · a number = partly done · ✗ = not done. Today and earlier only.
 // + Add on a person's day records what they say they did (packs, planned or not) or adds a task.
+// Copy on a card, then Paste on any day from today: the same line or task for that person (Tahsin 2026-10-18).
 export interface DoneEntry { ourSku: string; step: Step; date: string; doneUnits: number }
-type Line =
+export type Line =
   | { kind: 'work'; key: string; ourSku: string; step: Step; date: string; label: string; planned: number; done: number | null; people: string[]; hours: number }
   | { kind: 'routine' | 'order'; key: string; id: string; date: string; label: string; done: boolean; people: string[]; hours: number }
 
-export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask, onGiveTo }: {
+export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask, onGiveTo, onPaste }: {
   data: PlannerResponse
   onDone: (entries: DoneEntry[]) => Promise<void>
   onTaskDone: (id: string, done: boolean) => Promise<void>
@@ -26,6 +27,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   onOpenCell: (key: string, rect: DOMRect) => void
   onOpenTask: (date: string, task: PlanTask) => void
   onGiveTo: (line: { key: string } | { taskId: string }, person: string) => void
+  onPaste: (line: Line, person: string, date: string) => void
 }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const who = (u: string) => personName(u, names)
@@ -33,6 +35,19 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   const [typed, setTyped] = useState<Record<string, string>>({})
   const [search, setSearch] = usePersisted('rosterSearch', '')
   const [adding, setAdding] = useState<{ person: string; date: string } | null>(null)
+  // The copied line or task. It stays until cleared, so one copy can be pasted on several days.
+  const [clip, setClip] = useState<Line | null>(null)
+  useEffect(() => {
+    if (!clip) return
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setClip(null) }
+    document.addEventListener('keydown', k)
+    return () => document.removeEventListener('keydown', k)
+  }, [clip])
+  const pasteHere = (id: string, d: string) => !!clip && d >= data.today && !(clip.date === d && clip.people.includes(id))
+  const pasteBtn = (id: string, d: string) => pasteHere(id, d) && (
+    <button type="button" className="self-start rounded-md border border-dashed border-accent px-1.5 py-0.5 text-[10px] font-bold text-accent-ink hover:bg-accent-soft print:hidden"
+      title={`Paste ${clip!.label} for ${who(id)} on ${fmtDayMonth(d)}`} onClick={() => onPaste(clip!, id, d)}>Paste</button>
+  )
 
   const lines = useMemo(() => {
     const out: Line[] = []
@@ -99,6 +114,12 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
           <b>✗</b> not done. A line two people share is one target and one count, on both cards. Everything here is the plan grid’s
           too. Printed, this is the wall chart.
         </p>
+        {clip && (
+          <div className="flex items-center gap-2 rounded-xl border border-accent bg-accent-soft px-3 py-1.5 text-xs text-accent-ink">
+            <span>Copied <b>{clip.label}</b>{clip.kind === 'work' && clip.planned > 0 ? ` · ${clip.planned.toLocaleString('en-IN')}` : ''} — click <b>Paste</b> on a day</span>
+            <button type="button" className="font-bold hover:underline" onClick={() => setClip(null)}>Done</button>
+          </div>
+        )}
         <div className="flex items-center gap-2">
           <input type="search" aria-label="Find a person" placeholder="Find a person…" value={search}
             onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setSearch('') }}
@@ -165,6 +186,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                         {off ? (
                           <div className="flex items-center justify-between gap-1">
                             <span>Off</span>
+                            {pasteBtn(id, d)}
                             <button type="button" className="text-[10px] font-bold text-accent-ink hover:underline print:hidden" onClick={() => setAdding({ person: id, date: d })}>+ Add</button>
                           </div>
                         ) : (
@@ -185,6 +207,8 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                                       : <><b className="font-mono"> {(l.done ?? 0).toLocaleString('en-IN')}</b> <span className="text-[10px] text-ink-faint">not planned</span></>)}
                                   </div>
                                   {others.length > 0 && <div className="text-[10px] text-accent-ink print:text-black">↔ with {others.map(who).join(', ')}{l.kind === 'work' ? ' · one count' : ''}</div>}
+                                  <button type="button" className={`text-[10px] font-bold hover:underline print:hidden ${clip?.key === l.key ? 'text-accent-ink' : 'text-ink-faint'}`}
+                                    onClick={() => setClip(clip?.key === l.key ? null : l)}>{clip?.key === l.key ? 'Copied ✓' : 'Copy'}</button>
                                   {past && (
                                     <div className="mt-1 flex items-center gap-1 print:hidden">
                                       {!(l.kind === 'work' && l.planned === 0) && <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
@@ -227,6 +251,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                                 )}
                               </div>
                             )}
+                            {pasteBtn(id, d)}
                             {!ls.length && data.hours.people.some(p => p.id === id) && <span className="text-[10px] text-ink-faint print:hidden">{fmtHours(capOf(id, d))} h free</span>}
                             <button type="button" className="self-start text-[10px] font-bold text-accent-ink hover:underline print:hidden" onClick={() => setAdding({ person: id, date: d })}>+ Add</button>
                           </div>
