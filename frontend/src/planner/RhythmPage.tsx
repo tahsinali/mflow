@@ -233,8 +233,8 @@ function RhythmTab({ data, run, showNow }: { data: SetupResponse; run: Run; show
     // the week and an idle person shows as free time (Tahsin 2026-10-18).
     return everyone.map(p => [p, by.get(p) ?? 0] as [string, number])
   }
-  const everyone = useMemo(() => [...new Set([...data.people.map(p => p.userId), ...data.rhythm.flatMap(s => s.assignees)])]
-    .sort((a, b) => personName(a, names).localeCompare(personName(b, names))), [data.people, data.rhythm, names])
+  const everyone = [...new Set([...data.people.map(p => p.userId), ...data.rhythm.flatMap(s => s.assignees)])]
+    .sort((a, b) => personName(a, names).localeCompare(personName(b, names)))
   // A render function, not a component: a component defined in here would be a new type every render, so the
   // first click (which selects) would replace the element and the second click could never make a double-click.
   const slotButton = (s: RhythmSlot) => {
