@@ -23,6 +23,8 @@ describe('client fixed PO dates', () => {
     expect(poDatePlusDays(3, '2026-10-13', created)).toEqual({ date: new Date('2026-10-16T07:30:00.000Z'), days: 3, basis: 'po_pdf' })
     expect(poDatePlusDays(7, '2025-10-13', created).basis).toBe('mflow_created')   // a misread year
     expect(poDatePlusDays(7, '2026-10-20', created).basis).toBe('mflow_created')   // after it reached us
+    // An old PO forwarded a month late keeps its own date — its target is already past, not a fresh week out.
+    expect(poDatePlusDays(6, '2026-09-13', created)).toEqual({ date: new Date('2026-09-19T07:30:00.000Z'), days: 6, basis: 'po_pdf' })
   })
 
   it('a manual draft for a client with N set gets both dates (from MFlow’s day); a client without N gets none', async () => {

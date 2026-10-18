@@ -17,8 +17,11 @@ export type PoDateBasis = 'po_pdf' | 'mflow_created'
 export interface FixedPoDate { date: Date; days: number; basis: PoDateBasis }
 
 const DAY_MS = 24 * 60 * 60 * 1000
-// A PO printed more than this before it reached MFlow (or after) is a misread, not a real PO date.
-const MAX_PO_DATE_LAG_DAYS = 30
+// A PO printed more than this before it reached MFlow (or after) is a misread, not a real PO date. Wide on
+// purpose: an old PO forwarded late is real (FirstClub POs of 13 Sep reached MFlow on 15 Oct) and must keep
+// its own date — falling back to MFlow's day made it look like fresh demand in the planner. A misread year is
+// ~365 days off, so it is still caught.
+const MAX_PO_DATE_LAG_DAYS = 180
 
 /** Pure: (the PO PDF's date, else the IST day the order was created in MFlow) + days, at 1:00 PM IST. */
 export function poDatePlusDays(days: number, poDate: string | null | undefined, createdAt: Date): FixedPoDate {
