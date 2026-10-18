@@ -272,6 +272,7 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
       draftId: h.draftId,
       clientShortName: shortNameByGstin.get(h.clientGstin) ?? null,
       poStatus: h.status, closeReason: h.closeReason,
+      poState: h.poState, poStateNote: h.poStateNote,
       dispatchedValue: h.dispatchedValue,
       receivedValue: h.receivedValue,                 // null when no GRN
       variance,

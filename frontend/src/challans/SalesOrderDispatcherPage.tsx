@@ -15,11 +15,13 @@ import OpenPosView from './OpenPosView'
 
 // ── Dispatcher — every PO, dispatch/GRN state, and close-out in one table ────────────────────
 type GrnStatus = 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled'
+type PoState = 'open' | 'open_late' | 'open_expired' | 'closed_full' | 'closed_short'
 interface Triple { units: number; kg: number; value: number }   // same metric in Units / Kg / ₹
 interface OverviewRow {
   poNumber: string; clientGstin: string; clientName: string | null; clientShortName: string | null
   draftId: string
   poStatus: 'open' | 'closed'; closeReason: string | null
+  poState: PoState; poStateNote: string | null
   dispatchedValue: number; receivedValue: number | null; variance: number
   grnStatus: GrnStatus; grnReceiptId: string | null; grnCount: number; grnReceivedAt: string | null
   demand: Triple; dispatched: Triple; accepted: Triple; damaged: Triple; rejected: Triple
@@ -41,8 +43,18 @@ const grnBadge: Record<GrnStatus, { tone: BadgeTone; label: string }> = {
   discrepancy: { tone: 'bad', label: 'discrepancy' },
   reconciled: { tone: 'good', label: 'reconciled' },
 }
+// Open: before target / past target, still valid / past expiry (out of the plan, waiting to be closed).
+// Closed: everything shipped / closed with a balance never shipped — the hover says how and when.
+const poStateBadge: Record<PoState, { tone: BadgeTone; label: string; hint: string }> = {
+  open: { tone: 'neutral', label: 'open', hint: 'Open — not yet at its dispatch target' },
+  open_late: { tone: 'warn', label: 'open · late', hint: 'Open — past its dispatch target, not yet expired; still counted in the plan' },
+  open_expired: { tone: 'bad', label: 'open · expired', hint: 'Open — past expiry, out of the plan; close it on Open POs if it is done' },
+  closed_full: { tone: 'good', label: 'closed · fully shipped', hint: '' },
+  closed_short: { tone: 'neutral', label: 'closed · short', hint: '' },
+}
+const PO_STATE_ORDER: Record<PoState, number> = { open: 0, open_late: 1, open_expired: 2, closed_short: 3, closed_full: 4 }
 type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance' | 'poReceivedAt' | 'mlotTotal' | 'fillRate'
-  | 'poNumber' | 'clientName' | 'grnStatus' | 'rejected' | 'dispatchTargetDate'
+  | 'poNumber' | 'clientName' | 'grnStatus' | 'rejected' | 'dispatchTargetDate' | 'poState'
 const GRN_STATUS_ORDER: Record<GrnStatus, number> = { awaiting_dispatch: 0, awaiting_grn: 1, discrepancy: 2, reconciled: 3 }
 type Basis = 'units' | 'kg' | 'value'
 type Win = 'today' | 'yesterday' | 'tomorrow' | 'custom'
@@ -345,6 +357,7 @@ export default function SalesOrderDispatcherPage() {
         if (sortKey === 'poNumber') return dir * a.poNumber.localeCompare(b.poNumber)
         if (sortKey === 'clientName') return dir * (a.clientShortName ?? a.clientName ?? a.clientGstin).localeCompare(b.clientShortName ?? b.clientName ?? b.clientGstin)
         if (sortKey === 'grnStatus') return dir * (GRN_STATUS_ORDER[a.grnStatus] - GRN_STATUS_ORDER[b.grnStatus])
+        if (sortKey === 'poState') return dir * (PO_STATE_ORDER[a.poState] - PO_STATE_ORDER[b.poState])
         return dir * (num(a[sortKey] as number | null) - num(b[sortKey] as number | null))
       })
   }, [scoped, sortKey, sortDir, basis])
@@ -556,6 +569,7 @@ export default function SalesOrderDispatcherPage() {
             <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('clientName')}>Client{sortArrow('clientName')}</th>
             <th className={thNum} onClick={() => sortBy('poReceivedAt')} title="When this PO was entered into MFlow.">PO Received{sortArrow('poReceivedAt')}</th>
             <th className={thNum} onClick={() => sortBy('dispatchTargetDate')} title="When this PO is due to ship.">Dispatch Target{sortArrow('dispatchTargetDate')}</th>
+            <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('poState')} title="Is the PO still open, and if closed, did everything ship?">PO status{sortArrow('poState')}</th>
             <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('grnStatus')}>GRN{sortArrow('grnStatus')}</th>
             <th className={`${th} text-right`} title="What the client ordered on this PO">Ordered</th>
             <th className={thNum} onClick={() => sortBy('dispatchedValue')}>Dispatched{sortArrow('dispatchedValue')}</th>
@@ -628,6 +642,9 @@ export default function SalesOrderDispatcherPage() {
                   </td>
                   <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.poReceivedAt)}</td>
                   <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.dispatchTargetDate)}</td>
+                  <td className={`${td} whitespace-nowrap`} title={r.poStateNote ?? poStateBadge[r.poState].hint}>
+                    <Badge tone={poStateBadge[r.poState].tone}>{poStateBadge[r.poState].label}</Badge>
+                  </td>
                   <td className={td}>
                     <Badge tone={grnBadge[r.grnStatus].tone}>{grnBadge[r.grnStatus].label}</Badge>
                     {r.grnCount > 1 && <span className="text-[11px] text-ink-faint ml-1">×{r.grnCount}</span>}
@@ -669,8 +686,8 @@ export default function SalesOrderDispatcherPage() {
                 {isOpen && r.grnReceiptId && (
                   <tr>
                     <td></td>
-                    {/* 14 columns; one is taken by the empty cell above, so the expansion spans 13. */}
-                    <td colSpan={13} className="px-3 py-1">
+                    {/* 15 columns; one is taken by the empty cell above, so the expansion spans 14. */}
+                    <td colSpan={14} className="px-3 py-1">
                       {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
                         ? <span className="text-sm text-ink-faint">Loading…</span>
                         : (details[r.grnReceiptId] as Detail).grns.length === 0
@@ -755,8 +772,8 @@ export default function SalesOrderDispatcherPage() {
               </Fragment>
               )
             })}
-            {loaded && visible.length === 0 && <tr><td colSpan={14} className="px-3 py-3 text-sm text-ink-faint">No POs match the current filters.</td></tr>}
-            {!loaded && <tr><td colSpan={14} className="px-3 py-3 text-sm text-ink-faint">Loading…</td></tr>}
+            {loaded && visible.length === 0 && <tr><td colSpan={15} className="px-3 py-3 text-sm text-ink-faint">No POs match the current filters.</td></tr>}
+            {!loaded && <tr><td colSpan={15} className="px-3 py-3 text-sm text-ink-faint">Loading…</td></tr>}
           </tbody>
         </table>
       </div>

@@ -24,6 +24,34 @@ export interface DispatchHistoryRow {
   dispatchTargetDate: string; dispatchedAt: string | null
   dispatchDays: string[]   // every IST calendar day this PO shipped on — the frontend's day filter matches any of them
   challanIds: string[]
+  // What the Dispatcher's PO column shows. Open POs split by today's date against the target and expiry;
+  // closed POs by shipped vs ordered units. closeReason above is NOT used for this: it reads
+  // 'all_dispatched' on every close-out ever written, including POs closed with nothing shipped.
+  poState: PoState; poStateNote: string | null
+}
+
+export type PoState = 'open' | 'open_late' | 'open_expired' | 'closed_full' | 'closed_short'
+
+// Open: on time / past target but still valid / past expiry. Days are IST calendar days.
+export function openPoState(targetIso: string, expiryIso: string | null, now: Date = new Date()): PoState {
+  const today = istDay(now.getTime())
+  const target = istDay(Date.parse(targetIso))
+  const expiry = expiryIso ? istDay(Date.parse(expiryIso)) : target
+  if (target >= today) return 'open'
+  return expiry >= today ? 'open_late' : 'open_expired'
+}
+
+// Closed: fully shipped, or closed with a balance never shipped — and how/when it was closed, for the hover.
+function closedPoState(snap: any): { poState: PoState; poStateNote: string } {
+  const ordered = Number(snap.orderedUnits) || 0, shipped = Number(snap.dispatchedUnits) || 0
+  const full = ordered > 0 && shipped >= ordered
+  const how = snap.closedBy === 'system' ? 'automatically' : snap.closedBy ? 'by hand' : null
+  const parts = [
+    `Closed ${snap.closedAt ? new Date(snap.closedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }) : ''}${how ? ` ${how}` : ''}`.trim(),
+    snap.closeNote ? String(snap.closeNote) : null,
+    `${shipped.toLocaleString('en-IN')} of ${ordered.toLocaleString('en-IN')} units shipped`,
+  ].filter(Boolean)
+  return { poState: full ? 'closed_full' : 'closed_short', poStateNote: parts.join(' · ') }
 }
 
 // A dispatch timestamp (ms) → its IST calendar day (YYYY-MM-DD). IST is a fixed +5:30 offset, so a
@@ -86,7 +114,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   // drafts costs well under a second. memberPosFromDraft degrades gracefully with lines absent (an empty
   // loop → orderedValue 0), so this pass gets every PO's identity + target date cheaply; the real ordered
   // value is fetched below for only the POs that actually end up relevant to this call.
-  const LIGHT_DRAFT_FIELDS = 'sourcePos.poNumber sourcePos.clientGstin poNumber clientGstin clientName dispatchTargetDate createdAt status'
+  const LIGHT_DRAFT_FIELDS = 'sourcePos.poNumber sourcePos.clientGstin poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status'
   const draftQuery: Record<string, unknown> = { orgId, status: { $ne: 'discarded' } }
   if (opts?.clientName) draftQuery.clientName = opts.clientName
 
@@ -115,14 +143,15 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
 
   // Dedupe member POs (first draft wins), remembering the PO's target date. orderedValue is a 0
   // placeholder here (lines wasn't fetched) — filled in for real below, for whichever POs are relevant.
-  const members = new Map<string, { poNumber: string; clientGstin: string; clientName: string | null; draftId: string; orderedValue: number; targetDate: Date; receivedAt: Date; draftStatus: string }>()
+  const members = new Map<string, { poNumber: string; clientGstin: string; clientName: string | null; draftId: string; orderedValue: number; targetDate: Date; expiryDate: Date | null; receivedAt: Date; draftStatus: string }>()
   for (const d of drafts) {
     const targetDate = (d.dispatchTargetDate as Date) ?? (d.createdAt as Date)
     const receivedAt = d.createdAt as Date
+    const expiryDate = (d.get('poExpiryDate') as Date | null) ?? null
     const draftStatus = d.get('status') as string
     for (const m of memberPosFromDraft(d as any)) {
       const k = key(m.poNumber, m.clientGstin)
-      if (!members.has(k)) members.set(k, { poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (d.clientName as string) ?? null, draftId: String(d._id), orderedValue: m.orderedValue, targetDate, receivedAt, draftStatus })
+      if (!members.has(k)) members.set(k, { poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (d.clientName as string) ?? null, draftId: String(d._id), orderedValue: m.orderedValue, targetDate, expiryDate, receivedAt, draftStatus })
     }
   }
 
@@ -179,6 +208,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         grnUploaded: (snap.receivedValue as number | null) != null,
         dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],
         challanIds: ((snap.challanIds as any[]) ?? []).map(String),
+        ...closedPoState(snap),
       }
     }
     // Skip the expensive live-dispatch lookup for a PO that isRelevant() already says can't appear in a
@@ -209,6 +239,10 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
       mlotTotal, mlotProvisional, grnUploaded: d.receivedValue != null,
       dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],
       challanIds: d.challanIds,
+      ...(closed
+        // A legacy close with no snapshot: no unit counts survive, so compare value.
+        ? { poState: (d.value >= m.orderedValue && m.orderedValue > 0 ? 'closed_full' : 'closed_short') as PoState, poStateNote: 'Closed before close records were kept' }
+        : { poState: openPoState(targetDate, m.expiryDate ? new Date(m.expiryDate).toISOString() : null), poStateNote: null }),
     }
   }))
   const rows: DispatchHistoryRow[] = rawRows.filter((r): r is DispatchHistoryRow => r != null)
