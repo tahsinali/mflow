@@ -179,10 +179,11 @@ export default function TaskPlannerPage() {
   }
 
   // The editor closes at once and the cell shows the new value; the save runs behind. A refused save
-  // puts the server's plan back and says why.
-  const saveCell = (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }) => {
-    if (!editing || !data) return
-    const at = parseCellKey(editing.key)
+  // puts the server's plan back and says why. key: a cell other than the open editor's (the duty roster's
+  // "Give to…" saves through here too, so it gets the same undo and dispatch rules).
+  const saveCell = (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }, key = editing?.key) => {
+    if (!key || !data) return
+    const at = parseCellKey(key)
     const row = data.products.find(r => r.ourSku === at.ourSku)
     const c = row && cellOf(row, at.step, at.date)
     // A dispatch planned where there was none brings its prep the day before (prepForDispatch); a filling planned
@@ -400,6 +401,21 @@ export default function TaskPlannerPage() {
       await reload()
     } catch (e) { setErr(errorText(e)) }
   }
+  // Duty roster "Needs someone": give an unassigned line or task to one person.
+  const giveTo = async (line: { key: string } | { taskId: string }, person: string) => {
+    if (!data) return
+    if ('taskId' in line) {
+      const t = data.tasks.find(x => x.id === line.taskId)
+      if (!t) return
+      try { await queueSave(() => apiPut(`/planner/tasks/${t.id}`, { task: t.task, assignees: [person], hours: t.hours, done: t.done })); await reload() } catch (e) { setErr(errorText(e)) }
+      return
+    }
+    const at = parseCellKey(line.key)
+    const row = data.products.find(r => r.ourSku === at.ourSku)
+    const c = row && cellOf(row, at.step, at.date)
+    if (!c) return
+    saveCell({ plannedUnits: c.plannedUnits, doneUnits: c.doneUnits, assignees: [...new Set([...c.assignees, person])] }, line.key)
+  }
   const deleteTask = async (id: string) => {
     setTaskEdit(null)
     try { await apiDelete(`/planner/tasks/${id}`); await reload() } catch (e) { setErr(errorText(e)) }
@@ -528,7 +544,7 @@ export default function TaskPlannerPage() {
       )}
 
       {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onAddWork={addWork} onAddTask={addTask}
-        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} />}
+        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} />}
 

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { STEP_LABEL, type PlannerResponse, type PlanTask, type Step } from './types'
 import { fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
 import { fmtHours, personName } from './view'
-import { btn, btnPrimary } from './ui'
+import { btn, btnPrimary, withPack } from './ui'
 import { usePersisted } from './persist'
 import AddForPerson, { type TaskAdd, type WorkAdd } from './AddForPerson'
 
@@ -16,7 +16,7 @@ type Line =
   | { kind: 'work'; key: string; ourSku: string; step: Step; date: string; label: string; planned: number; done: number | null; people: string[]; hours: number }
   | { kind: 'routine' | 'order'; key: string; id: string; date: string; label: string; done: boolean; people: string[]; hours: number }
 
-export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask }: {
+export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask, onGiveTo }: {
   data: PlannerResponse
   onDone: (entries: DoneEntry[]) => Promise<void>
   onTaskDone: (id: string, done: boolean) => Promise<void>
@@ -25,6 +25,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   // A card opens the same editor as the plan grid: target, count, people (Tahsin 2026-10-18).
   onOpenCell: (key: string, rect: DOMRect) => void
   onOpenTask: (date: string, task: PlanTask) => void
+  onGiveTo: (line: { key: string } | { taskId: string }, person: string) => void
 }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const who = (u: string) => personName(u, names)
@@ -37,11 +38,24 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     const out: Line[] = []
     for (const r of data.products) for (const s of r.steps) if (s.on) for (const c of s.cells)
       if ((c.plannedUnits > 0 || (c.doneUnits ?? 0) > 0) && c.assignees.length)
-        out.push({ kind: 'work', key: `${r.ourSku}|${s.step}|${c.date}`, ourSku: r.ourSku, step: s.step, date: c.date, label: `${STEP_LABEL[s.step]} · ${r.displayName}`, planned: c.plannedUnits, done: c.doneUnits, people: c.assignees, hours: c.hours ?? 0 })
+        out.push({ kind: 'work', key: `${r.ourSku}|${s.step}|${c.date}`, ourSku: r.ourSku, step: s.step, date: c.date, label: `${STEP_LABEL[s.step]} · ${withPack(r.displayName, r.packSizeGrams)}`, planned: c.plannedUnits, done: c.doneUnits, people: c.assignees, hours: c.hours ?? 0 })
     for (const t of data.tasks) if (t.assignees.length)
       out.push({ kind: t.kind, key: t.id, id: t.id, date: t.date, label: t.task, done: t.done, people: t.assignees, hours: t.hours })
     return out
   }, [data])
+  // Needs someone: planned work with nobody on it, today on — a manager plans by person, so work that is
+  // on the grid but on no one's card has to show here (Tahsin 2026-10-18). Dispatch of a product in a family
+  // is left out: the family's routine dispatch task covers it, as on the grid (never 'short' there either).
+  const unassigned = useMemo(() => {
+    const famIds = new Set(data.families.map(f => f.id))
+    const out: { key: string; date: string; label: string; planned: number; taskId?: string }[] = []
+    for (const r of data.products) for (const s of r.steps) if (s.on && !(s.step === 'dispatch' && r.familyId && famIds.has(r.familyId)))
+      for (const c of s.cells) if (c.date >= data.today && c.plannedUnits > 0 && !c.assignees.length)
+        out.push({ key: `${r.ourSku}|${s.step}|${c.date}`, date: c.date, label: `${STEP_LABEL[s.step]} · ${withPack(r.displayName, r.packSizeGrams)}`, planned: c.plannedUnits })
+    for (const t of data.tasks) if (t.date >= data.today && !t.assignees.length) out.push({ key: t.id, taskId: t.id, date: t.date, label: t.task, planned: 0 })
+    return out
+  }, [data])
+  const everyone = [...data.people.map(p => p.userId), ...data.guests].sort((a, b) => who(a).localeCompare(who(b)))
   const of = (person: string, d: string) => lines.filter(l => l.date === d && l.people.includes(person))
   const busyPeople = new Set(lines.flatMap(l => l.people))
   const groups = [
@@ -80,8 +94,10 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     <section>
       <div className="mb-3 flex flex-wrap items-end justify-between gap-2 print:hidden">
         <p className="max-w-3xl text-xs text-ink-faint">
-          Tick off each person’s day from their count sheet: <b>✓</b> done as planned, a number if partly done, <b>✗</b> not done.
-          A task two people share is one count: it shows on both rows. Counts go straight into the plan grid. Printed, this is the wall chart.
+          Plan by person: <b>+ Add</b> gives someone a target or a task, click a line to change it, and <b>Needs someone</b> lists
+          planned work nobody is on yet. Then tick off each day from the count sheet: <b>✓</b> done as planned, a number if partly done,
+          <b>✗</b> not done. A line two people share is one target and one count, on both cards. Everything here is the plan grid’s
+          too. Printed, this is the wall chart.
         </p>
         <div className="flex items-center gap-2">
           <input type="search" aria-label="Find a person" placeholder="Find a person…" value={search}
@@ -106,6 +122,35 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
             ))}
           </tr></thead>
           <tbody>
+            {unassigned.length > 0 && !q && (
+              <tr className="print:hidden">
+                <td className="sticky left-0 z-10 border-b border-r border-line bg-warn-soft p-2 align-top">
+                  <span className="font-display text-[13px] font-bold">Needs someone</span>
+                  <span className="block text-[10px] text-ink-soft">{unassigned.length} planned, nobody on {unassigned.length > 1 ? 'them' : 'it'}</span>
+                </td>
+                {data.dates.map(d => (
+                  <td key={d} className="border-b border-r border-line bg-warn-soft/40 p-1.5 align-top">
+                    <div className="flex flex-col gap-1">
+                      {unassigned.filter(u => u.date === d).map(u => (
+                        <div key={u.key} className="rounded-lg border border-dashed border-warn bg-surface-solid px-1.5 py-1">
+                          <button type="button" title="Edit" className="text-left hover:underline"
+                            onClick={e => {
+                              if (!u.taskId) onOpenCell(u.key, e.currentTarget.getBoundingClientRect())
+                              else { const t = data.tasks.find(x => x.id === u.taskId); if (t) onOpenTask(t.date, t) }
+                            }}>{u.label}</button>
+                          {u.planned > 0 && <b className="font-mono"> {u.planned.toLocaleString('en-IN')}</b>}
+                          <select aria-label={`Give ${u.label} to`} value="" className="mt-1 block h-6 w-full rounded-md border border-line bg-surface-solid px-1 text-[11px] text-ink"
+                            onChange={e => { const p = e.target.value; if (p) onGiveTo(u.taskId ? { taskId: u.taskId } : { key: u.key }, p) }}>
+                            <option value="">Give to…</option>
+                            {everyone.map(p => <option key={p} value={p}>{who(p)}</option>)}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
+                  </td>
+                ))}
+              </tr>
+            )}
             {shown.map(g => [
               <tr key={`g-${g.name}`}><td colSpan={8} className="border-b border-line bg-surface-alt px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-faint print:border-neutral-400 print:bg-neutral-200 print:text-black">{g.name}</td></tr>,
               ...g.ids.map(id => (
