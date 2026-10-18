@@ -336,16 +336,17 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
         </div>
       </div>
       {printing === 'wall' && <WallChart data={data} lines={lines} who={who} groups={groups} unassigned={unassigned} capOf={capOf} hoursOf={hoursOf} />}
-      <div className={`overflow-x-auto rounded-2xl border border-line bg-surface-solid print:overflow-visible print:rounded-none print:border-0 ${printing === 'wall' ? 'print:hidden' : ''}`}>
+      {/* Scrolls in its own window-sized box so the day row stays pinned at its top (Tahsin 2026-10-18). */}
+      <div className={`max-h-[calc(100vh-120px)] overflow-auto rounded-2xl border border-line bg-surface-solid print:max-h-none print:overflow-visible print:rounded-none print:border-0 ${printing === 'wall' ? 'print:hidden' : ''}`}>
         <div className="hidden items-baseline justify-between gap-2 border-b-2 border-black pb-1.5 print:flex">
           <h2 className="font-display text-lg font-bold">Weekly roster · {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} {data.dates[6].slice(0, 4)}</h2>
           <span className="text-[11px]">Bold = place an order that day · italic = routine task · numbers are packs</span>
         </div>
         <table className="w-full min-w-[1100px] table-fixed border-separate border-spacing-0 text-[11.5px] leading-snug print:min-w-0 print:border-collapse print:text-[10px]">
           <thead><tr>
-            <th className="sticky left-0 z-10 w-36 border-b border-r border-line bg-surface-solid p-2 text-left text-[11px] font-bold uppercase tracking-wide text-ink-faint print:static print:border-neutral-400 print:bg-neutral-100">Person</th>
+            <th className="sticky left-0 top-0 z-30 w-36 border-b border-r border-line bg-surface-solid p-2 text-left text-[11px] font-bold uppercase tracking-wide text-ink-faint print:static print:border-neutral-400 print:bg-neutral-100">Person</th>
             {data.dates.map(d => (
-              <th key={d} className={`border-b border-r border-line bg-surface-solid p-2 text-center print:border-neutral-400 print:bg-neutral-100 ${d === data.today ? 'text-warn' : 'text-ink'}`}>
+              <th key={d} className={`sticky top-0 z-20 border-b border-r border-line bg-surface-solid p-2 text-center print:static print:border-neutral-400 print:bg-neutral-100 ${d === data.today ? 'text-warn' : 'text-ink'}`}>
                 <span className="text-[11px] font-bold uppercase tracking-wide">{fmtWeekday(d)}{d === data.today ? ' · today' : ''}</span>
                 <b className="block font-display text-sm">{fmtDateMonth(d)}</b>
               </th>
