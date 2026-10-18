@@ -28,8 +28,8 @@ export default function DemandTrend({ start }: { start: string }) {
   const keys = [...labels].sort((a, b) => a[1].localeCompare(b[1])).map(([k]) => k)
   const shown = keys.slice(0, keys.length > SLOTS ? SLOTS - 1 : SLOTS), rest = keys.slice(shown.length)
   const series = (m: 'units' | 'kg'): Series[] => [
-    // Light lines (Tahsin 2026-10-18: subtler): Total a touch heavier in soft ink, channels hairline-ish.
-    { key: 'total', label: 'Total', color: 'var(--color-ink-soft)', width: 1.75, at: w => w[m] },
+    // Light channel lines (Tahsin 2026-10-18: subtler); Total bold in ink so it leads.
+    { key: 'total', label: 'Total', color: 'var(--color-ink)', width: 2.75, at: w => w[m] },
     ...shown.map((k, i) => ({ key: k, label: labels.get(k)!, color: `var(--series-${i + 1})`, width: 1.25, at: (w: Week) => w.byChannel?.find(c => c.key === k)?.[m] ?? 0 })),
     ...(rest.length ? [{ key: 'other', label: 'Other', color: `var(--series-${SLOTS})`, width: 1.25, at: (w: Week) => (w.byChannel ?? []).filter(c => rest.includes(c.key)).reduce((a, c) => a + c[m], 0) }] : []),
   ]
@@ -103,7 +103,7 @@ function Line({ title, weeks, series, fmt, unit, note }: {
           const s = series[si], v = vals[si]
           return (
             <g key={s.key}>
-              <path d={path(v, firmIdx)} fill="none" stroke={s.color} strokeWidth={s.width} strokeOpacity={0.85} strokeLinejoin="round" strokeLinecap="round" />
+              <path d={path(v, firmIdx)} fill="none" stroke={s.color} strokeWidth={s.width} strokeOpacity={s.key === 'total' ? 1 : 0.85} strokeLinejoin="round" strokeLinecap="round" />
               {lastFirm != null && openIdx.length > 0 && <path d={path(v, [lastFirm, ...openIdx])} fill="none" stroke={s.color} strokeWidth={s.width} strokeOpacity={0.7} strokeDasharray="3 3" strokeLinecap="round" />}
               {/* Points only where they say something: the hovered week, and the open week (hollow). */}
               {weeks.map((w, i) => (i === h || w.partial) && (
@@ -114,7 +114,7 @@ function Line({ title, weeks, series, fmt, unit, note }: {
           )
         })}
         {/* the total's latest value, labelled at its point */}
-        <text x={x(weeks.length - 1) - 8} y={y(vals[0][weeks.length - 1]) - 8} textAnchor="end" fontSize={10.5} fontWeight={600} fill="var(--color-ink-soft)">{short(vals[0][weeks.length - 1])}</text>
+        <text x={x(weeks.length - 1) - 8} y={y(vals[0][weeks.length - 1]) - 8} textAnchor="end" fontSize={11} fontWeight={700} fill="var(--color-ink)">{short(vals[0][weeks.length - 1])}</text>
         {weeks.map((w, i) => (
           <rect key={w.start} x={x(i) - col / 2} y={T} width={col} height={H - T - B} fill="transparent"
             onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} aria-label={`${fmtDayMonth(w.start)}: ${series.map((s, si) => `${s.label} ${fmt(vals[si][i])}`).join(', ')}`} />
