@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getProgress } from './progressFetch'
+import DemandTrend from './DemandTrend'
 import type { ProgressResponse } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { eyebrow, withPack } from './ui'
@@ -17,10 +18,11 @@ const MEASURES: [Measure, string, string][] = [
 
 // cur: this week's progress when the page already has it (else loaded here). measures: the ones offered (Incoming
 // demand shows only Ordered).
-export default function WeekCompare({ start, cur: given, families, sizeOf, familyOf, measures = MEASURES.map(x => x[0]) }: {
+export default function WeekCompare({ start, cur: given, families, sizeOf, familyOf, measures = MEASURES.map(x => x[0]), trend = false }: {
   start: string; cur?: ProgressResponse | null; families: { id: string; name: string }[]; sizeOf: (ourSku: string) => number | null
   familyOf: (ourSku: string) => string | null   // the planner's family for a product only on an order
   measures?: Measure[]
+  trend?: boolean   // the 8-week units / kg charts above the category table (Incoming demand)
 }) {
   const prevStart = addDays(start, -7)
   const [own, setOwn] = useState<{ start: string; data: ProgressResponse } | null>(null)
@@ -112,6 +114,7 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
         {fmtDayMonth(start)} – {fmtDayMonth(addDays(start, 6))} against {fmtDayMonth(prevStart)} – {fmtDayMonth(addDays(prevStart, 6))}. {MEASURES.find(x => x[0] === m)![2]}, in packs
         (kg below where pack sizes are known). Change = {curName} − {prevName}: <span className="text-good-ink">green</span> = up, <span className="text-warn">amber</span> = down.
       </p>
+      {trend && <div className="mt-3"><DemandTrend start={start} /></div>}
       {!last ? <p className="mt-2 text-sm text-ink-faint">Loading {prevName}…</p> : (
         <div className="mt-2 overflow-x-auto">
           <table className="w-full min-w-[640px] text-[13px] tabular-nums">

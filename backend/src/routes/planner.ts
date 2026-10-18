@@ -8,6 +8,7 @@ import { buildPlanner, buildDaySheet, plannerToday } from '../services/plannerBo
 import { parsePatch, applyPatches, moveCell, MAX_BATCH, type PatchError, type MoveError } from '../services/plannerCells'
 import { runFill } from '../services/plannerFill'
 import { planWeek } from '../services/plannerLikeLastWeek'
+import { demandTrend } from '../services/plannerDemandTrend'
 import { buildProgress } from '../services/plannerProgress'
 import PlanTask from '../models/PlanTask'
 import PlannerFamily from '../models/PlannerFamily'
@@ -244,6 +245,15 @@ router.post('/families/:id/material', requireAuth, async (req, res) => {
 })
 
 // Progress: packed vs planned and dispatched over [from, to] (default yesterday), and open orders on track.
+// Incoming demand, the last 8 windows ending with `start`'s: units and kg ordered per window (stored; see demandTrend).
+router.get('/demand-trend', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const start = req.query.start
+  if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
+  try { res.json(await demandTrend(res.locals.orgId, start)) }
+  catch (err) { console.error('[planner] demand trend failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
+})
+
 router.get('/progress', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   // `start` = the planner's 7-day window (the grid's start date); from / to kept for a page loaded before it.
