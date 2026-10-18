@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { STEP_LABEL, type Cell, type PlannerResponse, type PlanTask, type Step } from './types'
+import { STEP_LABEL, STEPS, type Cell, type PlannerResponse, type PlanTask, type Step } from './types'
 import { fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
 import { fmtHours, personName } from './view'
 import { btn, btnPrimary, withPack } from './ui'
@@ -58,7 +58,11 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
         out.push({ kind: 'work', key: `${r.ourSku}|${s.step}|${c.date}`, ourSku: r.ourSku, step: s.step, date: c.date, label: `${STEP_LABEL[s.step]} · ${withPack(r.displayName, r.packSizeGrams)}`, planned: c.plannedUnits, done: c.doneUnits, people: c.assignees, hours: c.hours ?? 0 })
     for (const t of data.tasks) if (t.assignees.length)
       out.push({ kind: t.kind, key: t.id, id: t.id, date: t.date, label: t.task, done: t.done, people: t.assignees, hours: t.hours })
-    return out
+    // A person's day grouped by kind of work, in work order — all their filling together, all their dispatch
+    // together — then material orders, then other tasks; by name within a group (Tahsin 2026-10-18). A fixed
+    // order, so cards never jump when a count is entered.
+    const rank = (l: Line) => (l.kind === 'work' ? STEPS.indexOf(l.step) : l.kind === 'order' ? STEPS.length : STEPS.length + 1)
+    return out.sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label))
   }, [data])
   // Needs someone: planned work with nobody on it, today on — a manager plans by person, so work that is
   // on the grid but on no one's card has to show here (Tahsin 2026-10-18). Dispatch of a product in a family
