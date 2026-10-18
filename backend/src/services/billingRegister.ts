@@ -107,15 +107,27 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   const notTest = { isTest: { $ne: true } }
   const live = { removedAt: null }   // GRNs / sheet invoices a plant manager removed (duplicates) never count
 
-  const terms = await ClientTerms.find({ orgId }).select('clientGstin clientName shortName channel').lean() as any[]
+  // Atlas M0 hands back documents slowly (~90 KB/s per connection, 2026-10-18), so every read asks only for the fields
+  // used here, and reads that don't depend on each other run together.
+  const challanSel = 'clientGstin clientName poNumbers externalInvoiceNo invoiceNoSource gstMode dispatchedAt lines.clientSku lines.dispatchedUnits lines.unitSellPrice lines.gstRate lines.jobId'
+  const importSel = 'invoiceNo looseKey clientGstin clientName invoiceDate dispatchDate dispatchDateSource poNumber total'
+  const docSel = 'fileHash fileUrl source uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber challanIds importedInvoiceIds lines.invoiceDate lines.invoiceKey lines.invoiceNo lines.clientSku lines.qty lines.value lines.amountMismatch'
+  const knownPosP = PoDraft.distinct('sourcePos.poNumber', { orgId })
+  const [terms, windowChallans, windowImports, datedDocs] = await Promise.all([
+    ClientTerms.find({ orgId }).select('clientGstin clientName shortName channel').lean() as Promise<any[]>,
+    Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, dispatchedAt: { $gte: from, $lt: to } }).select(challanSel).lean() as Promise<any[]>,
+    // Invoices made outside MFlow, dated in the window (more join below by invoice number).
+    ImportedInvoice.find({ orgId, ...notTest, ...live, invoiceDate: { $gte: fromDay, $lt: toDay } }).select(importSel).lean() as Promise<any[]>,
+    GrnDocument.find({ orgId, ...notTest, ...live, $or: [
+      { 'lines.invoiceDate': { $gte: fromDay, $lt: toDay } },
+      { grnDate: { $gte: fromDay, $lt: toDay } },
+    ] }).select(docSel).lean() as Promise<any[]>,
+  ])
   const termsBy = new Map(terms.map(t => [String(t.clientGstin), t]))
   const customerOf = (gstin: string, name?: string | null) => termsBy.get(gstin)?.shortName || name || termsBy.get(gstin)?.clientName || gstin
   const channelOf = (gstin: string) => termsBy.get(gstin)?.channel ?? null
 
   // ---- 1. Load: window challans; GRN docs dated in the window or citing a window challan's invoice ----------
-  const challanSel = 'clientGstin clientName poNumbers externalInvoiceNo invoiceNoSource gstMode lines dispatchedAt'
-  const windowChallans = await Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, dispatchedAt: { $gte: from, $lt: to } })
-    .select(challanSel).lean() as any[]
   const challans = new Map<string, any>(windowChallans.map(c => [String(c._id), c]))
   const keysOf = (c: any): Set<string> => isPlaceholderInvoiceNo(c.externalInvoiceNo) ? new Set() : invoiceNoKeys(c.externalInvoiceNo)
 
@@ -127,9 +139,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     for (const t of [String(field ?? ''), ...String(field ?? '').split(/[\s,;|&]+|\.(?=\s|$)/)]) { const k = looseInvoiceKey(t); if (k && /\d/.test(k)) out.add(k) }
     return out
   }
-  // Invoices made outside MFlow, dated in the window (more join below by invoice number).
-  const importSel = 'invoiceNo looseKey clientGstin clientName invoiceDate dispatchDate dispatchDateSource poNumber total'
-  const imports = new Map<string, any>(((await ImportedInvoice.find({ orgId, ...notTest, ...live, invoiceDate: { $gte: fromDay, $lt: toDay } }).select(importSel).lean()) as any[]).map(i => [String(i._id), i]))
+  const imports = new Map<string, any>(windowImports.map(i => [String(i._id), i]))
   const unsuffixed = (n: string) => String(n).replace(/_[A-Za-z]{1,3}$/, '')
 
   const windowKeys = [...new Set([
@@ -137,26 +147,26 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     ...[...imports.values()].flatMap(i => [normInvoiceNo(i.invoiceNo), normInvoiceNo(unsuffixed(i.invoiceNo))]),
   ])]
   const windowIds = windowChallans.map(c => c._id)
-  const pinnedToWindow = windowIds.length
-    ? await GrnReceipt.find({ orgId, 'grns.challanIds': { $in: windowIds } }).select('grns.fileHash grns.challanIds').lean() as any[]
-    : []
   const windowIdSet = new Set(windowIds.map(String))
-  const pinnedHashes = pinnedToWindow.flatMap(r => (r.grns ?? []).filter((g: any) => (g.challanIds ?? []).some((id: any) => windowIdSet.has(String(id)))).map((g: any) => g.fileHash))
-
-  const docSel = 'fileHash fileUrl source uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber lines challanIds importedInvoiceIds'
+  const windowImportIds = [...imports.values()].map(i => i._id)
   const docs = new Map<string, any>()
   const addDocs = (xs: any[]) => { for (const d of xs) docs.set(String(d._id), d) }
-  addDocs(await GrnDocument.find({ orgId, ...notTest, ...live, $or: [
-    { 'lines.invoiceDate': { $gte: fromDay, $lt: toDay } },
-    { grnDate: { $gte: fromDay, $lt: toDay } },
-  ] }).select(docSel).lean() as any[])
-  const windowImportIds = [...imports.keys()].map(id => imports.get(id)._id)
-  if (windowKeys.length || pinnedHashes.length || windowIds.length || windowImportIds.length) {
-    addDocs(await GrnDocument.find({ orgId, ...notTest, ...live, $or: [
-      { 'lines.invoiceKey': { $in: windowKeys } }, { fileHash: { $in: pinnedHashes } }, { challanIds: { $in: windowIds } },
-      { importedInvoiceIds: { $in: windowImportIds } },
-    ] }).select(docSel).lean() as any[])
-  }
+  addDocs(datedDocs)
+  // GRNs citing a window invoice / attached to one, alongside the receipts pinned to window dispatches; the GRNs those
+  // receipts name are fetched after, only the ones not already in hand.
+  const [pinnedToWindow, citingDocs] = await Promise.all([
+    windowIds.length ? GrnReceipt.find({ orgId, 'grns.challanIds': { $in: windowIds } }).select('grns.fileHash grns.challanIds').lean() as Promise<any[]> : Promise.resolve([] as any[]),
+    windowKeys.length || windowIds.length || windowImportIds.length
+      ? GrnDocument.find({ orgId, ...notTest, ...live, $or: [
+          { 'lines.invoiceKey': { $in: windowKeys } }, { challanIds: { $in: windowIds } }, { importedInvoiceIds: { $in: windowImportIds } },
+        ] }).select(docSel).lean() as Promise<any[]>
+      : Promise.resolve([] as any[]),
+  ])
+  addDocs(citingDocs)
+  const haveHashes = new Set([...docs.values()].map(d => d.fileHash))
+  const pinnedHashes = [...new Set(pinnedToWindow.flatMap(r => (r.grns ?? []).filter((g: any) => (g.challanIds ?? []).some((id: any) => windowIdSet.has(String(id)))).map((g: any) => g.fileHash as string)))]
+    .filter(h => !haveHashes.has(h))
+  if (pinnedHashes.length) addDocs(await GrnDocument.find({ orgId, ...notTest, ...live, fileHash: { $in: pinnedHashes } }).select(docSel).lean() as any[])
 
   // ---- 2. GrnReceipt pins for these GRNs (qty-fit / manual), and the pinned dispatches -------------------
   const docHashes = [...docs.values()].map(d => d.fileHash)
@@ -171,15 +181,15 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     ...[...uploadByHash.values()].flatMap(u => (u.upload.challanIds ?? []).map(String)),
     ...[...docs.values()].flatMap(docPins),
   ])].filter(id => !challans.has(id))
-  if (pinnedIds.length) {
-    for (const c of await Challan.find({ orgId, ...notTest, _id: { $in: pinnedIds } }).select(challanSel).lean() as any[]) challans.set(String(c._id), c)
-  }
   // GRNs attached to a sheet invoice from its billing row.
   const importPins = (d: any): string[] => ((d.importedInvoiceIds ?? []) as any[]).map(String)
   const pinnedImportIds = [...new Set([...docs.values()].flatMap(importPins))].filter(id => !imports.has(id))
-  if (pinnedImportIds.length) {
-    for (const i of await ImportedInvoice.find({ orgId, ...notTest, ...live, _id: { $in: pinnedImportIds } }).select(importSel).lean() as any[]) imports.set(String(i._id), i)
-  }
+  const [pinnedChallans, pinnedImports] = await Promise.all([
+    pinnedIds.length ? Challan.find({ orgId, ...notTest, _id: { $in: pinnedIds } }).select(challanSel).lean() as Promise<any[]> : Promise.resolve([] as any[]),
+    pinnedImportIds.length ? ImportedInvoice.find({ orgId, ...notTest, ...live, _id: { $in: pinnedImportIds } }).select(importSel).lean() as Promise<any[]> : Promise.resolve([] as any[]),
+  ])
+  for (const c of pinnedChallans) challans.set(String(c._id), c)
+  for (const i of pinnedImports) imports.set(String(i._id), i)
 
   // ---- 3. GRN lines → groups by (client, invoice). Date: invoice date → GRN date → the dispatch the GRN is pinned
   // to (an invoice is dated the day it ships; Hyperpure's Excel GRN prints neither date). Still undated ⇒ listed
@@ -209,13 +219,19 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   const groupLoose = (g: Group): string | null => g.invoiceKey ? `${g.gstin}|${looseInvoiceKey(g.invoiceNo ?? g.invoiceKey)}` : null
   const groupGstins = [...new Set([...groups.values()].map(g => g.gstin))]
   if (groupGstins.length) {
-    const near = await Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, clientGstin: { $in: groupGstins },
-      dispatchedAt: { $gte: new Date(from.getTime() - 120 * DAY), $lt: new Date(to.getTime() + 120 * DAY) } }).select(challanSel).lean() as any[]
+    // Match on the invoice number alone first (a small read), then load the full dispatch only for the ones that match.
     const wanted = new Set([...groups.values()].map(groupLoose).filter(Boolean))
-    for (const c of near) if ([...looseKeysOf(c.externalInvoiceNo)].some(k => wanted.has(`${c.clientGstin}|${k}`))) challans.set(String(c._id), c)
-    for (const i of await ImportedInvoice.find({ orgId, ...notTest, ...live, clientGstin: { $in: groupGstins } }).select(importSel).lean() as any[]) {
-      if (wanted.has(`${i.clientGstin}|${i.looseKey}`)) imports.set(String(i._id), i)
-    }
+    const wantedKeys = [...new Set([...groups.values()].filter(g => g.invoiceKey).map(g => looseInvoiceKey(g.invoiceNo ?? g.invoiceKey!)))]
+    const [near, nearImports] = await Promise.all([
+      Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, clientGstin: { $in: groupGstins },
+        dispatchedAt: { $gte: new Date(from.getTime() - 120 * DAY), $lt: new Date(to.getTime() + 120 * DAY) } }).select('clientGstin externalInvoiceNo').lean() as Promise<any[]>,
+      wantedKeys.length
+        ? ImportedInvoice.find({ orgId, ...notTest, ...live, clientGstin: { $in: groupGstins }, looseKey: { $in: wantedKeys } }).select(importSel).lean() as Promise<any[]>
+        : Promise.resolve([] as any[]),
+    ])
+    const hits = near.filter(c => !challans.has(String(c._id)) && [...looseKeysOf(c.externalInvoiceNo)].some(k => wanted.has(`${c.clientGstin}|${k}`))).map(c => c._id)
+    if (hits.length) for (const c of await Challan.find({ orgId, _id: { $in: hits } }).select(challanSel).lean() as any[]) challans.set(String(c._id), c)
+    for (const i of nearImports) if (wanted.has(`${i.clientGstin}|${i.looseKey}`)) imports.set(String(i._id), i)
   }
   // ---- 5. Merge ----------------------------------------------------------------------------------------
   const noPrefix = (p: string) => p.replace(/^PO-?/i, '')
@@ -258,7 +274,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   for (const [id, i] of imports) compOf(`m:${id}`).imports.push(i)
 
   // "PO in system": the GRN was filed against an MFlow PO, or its printed PO matches one ingested since.
-  const knownPos = (await PoDraft.distinct('sourcePos.poNumber', { orgId })).filter(Boolean).map(String)
+  const knownPos = (await knownPosP).filter(Boolean).map(String)
   const poKnown = (po: string | null | undefined) => !!po && knownPos.some(k => poNumbersMatch(k, po))
 
   // Legacy challans carry no poNumbers tag — recover the PO from each line's job (dispatchAttribution's rule).
@@ -353,10 +369,10 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     if (!chs.length && !imps.length && groupDocs.length === 1 && uploads.length === 1) pinRows.push({ row, up: uploads[0] })
   }
 
-  for (const { row, up } of pinRows) {
+  await Promise.all(pinRows.map(async ({ row, up }) => {
     const cands = await candidateChallans(orgId, up.poNumber, up.clientGstin)
-    if (!cands.length) continue
-    const cdocs = new Map(((await Challan.find({ orgId, _id: { $in: cands.map(c => c.challanId) } }).select('lines gstMode externalInvoiceNo dispatchedAt').lean()) as any[]).map(d => [String(d._id), d]))
+    if (!cands.length) return
+    const cdocs = new Map(((await Challan.find({ orgId, _id: { $in: cands.map(c => c.challanId) } }).select('lines.dispatchedUnits lines.unitSellPrice lines.gstRate gstMode externalInvoiceNo dispatchedAt').lean()) as any[]).map(d => [String(d._id), d]))
     row.pin = {
       grnReceiptId: up.receiptId, fileHash: up.upload.fileHash, parsedInvoiceNos: up.upload.parsedInvoiceNos ?? [],
       candidates: cands.map(c => {
@@ -365,18 +381,21 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
                  dispatchedAt: iso(d?.dispatchedAt), invoiceValue: d ? invoiceValueOf(d.lines, d.gstMode ?? 'inter') : 0 }
       }),
     }
-  }
+  }))
   // Ordered value per PO, then onto each row. A row's poNumbers can be a GRN's printed spelling of the PO, so a number
   // with no exact hit is resolved to a known MFlow PO by poNumbersMatch (same rule as "PO in system" above).
-  const orderedByPo = await orderedValueByPo(orgId, rows.flatMap(r => r.poNumbers), knownPos)
   // The issued invoice behind each row, so its ₹ can open the PDF. Only dispatches raised as MFlow invoices have one;
   // older dispatches with a hand-typed invoice number get none, and their amount stays plain text.
   const allChallanIds = [...new Set(rows.flatMap(r => r.challanIds))]
+  // Undated GRN lines (step 7) don't depend on the rows — read alongside.
+  const undatedDocsP = GrnDocument.find({ orgId, ...notTest, ...live, grnDate: null, lines: { $elemMatch: { invoiceDate: null } }, 'challanIds.0': { $exists: false }, 'importedInvoiceIds.0': { $exists: false } })
+    .select('fileHash fileUrl uploadedAt clientGstin clientName grnNumber lines.invoiceDate lines.invoiceNo lines.clientSku lines.qty lines.value').lean() as Promise<any[]>
+  const [orderedByPo, invs] = await Promise.all([
+    orderedValueByPo(orgId, rows.flatMap(r => r.poNumbers), knownPos),
+    allChallanIds.length ? Invoice.find({ orgId, challanId: { $in: allChallanIds } }).select('challanId').lean() as Promise<any[]> : Promise.resolve([] as any[]),
+  ])
   const invByChallan = new Map<string, string>()
-  if (allChallanIds.length) {
-    const invs = await Invoice.find({ orgId, challanId: { $in: allChallanIds } }).select('challanId').lean() as any[]
-    for (const i of invs) invByChallan.set(String(i.challanId), String(i._id))
-  }
+  for (const i of invs) invByChallan.set(String(i.challanId), String(i._id))
   for (const r of rows) r.invoiceIds = r.challanIds.map(id => invByChallan.get(id)).filter((x): x is string => !!x)
   for (const r of rows) {
     const canon = [...new Set(r.poNumbers.map(p => orderedByPo.resolve(p)).filter((p): p is string => !!p))]
@@ -388,13 +407,16 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
 
   // ---- 7. Undated GRN lines (no invoice date, no GRN date) — any period; out of every total until dated ----
   // A GRN attached to a dispatch from a billing row is dated by that dispatch, so it is never "undated".
-  const undatedDocs = await GrnDocument.find({ orgId, ...notTest, ...live, grnDate: null, lines: { $elemMatch: { invoiceDate: null } }, 'challanIds.0': { $exists: false }, 'importedInvoiceIds.0': { $exists: false } })
-    .select('fileHash fileUrl uploadedAt clientGstin clientName grnNumber lines').lean() as any[]
+  const undatedDocs = await undatedDocsP
   const undatedHashes = undatedDocs.map(d => d.fileHash)
-  const pinnedUndated = new Set<string>(undatedHashes.length
-    ? ((await GrnReceipt.find({ orgId, grns: { $elemMatch: { fileHash: { $in: undatedHashes }, 'challanIds.0': { $exists: true } } } }).select('grns.fileHash grns.challanIds').lean()) as any[])
-        .flatMap(r => (r.grns ?? []).filter((g: any) => (g.challanIds ?? []).length).map((g: any) => g.fileHash))
-    : [])
+  const pos = [...orderedByPo.value.keys()]
+  const [pinnedUndatedRecs, grnByPo, recvUnitsByPo, dispatchesByPo] = await Promise.all([
+    undatedHashes.length
+      ? GrnReceipt.find({ orgId, grns: { $elemMatch: { fileHash: { $in: undatedHashes }, 'challanIds.0': { $exists: true } } } }).select('grns.fileHash grns.challanIds').lean() as Promise<any[]>
+      : Promise.resolve([] as any[]),
+    grnToDateByPo(orgId, pos), grnReceivedUnitsByPo(orgId, pos), dispatchesOfPos(orgId, pos),
+  ])
+  const pinnedUndated = new Set<string>(pinnedUndatedRecs.flatMap(r => (r.grns ?? []).filter((g: any) => (g.challanIds ?? []).length).map((g: any) => g.fileHash)))
   const undated: UndatedLine[] = []
   for (const d of undatedDocs) if (!pinnedUndated.has(d.fileHash)) (d.lines ?? []).forEach((l: any, i: number) => {
     if (l.invoiceDate) return
@@ -405,8 +427,6 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     })
   })
   const poTotals: Record<string, PoTotals> = {}
-  const pos = [...orderedByPo.value.keys()]
-  const [grnByPo, recvUnitsByPo, dispatchesByPo] = await Promise.all([grnToDateByPo(orgId, pos), grnReceivedUnitsByPo(orgId, pos), dispatchesOfPos(orgId, pos)])
   for (const [po, ordered] of orderedByPo.value) {
     const orderedUnits = orderedByPo.units.get(po) ?? 0
     const recv = recvUnitsByPo.get(po)
@@ -433,7 +453,7 @@ async function orderedValueByPo(orgId: string, poNumbers: string[], knownPos: st
   const units = new Map<string, number>()
   if (canon.length) {
     const drafts = await PoDraft.find({ orgId, status: { $ne: 'discarded' }, $or: [{ 'sourcePos.poNumber': { $in: canon } }, { poNumber: { $in: canon } }] })
-      .sort({ createdAt: 1 }).select('poNumber sourcePos.poNumber sourcePos.lines lines').lean() as any[]
+      .sort({ createdAt: 1 }).select('poNumber sourcePos.poNumber sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate lines.qty lines.unitPrice lines.gstRate').lean() as any[]
     const unitsOf = (lines: any[]) => (lines ?? []).reduce((s, l) => s + (Number(l.qty) || 0), 0)
     const valueOf = (lines: any[]) => r2((lines ?? []).reduce((s, l) => s + lineValue(Number(l.qty) || 0, Number(l.unitPrice) || 0, Number(l.gstRate) || 0, 'inter'), 0))
     // Oldest first, so a newer draft for the same PO number overwrites.
