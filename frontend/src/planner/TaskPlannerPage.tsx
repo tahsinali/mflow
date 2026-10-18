@@ -422,8 +422,9 @@ export default function TaskPlannerPage() {
     // Target only (units null): the count stays as it was.
     const doneUnits = w.units == null ? (cell?.doneUnits ?? null) : (cell?.doneUnits ?? 0) + w.units
     try {
-      if (cell?.assignees.includes(w.person) && w.target == null && doneUnits != null) await queueSave(() => apiPost('/planner/cells/done', { cells: [{ ourSku: w.ourSku, step: w.step, date: w.date, doneUnits }] }))
-      else await queueSave(() => apiPut('/planner/cells', { ourSku: w.ourSku, step: w.step, date: w.date, plannedUnits: w.target ?? cell?.plannedUnits ?? 0, doneUnits, assignees: [...new Set([...(cell?.assignees ?? []), w.person])] }))
+      const everyone = [w.person, ...w.with]
+      if (everyone.every(u => cell?.assignees.includes(u)) && w.target == null && doneUnits != null) await queueSave(() => apiPost('/planner/cells/done', { cells: [{ ourSku: w.ourSku, step: w.step, date: w.date, doneUnits }] }))
+      else await queueSave(() => apiPut('/planner/cells', { ourSku: w.ourSku, step: w.step, date: w.date, plannedUnits: w.target ?? cell?.plannedUnits ?? 0, doneUnits, assignees: [...new Set([...(cell?.assignees ?? []), ...everyone])] }))
       say(w.units == null ? `${STEP_LABEL[w.step]} target set: ${(w.target ?? cell?.plannedUnits ?? 0).toLocaleString('en-IN')}`
         : w.units ? `${w.units.toLocaleString('en-IN')} ${STEP_LABEL[w.step].toLowerCase()} added` : `${STEP_LABEL[w.step]} counted: ${(doneUnits ?? 0).toLocaleString('en-IN')}`)
       await reload()
@@ -431,7 +432,7 @@ export default function TaskPlannerPage() {
   }
   const addTask = async (t: TaskAdd) => {
     try {
-      const made = await queueSave(() => apiPost<PlanTask>('/planner/tasks', { date: t.date, task: t.task, assignees: [t.person], hours: t.hours }))
+      const made = await queueSave(() => apiPost<PlanTask>('/planner/tasks', { date: t.date, task: t.task, assignees: [...new Set([t.person, ...t.with])], hours: t.hours }))
       if (t.done) await queueSave(() => apiPatch(`/planner/tasks/${made.id}/done`, { done: true }))
       say('Task added')
       await reload()

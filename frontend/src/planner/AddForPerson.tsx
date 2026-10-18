@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react'
 import { STEP_LABEL, type PlannerResponse, type Step } from './types'
 import { fmtDayMonth } from './dates'
 import NumberField from './NumberField'
+import PersonPicker from './PersonPicker'
+import { personName } from './view'
 import { btn, btnPrimary, eyebrow, field, popover, withPack } from './ui'
 
 // From the week board: give one person's day a target, add what they tell you at the end of it — packs of a
@@ -9,8 +11,9 @@ import { btn, btnPrimary, eyebrow, field, popover, withPack } from './ui'
 // by its people, so asking each person in turn and adding what each says gives the total. The person joins the cell.
 // target: the cell's planned units, when typed (left blank = the plan stays as it is).
 // units: packs done, or null when only a target is being set (any day, future too — Tahsin 2026-10-18).
-export interface WorkAdd { ourSku: string; step: Step; date: string; units: number | null; person: string; target: number | null }
-export interface TaskAdd { date: string; task: string; hours: number; person: string; done: boolean }
+// with: others who share it — an FFS crew (Mithun + Navratan): one target, one count, on every card.
+export interface WorkAdd { ourSku: string; step: Step; date: string; units: number | null; person: string; with: string[]; target: number | null }
+export interface TaskAdd { date: string; task: string; hours: number; person: string; with: string[]; done: boolean }
 
 export default function AddForPerson({ data, person, name, date, onWork, onTask, onClose }: {
   data: PlannerResponse; person: string; name: string; date: string
@@ -40,20 +43,23 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
   const [task, setTask] = useState('')
   const [hours, setHours] = useState(1)
   const [done, setDone] = useState(canCount)
+  const [withs, setWiths] = useState<string[]>([])
+  const names = new Map(data.people.map(p => [p.userId, p.name]))
 
   // 0 is a real answer: planned but did none (Tahsin 2026-10-17) — it counts the line as not done.
   const newTarget = tgt != null && tgt !== (cell?.plannedUnits ?? 0)
   // Putting someone on a line that already has the target you want is a goal too: the target box starts at the
   // line's plan, so 350 on a line planned 350 changes nothing but still puts this person on it (Tahsin 2026-10-18).
-  const joins = !!row && !!st && !cell?.assignees.includes(person)
+  const onLine = cell?.assignees ?? []
+  const joins = !!row && !!st && [person, ...withs].some(u => !onLine.includes(u))
   const okWork = !!row && !!st && ((canCount && units != null && units >= 0) || newTarget || (joins && tgt != null && tgt > 0))
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 p-4 print:hidden" onClick={onClose}>
       <form className={`${popover} flex w-full max-w-md flex-col gap-3 p-4`} onClick={e => e.stopPropagation()}
         onSubmit={e => {
           e.preventDefault()
-          if (mode === 'work' && okWork) onWork({ ourSku: row!.ourSku, step: st as Step, date, units: canCount ? units : null, person, target: newTarget ? tgt : null })
-          if (mode === 'task' && task.trim()) onTask({ date, task: task.trim(), hours, person, done })
+          if (mode === 'work' && okWork) onWork({ ourSku: row!.ourSku, step: st as Step, date, units: canCount ? units : null, person, with: withs, target: newTarget ? tgt : null })
+          if (mode === 'task' && task.trim()) onTask({ date, task: task.trim(), hours, person, with: withs, done })
         }}>
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="font-display text-base font-bold">Add for {name}</h2>
@@ -103,8 +109,8 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
             <span className="-mt-1 text-xs text-ink-soft">
               {cell ? <>Planned {cell.plannedUnits.toLocaleString('en-IN')}{cell.doneUnits != null ? <>, {cell.doneUnits.toLocaleString('en-IN')} counted so far</> : ''}. </> : 'Not planned that day. '}
               {newTarget ? <>Target becomes <b>{tgt!.toLocaleString('en-IN')}</b>. </> : ''}
-              {units == null && joins && tgt != null && tgt > 0 ? <>{name} joins it{cell?.assignees.length ? <> — the {tgt.toLocaleString('en-IN')} is one target shared with the {cell.assignees.length} already on it</> : ''}. </> : ''}
-              {units != null ? <>Count becomes <b>{((cell?.doneUnits ?? 0) + units).toLocaleString('en-IN')}</b>{!(cell?.doneUnits) && units === 0 ? ' (not done)' : ''}{cell?.assignees.includes(person) ? '' : `, and ${name} joins it`}.</> : joins && tgt != null && tgt > 0 ? '' : canCount ? 'Set a target, or add what they did — what you type in Packs done is added to the count.' : `Set ${name}'s target for the day.`}
+              {units == null && joins && tgt != null && tgt > 0 ? <>{[person, ...withs].filter(u => !onLine.includes(u)).map(u => u === person ? name : personName(u, names)).join(', ')} {withs.length ? 'join' : 'joins'} it{withs.length || onLine.length ? <> — the {tgt.toLocaleString('en-IN')} is <b>one</b> target for all of them, counted once</> : ''}. </> : ''}
+              {units != null ? <>Count becomes <b>{((cell?.doneUnits ?? 0) + units).toLocaleString('en-IN')}</b>{!(cell?.doneUnits) && units === 0 ? ' (not done)' : ''}{joins ? `, and ${[person, ...withs].filter(u => !onLine.includes(u)).map(u => u === person ? name : personName(u, names)).join(', ')} ${withs.length ? 'join' : 'joins'} it` : ''}.</> : joins && tgt != null && tgt > 0 ? '' : canCount ? 'Set a target, or add what they did — what you type in Packs done is added to the count.' : `Set ${name}'s target for the day.`}
             </span>
           )}
         </>) : (<>
@@ -116,6 +122,16 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
           </label>
           {canCount && <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={done} onChange={e => setDone(e.target.checked)} /> Done</label>}
         </>)}
+
+        {/* An FFS crew shares one line: one target, one count, shown on each of their cards (Tahsin 2026-10-18). */}
+        <div className="flex flex-col gap-1.5">
+          <span className={eyebrow}>With (shared — one {mode === 'work' ? 'target and count' : 'task'})</span>
+          {mode === 'work' && onLine.filter(u => u !== person).length > 0 && (
+            <span className="text-xs text-ink-soft">Already on it: {onLine.filter(u => u !== person).map(u => personName(u, names)).join(', ')}</span>
+          )}
+          <PersonPicker people={data.people.filter(p => p.userId !== person && !(mode === 'work' && onLine.includes(p.userId)))}
+            guests={data.guests.filter(g => g !== person && !(mode === 'work' && onLine.includes(g)))} value={withs} onChange={setWiths} />
+        </div>
 
         <div className="flex gap-2">
           <button type="submit" className={btnPrimary} disabled={mode === 'work' ? !okWork : !task.trim()}>Add</button>
