@@ -101,8 +101,13 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   const listed = new Set(groups.flatMap(g => g.ids))
   const rest = [...data.people.map(p => p.userId), ...data.guests].filter(u => !listed.has(u)).sort((a, b) => who(a).localeCompare(who(b)))
   if (rest.length) groups.push({ id: null, name: 'Nothing planned this week', ids: rest })
+  // Printed wall chart: one person per page (the date header repeats on each), only people with work this
+  // week — an empty page per idle person wastes paper (Tahsin 2026-10-18).
+  const worksThisWeek = (id: string) => lines.some(l => l.people.includes(id))
   const q = search.trim().toLowerCase()
   const shown = q ? groups.map(g => ({ ...g, ids: g.ids.filter(id => who(id).toLowerCase().includes(q)) })).filter(g => g.ids.length) : groups
+  const printed = shown.flatMap((g, gi) => g.ids.filter(worksThisWeek).map(id => ({ id, gi })))
+  const lastPrinted = printed[printed.length - 1]?.id, lastGroup = printed[printed.length - 1]?.gi
   const capOf = (id: string, d: string) => data.hours.people.find(p => p.id === id)?.cap[data.dates.indexOf(d)] ?? 8
   const hoursOf = (id: string, d: string) => data.hours.people.find(p => p.id === id)?.hours[data.dates.indexOf(d)] ?? 0
   const bufferOf = (teamId: string | null, d: string) => data.buffers.find(b => b.teamId === teamId && b.weekday === new Date(`${d}T00:00:00Z`).getUTCDay())
@@ -206,10 +211,10 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                 ))}
               </tr>
             )}
-            {shown.map(g => [
-              <tr key={`g-${g.name}`}><td colSpan={8} className="border-b border-line bg-surface-alt px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-faint print:border-neutral-400 print:bg-neutral-200 print:text-black">{g.name}</td></tr>,
+            {shown.map((g, gi) => [
+              <tr key={`g-${g.name}`} className={g.ids.some(worksThisWeek) ? '' : 'print:hidden'}><td colSpan={8} className="border-b border-line bg-surface-alt px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-faint print:border-neutral-400 print:bg-neutral-200 print:text-black">{g.name}</td></tr>,
               ...g.ids.map(id => (
-                <tr key={id}>
+                <tr key={id} className={!worksThisWeek(id) ? 'print:hidden' : id === lastPrinted && gi === lastGroup ? '' : 'print:break-after-page'}>
                   <td className="sticky left-0 z-10 border-b border-r border-line bg-surface-solid p-2 align-top print:static print:border-neutral-400">
                     <div className="font-display text-[13px] font-bold">{who(id)}</div>
                     {(sc => (sc.steps.length || sc.tasks.of || sc.open) ? (
