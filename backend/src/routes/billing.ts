@@ -346,8 +346,10 @@ router.post('/attach-grn-split', requireAuth, async (req, res) => {
   const clientGstin = normGstin(req.body?.clientGstin)
   const parts = Array.isArray(req.body?.parts) ? req.body.parts as any[] : []
   if (!clientGstin || !parts.length || parts.length > 20 || !parts.every(p => isHash(p?.fileHash))) return res.status(400).json({ error: 'bad_request' })
-  const results: { fileHash: string; poNumber: string | null; outcome: 'attached' | 'kept' | 'filed' | 'error'; error?: string }[] = []
-  for (const p of parts) {
+  type Result = { fileHash: string; poNumber: string | null; outcome: 'attached' | 'kept' | 'filed' | 'error'; error?: string }
+  // Each part is a different PO (own GrnDocument / GrnReceipt), so they run a few at a time — one after another took
+  // ~24s per PO in prod and a 4-PO report outran Hosting's 60s proxy cap.
+  const one = async (p: any): Promise<Result> => {
     const fileHash: string = p.fileHash
     const cached = await GrnParseCache.findOne({ orgId, fileHash }).lean() as any
     const poNumber = cached?.parsedPoNumber ?? null
@@ -356,11 +358,11 @@ router.post('/attach-grn-split', requireAuth, async (req, res) => {
       if (hasTarget) {
         // The person picked this row for this PO in the plan — that is the confirmation; move it off any other row.
         const r = await attachGrn(orgId, by, { fileHash, challanIds: p.challanIds, importedInvoiceIds: p.importedInvoiceIds, confirm: true, pinMode: 'move' })
-        results.push(r.status === 200 && r.body.ok ? { fileHash, poNumber, outcome: 'attached' } : { fileHash, poNumber, outcome: 'error', error: r.body.error ?? 'attach_failed' })
+        return (r.status === 200 && r.body.ok ? { fileHash, poNumber, outcome: 'attached' } : { fileHash, poNumber, outcome: 'error', error: r.body.error ?? 'attach_failed' })
       } else if (await GrnDocument.exists({ orgId, fileHash })) {
-        results.push({ fileHash, poNumber, outcome: 'kept' })
+        return ({ fileHash, poNumber, outcome: 'kept' })
       } else if (!cached) {
-        results.push({ fileHash, poNumber, outcome: 'error', error: 'parse_expired' })
+        return ({ fileHash, poNumber, outcome: 'error', error: 'parse_expired' })
       } else {
         const po = poNumber ? await resolvePoForClient(orgId, clientGstin, poNumber) : null
         // The report carries no dates: date it the day it was uploaded (as the email path does), so it shows as a row.
@@ -369,13 +371,18 @@ router.post('/attach-grn-split', requireAuth, async (req, res) => {
         const r = await fileGrnDocument({ orgId, parsed, fileHash, fileUrl: cached.fileUrl ?? null, source: 'upload',
           uploadedBy: by.uid, uploadedByName: by.name, poNumber: po, fallbackGstin: clientGstin })
         if (r.ok) await GrnParseCache.deleteOne({ orgId, fileHash })
-        results.push(r.ok || r.error === 'duplicate' ? { fileHash, poNumber, outcome: r.ok ? 'filed' : 'kept' } : { fileHash, poNumber, outcome: 'error', error: r.error })
+        return (r.ok || r.error === 'duplicate' ? { fileHash, poNumber, outcome: r.ok ? 'filed' : 'kept' } : { fileHash, poNumber, outcome: 'error', error: r.error })
       }
     } catch (err) {
       console.error('[billing attach-grn-split]', err)
-      results.push({ fileHash, poNumber, outcome: 'error', error: 'attach_failed' })
+      return ({ fileHash, poNumber, outcome: 'error', error: 'attach_failed' })
     }
   }
+  const results: Result[] = new Array(parts.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(4, parts.length) }, async () => {
+    while (next < parts.length) { const i = next++; results[i] = await one(parts[i]) }
+  }))
   res.json({ ok: results.every(r => r.outcome !== 'error'), results })
 })
 

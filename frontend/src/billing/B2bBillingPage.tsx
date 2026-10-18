@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { apiGet, apiPost, apiGetBlob } from '../api/client'
+import { apiGet, apiPost, apiPostLong, apiGetBlob } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadGrnPdf } from '../photos/uploadPhoto'
 import { toBase64 } from '../lib/fileBase64'
@@ -646,7 +646,7 @@ function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void
   const [picks, setPicks] = useState<Record<string, string>>({})   // fileHash → target index ('' = no invoice row)
 
   const attach = async (p: Parsed, opts: { confirm?: boolean; pinMode?: 'move' | 'add' } = {}) => {
-    const r = await apiPost<{ ok?: boolean; needsConfirm?: boolean; alreadyInMflow?: boolean; fileAdded?: boolean } & Partial<NeedsConfirm>>('/billing/attach-grn', {
+    const r = await apiPostLong<{ ok?: boolean; needsConfirm?: boolean; alreadyInMflow?: boolean; fileAdded?: boolean } & Partial<NeedsConfirm>>('/billing/attach-grn', {
       fileHash: p.fileHash, ...(row.challanIds.length ? { challanIds: row.challanIds } : { importedInvoiceIds: row.importedInvoiceIds }), ...(opts.confirm ? { confirm: true } : {}), ...(opts.pinMode ? { pinMode: opts.pinMode } : {}),
     })
     if (r.needsConfirm) { setCheck(r as NeedsConfirm); return }
@@ -698,7 +698,7 @@ function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void
         const t = picks[p.fileHash] === '' || picks[p.fileHash] == null ? null : p.targets[Number(picks[p.fileHash])]
         return { fileHash: p.fileHash, ...(t ? (t.kind === 'challan' ? { challanIds: t.ids } : { importedInvoiceIds: t.ids }) : {}) }
       })
-      const r = await apiPost<{ ok: boolean; results: { poNumber: string | null; outcome: string; error?: string }[] }>('/billing/attach-grn-split', { clientGstin: row.clientGstin, parts })
+      const r = await apiPostLong<{ ok: boolean; results: { poNumber: string | null; outcome: string; error?: string }[] }>('/billing/attach-grn-split', { clientGstin: row.clientGstin, parts })
       const failed = r.results.filter(x => x.outcome === 'error')
       if (failed.length) { setMsg(`Could not attach PO ${failed.map(f => f.poNumber ?? '?').join(', ')}. The others were attached.`); return }
       onDone()
@@ -746,7 +746,7 @@ function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void
             </table>
           </div>
           <button type="button" onClick={attachSplit} disabled={busy || Object.values(picks).includes('?')}
-            className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt disabled:opacity-40">Attach all</button>
+            className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt disabled:opacity-40">{busy ? 'Attaching… (can take a minute)' : 'Attach all'}</button>
         </div>
       )}
       {parsed && (
