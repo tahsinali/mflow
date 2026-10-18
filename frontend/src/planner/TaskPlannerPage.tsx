@@ -391,15 +391,28 @@ export default function TaskPlannerPage() {
   const materialRef = useRef(material)
   materialRef.current = material
   const onMaterial = useCallback((f: string, m: 'raw' | 'pack', on: boolean) => void materialRef.current(f, m, on), [])
-  const saveTask = async (v: { task: string; assignees: string[]; hours: number; done: boolean }) => {
+  const saveTask = async (v: { task: string; assignees: string[]; hours: number; done: boolean; date: string }) => {
     if (!taskEdit) return
     const { date, task } = taskEdit
     setTaskEdit(null)
     try {
       if (task) await apiPut(`/planner/tasks/${task.id}`, v)
       else await apiPost('/planner/tasks', { date, task: v.task, assignees: v.assignees, hours: v.hours })
+      if (task && v.date !== date) say(`Moved to ${fmtDayMonth(v.date)}`)
       await reload()
     } catch (e) { setErr(errorText(e)) }
+  }
+  // Move a line to another day: the server moves what is left and adds it to that day (any day, not only this
+  // week). Undo puts both days back as they were.
+  const moveCellTo = async (key: string, to: string) => {
+    const at = parseCellKey(key)
+    closeEditor()
+    try {
+      const r = await queueSave(() => apiPost<{ moved: number; to: string; before: { date: string; plannedUnits: number; assignees: string[] }[] }>('/planner/cells/move', { ourSku: at.ourSku, step: at.step, from: at.date, to }))
+      remember({ label: 'the move', patches: r.before.map(b => ({ ourSku: at.ourSku, step: at.step, ...b })) })
+      say(`Moved ${r.moved.toLocaleString('en-IN')} to ${fmtDayMonth(to)}`, true)
+      await reload()
+    } catch (e) { setErr(errorText(e)); void reload() }
   }
   // Duty roster "Needs someone": give an unassigned line or task to one person.
   const giveTo = async (line: { key: string } | { taskId: string }, person: string) => {
@@ -549,7 +562,7 @@ export default function TaskPlannerPage() {
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} />}
 
       {taskEdit && (
-        <TaskEditor key={taskEdit.task?.id ?? `new-${taskEdit.date}`} date={taskEdit.date} task={taskEdit.task} people={data.people} guests={data.guests}
+        <TaskEditor key={taskEdit.task?.id ?? `new-${taskEdit.date}`} date={taskEdit.date} today={data.today} task={taskEdit.task} people={data.people} guests={data.guests}
           onSave={v => void saveTask(v)} onDelete={taskEdit.task ? () => void deleteTask(taskEdit.task!.id) : undefined} onClose={() => setTaskEdit(null)} />
       )}
 
@@ -562,7 +575,7 @@ export default function TaskPlannerPage() {
         const row = data.products.find(r => r.ourSku === ourSku)
         return row ? (
           <CellEditor key={editing.key} row={row} step={step} date={date} today={data.today} people={data.people} guests={data.guests}
-            anchor={editing.rect} seed={editing.seed} onSave={saveCell} onClose={closeEditor} />
+            anchor={editing.rect} seed={editing.seed} onSave={saveCell} onMove={to => void moveCellTo(editing.key, to)} onClose={closeEditor} />
         ) : null
       })()}
 

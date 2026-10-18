@@ -2,10 +2,10 @@ import { Router, type Response } from 'express'
 import PlanCell from '../models/PlanCell'
 import PlannerProduct from '../models/PlannerProduct'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { isOptionalStep, isDateKey, daysBetween, weekStartFor } from '../services/plannerMath'
+import { isOptionalStep, isStep, isDateKey, daysBetween, weekStartFor } from '../services/plannerMath'
 import { shiftDate } from '../services/attendanceCalendar'
 import { buildPlanner, buildDaySheet, plannerToday } from '../services/plannerBoard'
-import { parsePatch, applyPatches, copyWeek, MAX_BATCH, type PatchError } from '../services/plannerCells'
+import { parsePatch, applyPatches, copyWeek, moveCell, MAX_BATCH, type PatchError, type MoveError } from '../services/plannerCells'
 import { runFill } from '../services/plannerFill'
 import { buildProgress } from '../services/plannerProgress'
 import PlanTask from '../models/PlanTask'
@@ -66,6 +66,19 @@ router.post('/cells/batch', requireAuth, async (req, res) => {
     console.error('[planner] batch failed', err)
     res.status(500).json({ error: 'planner_cell_failed' })
   }
+})
+
+// Move a line to another day: what is left of it (carry over / pull earlier). See moveCell.
+const MOVE_STATUS: Record<MoveError, number> = { ...STATUS, not_found: 404, nothing_to_move: 409, move_to_past: 400, same_day: 400 }
+router.post('/cells/move', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const { ourSku, step, from, to } = req.body ?? {}
+  if (typeof ourSku !== 'string' || !ourSku || !isStep(step) || !isDateKey(from) || !isDateKey(to)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const r = await moveCell(res.locals.orgId, res.locals.uid, { ourSku, step, from, to })
+    if ('error' in r) return res.status(MOVE_STATUS[r.error]).json({ error: r.error })
+    res.json(r)
+  } catch (err) { console.error('[planner] move failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
 })
 
 // Done counts from the printed day sheet: actuals only, nothing else on the cell changes.
@@ -158,15 +171,17 @@ router.post('/tasks', requireAuth, async (req, res) => {
   catch (err) { console.error('[planner] task create failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
 })
 
-// Edit / tick done. An edit takes a rhythm task over (a refill keeps it).
+// Edit / tick done. An edit takes a rhythm task over (a refill keeps it). date (optional): move it to another
+// day — carry an unfinished task over, or pull it earlier (Tahsin 2026-10-18).
 router.put('/tasks/:id', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const b = req.body ?? {}
   const assignees = taskPeople(b.assignees)
-  if (!mongoose.isValidObjectId(req.params.id) || !okText(b.task) || !okHours(b.hours) || !assignees || typeof b.done !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  if (!mongoose.isValidObjectId(req.params.id) || !okText(b.task) || !okHours(b.hours) || !assignees || typeof b.done !== 'boolean'
+    || (b.date !== undefined && !isDateKey(b.date))) return res.status(400).json({ error: 'invalid_value' })
   try {
     const t = await PlanTask.findOneAndUpdate({ orgId: res.locals.orgId, _id: req.params.id },
-      { $set: { task: b.task.trim(), assignees, hours: b.hours, done: b.done, updatedBy: res.locals.uid }, $unset: { source: 1 } }, { new: true }).lean()
+      { $set: { task: b.task.trim(), assignees, hours: b.hours, done: b.done, updatedBy: res.locals.uid, ...(b.date ? { date: b.date } : {}) }, $unset: { source: 1 } }, { new: true }).lean()
     if (!t) return res.status(404).json({ error: 'not_found' })
     res.json(taskDto(t))
   } catch (err) { console.error('[planner] task save failed', err); res.status(500).json({ error: 'planner_task_failed' }) }

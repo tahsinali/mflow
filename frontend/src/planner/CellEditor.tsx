@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { STEP_LABEL, type Person, type PlannerRow, type Step } from './types'
-import { fmtDay, fmtDayMonth } from './dates'
+import { fmtDay, fmtDayMonth, moveDays } from './dates'
 import { cellOf } from './view'
 import { btn, btnPrimary, eyebrow, numField, popover } from './ui'
 import PersonPicker from './PersonPicker'
@@ -9,12 +9,13 @@ interface Props {
   row: PlannerRow; step: Step; date: string; today: string; people: Person[]; guests: string[]; anchor: DOMRect
   seed?: string   // a digit typed on the selected cell: Planned starts with it, ready to keep typing
   onSave: (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }) => void
+  onMove?: (to: string) => void   // what is left of the line → another day (carry over / pull earlier)
   onClose: () => void
 }
 
 const digits = (s: string) => s.replace(/\D/g, '')
 
-export default function CellEditor({ row, step, date, today, people, guests, anchor, seed, onSave, onClose }: Props) {
+export default function CellEditor({ row, step, date, today, people, guests, anchor, seed, onSave, onMove, onClose }: Props) {
   const c = cellOf(row, step, date)
   const [planned, setPlanned] = useState(seed ?? (c?.plannedUnits ? String(c.plannedUnits) : ''))
   const [done, setDone] = useState(c?.doneUnits == null ? '' : String(c.doneUnits))
@@ -49,6 +50,8 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
     e?.preventDefault()
     onSave({ plannedUnits: Number(planned) || 0, doneUnits: done === '' ? null : Number(done), assignees: who })
   }
+  // What a move takes: planned less done when counted, else the whole plan. Shipped dispatch follows its challans.
+  const left = !c || c.shipped ? 0 : c.doneUnits != null ? Math.max(0, c.plannedUnits - c.doneUnits) : c.plannedUnits
   const after = !!row.lastTarget && date > row.lastTarget
   const targets = row.sos.filter(s => s.target).sort((a, b) => a.target!.localeCompare(b.target!))
 
@@ -87,11 +90,20 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
       ))}
       <div className={eyebrow}>Assigned to</div>
       <PersonPicker people={people} guests={guests} value={who} onChange={setWho} />
+      {onMove && left > 0 && (
+        <label className={`flex flex-col gap-1 ${eyebrow}`}>{c?.doneUnits != null ? `Move what's left (${left.toLocaleString('en-IN')}) to` : 'Move to another day'}
+          <select className="rounded-lg border border-line bg-surface-solid px-2 py-1 text-xs normal-case text-ink" value=""
+            onChange={e => { if (e.target.value) onMove(e.target.value) }}>
+            <option value="">Pick a day…</option>
+            {moveDays(today, date).map(d => <option key={d} value={d}>{fmtDayMonth(d)}{d === today ? ' · today' : ''}</option>)}
+          </select>
+        </label>
+      )}
       <div className="flex justify-end gap-2">
-        {/* Clear removes the plan and the people but KEEPS an entered actual, exactly like bulk Clear
+        {/* Delete (was Clear) removes the plan and the people but KEEPS an entered actual, exactly like bulk Clear
             (Task 12). An actual is history; to correct one, edit the "Actually done" box instead. */}
         <button type="button" onClick={() => onSave({ plannedUnits: 0, doneUnits: c?.doneUnits ?? null, assignees: [] })}
-          className={btn}>Clear</button>
+          className={`${btn} text-bad`} title="Removes the plan and the people; a count already entered stays">Delete</button>
         <button type="submit" className={btnPrimary}>Done</button>
       </div>
     </form>

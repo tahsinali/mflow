@@ -135,3 +135,34 @@ export async function copyWeek(orgId: string, uid: string, o: CopyWeekOpts, now:
   // Same checks as every other write: a person who has left, or a step no longer ticked, is refused.
   return { ...(await applyPatches(orgId, uid, patches, now)), ...counts }
 }
+
+export type MoveError = PatchError | 'not_found' | 'nothing_to_move' | 'move_to_past' | 'same_day'
+export interface MoveResult { moved: number; to: string; before: { plannedUnits: number; assignees: string[]; date: string }[] }
+
+// Move a line to another day (Tahsin 2026-10-18): carry over what is left of an unfinished day, or pull work
+// earlier when there are hands for it. What moves is what is LEFT — planned less done when a count is entered,
+// else the whole plan; the from-day keeps what was done (and its people, as history), so its count still reads
+// right. The to-day ADDS it to whatever it already holds (any day, not only the week on screen) and takes the
+// people. The to-day is written first: a refused one (someone not employed that day) moves nothing.
+// before: both cells as they were, for undo.
+export async function moveCell(orgId: string, uid: string, m: { ourSku: string; step: Step; from: string; to: string }, now: Date = new Date()): Promise<MoveResult | { error: MoveError }> {
+  if (m.from === m.to) return { error: 'same_day' }
+  const { today } = await plannerToday(orgId, now)
+  if (m.to < today) return { error: 'move_to_past' }
+  const [src, dst] = await Promise.all([
+    PlanCell.findOne({ orgId, ourSku: m.ourSku, step: m.step, date: m.from }).lean() as Promise<any>,
+    PlanCell.findOne({ orgId, ourSku: m.ourSku, step: m.step, date: m.to }).lean() as Promise<any>,
+  ])
+  if (!src) return { error: 'not_found' }
+  const done: number | null = src.doneUnits ?? null
+  const left = done != null ? Math.max(0, (src.plannedUnits ?? 0) - done) : (src.plannedUnits ?? 0)
+  if (!left) return { error: 'nothing_to_move' }
+  const people: string[] = src.assignees ?? []
+  const into = await applyPatches(orgId, uid, [{ ourSku: m.ourSku, step: m.step, date: m.to, plannedUnits: (dst?.plannedUnits ?? 0) + left, assignees: [...new Set([...(dst?.assignees ?? []), ...people])] }], now)
+  if (into.skipped.length) return { error: into.skipped[0].error }
+  await applyPatches(orgId, uid, [{ ourSku: m.ourSku, step: m.step, date: m.from, plannedUnits: done ?? 0, assignees: done != null ? people : [] }], now)
+  return { moved: left, to: m.to, before: [
+    { date: m.from, plannedUnits: src.plannedUnits ?? 0, assignees: people },
+    { date: m.to, plannedUnits: dst?.plannedUnits ?? 0, assignees: dst?.assignees ?? [] },
+  ] }
+}

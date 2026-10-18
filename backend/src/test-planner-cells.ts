@@ -121,3 +121,30 @@ test('who made it: auto-planned keeps source auto; a done count keeps it; a hand
   expect((await get(date)).source).toBeUndefined()
   expect(parsePatch({ ...base, date, auto: 'yes' }, false)).toBeNull()
 })
+
+test('moveCell carries over what is left, adds to the to-day, keeps the done part as history', async () => {
+  const { a, b, gone } = await setup()
+  const { moveCell } = await import('./services/plannerCells')
+  // Yesterday: planned 100, done 60, A on it. Tomorrow already has 20 with B.
+  await applyPatches(ORG, 'mgr', [
+    { ...base, date: '2026-10-14', plannedUnits: 100, assignees: [a], doneUnits: 60 },
+    { ...base, date: '2026-10-16', plannedUnits: 20, assignees: [b] },
+  ], NOW)
+  const r: any = await moveCell(ORG, 'mgr', { ...base, from: '2026-10-14', to: '2026-10-16' }, NOW)
+  expect(r).toMatchObject({ moved: 40, to: '2026-10-16' })
+  expect(await get('2026-10-14')).toMatchObject({ plannedUnits: 60, doneUnits: 60, assignees: [a] })
+  expect(await get('2026-10-16')).toMatchObject({ plannedUnits: 60, assignees: [b, a] })
+  // Pull earlier, no count: the whole plan moves and the from-day goes.
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-20', plannedUnits: 50, assignees: [a] }], NOW)
+  expect(await moveCell(ORG, 'mgr', { ...base, from: '2026-10-20', to: '2026-10-15' }, NOW)).toMatchObject({ moved: 50 })
+  expect(await get('2026-10-20')).toBeNull()
+  expect(await get('2026-10-15')).toMatchObject({ plannedUnits: 50, assignees: [a] })
+  // Refusals move nothing.
+  expect(await moveCell(ORG, 'mgr', { ...base, from: '2026-10-14', to: '2026-10-13' }, NOW)).toEqual({ error: 'move_to_past' })
+  expect(await moveCell(ORG, 'mgr', { ...base, from: '2026-10-14', to: '2026-10-14' }, NOW)).toEqual({ error: 'same_day' })
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-13', plannedUnits: 30, doneUnits: 30, assignees: [a] }], NOW)
+  expect(await moveCell(ORG, 'mgr', { ...base, from: '2026-10-13', to: '2026-10-17' }, NOW)).toEqual({ error: 'nothing_to_move' })
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-09', plannedUnits: 10, assignees: [gone] }], NOW)
+  expect(await moveCell(ORG, 'mgr', { ...base, from: '2026-10-09', to: '2026-10-17' }, NOW)).toEqual({ error: 'unknown_assignee' })
+  expect(await get('2026-10-09')).toMatchObject({ plannedUnits: 10, assignees: [gone] })
+})

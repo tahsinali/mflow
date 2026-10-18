@@ -1,18 +1,18 @@
 import { useState } from 'react'
 import type { Person, PlanTask } from './types'
-import { fmtDayMonth } from './dates'
+import { fmtDayMonth, moveDays } from './dates'
 import PersonPicker from './PersonPicker'
 import NumberField from './NumberField'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 
 // Add or edit a task with no product (routine / material order) on one day, from the grid's Other tasks row.
 // Saving a rhythm task takes it over, so a refill keeps it.
-export default function TaskEditor({ date, task, people, guests, onSave, onDelete, onClose }: {
-  date: string; task: PlanTask | null; people: Person[]; guests: string[]
-  onSave: (t: { task: string; assignees: string[]; hours: number; done: boolean }) => void
+export default function TaskEditor({ date, today, task, people, guests, onSave, onDelete, onClose }: {
+  date: string; today: string; task: PlanTask | null; people: Person[]; guests: string[]
+  onSave: (t: { task: string; assignees: string[]; hours: number; done: boolean; date: string }) => void
   onDelete?: () => void; onClose: () => void
 }) {
-  const [v, setV] = useState({ task: task?.task ?? '', assignees: task?.assignees ?? [], hours: task?.hours ?? 1, done: task?.done ?? false })
+  const [v, setV] = useState({ task: task?.task ?? '', assignees: task?.assignees ?? [], hours: task?.hours ?? 1, done: task?.done ?? false, date })
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 p-4 print:hidden" onClick={onClose}>
       <form className={`${popover} flex w-full max-w-md flex-col gap-3 p-4`} onClick={e => e.stopPropagation()}
@@ -31,13 +31,22 @@ export default function TaskEditor({ date, task, people, guests, onSave, onDelet
         <div className="flex flex-col gap-1.5"><span className={eyebrow}>People</span>
           <PersonPicker people={people} guests={guests} value={v.assignees} onChange={a => setV({ ...v, assignees: a })} />
         </div>
+        {/* Move: carry an unfinished task over, or pull it earlier (Tahsin 2026-10-18). Saves with Save. */}
+        {task && (
+          <label className={`flex flex-col gap-1 ${eyebrow}`}>Day
+            <select className={`${field} normal-case`} value={v.date} onChange={e => setV({ ...v, date: e.target.value })}>
+              <option value={date}>{fmtDayMonth(date)} (as now)</option>
+              {moveDays(today, date).map(d => <option key={d} value={d}>{fmtDayMonth(d)}{d === today ? ' · today' : ''}</option>)}
+            </select>
+          </label>
+        )}
         {task && (
           <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={v.done} onChange={e => setV({ ...v, done: e.target.checked })} /> Done</label>
         )}
         <div className="flex flex-wrap gap-2">
           <button type="submit" className={btnPrimary} disabled={!v.task.trim()}>{task ? 'Save' : 'Add'}</button>
           <button type="button" className={btn} onClick={onClose}>Cancel</button>
-          {onDelete && <button type="button" className={`${btn} ml-auto text-bad`} onClick={onDelete}>Remove</button>}
+          {onDelete && <button type="button" className={`${btn} ml-auto text-bad`} onClick={onDelete}>Delete</button>}
         </div>
       </form>
     </div>
