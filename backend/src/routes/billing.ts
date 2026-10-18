@@ -2,9 +2,13 @@ import { Router } from 'express'
 import mongoose from 'mongoose'
 import { requireAuth, hasRole } from '../middleware/auth'
 import GrnReceipt from '../models/GrnReceipt'
-import Challan from '../models/Challan'
+import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import GrnDocument from '../models/GrnDocument'
-import { normGrnDate } from '../services/grnParse'
+import GrnParseCache from '../models/GrnParseCache'
+import { normGrnDate, invoiceNoKeys } from '../services/grnParse'
+import { fileGrnDocument, normGstin, parsedFromCache } from '../services/grnDocument'
+import { commitGrn } from '../services/grnReceipt'
+import { resolvePoForClient, poNumbersMatch } from '../services/grnMatch'
 import { buildBillingRegister } from '../services/billingRegister'
 import { candidateChallans, resolveMismatchFlags, isPlaceholderInvoiceNo } from '../services/invoiceAttribution'
 
@@ -107,6 +111,126 @@ router.post('/grn-attribution', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[billing grn-attribution]', err)
     res.status(500).json({ error: 'attribution_failed' })
+  }
+})
+
+// "Upload GRN" on an awaiting invoice row (spec 2026-10-18-b2b-billing-upload-grn-flat-rows.md). The file was
+// parsed by POST /grn/resolve (cached by fileHash); this attaches it to the row's dispatch(es). Body:
+//   { fileHash, challanIds: [the row's dispatches], confirm?: true, pinMode?: 'move' | 'add' }
+// Without `confirm`, a GRN that prints a different PO / invoice / client than the row answers needsConfirm with
+// the differences and writes nothing — the person decides (warn, allow). A GRN already in MFlow (same file or
+// same GRN number) is not refused: it gets attached. If it's already attached elsewhere, `pinMode` must say
+// whether to move it here or attach it to both.
+router.post('/attach-grn', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const b = req.body ?? {}
+  const fileHash = typeof b.fileHash === 'string' && /^[a-f0-9]{16,128}$/i.test(b.fileHash) ? b.fileHash : ''
+  const challanIds = Array.isArray(b.challanIds) ? [...new Set(b.challanIds as unknown[])] : []
+  const confirm = b.confirm === true
+  const pinMode: 'move' | 'add' | null = b.pinMode === 'move' || b.pinMode === 'add' ? b.pinMode : null
+  if (!fileHash || !challanIds.length || challanIds.length > 20 || !challanIds.every(isId)) return res.status(400).json({ error: 'bad_request' })
+  try {
+    const chs = await Challan.find({ orgId, _id: { $in: challanIds }, status: { $in: DISPATCHED_STATUSES } })
+      .select('clientGstin clientName poNumbers externalInvoiceNo').lean() as any[]
+    if (chs.length !== challanIds.length) return res.status(400).json({ error: 'challan_not_found' })
+    const gstin: string = chs[0].clientGstin
+    if (chs.some(c => c.clientGstin !== gstin)) return res.status(400).json({ error: 'mixed_clients' })
+
+    const cached = await GrnParseCache.findOne({ orgId, fileHash }).lean() as any
+    const parsed = cached ? parsedFromCache(cached) : null
+    const docSel = '_id challanIds grnNumber parsedPoNumber clientGstin lines.invoiceNo'
+    let existing = await GrnDocument.findOne({ orgId, fileHash }).select(docSel).lean() as any
+    const grnNumber = parsed?.grnNumber?.trim() || null
+    if (!existing && grnNumber) {
+      const gstins = [...new Set([gstin, normGstin(parsed!.client?.gstin)].filter(Boolean))]
+      existing = await GrnDocument.findOne({ orgId, clientGstin: { $in: gstins }, grnNumber }).select(docSel).lean() as any
+    }
+    if (!existing && !parsed) return res.status(410).json({ error: 'parse_expired' })
+
+    // What the GRN prints vs the row.
+    const printedPo: string | null = parsed?.poNumber ?? existing?.parsedPoNumber ?? null
+    const printedInv = [...new Set<string>(parsed
+      ? [...(parsed.invoiceNos ?? []), ...(parsed.lines ?? []).map((l: any) => l.invoiceNo)].filter(Boolean)
+      : (existing.lines ?? []).map((l: any) => l.invoiceNo).filter(Boolean))]
+    const printedGstin = normGstin(parsed?.client?.gstin) ?? existing?.clientGstin ?? null
+    const rowPos: string[] = [...new Set<string>(chs.flatMap(c => c.poNumbers ?? []))]
+    const rowKeys = new Set(chs.flatMap(c => [...invoiceNoKeys(c.externalInvoiceNo)]))
+    const rowInvoiceNos = chs.map(c => c.externalInvoiceNo).filter(Boolean)
+    const warnings: string[] = []
+    if (printedPo && rowPos.length && !rowPos.some(p => poNumbersMatch(p, printedPo))) warnings.push('po_mismatch')
+    if (printedInv.length && rowKeys.size && !printedInv.some(n => [...invoiceNoKeys(n)].some(k => rowKeys.has(k)))) warnings.push('invoice_mismatch')
+    if (printedGstin && printedGstin !== gstin) warnings.push('client_mismatch')
+    const ids = new Set(challanIds.map(String))
+    const elsewhere = ((existing?.challanIds ?? []) as any[]).map(String).filter(id => !ids.has(id))
+    let attachedTo: string[] = []
+    if (elsewhere.length) {
+      attachedTo = ((await Challan.find({ orgId, _id: { $in: elsewhere } }).select('externalInvoiceNo').lean()) as any[]).map(c => c.externalInvoiceNo || 'a dispatch with no invoice no.')
+    }
+    if ((warnings.length && !confirm) || (elsewhere.length && !pinMode)) {
+      return res.json({
+        needsConfirm: true, warnings, attachedTo,
+        printed: { poNumber: printedPo, invoiceNos: printedInv, grnNumber: grnNumber ?? existing?.grnNumber ?? null, gstin: printedGstin },
+        row: { poNumbers: rowPos, invoiceNos: rowInvoiceNos, gstin },
+        alreadyInMflow: !!existing,
+      })
+    }
+
+    // The PO to file under: the row's PO the GRN names, else the row's first PO — if MFlow knows it.
+    const rowPo = (printedPo && rowPos.find(p => poNumbersMatch(p, printedPo))) || rowPos[0] || null
+    const po = rowPo ? await resolvePoForClient(orgId, gstin, rowPo) : null
+
+    let docId: string
+    if (existing) docId = String(existing._id)
+    else {
+      const r = await fileGrnDocument({
+        orgId, parsed: parsed!, fileHash, fileUrl: cached.fileUrl ?? null, source: 'upload',
+        uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
+        poNumber: po, fallbackGstin: gstin, fallbackClientName: chs[0].clientName ?? null,
+      })
+      if (r.ok) docId = r.id
+      else if (r.error === 'duplicate') {
+        const d = await GrnDocument.findOne({ orgId, fileHash }).select('_id').lean() as any   // lost a race
+        if (!d) return res.status(409).json({ error: 'stale' })
+        docId = String(d._id)
+      } else return res.status(400).json({ error: r.error })
+    }
+    const pins = pinMode === 'add' ? [...new Set([...elsewhere, ...ids])] : [...ids]
+    await GrnDocument.updateOne({ _id: docId, orgId }, { $set: { challanIds: pins.map(id => new mongoose.Types.ObjectId(id)) } })
+
+    // Reconciliation side (GrnReceipt) — best effort: billing is already right. Commit a new upload against a
+    // known PO, then pin the receipt's upload to the same dispatches so the Dispatcher's view agrees.
+    let reconciled: 'committed' | 'pinned' | 'billing_only' = 'billing_only'
+    try {
+      let receipt = await GrnReceipt.findOne({ orgId, 'grns.fileHash': fileHash })
+      if (!receipt && po && cached) {
+        const r = await commitGrn(orgId, po, gstin, {
+          uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
+          fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null,
+          parsedInvoiceNos: cached.parsedInvoiceNos ?? [], parsedLines: cached.parsedLines ?? [],
+        })
+        if (r.ok) { receipt = await GrnReceipt.findOne({ _id: r.receiptId, orgId }); reconciled = 'committed' }
+      }
+      if (receipt) {
+        const onPo = new Set((await candidateChallans(orgId, receipt.get('poNumber'), receipt.get('clientGstin'))).map(c => c.challanId))
+        const upload = (receipt.get('grns') as any[]).find(g => g.fileHash === fileHash)
+        const receiptPins = pins.filter(id => onPo.has(id))
+        if (upload && receiptPins.length) {
+          upload.challanIds = receiptPins.map(id => new mongoose.Types.ObjectId(id))
+          upload.matchedBy = 'manual'
+          upload.attributionNote = null
+          receipt.markModified('grns')
+          await receipt.save()
+          if (reconciled === 'billing_only') reconciled = 'pinned'
+        }
+      }
+    } catch (e) { console.error('[billing attach-grn receipt]', e) }
+    await resolveMismatchFlags(orgId, fileHash, res.locals.uid)
+    if (cached) await GrnParseCache.deleteOne({ orgId, fileHash })
+    res.json({ ok: true, alreadyInMflow: !!existing, reconciled })
+  } catch (err) {
+    console.error('[billing attach-grn]', err)
+    res.status(500).json({ error: 'attach_failed' })
   }
 })
 

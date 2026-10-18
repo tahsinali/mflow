@@ -41,6 +41,7 @@ export interface RegisterRow {
   orderedPos: { poNumber: string; value: number }[]   // the per-PO parts orderedValue sums (canonical MFlow PO numbers)
   invoiceValue: number | null         // null ⇒ no dispatch recorded
   grnValue: number | null             // null ⇒ no GRN yet
+  grnUnits: number | null             // units the GRN lines acknowledge; ÷ the PO's ordered units = this row's Fill %
   variance: number | null
   status: RowStatus
   unpricedLines: number               // GRN lines with no rate on the GRN or the PO (counted as ₹0)
@@ -88,7 +89,8 @@ function unionFind() {
 // read off the window's rows when a PO's invoices span periods.
 // fillRate: units the client's GRNs acknowledge ÷ units ordered — the Dispatcher's Fill % (units basis), so the two
 // screens agree. null until a GRN is in: an unreceived PO has demand but nothing acknowledged, which isn't a 0% fill.
-export interface PoTotals { ordered: number; grnToDate: number; fillRate: number | null; orderedUnits: number; receivedUnits: number | null }
+// dispatches: every dispatch of the PO in ANY period, oldest first — the page numbers a row "Dispatch 2 of 3" off it.
+export interface PoTotals { ordered: number; grnToDate: number; fillRate: number | null; orderedUnits: number; receivedUnits: number | null; dispatches: { challanId: string; dispatchedAt: string }[] }
 
 export async function buildBillingRegister(orgId: string, from: Date, to: Date): Promise<{ rows: RegisterRow[]; undated: UndatedLine[]; poTotals: Record<string, PoTotals> }> {
   const fromDay = istDay(from), toDay = istDay(to)
@@ -115,16 +117,16 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   const windowIdSet = new Set(windowIds.map(String))
   const pinnedHashes = pinnedToWindow.flatMap(r => (r.grns ?? []).filter((g: any) => (g.challanIds ?? []).some((id: any) => windowIdSet.has(String(id)))).map((g: any) => g.fileHash))
 
-  const docSel = 'fileHash fileUrl uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber lines'
+  const docSel = 'fileHash fileUrl uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber lines challanIds'
   const docs = new Map<string, any>()
   const addDocs = (xs: any[]) => { for (const d of xs) docs.set(String(d._id), d) }
   addDocs(await GrnDocument.find({ orgId, ...notTest, $or: [
     { 'lines.invoiceDate': { $gte: fromDay, $lt: toDay } },
     { grnDate: { $gte: fromDay, $lt: toDay } },
   ] }).select(docSel).lean() as any[])
-  if (windowKeys.length || pinnedHashes.length) {
+  if (windowKeys.length || pinnedHashes.length || windowIds.length) {
     addDocs(await GrnDocument.find({ orgId, ...notTest, $or: [
-      { 'lines.invoiceKey': { $in: windowKeys } }, { fileHash: { $in: pinnedHashes } },
+      { 'lines.invoiceKey': { $in: windowKeys } }, { fileHash: { $in: pinnedHashes } }, { challanIds: { $in: windowIds } },
     ] }).select(docSel).lean() as any[])
   }
 
@@ -135,7 +137,12 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     : []
   const uploadByHash = new Map<string, { receiptId: string; poNumber: string; clientGstin: string; upload: any }>()
   for (const r of receipts) for (const g of r.grns ?? []) uploadByHash.set(g.fileHash, { receiptId: String(r._id), poNumber: r.poNumber, clientGstin: r.clientGstin, upload: g })
-  const pinnedIds = [...new Set([...uploadByHash.values()].flatMap(u => (u.upload.challanIds ?? []).map(String)))].filter(id => !challans.has(id))
+  // A GrnDocument's own pin (attached from a billing row) outranks the GrnReceipt pin: a human picked the invoice.
+  const docPins = (d: any): string[] => ((d.challanIds ?? []) as any[]).map(String)
+  const pinnedIds = [...new Set([
+    ...[...uploadByHash.values()].flatMap(u => (u.upload.challanIds ?? []).map(String)),
+    ...[...docs.values()].flatMap(docPins),
+  ])].filter(id => !challans.has(id))
   if (pinnedIds.length) {
     for (const c of await Challan.find({ orgId, ...notTest, _id: { $in: pinnedIds } }).select(challanSel).lean() as any[]) challans.set(String(c._id), c)
   }
@@ -144,7 +151,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   // to (an invoice is dated the day it ships; Hyperpure's Excel GRN prints neither date). Still undated ⇒ listed
   // apart and never counted. ----------------------------------------------------------------------------------
   const pinnedDay = (d: any): string | null => {
-    const days = ((uploadByHash.get(d.fileHash)?.upload.challanIds ?? []) as any[])
+    const days = (docPins(d).length ? docPins(d) : ((uploadByHash.get(d.fileHash)?.upload.challanIds ?? []) as any[]))
       .map(id => challans.get(String(id))?.dispatchedAt).filter(Boolean).map((t: any) => istDay(t)).sort()
     return days[0] ?? null
   }
@@ -185,7 +192,9 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     uf.find(node)
     const byKey = g.invoiceKey ? challansByKey.get(`${g.gstin}|${g.invoiceKey}`) ?? [] : []
     for (const id of byKey) uf.union(node, `c:${id}`)
-    if (byKey.length) continue
+    const manual = [...g.docs.values()].flatMap(docPins).filter(id => challans.has(id))
+    for (const id of manual) uf.union(node, `c:${id}`)
+    if (byKey.length || manual.length) continue
     // No invoice-number match: fall back to the GrnReceipt pin. Join a pinned placeholder-numbered dispatch, or the
     // single dispatch the GRN was pinned to (a human resolved a mismatch by picking it).
     for (const d of g.docs.values()) {
@@ -269,6 +278,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       orderedValue: null, orderedPos: [],
       invoiceValue, grnValue,
       variance: invoiceValue != null && grnValue != null ? r2(invoiceValue - grnValue) : null,
+      grnUnits: gLines.length ? gLines.reduce((s, l) => s + l.qty, 0) : null,
       status,
       unpricedLines: gLines.filter(l => l.value == null).length,
       amountMismatch: gLines.some(l => l.amountMismatch),
@@ -316,7 +326,8 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   rows.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || (b.invoiceNo ?? '').localeCompare(a.invoiceNo ?? ''))
 
   // ---- 7. Undated GRN lines (no invoice date, no GRN date) — any period; out of every total until dated ----
-  const undatedDocs = await GrnDocument.find({ orgId, ...notTest, grnDate: null, lines: { $elemMatch: { invoiceDate: null } } })
+  // A GRN attached to a dispatch from a billing row is dated by that dispatch, so it is never "undated".
+  const undatedDocs = await GrnDocument.find({ orgId, ...notTest, grnDate: null, lines: { $elemMatch: { invoiceDate: null } }, 'challanIds.0': { $exists: false } })
     .select('fileHash fileUrl uploadedAt clientGstin clientName grnNumber lines').lean() as any[]
   const undatedHashes = undatedDocs.map(d => d.fileHash)
   const pinnedUndated = new Set<string>(undatedHashes.length
@@ -334,7 +345,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   })
   const poTotals: Record<string, PoTotals> = {}
   const pos = [...orderedByPo.value.keys()]
-  const [grnByPo, recvUnitsByPo] = await Promise.all([grnToDateByPo(orgId, pos), grnReceivedUnitsByPo(orgId, pos)])
+  const [grnByPo, recvUnitsByPo, dispatchesByPo] = await Promise.all([grnToDateByPo(orgId, pos), grnReceivedUnitsByPo(orgId, pos), dispatchesOfPos(orgId, pos)])
   for (const [po, ordered] of orderedByPo.value) {
     const orderedUnits = orderedByPo.units.get(po) ?? 0
     const recv = recvUnitsByPo.get(po)
@@ -342,6 +353,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       ordered, grnToDate: grnByPo.get(po) ?? 0,
       fillRate: recv != null && orderedUnits > 0 ? recv / orderedUnits : null,
       orderedUnits, receivedUnits: recv ?? null,
+      dispatches: dispatchesByPo.get(po) ?? [],
     }
   }
   return { rows, undated, poTotals }
@@ -370,6 +382,19 @@ async function orderedValueByPo(orgId: string, poNumbers: string[], knownPos: st
     }
   }
   return { value, units, resolve: (p: string) => { const c = resolved.get(p) ?? p; return value.has(c) ? c : null } }
+}
+
+// Every non-test dispatch tagged with each PO, any period, oldest first.
+async function dispatchesOfPos(orgId: string, poNumbers: string[]): Promise<Map<string, { challanId: string; dispatchedAt: string }[]>> {
+  const out = new Map<string, { challanId: string; dispatchedAt: string }[]>()
+  if (!poNumbers.length) return out
+  const wanted = new Set(poNumbers)
+  const chs = await Challan.find({ orgId, isTest: { $ne: true }, status: { $in: DISPATCHED_STATUSES }, poNumbers: { $in: poNumbers } })
+    .sort({ dispatchedAt: 1 }).select('poNumbers dispatchedAt').lean() as any[]
+  for (const c of chs) for (const p of c.poNumbers ?? []) if (wanted.has(p)) {
+    out.set(p, [...(out.get(p) ?? []), { challanId: String(c._id), dispatchedAt: iso(c.dispatchedAt)! }])
+  }
+  return out
 }
 
 // Units received per PO across every GRN on its GrnReceipt — the same source and sum the Dispatcher's Fill % uses

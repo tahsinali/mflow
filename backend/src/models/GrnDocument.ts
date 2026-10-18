@@ -36,6 +36,9 @@ const GrnDocumentSchema = new Schema({
   parsedPoNumber: { type: String, default: null },
   poNumber: { type: String, default: null },        // canonical MFlow PO when matched at filing time
   lines: { type: [LineSchema], default: [] },
+  // Dispatches a human attached this GRN to from a B2B Billing row ("Upload GRN" on an awaiting invoice). The
+  // register joins on it whatever invoice number the GRN prints — or none (Hyperpure's Excel GRN).
+  challanIds: { type: [Schema.Types.ObjectId], default: [] },
   isTest: { type: Boolean, default: false },
 }, { timestamps: true })
 
@@ -44,5 +47,6 @@ GrnDocumentSchema.index({ orgId: 1, clientGstin: 1, grnNumber: 1 })
 GrnDocumentSchema.index({ orgId: 1, 'lines.invoiceDate': 1 })
 GrnDocumentSchema.index({ orgId: 1, grnDate: 1 })
 GrnDocumentSchema.index({ orgId: 1, 'lines.invoiceKey': 1 })
+GrnDocumentSchema.index({ orgId: 1, challanIds: 1 })
 
 export default model('GrnDocument', GrnDocumentSchema)

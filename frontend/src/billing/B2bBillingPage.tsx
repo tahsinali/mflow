@@ -1,5 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost, apiGetBlob } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+import { uploadGrnPdf } from '../photos/uploadPhoto'
+import { toBase64 } from '../lib/fileBase64'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import Card from '../ui/Card'
@@ -9,9 +12,10 @@ import FillRing from '../ui/FillRing'
 
 // B2B Billing register — "what is my GRN value for this period". The GRN is the source of truth: every GRN line
 // counts at the value printed on the GRN, dated by its invoice date (else the GRN date), whether or not the PO is in
-// MFlow or a dispatch was recorded. One row per invoice; a dispatched invoice with no GRN yet stays as "awaiting GRN".
+// MFlow or a dispatch was recorded. One flat row per invoice (invoice no. and PO no. side by side, no PO grouping);
+// a dispatched invoice with no GRN yet stays "awaiting GRN" and can take an uploaded GRN right on its row.
 // GST-inclusive, no charts by design. plant_manager only (routes/billing.ts).
-// Spec: docs/superpowers/specs/2026-10-08-b2b-billing-grn-source-of-truth.md
+// Specs: docs/superpowers/specs/2026-10-08-b2b-billing-grn-source-of-truth.md, 2026-10-18-b2b-billing-upload-grn-flat-rows.md
 
 type RowStatus = 'received' | 'short' | 'excess' | 'awaiting' | 'no_dispatch' | 'no_po'
 interface Candidate { challanId: string; invoiceNo: string | null; dispatchedAt: string | null; invoiceValue: number }
@@ -21,13 +25,13 @@ interface Row {
   invoiceNo: string | null; invoiceNoSource: 'dispatch' | 'grn' | 'credit_note'
   poNumbers: string[]; clientGstin: string; clientName: string | null; customer: string; channel: string | null
   orderedValue: number | null; orderedPos: { poNumber: string; value: number }[]
-  invoiceValue: number | null; grnValue: number | null; variance: number | null
+  invoiceValue: number | null; grnValue: number | null; variance: number | null; grnUnits: number | null
   status: RowStatus; unpricedLines: number; amountMismatch: boolean
   challanIds: string[]; invoiceIds: string[]; grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null }[]
   matchedByQty: boolean; pin: Pin | null
 }
-// Per PO, lifetime. receivedUnits null = no GRN yet, so no fill rate (not 0%).
-interface PoTotal { ordered: number; grnToDate: number; fillRate: number | null; orderedUnits: number; receivedUnits: number | null }
+// Per PO, lifetime. receivedUnits null = no GRN yet, so no fill rate (not 0%). dispatches: every dispatch, any period, oldest first.
+interface PoTotal { ordered: number; grnToDate: number; fillRate: number | null; orderedUnits: number; receivedUnits: number | null; dispatches: { challanId: string; dispatchedAt: string }[] }
 interface Undated {
   grnDocId: string; lineIdx: number; fileUrl: string | null; grnNumber: string | null; uploadedAt: string
   clientGstin: string; customer: string; channel: string | null
@@ -86,7 +90,7 @@ function periodRange(p: Period, customFrom: string, customTo: string): { from: s
 export default function B2bBillingPage() {
   const [rows, setRows] = useState<Row[]>([])
   const [undated, setUndated] = useState<Undated[]>([])
-  // Period-independent per-PO totals (keyed by canonical MFlow PO number) for the group headers.
+  // Period-independent per-PO totals (keyed by canonical MFlow PO number): Ordered ₹, ordered units, dispatch sequence.
   const [poTotals, setPoTotals] = useState<Record<string, PoTotal>>({})
   const [loaded, setLoaded] = useState(false)
   const [err, setErr] = useState('')
@@ -99,6 +103,7 @@ export default function B2bBillingPage() {
   const [poQ, setPoQ] = useStickyState('billing.po')
   const [invQ, setInvQ] = useStickyState('billing.inv')
   const [openPin, setOpenPin] = useState<string | null>(null)
+  const [openUpload, setOpenUpload] = useState<string | null>(null)
 
   const range = useMemo(() => periodRange(period, customFrom, customTo), [period, customFrom, customTo])
 
@@ -146,12 +151,9 @@ export default function B2bBillingPage() {
       variance: sum(filtered.map(r => r.variance)),
       noDispatch: filtered.filter(r => r.status === 'no_dispatch' || r.status === 'no_po').length,
       check: filtered.filter(r => r.amountMismatch || r.unpricedLines > 0).length,
+      pos: orderedByPo.size,
     }
   }, [filtered])
-  // Invoice rows grouped by PO, so a PO's invoices read together. Key = the canonical MFlow PO number(s) when the PO is
-  // in MFlow, else the printed PO number(s), else "no PO". Groups newest-first by their latest invoice; rows oldest-first
-  // inside, so a PO reads in the order it shipped. The header's "GRNed to date" is lifetime (all GRNs filed against the
-  // PO, any period), because a PO's invoices often straddle the period picked here.
   // The issued invoice, in a new tab. The tab is opened at click time (before the fetch) so a popup blocker lets it
   // through, then pointed at the PDF. Opened WITHOUT noopener and revoked late, so the viewer's own download button
   // can still read the blob — a noopener tab or an early revoke is what made it fail with a "network error".
@@ -167,34 +169,47 @@ export default function B2bBillingPage() {
     }
   }
 
-  const groups = useMemo(() => {
-    const m = new Map<string, { key: string; pos: string[]; canon: string[]; rows: Row[] }>()
-    for (const r of filtered) {
-      const canon = r.orderedPos.map(p => p.poNumber).sort()
-      const pos = canon.length ? canon : [...r.poNumbers].sort()
-      const key = pos.length ? pos.join('|') : '__none__'
-      const g = m.get(key) ?? { key, pos, canon, rows: [] }
-      g.rows.push(r); m.set(key, g)
-    }
+  // Fill % of ONE invoice: the units its GRN acknowledges ÷ its PO's ordered units, so a PO's rows add up to the PO's
+  // fill. null until a GRN is in (an unreceived invoice isn't a 0% fill) or when the PO isn't in MFlow.
+  const fillOf = useCallback((r: Row): number | null => {
+    const ou = r.orderedPos.reduce((s, p) => s + (poTotals[p.poNumber]?.orderedUnits ?? 0), 0)
+    return r.grnUnits != null && ou > 0 ? r.grnUnits / ou : null
+  }, [poTotals])
+
+  // Filtering by PO: one summary row per matching PO on top, and that PO's invoices oldest first, numbered by
+  // dispatch ("Dispatch 2 of 3" — counted over the PO's dispatches in ANY period).
+  const poMode = poQ.trim() !== ''
+  const shown = useMemo(() => poMode
+    ? [...filtered].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || (a.invoiceNo ?? '').localeCompare(b.invoiceNo ?? ''))
+    : filtered, [filtered, poMode])
+  const poSummaries = useMemo(() => {
+    if (!poMode) return []
+    const q = poQ.trim().toLowerCase()
+    const pos = [...new Set(filtered.flatMap(r => r.orderedPos.map(p => p.poNumber)))].filter(p => p.toLowerCase().includes(q) && poTotals[p]).sort()
     const sum = (xs: (number | null)[]) => xs.reduce<number>((s, x) => s + (x ?? 0), 0)
-    return [...m.values()].map(g => {
-      const rowsAsc = [...g.rows].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || (a.invoiceNo ?? '').localeCompare(b.invoiceNo ?? ''))
-      const known = g.canon.filter(p => poTotals[p])
-      const ordered = known.length ? sum(known.map(p => poTotals[p].ordered)) : null
-      const grnToDate = known.length ? sum(known.map(p => poTotals[p].grnToDate)) : null
-      // Fill % the Dispatcher's way: units the GRNs acknowledge ÷ units ordered, over the POs that have a GRN.
-      const received = known.filter(p => poTotals[p].receivedUnits != null)
-      const fillOrdered = sum(received.map(p => poTotals[p].orderedUnits))
-      const fill = fillOrdered > 0 ? sum(received.map(p => poTotals[p].receivedUnits)) / fillOrdered : null
+    return pos.map(po => {
+      const t = poTotals[po]
+      const rs = filtered.filter(r => r.orderedPos.some(p => p.poNumber === po))
+      const inPeriod = new Set(rs.flatMap(r => r.challanIds))
+      const withGrn = rs.filter(r => r.grnUnits != null)
       return {
-        ...g, rows: rowsAsc, latest: rowsAsc[rowsAsc.length - 1]?.date ?? '',
-        ordered, grnToDate, fill,
-        invoiced: sum(g.rows.map(r => r.invoiceValue)), grn: sum(g.rows.map(r => r.grnValue)), variance: sum(g.rows.map(r => r.variance)),
-        anyInvoice: g.rows.some(r => r.invoiceValue != null), anyGrn: g.rows.some(r => r.grnValue != null), anyVar: g.rows.some(r => r.variance != null),
-        channel: g.rows[0].channel, customer: g.rows[0].customer, clientName: g.rows[0].clientName, clientGstin: g.rows[0].clientGstin,
+        po, ordered: t.ordered, grnToDate: t.grnToDate, dispatches: t.dispatches.length,
+        outside: t.dispatches.filter(d => !inPeriod.has(d.challanId)).length,
+        invoiced: sum(rs.map(r => r.invoiceValue)), grn: sum(rs.map(r => r.grnValue)), variance: sum(rs.map(r => r.variance)),
+        anyGrn: withGrn.length > 0,
+        fill: withGrn.length && t.orderedUnits > 0 ? sum(withGrn.map(r => r.grnUnits)) / t.orderedUnits : null,
+        channel: rs[0]?.channel ?? null, customer: rs[0]?.customer ?? '', clientName: rs[0]?.clientName ?? null,
       }
-    }).sort((a, b) => b.latest.localeCompare(a.latest) || a.key.localeCompare(b.key))
-  }, [filtered, poTotals])
+    })
+  }, [filtered, poMode, poQ, poTotals])
+  const dispatchSeq = (r: Row): string | null => {
+    for (const p of r.orderedPos) {
+      const ds = poTotals[p.poNumber]?.dispatches ?? []
+      const i = ds.findIndex(d => r.challanIds.includes(d.challanId))
+      if (i >= 0) return `Dispatch ${i + 1} of ${ds.length}`
+    }
+    return null
+  }
 
   // Per-channel GRN split ignores the channel filter on purpose: the whole picture stays one glance away.
   const byChannel = useMemo(() => {
@@ -309,38 +324,37 @@ export default function B2bBillingPage() {
           <thead><tr>
             <th className={th}>Invoice date</th><th className={th}>Invoice no.</th><th className={th}>PO no.</th>
             <th className={th}>Channel</th><th className={th}>Customer</th>
-            <th className={thNum} title="Full ordered value of the PO, incl GST — shown once, on the PO's header row">Ordered ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>GRN ₹</th><th className={thNum}>Var ₹</th>
-            <th className={thNum} title="Units the client's GRNs acknowledge ÷ units ordered, once a GRN is in — same as the Dispatcher's Fill %">Fill %</th>
+            <th className={thNum} title="Full ordered value of the invoice's PO, incl GST — repeats on each invoice of the PO; the total counts each PO once">Ordered ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>GRN ₹</th><th className={thNum}>Var ₹</th>
+            <th className={thNum} title="Units this invoice's GRN acknowledges ÷ units ordered on its PO. A PO's invoices add up to its fill — filter by PO no. to see the PO summary">Fill %</th>
             <th className={th}>Status</th>
           </tr></thead>
           <tbody>
-            {groups.map(g => (
-              <Fragment key={g.key}>
-              <tr className="bg-surface-alt">
-                <td className={`${td} whitespace-nowrap`} colSpan={3}>
-                  {g.pos.length
-                    ? <span className="font-semibold">{g.pos.join(', ')}</span>
-                    : <span className="font-semibold text-ink-soft">No PO on the GRN or dispatch</span>}
-                  <span className="ml-2 text-[11px] text-ink-faint">{g.rows.length} invoice{g.rows.length === 1 ? '' : 's'} in period</span>
+            {poSummaries.map(g => (
+              <tr key={`po:${g.po}`} className="bg-surface-alt">
+                <td className={`${td} whitespace-nowrap text-xs text-ink-soft`}>PO summary</td>
+                <td className={`${td} whitespace-nowrap text-xs text-ink-faint`}>
+                  {g.dispatches} dispatch{g.dispatches === 1 ? '' : 'es'}{g.outside > 0 && <span title="Dispatches of this PO dated outside the selected period"> ({g.outside} outside this period)</span>}
                 </td>
+                <td className={`${td} whitespace-nowrap font-semibold`}>{g.po}</td>
                 <td className={`${td} whitespace-nowrap ${g.channel ? '' : 'text-warn'}`}>{channelLabel(g.channel)}</td>
-                <td className={`${td} max-w-[14rem] truncate`} title={g.clientName ?? g.clientGstin}>{g.customer}</td>
+                <td className={`${td} max-w-[14rem] truncate`} title={g.clientName ?? undefined}>{g.customer}</td>
                 <td className={`${tdNum} font-semibold`}>{inr(g.ordered)}</td>
-                <td className={`${tdNum} font-semibold`}>{g.anyInvoice ? inr(g.invoiced) : '—'}</td>
+                <td className={`${tdNum} font-semibold`}>{inr(g.invoiced)}</td>
                 <td className={`${tdNum} font-semibold`}>{g.anyGrn ? inr(g.grn) : '—'}</td>
-                <td className={`${tdNum} font-semibold ${g.variance ? 'text-bad' : ''}`}>{g.anyVar ? inr(g.variance) : '—'}</td>
-                <td className={tdNum}><FillRing pct={g.fill == null ? null : g.fill * 100} label={g.fill == null ? '—' : `${Math.round(g.fill * 100)}%`} /></td>
+                <td className={`${tdNum} font-semibold ${g.variance ? 'text-bad' : ''}`}>{g.anyGrn ? inr(g.variance) : '—'}</td>
+                <td className={tdNum} title="Sum of the Fill % of this PO's invoices below"><FillRing pct={g.fill == null ? null : g.fill * 100} label={g.fill == null ? '—' : `${Math.round(g.fill * 100)}%`} /></td>
                 <td className={`${td} whitespace-nowrap text-xs`}>
-                  {g.grnToDate != null && g.ordered
-                    ? <span title="Every GRN filed against this PO, in any period">GRNed to date <b>{inr(g.grnToDate)}</b> · {Math.round((g.grnToDate / g.ordered) * 100)}%</span>
-                    : null}
+                  {g.ordered > 0 && <span title="Every GRN filed against this PO, in any period">GRNed to date <b>{inr(g.grnToDate)}</b> · {Math.round((g.grnToDate / g.ordered) * 100)}%</span>}
                 </td>
               </tr>
-              {g.rows.map(r => (
+            ))}
+            {shown.map(r => {
+              const fill = fillOf(r)
+              const seq = poMode ? dispatchSeq(r) : null
+              return (
               <Fragment key={r.rowId}>
               <tr>
-                {/* Indented under its PO header: own padding (not `td`'s px-3) so the indent can't lose a class-order fight. */}
-                <td className="pl-8 pr-3 py-2 text-sm border-t border-line whitespace-nowrap" title={dateHint[r.dateSource]}>
+                <td className={`${td} whitespace-nowrap`} title={dateHint[r.dateSource]}>
                   {fmtDay(r.date)}
                   {r.dateSource !== 'invoice' && <span className="ml-1 text-[10px] text-ink-faint">{r.dateSource === 'grn' ? 'GRN date' : 'dispatch'}</span>}
                 </td>
@@ -350,10 +364,18 @@ export default function B2bBillingPage() {
                     : <span className="text-ink-faint italic">pending</span>}
                   {r.invoiceNoSource === 'grn' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice number read off the client's GRN copy">from GRN</span>}
                   {r.invoiceNoSource === 'credit_note' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice number entered on the Credit Notes screen">from credit note</span>}
+                  {seq && <span className="block text-[10px] text-ink-faint">{seq}</span>}
                 </td>
-                {/* PO, channel, customer and Ordered live on the group header above. */}
-                <td className={td} colSpan={3}></td>
-                <td className={td}></td>
+                <td className={`${td} whitespace-nowrap`}>
+                  {r.poNumbers.length === 0
+                    ? <span className="text-ink-faint">—</span>
+                    : r.poNumbers.length === 1
+                      ? r.poNumbers[0]
+                      : <span title={r.poNumbers.join(', ')}>{r.poNumbers[0]} <span className="text-ink-faint">+{r.poNumbers.length - 1}</span></span>}
+                </td>
+                <td className={`${td} whitespace-nowrap ${r.channel ? '' : 'text-warn'}`}>{channelLabel(r.channel)}</td>
+                <td className={`${td} max-w-[14rem] truncate`} title={r.clientName ?? r.clientGstin}>{r.customer}</td>
+                <td className={tdNum} title="Full ordered value of this invoice's PO, incl GST — repeats on each invoice of the PO; the total counts each PO once">{inr(r.orderedValue)}</td>
                 <td className={tdNum}>
                   {r.invoiceIds.length
                     ? <button type="button" onClick={() => openInvoice(r.invoiceIds)} className="text-accent hover:underline tabular-nums"
@@ -367,13 +389,17 @@ export default function B2bBillingPage() {
                   ))}
                 </td>
                 <td className={`${tdNum} ${r.variance ? 'text-bad' : ''}`}>{r.variance == null ? '—' : inr(r.variance)}</td>
-                <td className={td}></td>
+                <td className={tdNum} title="Units this invoice's GRN acknowledges ÷ units ordered on its PO">{fill == null ? '—' : `${Math.round(fill * 100)}%`}</td>
                 <td className={`${td} whitespace-nowrap`}>
                   <span title={statusBadge[r.status].title}><Badge tone={statusBadge[r.status].tone}>{statusBadge[r.status].label}</Badge></span>
                   {r.matchedByQty && <span className="ml-1.5 text-[10px] text-ink-faint" title="Pinned to this invoice by quantities — the GRN copy had no readable invoice number">by qty</span>}
                   {r.amountMismatch && <span className="ml-1.5 text-[10px] font-bold text-warn" title="A line's printed total doesn't match qty × rate + GST. The printed total is counted; check the GRN for a misread digit.">check</span>}
                   {r.unpricedLines > 0 && <span className="ml-1.5 text-[10px] font-bold text-warn" title="Lines with no rate on the GRN or the PO — counted as ₹0">{r.unpricedLines} unpriced</span>}
                   {r.pin && <button type="button" onClick={() => setOpenPin(p => p === r.rowId ? null : r.rowId)} className="ml-1.5 text-[11px] text-accent hover:underline">match dispatch</button>}
+                  {r.status === 'awaiting' && r.challanIds.length > 0 && (
+                    <button type="button" onClick={() => setOpenUpload(p => p === r.rowId ? null : r.rowId)}
+                      className="ml-1.5 text-[11px] font-semibold text-accent hover:underline" title="The client's GRN didn't arrive by email? Upload it here and it's attached to this invoice">Upload GRN</button>
+                  )}
                 </td>
               </tr>
               {r.pin && openPin === r.rowId && (
@@ -381,17 +407,21 @@ export default function B2bBillingPage() {
                   <PinCard row={r} pin={r.pin} onDone={() => { setOpenPin(null); load() }} />
                 </td></tr>
               )}
+              {openUpload === r.rowId && (
+                <tr><td colSpan={11} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
+                  <UploadGrnCard row={r} onDone={() => { setOpenUpload(null); load() }} onCancel={() => setOpenUpload(null)} />
+                </td></tr>
+              )}
               </Fragment>
-              ))}
-              </Fragment>
-            ))}
+              )
+            })}
             {loaded && !filtered.length && (
               <tr><td colSpan={11} className={`${td} text-center text-ink-faint py-6`}>No invoices match.</td></tr>
             )}
           </tbody>
           {filtered.length > 0 && (
             <tfoot><tr className="font-bold">
-              <td className={td} colSpan={5}>Total ({groups.length} PO{groups.length === 1 ? '' : 's'}, {filtered.length} invoice{filtered.length === 1 ? '' : 's'})</td>
+              <td className={td} colSpan={5}>Total ({filtered.length} invoice{filtered.length === 1 ? '' : 's'}, {totals.pos} PO{totals.pos === 1 ? '' : 's'})</td>
               <td className={tdNum} title="Each PO counted once">{inr(totals.ordered)}</td>
               <td className={tdNum}>{inr(totals.invoiced)}</td>
               <td className={tdNum}>{inr(totals.grn)}</td>
@@ -531,6 +561,117 @@ function PinCard({ row, pin: u, onDone }: { row: Row; pin: Pin; onDone: () => vo
           </div>
         </div>
       ) : <p className="text-xs text-ink-faint mt-1">Record the dispatch for this PO first; the GRN will match automatically.</p>}
+    </div>
+  )
+}
+
+// "Upload GRN" on an awaiting invoice: the safety net for when the client's GRN email never got filed. Parse the file
+// (same parsers as /upload-grn), then attach it to THIS row's dispatch, whatever invoice number the GRN prints. If
+// the GRN names a different PO / invoice / client, the server answers needsConfirm and nothing is written until the
+// person ticks "attach anyway" (spec 2026-10-18 §1).
+interface Parsed { fileHash: string; parsedPoNumber: string | null; parsedLines: { clientSku: string; receivedQty: number }[] }
+interface NeedsConfirm {
+  warnings: string[]; attachedTo: string[]; alreadyInMflow: boolean
+  printed: { poNumber: string | null; invoiceNos: string[]; grnNumber: string | null; gstin: string | null }
+  row: { poNumbers: string[]; invoiceNos: string[]; gstin: string }
+}
+const WARNING_TEXT: Record<string, (c: NeedsConfirm) => string> = {
+  po_mismatch: c => `The GRN says PO ${c.printed.poNumber}; this invoice is on PO ${c.row.poNumbers.join(', ') || '—'}.`,
+  invoice_mismatch: c => `The GRN cites invoice ${c.printed.invoiceNos.join(', ')}; this row is invoice ${c.row.invoiceNos.join(', ') || '—'}.`,
+  client_mismatch: c => `The GRN is for GSTIN ${c.printed.gstin}; this invoice's client is ${c.row.gstin}.`,
+}
+const ATTACH_ERRORS: Record<string, string> = {
+  grn_parse_failed: 'Could not read that file. Try the PDF, or the Excel sheet if the client sent one.',
+  debit_note_not_grn: 'That file is a debit note, not a GRN. Upload it on the Credit Notes page.',
+  parse_expired: 'The upload expired. Pick the file again.',
+  no_lines: 'No item lines could be read from that GRN.',
+  challan_not_found: 'This dispatch is no longer dispatched. Refresh the page.',
+}
+const errCode = (e: unknown) => { try { return JSON.parse((e as Error).message).error as string } catch { return '' } }
+
+function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void; onCancel: () => void }) {
+  const { user } = useAuth()
+  const orgId = user?.orgId ?? ''
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [parsed, setParsed] = useState<Parsed | null>(null)
+  const [check, setCheck] = useState<NeedsConfirm | null>(null)
+  const [confirmed, setConfirmed] = useState(false)
+  const [pinMode, setPinMode] = useState<'move' | 'add' | ''>('')
+
+  const attach = async (p: Parsed, opts: { confirm?: boolean; pinMode?: 'move' | 'add' } = {}) => {
+    const r = await apiPost<{ ok?: boolean; needsConfirm?: boolean; alreadyInMflow?: boolean } & Partial<NeedsConfirm>>('/billing/attach-grn', {
+      fileHash: p.fileHash, challanIds: row.challanIds, ...(opts.confirm ? { confirm: true } : {}), ...(opts.pinMode ? { pinMode: opts.pinMode } : {}),
+    })
+    if (r.needsConfirm) { setCheck(r as NeedsConfirm); return }
+    if (r.alreadyInMflow) window.alert('This GRN was already in MFlow. It is now attached to this invoice.')
+    onDone()
+  }
+
+  const onFile = async (f: File | undefined) => {
+    if (!f) return
+    setBusy(true); setMsg(''); setParsed(null); setCheck(null); setConfirmed(false); setPinMode('')
+    try {
+      const { results } = await apiPost<{ results: (Parsed & { error?: string })[] }>('/grn/resolve', {
+        files: [{ fileName: f.name, fileUrl: await uploadGrnPdf(f, orgId), dataBase64: await toBase64(f) }],
+      })
+      const res = results[0]
+      if (!res || res.error || !res.fileHash) { setMsg(ATTACH_ERRORS[res?.error ?? ''] ?? 'Could not read that file.'); return }
+      setParsed(res)
+      await attach(res)
+    } catch (e) {
+      setMsg(ATTACH_ERRORS[errCode(e)] ?? 'Could not upload the GRN.')
+    } finally { setBusy(false) }
+  }
+
+  const confirmAttach = async () => {
+    if (!parsed || !check) return
+    setBusy(true); setMsg('')
+    try { await attach(parsed, { confirm: true, pinMode: pinMode || undefined }) }
+    catch (e) { setMsg(ATTACH_ERRORS[errCode(e)] ?? 'Could not attach the GRN.') }
+    finally { setBusy(false) }
+  }
+
+  const needsTick = !!check && check.warnings.length > 0
+  const needsPinMode = !!check && check.attachedTo.length > 0
+  return (
+    <div className="pt-2 text-sm space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-ink-soft">Upload the client's GRN for invoice <b className="text-ink">{row.invoiceNo ?? 'pending'}</b>{row.poNumbers.length > 0 && <> on PO <b className="text-ink">{row.poNumbers.join(', ')}</b></>}</span>
+        <label className={`text-xs font-semibold border border-line rounded-lg px-2.5 py-1 ${busy ? 'opacity-40' : 'cursor-pointer hover:bg-surface-alt'}`}>
+          {busy ? 'Working…' : parsed ? 'Pick another file' : 'Choose PDF or Excel'}
+          <input type="file" className="hidden" disabled={busy}
+            accept=".pdf,application/pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xls,.csv,text/csv"
+            onChange={e => { onFile(e.target.files?.[0]); e.target.value = '' }} />
+        </label>
+        <button type="button" onClick={onCancel} className="text-xs text-ink-faint hover:underline">Cancel</button>
+      </div>
+      {parsed && (
+        <p className="text-xs text-ink-faint">
+          Read off the GRN: {parsed.parsedLines.map(l => `${l.clientSku} × ${l.receivedQty}`).join(' · ') || 'no lines'}
+        </p>
+      )}
+      {check && (
+        <div className="rounded-lg border border-warn/40 bg-surface p-2.5 space-y-1.5 text-xs">
+          {check.alreadyInMflow && <p className="text-ink-soft">This GRN{check.printed.grnNumber ? ` (${check.printed.grnNumber})` : ''} is already in MFlow.</p>}
+          {check.warnings.map(w => <p key={w} className="text-warn font-semibold">{WARNING_TEXT[w]?.(check) ?? w}</p>)}
+          {needsPinMode && (
+            <div className="space-y-1">
+              <p className="text-ink-soft">It is already attached to invoice {check.attachedTo.join(', ')}.</p>
+              <label className="flex items-center gap-1.5"><input type="radio" name={`pm-${row.rowId}`} checked={pinMode === 'move'} onChange={() => setPinMode('move')} /> Move it to this invoice</label>
+              <label className="flex items-center gap-1.5"><input type="radio" name={`pm-${row.rowId}`} checked={pinMode === 'add'} onChange={() => setPinMode('add')} /> Keep it there and attach it here too (one GRN covering both)</label>
+            </div>
+          )}
+          {needsTick && (
+            <label className="flex items-center gap-1.5 text-ink">
+              <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /> Attach to invoice {row.invoiceNo ?? 'pending'} anyway
+            </label>
+          )}
+          <button type="button" onClick={confirmAttach} disabled={busy || (needsTick && !confirmed) || (needsPinMode && !pinMode)}
+            className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt disabled:opacity-40">Attach GRN</button>
+        </div>
+      )}
+      {msg && <p className="text-xs text-bad">{msg}</p>}
     </div>
   )
 }

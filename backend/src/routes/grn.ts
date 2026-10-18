@@ -6,7 +6,7 @@ import { parseGrnXlsx, parseGrnCsv } from '../services/grnParseXlsx'
 import { resolveGrnToPo, resolvePoForClient } from '../services/grnMatch'
 import { commitGrn, poDispatchedLines } from '../services/grnReceipt'
 import { checkGrnSkus } from '../services/grnSkuValidate'
-import { fileGrnDocument, normGstin } from '../services/grnDocument'
+import { fileGrnDocument, normGstin, parsedFromCache } from '../services/grnDocument'
 import GrnParseCache from '../models/GrnParseCache'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { shortNameMap } from '../services/clientShortNames'
@@ -83,13 +83,6 @@ router.post('/resolve', requireAuth, async (req, res) => {
     }
   }
   res.json({ results })
-})
-
-// The cached parse in ParsedGrn shape (billing fields included) — never the request body.
-const parsedFromCache = (c: any): ParsedGrn => ({
-  poNumber: c.parsedPoNumber ?? null, invoiceNos: c.parsedInvoiceNos ?? [],
-  client: { name: c.parsedClient?.name ?? null, gstin: c.parsedClient?.gstin ?? null },
-  lines: c.parsedLines ?? [], grnNumber: c.grnNumber ?? null, grnDate: c.grnDate ?? null,
 })
 
 // Phase 2: commit reviewed rows. Parse comes from the cache (NOT the body) → tamper-proof quantities.

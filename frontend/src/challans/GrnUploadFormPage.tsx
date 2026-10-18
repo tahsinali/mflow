@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react'
 import { apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadGrnPdf } from '../photos/uploadPhoto'
+import { toBase64 } from '../lib/fileBase64'
 
 type Resolution = 'matched' | 'no_po' | 'ambiguous' | 'duplicate'
 interface Candidate { poNumber: string; clientGstin: string; clientName: string | null; clientShortName?: string | null }
@@ -33,15 +34,6 @@ function friendlyGrnError(code: string): string {
   if (code === 'no_client') return 'No client GSTIN on the document — type the client GSTIN, then try again.'
   if (code === 'duplicate_grn') return 'This GRN is already counted on B2B Billing.'
   return code
-}
-
-async function toBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const rd = new FileReader()
-    rd.onload = () => resolve(String(rd.result).split(',')[1] ?? '')
-    rd.onerror = () => reject(new Error('file_read_failed'))
-    rd.readAsDataURL(file)
-  })
 }
 
 // Upload/parse/commit GRN documents against a PO. Reconciliation + close live on the Sales Order

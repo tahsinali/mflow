@@ -239,6 +239,6 @@ describe('register: a GRN receipting two dispatches (Noice shape)', () => {
     await doc(o, 'h2', { poNumber: 'PO1', lines: [line('MS/0499', '03/10/2026', 4)] })   // Oct — outside the Sep window
     const res = await as(pm(o)).get(`/api/billing/register?${RANGE}`)
     // No GrnReceipt on PO1, so no fill rate — absent, not 0%.
-    expect(res.body.poTotals).toEqual({ PO1: { ordered: 2100, grnToDate: 1470, orderedUnits: 20, receivedUnits: null, fillRate: null } })
+    expect(res.body.poTotals).toEqual({ PO1: { ordered: 2100, grnToDate: 1470, orderedUnits: 20, receivedUnits: null, fillRate: null, dispatches: [expect.objectContaining({ dispatchedAt: '2026-09-02T04:30:00.000Z' })] } })
   })
 })

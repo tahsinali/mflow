@@ -58,6 +58,13 @@ export function buildDocLines(lines: ParsedGrnLine[], poPrices: Map<string, PoPr
   })
 }
 
+// A GrnParseCache row in ParsedGrn shape (billing fields included) — what commit paths file, never the request body.
+export const parsedFromCache = (c: any): ParsedGrn => ({
+  poNumber: c.parsedPoNumber ?? null, invoiceNos: c.parsedInvoiceNos ?? [],
+  client: { name: c.parsedClient?.name ?? null, gstin: c.parsedClient?.gstin ?? null },
+  lines: c.parsedLines ?? [], grnNumber: c.grnNumber ?? null, grnDate: c.grnDate ?? null,
+})
+
 export interface FileGrnDocInput {
   orgId: string
   parsed: ParsedGrn
