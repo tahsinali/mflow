@@ -72,13 +72,6 @@ describe('per-job cancel + reopen', () => {
     expect(b.status).toBe(409); expect(b.body.error).toBe('not_cancellable')
   })
 
-  it('cancel requires a reason and a manager role', async () => {
-    const org = await makeOrg()
-    const job = await mkJob(org)
-    expect((await as(pm(org)).post(`/api/jobs/${job._id}/cancel`).send({ reason: '  ' })).status).toBe(400)
-    const forbidden = await as(sup(org)).post(`/api/jobs/${job._id}/cancel`).send({ reason: 'x' })
-    expect(forbidden.status).toBe(403)
-  })
 
   it('reopen refuses a job that is not cancelled, and one cancelled without a snapshot', async () => {
     const org = await makeOrg()

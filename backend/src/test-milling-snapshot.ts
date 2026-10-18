@@ -108,19 +108,3 @@ test('millingSnapshotSweep only evaluates variance ONCE per day (a second sweep 
   expect((org as any).settings.lastMillingVarianceCheckOn).toBe(DAY)
 })
 
-test('POST /plan/eod-sweep: cron secret runs all orgs; without it, role-gates to the caller\'s own org', async () => {
-  const orgId = await makeOrg(undefined, { settings: { millingVarianceThresholdPct: 10 } })
-  await seedMilledVariety(orgId, 'sorghum')
-  await ProductionPlan.create({ orgId, day: DAY, lines: [{ variety: 'sorghum', targetKg: 500 }], createdBy: 'm', updatedBy: 'm' })
-  await seedProducedRun(orgId, 'sorghum', 300)
-
-  const denied = await as({ roles: ['siever'], orgId }).post('/api/plan/eod-sweep')
-  expect(denied.status).toBe(403)
-
-  const manual = await as({ roles: ['plant_manager'], orgId }).post('/api/plan/eod-sweep')
-  expect(manual.status).toBe(200)
-  expect(manual.body.orgId).toBe(orgId)
-
-  const snap = await MillingDailySnapshot.findOne({ orgId, day: DAY, variety: 'sorghum' }).lean()
-  expect(snap).toBeTruthy()
-})

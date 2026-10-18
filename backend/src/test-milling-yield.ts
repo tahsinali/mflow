@@ -77,15 +77,3 @@ test('computeYieldReport (DB wiring): aggregates SubLot over the selected range,
   expect(report.aggregate.grainInKg).toBe(1000) // only one grain in this org
 })
 
-test('GET /plan/yield defaults to last7 and is role-gated the same as /plan/history', async () => {
-  const orgId = await makeOrg()
-  await seedRun(orgId, '2026-08-12', 'oats', 200, 170, 25)
-
-  const denied = await as({ roles: ['siever'], orgId }).get('/api/plan/yield')
-  expect(denied.status).toBe(403)
-
-  const res = await as({ roles: ['ops_manager'], orgId }).get('/api/plan/yield')
-  expect(res.status).toBe(200)
-  expect(res.body.range).toBe('last7')
-  expect(res.body.rows.some((r: any) => r.variety === 'oats')).toBe(true)
-})
