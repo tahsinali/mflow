@@ -63,11 +63,29 @@ export async function plannerRoster(orgId: string, dates: string[]): Promise<Per
 
 const nameFor = (r: ProductDemand, p: any): string => p?.displayName ?? mostCommon(r.labels) ?? r.ourSku.split(':').pop()!
 
+// Orders and recorded dispatches change on their own pages, never from a planner edit — yet every edit reloads the
+// planner, and fetching them is most of its ~2.7 s on the M0 cluster. Kept 30 s per org + window: a plan change
+// reloads in a fraction of that; a new PO or dispatch shows within 30 s (Tahsin 2026-10-18: moves took too long).
+// Off in tests, which change orders between loads.
+const SLOW_TTL_MS = 30_000
+const slowCache = new Map<string, { at: number; v: Promise<[ProductDemand[], ProductDemand[], Awaited<ReturnType<typeof shippedLines>>]> }>()
+function slowParts(orgId: string, tz: string, now: Date, from: string, to: string, today: string) {
+  const load = () => Promise.all([openDemand(orgId, tz, now), closedDemand(orgId, tz, from, to, today), shippedLines(orgId, tz, from, [to, today].sort()[0])])
+  if (process.env.VITEST) return load()
+  const k = `${orgId}|${from}|${to}|${today}`, hit = slowCache.get(k)
+  if (hit && Date.now() - hit.at < SLOW_TTL_MS) return hit.v
+  const v = load()
+  slowCache.set(k, { at: Date.now(), v })
+  v.catch(() => slowCache.delete(k))
+  for (const [key, e] of slowCache) if (Date.now() - e.at >= SLOW_TTL_MS) slowCache.delete(key)
+  return v
+}
+
 export async function buildPlanner(orgId: string, start?: string, now: Date = new Date()): Promise<PlannerResponse> {
   const { tz, today } = await plannerToday(orgId, now)
   const from = start ?? today
   const dates = windowDates(from)
-  const [open, closed] = await Promise.all([openDemand(orgId, tz, now), closedDemand(orgId, tz, from, dates[dates.length - 1], today)])
+  const [open, closed, shipped] = await slowParts(orgId, tz, now, from, dates[dates.length - 1], today)
   // A product whose only orders this window are past their date still gets its row, for the closed flag
   // and the work already done for it. No open orders = nothing to cover, so it is never short.
   const demand = [...open, ...closed.filter(c => !open.some(o => o.ourSku === c.ourSku)).map(c => ({ ...c, sos: [] }))]
@@ -78,14 +96,13 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   const skus = [...products.keys()]
   // Coverage credits past work back to the earliest open SO's arrival, so load from there (or the window start).
   const lowerBound = [from, today, ...demand.flatMap(r => r.sos.map(s => s.receivedOn))].sort()[0]
-  const [cells, people, lastWeek, recent, slots, tasks, shipped] = await Promise.all([
+  const [cells, people, lastWeek, recent, slots, tasks] = await Promise.all([
     skus.length ? PlanCell.find({ orgId, ourSku: { $in: skus }, date: { $gte: lowerBound } }).lean() : Promise.resolve([] as any[]),
     plannerRoster(orgId, dates),
     PlanCell.exists({ orgId, date: { $gte: shiftDate(from, -7), $lt: from } }),
     PlanCell.distinct('assignees', { orgId, date: { $gte: shiftDate(today, -60) }, assignees: { $regex: '^name:' } }),
     RhythmSlot.find({ orgId }).lean(),
     PlanTask.find({ orgId, date: { $gte: dates[0], $lte: dates[dates.length - 1] } }).sort({ date: 1, createdAt: 1 }).lean(),
-    shippedLines(orgId, tz, dates[0], [dates[dates.length - 1], today].sort()[0]),
   ])
   const guests = (recent as string[]).filter(isGuest).sort((a, b) => guestName(a).localeCompare(guestName(b)))
 

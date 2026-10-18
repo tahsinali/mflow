@@ -41,6 +41,12 @@ export interface ProductDemand {
   sos: SoDemand[]
 }
 
+// Only what demandOf reads (memberPosFromDraft + orderedLinesForPo). A whole draft is ~12 KB and the M0 cluster
+// sends ~100 KB/s, so the full documents made every planner load ~1 s slower (Tahsin 2026-10-18: slow moves).
+const DEMAND_FIELDS = 'poNumber clientGstin clientName dispatchTargetDate createdAt status sourcePos.poNumber sourcePos.clientGstin ' +
+  'sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.hsn sourcePos.lines.description ' +
+  'lines.clientSku lines.qty lines.unitPrice lines.gstRate lines.hsn lines.description lines.productLabel lines.packSizeGrams'
+
 const dayKeyBefore = (key: string) => dayBefore(key).toISOString().slice(0, 10)
 const dayBefore = (key: string) => new Date(Date.parse(`${key}T00:00:00Z`) - 24 * 60 * 60 * 1000)
 
@@ -48,7 +54,7 @@ export async function openDemand(orgId: string, tz: string, now: Date = new Date
   const today = localDateKey(now, tz)
   // Past-due orders are dropped below anyway; leaving them out of the query skips loading them and their
   // challans (most open orders are past due). The bound is a day early so no time zone can cut today off.
-  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null, $gte: dayBefore(today) } })
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null, $gte: dayBefore(today) } }).select(DEMAND_FIELDS)
   return (await demandOf(orgId, tz, drafts))
     .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0 && !!s.target && s.target >= today) }))
     .filter(r => r.sos.length > 0)
@@ -66,7 +72,7 @@ export async function closedDemand(orgId: string, tz: string, from: string, to: 
   const last = withToday ? today : end
   if (from > last) return []
   const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES, 'completed', 'expired'] },
-    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${last}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } })
+    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${last}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } }).select(DEMAND_FIELDS)
   // Due today: only the ones already closed (an open one is a red flag, not a grey one).
   const closedToday = new Set(drafts.filter(d => !(OPEN_SO_STATUSES as readonly string[]).includes(String(d.get('status')))).map(d => String(d._id)))
   return (await demandOf(orgId, tz, drafts))
@@ -78,7 +84,7 @@ export async function closedDemand(orgId: string, tz: string, from: string, to: 
 // what was ordered and what has shipped, per order run (batch). statusOf: each run's PoDraft status.
 export async function windowOrders(orgId: string, tz: string, from: string, to: string): Promise<{ rows: ProductDemand[]; statusOf: Map<string, string> }> {
   const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES, 'completed', 'expired'] },
-    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } })
+    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } }).select(DEMAND_FIELDS)
   const statusOf = new Map(drafts.map(d => [String(d._id), String(d.get('status'))]))
   const rows = (await demandOf(orgId, tz, drafts))
     .map(r => ({ ...r, sos: r.sos.filter(s => !!s.target && s.target >= from && s.target <= to) }))

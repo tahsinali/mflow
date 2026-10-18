@@ -407,6 +407,18 @@ export default function TaskPlannerPage() {
   const moveCellTo = async (key: string, to: string) => {
     const at = parseCellKey(key)
     closeEditor()
+    // On screen at once, as an edit is (the reload after a save is the slow part): the from-day keeps what was
+    // done, the to-day (if on screen) gains what is left and the people. The server's answer then lands.
+    const row = data?.products.find(r => r.ourSku === at.ourSku)
+    const c = row && cellOf(row, at.step, at.date)
+    if (row && c) {
+      const left = c.doneUnits != null ? Math.max(0, c.plannedUnits - c.doneUnits) : c.plannedUnits
+      const d = cellOf(row, at.step, to)
+      showNow([
+        { ...at, plannedUnits: c.doneUnits ?? 0, assignees: c.doneUnits != null ? c.assignees : [] },
+        ...(data!.dates.includes(to) ? [{ ...at, date: to, plannedUnits: (d?.plannedUnits ?? 0) + left, assignees: [...new Set([...(d?.assignees ?? []), ...c.assignees])] }] : []),
+      ])
+    }
     try {
       const r = await queueSave(() => apiPost<{ moved: number; to: string; before: { date: string; plannedUnits: number; assignees: string[] }[] }>('/planner/cells/move', { ourSku: at.ourSku, step: at.step, from: at.date, to }))
       remember({ label: 'the move', patches: r.before.map(b => ({ ourSku: at.ourSku, step: at.step, ...b })) })
