@@ -224,9 +224,14 @@ export async function buildPlan(orgId: string, sheet: SheetRow[], decisions: Dec
       const samePo = (i: any) => !r.poNumber || !i.poNumber || poMatch(i.poNumber, r.poNumber)
       const mine = mf.filter(i => i.clientGstin === clientGstin)
       if (mine.some(samePo)) { issues.push({ code: 'in_mflow', detail: `MFlow already has ${mine.find(samePo).invoiceNo} for this client and PO` }); decision = 'skip' }
-      else if (mine.length) { issues.push({ code: 'number_reused', detail: `MFlow's ${mine.map(i => `${i.invoiceNo} (PO ${i.poNumber ?? '—'})`).join(', ')} is the same number for this client on a different PO — rename one in the sheet before importing` }); decision = 'skip' }
+      else if (mine.length) {
+        // Same client, different PO: a different delivery under a reused number. The sheet's copy takes an `_S` suffix
+        // (MFlow's own invoice keeps its number); the PO guard keeps their GRNs apart either way.
+        invoiceNo = `${r.sheetInvoiceNo.replace(/_[A-Za-z]{1,3}$/, '').toUpperCase()}_S`
+        issues.push({ code: 'number_reused', detail: `MFlow's ${mine.map(i => `${i.invoiceNo} (PO ${i.poNumber ?? '—'})`).join(', ')} is the same number for this client on a different PO — this one becomes ${invoiceNo}` })
+      }
       const others = mf.filter(i => i.clientGstin !== clientGstin)
-      if (others.length) {
+      if (others.length && !mine.length) {
         const base = r.sheetInvoiceNo.replace(/_[A-Za-z]{1,3}$/, '').toUpperCase()
         invoiceNo = `${base}_${initialOf(clientGstin, others[0].clientGstin)}`
         for (const o of others) if (!/_[A-Za-z]{1,3}$/.test(o.invoiceNo)) {

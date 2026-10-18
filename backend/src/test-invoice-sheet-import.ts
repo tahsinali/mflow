@@ -135,6 +135,26 @@ describe('POST /api/billing/invoice-import', () => {
     expect((await AccountEntry.findOne({ orgId: o, 'source.ref': 'MS1233_F' }).lean() as any).status).toBe('settled')
   })
 
+  test('same client, number reused on a different PO: the sheet copy imports as _S; each GRN joins its own PO', async () => {
+    const o = await setup()
+    const ch = await challan(o, MK, 'BLRPO7', 'MS001253', '2026-10-15T10:00:00+05:30')
+    await Invoice.create({ orgId: o, invoiceNo: 'MS001253', invoiceDate: new Date('2026-10-15'), clientGstin: MK, poNumber: 'BLRPO7', issuedBy: 'u', challanId: ch._id })
+    await challan(o, MK, 'BLRPO8', 'MS0997', '2026-08-01T10:00:00+05:30')
+    const data = await sheet([['MS1253', '14-10-2026', 'BLRPO8', 2100]])
+    for (const [po, inv, h] of [['BLRPO8', 'MS1253', 'r1'], ['BLRPO7', 'MS001253', 'r2']]) {
+      const parsed = normalizeParsedGrn({ poNumber: po, client: { name: 'x', gstin: MK }, lines: [{ clientSku: 'S1', receivedQty: 1, invoiceNo: inv, invoiceDate: '15/10/2026', lineAmount: 2100, unitRate: 2000, gstRate: 5 }] })
+      expect(await fileGrnDocument({ orgId: o, parsed, fileHash: h.padEnd(64, '0'), source: 'upload', uploadedBy: 'u', poNumber: po })).toMatchObject({ ok: true })
+    }
+    const pre = (await as(pm(o)).post('/api/billing/invoice-import/preview').send({ dataBase64: data })).body.rows[0]
+    expect(pre).toMatchObject({ invoiceNo: 'MS1253_S', decision: 'import', renames: [] })
+    expect(pre.issues.map((i: any) => i.code)).toEqual(['number_reused'])
+    expect((await as(pm(o)).post('/api/billing/invoice-import/commit').send({ dataBase64: data })).body).toMatchObject({ imported: 1, renamed: [] })
+    expect((await Invoice.findOne({ orgId: o }))!.invoiceNo).toBe('MS001253')
+    const rows = (await as(pm(o)).get(`/api/billing/register?${OCT}`)).body.rows as any[]
+    expect(rows.find(r => r.invoiceNo === 'MS1253_S')).toMatchObject({ grnValue: 2100, status: 'received' })
+    expect(rows.find(r => r.invoiceNo === 'MS001253')).toMatchObject({ grnValue: 2100, poNumbers: ['BLRPO7'] })
+  })
+
   test('a "Dispatch date" column in the sheet is used as the dispatch date', async () => {
     const o = await setup()
     await challan(o, FC, 'PO-185818-FRHBLRKKH01', 'MS0999', '2026-08-01T10:00:00+05:30')
