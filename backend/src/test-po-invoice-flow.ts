@@ -107,11 +107,11 @@ describe('POST /api/challans/po-invoice', () => {
     expect((await PoDraft.findOne({ orgId: org, poNumber: 'PO-INV-6' }))!.get('status')).toBe('completed')
   })
 
-  it('refuses to invoice against a closed PO', async () => {
+  it('refuses to invoice past the order on a fully-shipped (closed) PO', async () => {
     const org = await seed('PO-INV-7', 10)
     await raise(org, 'PO-INV-7', 10)                      // closes it
     const res = await raise(org, 'PO-INV-7', 1)
     expect(res.status).toBe(409)
-    expect(res.body.error).toBe('po_closed')
+    expect(res.body.error).toBe('exceeds_remaining')
   })
 })

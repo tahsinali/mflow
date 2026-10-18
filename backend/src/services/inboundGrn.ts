@@ -333,7 +333,8 @@ export async function processInboundGrn(
 
 // What the GRN filing did about a missing dispatch (grnDispatchRecognition.autoRecordDispatchFromGrn).
 function autoDispatchNote(a: AutoDispatch | undefined): string[] {
-  if (a?.recorded) return [`No dispatch had been recorded for this PO, so MFlow recorded one from the PO's order lines (${a.units} units)${a.closed ? ' — that ships the whole order, so the PO is now closed' : ''}.`]
-  if (a?.reason === 'has_production_job') return ['No dispatch is recorded for this PO, but a packed production job for it was never dispatched — dispatch that job from Prepare Dispatch so its stock is deducted.']
-  return []
+  const out: string[] = []
+  if (a?.recorded && a.lines?.length) out.push(`MFlow's dispatches didn't cover this GRN, so it recorded a dispatch of what the GRN lists: ${a.lines.map(l => `${l.clientSku}×${l.units}`).join(', ')}${a.closed ? ' — that completes the order, so the PO is now closed' : ''}.`)
+  if (a?.notOnPo?.length) out.push(`Not on the PO, so not dispatched (no price to bill it at): ${a.notOnPo.join(', ')}.`)
+  return out
 }

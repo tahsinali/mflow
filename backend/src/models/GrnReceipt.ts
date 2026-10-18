@@ -54,6 +54,7 @@ const GrnReceiptSchema = new Schema({
   reconciliation: { type: ReconSchema, default: null },
   status: { type: String, enum: ['awaiting', 'reconciled', 'discrepancy'], default: 'awaiting' },
   isTest: { type: Boolean, default: false },   // ALWAYS set explicitly from the PO's challans on create
+  dispatchLockAt: { type: Date, default: null },   // held while a dispatch is being recorded from this PO's GRNs (grnDispatchRecognition)
 }, { timestamps: true })
 
 GrnReceiptSchema.index({ orgId: 1, poNumber: 1, clientGstin: 1 }, { unique: true })

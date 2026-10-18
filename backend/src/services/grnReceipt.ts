@@ -90,7 +90,8 @@ export async function recomputeAndSave(doc: any, orgId: string, poNumber: string
 // credit — so the late dispatch retroactively corrects the early GRN.
 export async function reReconcilePoGrn(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
   const doc = await GrnReceipt.findOne({ orgId, poNumber, clientGstin })
-  if (!doc) return
+  // No GRN yet: still bring a closed PO's close record up to date with the dispatch that just landed.
+  if (!doc) { try { await refreshCloseoutReconForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[closeout refresh]', e) } return }
   await recomputeAndSave(doc, orgId, poNumber, clientGstin)
 }
 

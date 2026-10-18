@@ -311,11 +311,9 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   })
 })
 
-// Recognise a forgotten dispatch from its GRN: a GRN is in but our team never keyed the dispatch, so the
-// PO reads received ₹0. This records the missing dispatch from the PO's order lines, books AR, re-reconciles
-// the GRN, and closes the PO (see services/grnDispatchRecognition.ts for the guards + why it closes). A
-// GRN back proves the goods shipped — the only precondition the action fires on. Manager-only (books
-// revenue + AR). orgId/uid from the token; nothing trusted from the body but the PO key + optional invoice.
+// Record a dispatch from the PO's GRN: whatever the GRN says arrived that no dispatch covers yet, item by item
+// (services/grnDispatchRecognition.ts). Open or closed PO alike. Manager-only (books revenue + AR). orgId/uid
+// from the token; nothing trusted from the body but the PO key + optional invoice number and date.
 router.post('/grn-overview/record-dispatch', requireAuth, async (req, res) => {
   if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const poNumber = String(req.body?.poNumber ?? '').trim()
@@ -331,7 +329,7 @@ router.post('/grn-overview/record-dispatch', requireAuth, async (req, res) => {
   }
   try {
     const r = await recognizeDispatchFromGrn(res.locals.orgId, poNumber, clientGstin, res.locals.uid, { externalInvoiceNo, dispatchedAt })
-    if (!r.ok) return res.status(r.error === 'already_dispatched' || r.error === 'already_recognised' || r.error === 'po_closed' || r.error === 'has_production_job' ? 409 : 400).json({ error: r.error })
+    if (!r.ok) return res.status(r.error === 'nothing_to_record' || r.error === 'busy' ? 409 : 400).json({ error: r.error, notOnPo: r.notOnPo })
     res.json(r)
   } catch (err) {
     console.error('[grn record-dispatch]', err)
@@ -431,12 +429,6 @@ router.post('/finalize', requireAuth, async (req, res) => {
   if (!externalInvoiceNo) return res.status(400).json({ error: 'invoice_required' })
   const challans = await Challan.find({ _id: { $in: ids }, orgId, status: 'draft' })
   if (challans.length !== ids.length) return res.status(404).json({ error: 'not_found' })
-
-  // Reject if any target member PO is already closed.
-  for (const c of challans) {
-    const po = ((c.get('poNumbers') as string[]) ?? [])[0]
-    if (po && await isPoClosed(orgId, po, c.get('clientGstin'))) return res.status(409).json({ error: 'po_closed', poNumber: po })
-  }
 
   // Build validation entries (both caps).
   // filter(Boolean): skip job-less GRN-recognized lines (jobId: null) so "null" never reaches the ObjectId cast.
@@ -592,7 +584,6 @@ router.post('/po-draft', requireAuth, async (req, res) => {
   const inLines = Array.isArray(req.body?.lines) ? req.body.lines : []
   if (!poNumber || !clientGstin || !inLines.length) return res.status(400).json({ error: 'invalid_value' })
   try {
-    if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed' })
     const { header, lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
     const bySku = new Map(lines.map(l => [l.clientSku, l]))
     // One entry per SKU: how many are going out now, and the batch they came from. A part shipment is

@@ -5,7 +5,6 @@ import Organization from '../models/Organization'
 import { assignChallanNo } from './challanNumber'
 import { gstMode } from './gst'
 import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from './accountEntries'
-import { isPoClosed } from './dispatchOps'
 import { maybeCompletePoByNumber, isFullyShipped } from './poExpiry'
 import { issueInvoice, buildInvoiceSnapshot } from './invoiceIssue'
 import { reReconcilePoGrn } from './grnReceipt'
@@ -15,7 +14,7 @@ import Invoice from '../models/Invoice'
 import AccountEntry from '../models/AccountEntry'
 import PoCloseout from '../models/PoCloseout'
 import { draftForMemberPo, dispatchedToPo, orderedForPoBySku } from './dispatchOps'
-import { memberPosFromDraft } from './poCloseout'
+import { memberPosFromDraft, refreshCloseoutReconForPo } from './poCloseout'
 
 // Create Invoice -> Dispatch, for one PO. Lifted out of routes/challans.ts so the single-PO and the
 // multi-PO surfaces run the SAME code: a batch dispatch is N of these, not a second implementation
@@ -63,7 +62,6 @@ export interface PreparedDispatch {
 export async function preparePoDispatch(
   orgId: string, poNumber: string, clientGstin: string, inLines: unknown[],
 ): Promise<PreparedDispatch> {
-  if (await isPoClosed(orgId, poNumber, clientGstin)) throw new DispatchError('po_closed', { poNumber })
   const { header, lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
   const bySku = new Map(lines.map(l => [l.clientSku, l]))
 
@@ -307,11 +305,13 @@ export async function commitAmend(
   }
 }
 
-// Reverse of the fully-shipped close: a correction that takes THIS PO back below what was ordered reopens it
-// (isPoClosed is just "does a PoCloseout exist", so a stale one would keep blocking further dispatch), and its run
-// goes back to the status it had before it closed.
+// Reverse of the fully-shipped close: a correction that takes THIS PO back below what was ordered reopens it, and
+// its run goes back to the status it had before it closed. Only a close MFlow made itself ("Fully shipped") is
+// undone — a PO a person closed stays closed; a correction just updates its figures.
 async function uncompletePoIfShort(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
-  if (!(await isPoClosed(orgId, poNumber, clientGstin))) return
+  const snap = await PoCloseout.findOne({ orgId, poNumber, clientGstin }).select('closedBy').lean() as any
+  if (!snap) return
+  if (snap.closedBy !== 'system') { await refreshCloseoutReconForPo(orgId, poNumber, clientGstin); return }
   const po = await draftForMemberPo(orgId, poNumber, clientGstin)
   if (!po || (await isFullyShipped(orgId, po, poNumber, clientGstin))) return
   await PoCloseout.deleteOne({ orgId, poNumber, clientGstin })

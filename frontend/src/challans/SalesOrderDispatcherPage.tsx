@@ -252,10 +252,9 @@ export default function SalesOrderDispatcherPage() {
     } finally { setMoving(null) }
   }
 
-  // Recognise a forgotten dispatch: a GRN is in but no dispatch was ever recorded, so the PO reads
-  // received ₹0. Records the dispatch from the PO's order lines, books AR, re-reconciles, and closes.
+  // The GRN lists more than MFlow has dispatched: record the difference, item by item, from the GRN.
   async function recordDispatch(r: OverviewRow) {
-    if (!window.confirm(`Record the dispatch for ${r.poNumber} from its GRN? This books the shipment + receivable from the PO's order lines. Use only when the goods shipped but the dispatch was never keyed in. (New GRNs now do this automatically.)`)) return
+    if (!window.confirm(`Record the dispatch for ${r.poNumber} from its GRN? It dispatches exactly what the GRN lists beyond what's already dispatched, and books the receivable. (New GRNs do this automatically.)`)) return
     setRecording(`${r.poNumber}|${r.clientGstin}`)
     setListErr('')
     try {
@@ -265,9 +264,8 @@ export default function SalesOrderDispatcherPage() {
       let msg = String((e as Error).message ?? e)
       try {
         const j = JSON.parse(msg)
-        if (j.error === 'has_production_job') msg = `${r.poNumber} has a completed production job that wasn't dispatched. Dispatch it from Prepare Dispatch (Dispatch → New) instead — recording it from the GRN here would leave phantom finished-goods stock.`
-        else if (j.error === 'po_closed') msg = `PO ${r.poNumber} is already closed.`
-        else if (j.error === 'already_dispatched' || j.error === 'already_recognised') msg = `${r.poNumber} already has a dispatch recorded.`
+        if (j.error === 'nothing_to_record') msg = `${r.poNumber}'s dispatches already cover everything its GRN lists${j.notOnPo?.length ? ` (not on the PO, so not dispatched: ${j.notOnPo.join(', ')})` : ''}.`
+        else if (j.error === 'busy') msg = `A dispatch for ${r.poNumber} is being recorded right now — refresh in a moment.`
         else if (j.error === 'no_grn') msg = `${r.poNumber} has no received GRN — nothing to record a dispatch from.`
         else if (j.error === 'no_order') msg = `${r.poNumber} has no order lines in MFlow — add the PO order first.`
         else if (j.error) msg = j.error
@@ -400,7 +398,9 @@ export default function SalesOrderDispatcherPage() {
   const pickedGstin = pickedRows[0]?.clientGstin ?? null
   const pickedClientName = pickedRows[0]?.clientShortName || pickedRows[0]?.clientName || pickedGstin
   // Only an open PO can be dispatched — closed ones have no Dispatch button either.
-  const selectable = (r: OverviewRow) => r.poStatus === 'open' && (pickedGstin == null || r.clientGstin === pickedGstin)
+  // A closed PO can still be dispatched against while it owes units (closed before its last shipment was keyed in).
+  const canDispatch = (r: OverviewRow) => r.poStatus === 'open' || r.dispatched.units < r.demand.units
+  const selectable = (r: OverviewRow) => canDispatch(r) && (pickedGstin == null || r.clientGstin === pickedGstin)
   const togglePick = (r: OverviewRow) => {
     const k = rowKey(r)
     setPicked(prev => prev.includes(k) ? prev.filter(x => x !== k) : [...prev, k])
@@ -408,7 +408,7 @@ export default function SalesOrderDispatcherPage() {
   // Drop any pick that the current filters/window have taken off the table — an invisible row in the
   // batch is a dispatch the operator can no longer see or uncheck.
   useEffect(() => {
-    const live = new Set(filtered.filter(r => r.poStatus === 'open').map(rowKey))
+    const live = new Set(filtered.filter(canDispatch).map(rowKey))
     setPicked(prev => prev.length && prev.some(k => !live.has(k)) ? prev.filter(k => live.has(k)) : prev)
   }, [filtered])
   const dispatchHref = pickedRows.length
@@ -604,7 +604,7 @@ export default function SalesOrderDispatcherPage() {
                       : <span className="text-line w-4 inline-block">·</span>}
                   </td>
                   <td className={td}>
-                    {r.poStatus === 'open' && (
+                    {canDispatch(r) && (
                       <input type="checkbox" className="align-middle accent-[var(--accent,#000)] disabled:opacity-25"
                         checked={picked.includes(rowKey(r))}
                         disabled={!selectable(r)}
@@ -616,7 +616,7 @@ export default function SalesOrderDispatcherPage() {
                   </td>
                   <td className={`${td} font-display font-bold whitespace-nowrap`}>
                     {r.poNumber}
-                    {r.grnReceiptId && r.dispatchedValue === 0 && r.accepted.units > 0 && (
+                    {r.grnReceiptId && r.accepted.units > r.dispatched.units && (
                       <button type="button" disabled={recording === `${r.poNumber}|${r.clientGstin}`}
                         className="block mt-0.5 text-[11px] font-sans font-semibold text-accent hover:underline disabled:text-ink-faint"
                         title="A GRN is in but no dispatch was recorded — record it from the PO's order lines, book the receivable, and close the PO."
@@ -671,7 +671,7 @@ export default function SalesOrderDispatcherPage() {
                     )}
                   </td>
                   <td className={`${td} text-right`}>
-                    {r.poStatus === 'open' && (
+                    {canDispatch(r) && (
                       <Link to={`/sales-order-dispatcher/dispatch?po=${encodeURIComponent(r.poNumber)}&gstin=${encodeURIComponent(r.clientGstin)}`}
                         className={buttonClasses('primary')}>
                         Dispatch

@@ -155,7 +155,7 @@ describe('POST /api/challans/po-draft', () => {
     expect(res.body.error).toBe('sku_not_on_po')
   })
 
-  it('refuses to draft against an already-closed PO', async () => {
+  it('drafts against a closed PO that still owes units (closed before its shipment was keyed in)', async () => {
     const org = await makeOrg()
     await mkPo(org, 'PO-N9', [{ clientSku: 'S1', qty: 10 }])
     const PoCloseout = (await import('./models/PoCloseout')).default
@@ -164,8 +164,7 @@ describe('POST /api/challans/po-draft', () => {
       dispatchGap: 500, reconGap: null, mlotTotal: 500, challanIds: [] })
 
     const res = await draft(org, 'PO-N9', [{ clientSku: 'S1', units: 5 }])
-    expect(res.status).toBe(409)
-    expect(res.body.error).toBe('po_closed')
+    expect(res.status).toBe(200)
   })
 })
 

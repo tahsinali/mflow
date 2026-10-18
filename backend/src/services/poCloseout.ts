@@ -104,14 +104,19 @@ export async function writeCloseoutsForRun(
   }
 }
 
-// After a GRN reconciles a PO whose snapshot already exists, refresh that snapshot's reconGap/MLOT.
-// dispatchGap + orderedValue stay frozen; only the received/recon side fills in. No-op if no snapshot.
+// A closed PO still takes dispatches and GRNs (Tahsin 2026-10-18: people close a PO before its GRN is in, and
+// nothing is gained by refusing what follows). After either lands, bring the close record's figures up to date —
+// shipped units/value, received value, both gaps and MLOT. What was ordered, and who closed it, when and why,
+// stay as they were. No-op if the PO isn't closed.
 export async function refreshCloseoutReconForPo(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
   const snap = await PoCloseout.findOne({ orgId, poNumber, clientGstin })
   if (!snap) return
   const d = await dispatchedForPo(orgId, poNumber, clientGstin)
-  const mlot = computeMlot({ orderedValue: snap.get('orderedValue'), dispatchedValue: snap.get('dispatchedValue'), receivedValue: d.receivedValue })
-  snap.set({ receivedValue: d.receivedValue, reconGap: mlot.reconGap, mlotTotal: mlot.mlotTotal })
+  const mlot = computeMlot({ orderedValue: snap.get('orderedValue'), dispatchedValue: d.value, receivedValue: d.receivedValue })
+  snap.set({
+    dispatchedUnits: d.units, dispatchedValue: d.value, challanIds: d.challanIds,
+    receivedValue: d.receivedValue, dispatchGap: mlot.dispatchGap, reconGap: mlot.reconGap, mlotTotal: mlot.mlotTotal,
+  })
   await snap.save()
 }
 

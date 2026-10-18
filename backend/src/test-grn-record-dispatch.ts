@@ -56,26 +56,49 @@ describe('POST /api/challans/grn-overview/record-dispatch', () => {
     expect((await PoDraft.findOne({ orgId: org, poNumber: 'PO-A' }).lean() as any).status).toBe('created')
   })
 
-  it('is idempotent — a second call is refused (409)', async () => {
+  it('is idempotent — a second call finds nothing left to record (409)', async () => {
     const org = await makeOrg()
     await seedForgottenDispatch(org, 'PO-B')
     expect((await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-B', clientGstin: 'G1' })).status).toBe(200)
     const res2 = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-B', clientGstin: 'G1' })
     expect(res2.status).toBe(409)
+    expect(res2.body.error).toBe('nothing_to_record')
     expect(await Challan.countDocuments({ orgId: org, poNumbers: 'PO-B' })).toBe(1)   // no double challan
   })
 
-  it('refuses (409 has_production_job) when a real packed job for the PO was never dispatched — dispatch that job, not a job-less line', async () => {
+  it('dispatches exactly what the GRN lists — not the order quantity', async () => {
     const org = await makeOrg()
     await seedForgottenDispatch(org, 'PO-E')
-    // A real production job for this PO got packed but never dispatched. A job-less GRN dispatch would orphan
-    // it at "packed" AND leave its finished-goods lot un-deducted (phantom FG). The flow must refuse and route
-    // the manager to normal dispatch (/dispatch/new) for that job instead.
-    await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-E', clientSku: 'S1', clientGstin: 'G1', status: 'completed', packedUnits: 10 })
+    // The client received only 7 of the 10 S1 and none of S2.
+    await GrnReceipt.updateOne({ orgId: org, poNumber: 'PO-E' }, { $set: { 'grns.0.parsedLines': [{ clientSku: 'S1', receivedQty: 7 }] } })
     const res = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-E', clientGstin: 'G1' })
-    expect(res.status).toBe(409)
-    expect(res.body.error).toBe('has_production_job')
-    expect(await Challan.countDocuments({ orgId: org, poNumbers: 'PO-E' })).toBe(0)   // no job-less challan created
+    expect(res.status).toBe(200)
+    expect(res.body.lines).toEqual([{ clientSku: 'S1', units: 7 }])
+    const ch = await Challan.findOne({ orgId: org, poNumbers: 'PO-E' }).lean() as any
+    expect(ch.lines.map((l: any) => [l.clientSku, l.dispatchedUnits, l.unitSellPrice])).toEqual([['S1', 7, 100]])
+  })
+
+  it('ignores production jobs entirely', async () => {
+    const org = await makeOrg()
+    await seedForgottenDispatch(org, 'PO-F')
+    await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-F', clientSku: 'S1', clientGstin: 'G1', status: 'completed', packedUnits: 10 })
+    const res = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-F', clientGstin: 'G1' })
+    expect(res.status).toBe(200)
+    expect(res.body.dispatchedUnits).toBe(14)
+  })
+
+  it('works on a closed PO: the PO stays closed and its close record picks up the shipment', async () => {
+    const org = await makeOrg()
+    await seedForgottenDispatch(org, 'PO-G')
+    await PoCloseout.create({ orgId: org, poNumber: 'PO-G', clientGstin: 'G1', closeReason: 'all_dispatched', closedAt: new Date('2026-10-18'), closedBy: 'u1', closeNote: 'Bulk close',
+      orderedUnits: 14, orderedValue: 1200, dispatchedUnits: 0, dispatchedValue: 0 })
+    const res = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-G', clientGstin: 'G1' })
+    expect(res.status).toBe(200)
+    const co = await PoCloseout.findOne({ orgId: org, poNumber: 'PO-G' }).lean() as any
+    expect(co.dispatchedUnits).toBe(14)
+    expect(co.dispatchedValue).toBeGreaterThan(0)
+    expect(co.closedBy).toBe('u1')
+    expect(co.closeNote).toBe('Bulk close')
   })
 
   it('refuses (400 no_grn) when the PO has no GRN — never fabricate a dispatch', async () => {
