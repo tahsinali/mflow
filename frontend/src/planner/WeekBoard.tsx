@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { STEP_LABEL, STEPS, type Cell, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
 import { fmtHours, personName } from './view'
-import { btn, btnPrimary, withPack } from './ui'
+import { btn, btnPrimary, popover, withPack } from './ui'
 import { usePersisted } from './persist'
 import { CARD_TONE, STEP_STRIPE, TASK_STRIPE, cellTone, type Tone } from './cellTone'
 import AddForPerson, { type TaskAdd, type WorkAdd } from './AddForPerson'
@@ -39,6 +39,15 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   const [adding, setAdding] = useState<{ person: string; date: string } | null>(null)
   // The copied line or task. It stays until cleared, so one copy can be pasted on several days.
   const [clip, setClip] = useState<Line | null>(null)
+  // A person's day groups 2+ lines of one kind of work into one card; this is the open group's pop-up.
+  const [group, setGroup] = useState<{ person: string; date: string; step: Step } | null>(null)
+  useEffect(() => {
+    if (!group) return
+    // The cell editor opened from the pop-up takes Esc first (capture) and closes only itself.
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setGroup(null) }
+    document.addEventListener('keydown', k)
+    return () => document.removeEventListener('keydown', k)
+  }, [group])
   useEffect(() => {
     if (!clip) return
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setClip(null) }
@@ -133,6 +142,101 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     return `${CARD_TONE[t]} border-l-4 ${l.kind === 'work' ? STEP_STRIPE[l.step] : TASK_STRIPE[l.kind]}`
   }
   const ctl = 'h-6 w-6 rounded-md border border-line text-[11px] font-bold disabled:opacity-40'
+  type Work = Extract<Line, { kind: 'work' }>
+  const workTone = (l: Work): Tone => cellTone({ date: l.date, plannedUnits: l.planned, doneUnits: l.done, assignees: l.people } as Cell, data.today)
+  // A group's colour: the worst of its lines — any not counted reads as not counted, then part, all done = done.
+  const groupTone = (ws: Work[], d: string): Tone => {
+    if (d > data.today) return 'planned'
+    if (ws.some(l => l.done == null)) return d < data.today ? 'nodone' : 'planned'
+    const ts = ws.map(workTone)
+    return ts.every(t => t === 'met') ? 'met' : ts.every(t => t === 'zero') ? 'zero' : 'under'
+  }
+  const DOT: Record<Tone, string> = { empty: 'bg-accent', planned: 'bg-accent', met: 'bg-good', under: 'bg-warn', zero: 'bg-bad', nodone: 'border border-dashed border-ink-soft bg-transparent' }
+  const sums = (ws: Work[]) => {
+    const c = ws.filter(l => l.done != null)
+    return { plan: ws.reduce((a, l) => a + l.planned, 0), target: c.reduce((a, l) => a + l.planned, 0), done: c.reduce((a, l) => a + (l.done ?? 0), 0), counted: c.length, open: ws.length - c.length }
+  }
+  const pctTone = (p: number) => (p >= 100 ? 'text-good-ink' : p > 0 ? 'text-warn' : 'text-bad')
+  // Each line counted as planned, for a group's ✓ all: only the ones not counted yet.
+  const groupAll = (ws: Work[], key: string) => run(key, async () => {
+    const open = ws.filter(l => l.done == null)
+    if (open.length) await onDone(open.map(l => ({ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits: l.planned })))
+  })
+
+  // One line's card: on the day (a line alone of its kind), in the printout (every line), and in a group's pop-up.
+  const lineCard = (l: Line, id: string, extra = '') => {
+    const others = l.people.filter(p => p !== id)
+    const past = l.date <= data.today
+    return (
+      <div key={l.key} className={`rounded-lg border px-1.5 py-1 ${tone(l)} ${extra} print:border-0 print:bg-transparent print:p-0`}>
+        <div className={`${l.kind === 'order' ? 'font-bold' : l.kind === 'routine' ? 'italic' : ''}`}>
+          <button type="button" title="Open it: change the target, the count or the people, move it to another day, or delete it" className="text-left hover:underline print:no-underline"
+            onClick={e => {
+              if (l.kind === 'work') onOpenCell(l.key, e.currentTarget.getBoundingClientRect())
+              else { const t = data.tasks.find(x => x.id === l.id); if (t) onOpenTask(t.date, t) }
+            }}>{l.label}</button>
+          {l.kind === 'work' && (l.planned > 0
+            ? <b className="font-mono"> {l.done != null && past ? `${l.done.toLocaleString('en-IN')} / ` : ''}{l.planned.toLocaleString('en-IN')}</b>
+            : <><b className="font-mono"> {(l.done ?? 0).toLocaleString('en-IN')}</b> <span className="text-[10px] text-ink-faint">not planned</span></>)}
+        </div>
+        {others.length > 0 && <div className="text-[10px] text-accent-ink print:text-black">↔ with {others.map(who).join(', ')}{l.kind === 'work' ? ' · one count' : ''}</div>}
+        <button type="button" className={`mt-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold print:hidden ${clip?.key === l.key ? 'border-accent bg-accent text-white' : 'border-line bg-surface-solid text-accent-ink hover:border-accent'}`}
+          title={clip?.key === l.key ? 'Copied — click Paste on any day to add it there. Click again to stop.' : 'Copy this line, then click Paste on another day or person to repeat it'}
+          onClick={() => { setClip(clip?.key === l.key ? null : l); if (clip?.key !== l.key) setGroup(null) }}>{clip?.key === l.key ? 'Copied ✓' : '⧉ Copy'}</button>
+        {past && (
+          <div className="mt-1 flex items-center gap-1 print:hidden">
+            {!(l.kind === 'work' && l.planned === 0) && <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
+              disabled={busy === l.key} aria-label={`Done: ${l.label}`} title={l.kind === 'work' ? `Done as planned: count it as ${l.planned.toLocaleString('en-IN')}` : 'Mark the task done'}
+              onClick={() => void (l.kind === 'work' ? setWork(l, l.planned) : run(l.key, () => onTaskDone(l.id, true)))}>✓</button>}
+            {l.kind === 'work' && (
+              <input inputMode="numeric" aria-label={`Partly done: ${l.label}`} title="Partly done: type how many packs were done, then Enter" placeholder="part"
+                className="h-6 w-14 rounded-md border border-line bg-surface-solid px-1 text-right font-mono text-[11px] text-ink"
+                value={typed[l.key] ?? (l.done != null && l.done > 0 && (l.done < l.planned || l.planned === 0) ? String(l.done) : '')}
+                onChange={e => setTyped(t => ({ ...t, [l.key]: e.target.value }))}
+                onBlur={e => { const v = e.target.value.replace(/,/g, '').trim(); if (v !== '' && Number(v) !== l.done) void setWork(l, Math.max(0, Math.round(Number(v) || 0))) }}
+                onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+            )}
+            <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done === 0 : false) ? 'border-bad bg-bad text-white' : 'bg-surface-solid text-ink-soft hover:border-bad'}`}
+              disabled={busy === l.key} aria-label={`Not done: ${l.label}`} title={l.kind === 'work' ? 'Not done: count it as 0' : 'Mark the task not done'}
+              onClick={() => void (l.kind === 'work' ? setWork(l, 0) : run(l.key, () => onTaskDone(l.id, false)))}>✗</button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // 2+ lines of one kind of work on a person's day = one card (Tahsin 2026-10-18: less to read). Its total, a dot per
+  // product, ✓ all; click opens the pop-up with each line and the usual controls. Screen only — the printout lists
+  // every product, which the floor needs.
+  const groupCard = (ws: Work[], id: string, d: string) => {
+    const st = ws[0].step, t = sums(ws), key = `grp|${id}|${d}|${st}`
+    const pct = d <= data.today && t.target ? Math.round(t.done / t.target * 100) : null
+    const crew = [...new Set(ws.flatMap(l => l.people))].filter(p => p !== id)
+    return (
+      <div key={key} className={`rounded-lg border px-1.5 py-1 print:hidden ${CARD_TONE[groupTone(ws, d)]} border-l-4 ${STEP_STRIPE[st]}`}>
+        <button type="button" className="text-left font-bold hover:underline" title="Open: each product, with its target, count, people, move and delete"
+          onClick={() => setGroup({ person: id, date: d, step: st })}>{STEP_LABEL[st]} · {ws.length} products</button>
+        <div className="font-mono font-bold">
+          {d <= data.today && t.counted
+            ? <>{t.done.toLocaleString('en-IN')} / {t.target.toLocaleString('en-IN')}{pct != null && <span className={pctTone(pct)}> · {pct}%</span>}</>
+            : t.plan.toLocaleString('en-IN')}
+          {d <= data.today && t.open > 0 && t.counted > 0 && <span className="font-sans text-[10px] font-normal text-ink-faint"> · {t.open} not counted</span>}
+        </div>
+        <div className="mt-0.5 flex flex-wrap gap-0.5" aria-hidden>
+          {ws.map(l => <span key={l.key} className={`inline-block h-2 w-2 rounded-full ${DOT[workTone(l)]}`} title={`${l.label}: ${l.done != null && d <= data.today ? `${l.done.toLocaleString('en-IN')} / ` : ''}${l.planned.toLocaleString('en-IN')}`} />)}
+        </div>
+        {crew.length > 0 && <div className="text-[10px] text-accent-ink">↔ with {crew.map(who).join(', ')}</div>}
+        <div className="mt-1 flex items-center gap-1">
+          <button type="button" className="rounded-md border border-line bg-surface-solid px-1.5 py-0.5 text-[10px] font-bold text-accent-ink hover:border-accent"
+            title="See and edit each product" onClick={() => setGroup({ person: id, date: d, step: st })}>Open ▸</button>
+          {d <= data.today && t.open > 0 && (
+            <button type="button" className="h-6 rounded-md border border-line bg-surface-solid px-1.5 text-[10px] font-bold text-ink-soft hover:border-good disabled:opacity-40" disabled={busy === key}
+              title={`Count every product not counted yet as done as planned (${t.open})`} onClick={() => void groupAll(ws, key)}>✓ all</button>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <section>
@@ -258,48 +362,22 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                         ) : (
                           <div className="flex flex-col gap-1">
                             {pasteBtn(id, d)}
-                            {ls.map(l => {
-                              const others = l.people.filter(p => p !== id)
-                              const past = l.date <= data.today
-                              return (
-                                <div key={l.key} className={`rounded-lg border px-1.5 py-1 ${tone(l)} print:border-0 print:bg-transparent print:p-0`}>
-                                  <div className={`${l.kind === 'order' ? 'font-bold' : l.kind === 'routine' ? 'italic' : ''}`}>
-                                    <button type="button" title="Open it: change the target, the count or the people, move it to another day, or delete it" className="text-left hover:underline print:no-underline"
-                                      onClick={e => {
-                                        if (l.kind === 'work') onOpenCell(l.key, e.currentTarget.getBoundingClientRect())
-                                        else { const t = data.tasks.find(x => x.id === l.id); if (t) onOpenTask(t.date, t) }
-                                      }}>{l.label}</button>
-                                    {l.kind === 'work' && (l.planned > 0
-                                      ? <b className="font-mono"> {l.done != null && past ? `${l.done.toLocaleString('en-IN')} / ` : ''}{l.planned.toLocaleString('en-IN')}</b>
-                                      : <><b className="font-mono"> {(l.done ?? 0).toLocaleString('en-IN')}</b> <span className="text-[10px] text-ink-faint">not planned</span></>)}
-                                  </div>
-                                  {others.length > 0 && <div className="text-[10px] text-accent-ink print:text-black">↔ with {others.map(who).join(', ')}{l.kind === 'work' ? ' · one count' : ''}</div>}
-                                  <button type="button" className={`mt-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold print:hidden ${clip?.key === l.key ? 'border-accent bg-accent text-white' : 'border-line bg-surface-solid text-accent-ink hover:border-accent'}`}
-                                    title={clip?.key === l.key ? 'Copied — click Paste on any day to add it there. Click again to stop.' : 'Copy this line, then click Paste on another day or person to repeat it'}
-                                    onClick={() => setClip(clip?.key === l.key ? null : l)}>{clip?.key === l.key ? 'Copied ✓' : '⧉ Copy'}</button>
-                                  {past && (
-                                    <div className="mt-1 flex items-center gap-1 print:hidden">
-                                      {!(l.kind === 'work' && l.planned === 0) && <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
-                                        disabled={busy === l.key} aria-label={`Done: ${l.label}`} title={l.kind === 'work' ? `Done as planned: count it as ${l.planned.toLocaleString('en-IN')}` : 'Mark the task done'}
-                                        onClick={() => void (l.kind === 'work' ? setWork(l, l.planned) : run(l.key, () => onTaskDone(l.id, true)))}>✓</button>}
-                                      {l.kind === 'work' && (
-                                        <input inputMode="numeric" aria-label={`Partly done: ${l.label}`} title="Partly done: type how many packs were done, then Enter" placeholder="part"
-                                          className="h-6 w-14 rounded-md border border-line bg-surface-solid px-1 text-right font-mono text-[11px] text-ink"
-                                          value={typed[l.key] ?? (l.done != null && l.done > 0 && (l.done < l.planned || l.planned === 0) ? String(l.done) : '')}
-                                          onChange={e => setTyped(t => ({ ...t, [l.key]: e.target.value }))}
-                                          onBlur={e => { const v = e.target.value.replace(/,/g, '').trim(); if (v !== '' && Number(v) !== l.done) void setWork(l, Math.max(0, Math.round(Number(v) || 0))) }}
-                                          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
-                                      )}
-                                      <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done === 0 : false) ? 'border-bad bg-bad text-white' : 'bg-surface-solid text-ink-soft hover:border-bad'}`}
-                                        disabled={busy === l.key} aria-label={`Not done: ${l.label}`} title={l.kind === 'work' ? 'Not done: count it as 0' : 'Mark the task not done'}
-                                        onClick={() => void (l.kind === 'work' ? setWork(l, 0) : run(l.key, () => onTaskDone(l.id, false)))}>✗</button>
-                                    </div>
-                                  )}
-                                </div>
-                              )
-                            })}
-                            {/* The day's total per kind of work (Tahsin 2026-10-18) — the name cell sums the week. Today and
-                                earlier: done / target over counted lines; later days: the target. */}
+                            {/* Work grouped by kind (a group of 2+ = one card on screen), then tasks. */}
+                            {(() => {
+                              const out: ReactNode[] = []
+                              const work = ls.filter((l): l is Work => l.kind === 'work')
+                              for (const st of STEPS) {
+                                const ws = work.filter(l => l.step === st)
+                                if (ws.length > 1) {
+                                  out.push(groupCard(ws, id, d))
+                                  out.push(...ws.map(l => lineCard(l, id, 'hidden print:block')))
+                                } else out.push(...ws.map(l => lineCard(l, id)))
+                              }
+                              out.push(...ls.filter(l => l.kind !== 'work').map(l => lineCard(l, id)))
+                              return out
+                            })()}
+                            {/* Printout: the day's total per kind of work (on screen the group cards carry it) — the name cell
+                                sums the week. Today and earlier: done / target over counted lines; later days: the target. */}
                             {(() => {
                               const work = ls.filter((l): l is Extract<Line, { kind: 'work' }> => l.kind === 'work')
                               const rows = STEPS.map(st => {
@@ -309,7 +387,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                               }).filter(x => x.n)
                               if (!rows.length) return null
                               return (
-                                <div className="mt-0.5 flex flex-col gap-0.5 border-t border-line pt-1 text-[10px] leading-tight print:border-neutral-400">
+                                <div className="mt-0.5 hidden flex-col gap-0.5 border-t border-line pt-1 text-[10px] leading-tight print:flex print:border-neutral-400">
                                   {rows.map(x => {
                                     const pct = d <= data.today && x.target ? Math.round(x.done / x.target * 100) : null
                                     return (
@@ -357,6 +435,38 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
           </tbody>
         </table>
       </div>
+      {group && (() => {
+        const ws = lines.filter((l): l is Work => l.kind === 'work' && l.date === group.date && l.step === group.step && l.people.includes(group.person))
+        const t = sums(ws), key = `grp|${group.person}|${group.date}|${group.step}`
+        const pct = group.date <= data.today && t.target ? Math.round(t.done / t.target * 100) : null
+        return (
+          <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/20 p-4 print:hidden" onClick={() => setGroup(null)}>
+            <div role="dialog" aria-label={`${STEP_LABEL[group.step]} for ${who(group.person)}`} className={`${popover} flex max-h-[85vh] w-full max-w-4xl flex-col gap-3 p-4`} onClick={e => e.stopPropagation()}>
+              <div className={`flex flex-wrap items-baseline justify-between gap-2 border-l-4 pl-2 ${STEP_STRIPE[group.step]}`}>
+                <h2 className="font-display text-base font-bold">{STEP_LABEL[group.step]} · {who(group.person)} · {fmtDayMonth(group.date)}</h2>
+                <span className="font-mono text-sm font-bold">
+                  {group.date <= data.today && t.counted
+                    ? <>{t.done.toLocaleString('en-IN')} / {t.target.toLocaleString('en-IN')}{pct != null && <span className={pctTone(pct)}> · {pct}%</span>}</>
+                    : <>{t.plan.toLocaleString('en-IN')} planned</>}
+                  {group.date <= data.today && t.open > 0 && <span className="font-sans text-xs font-normal text-ink-faint"> · {t.open} not counted</span>}
+                </span>
+              </div>
+              {ws.length ? (
+                <div className="grid grid-cols-1 gap-2 overflow-y-auto text-[12.5px] sm:grid-cols-2 lg:grid-cols-3">
+                  {ws.map(l => lineCard(l, group.person, 'p-2'))}
+                </div>
+              ) : <p className="text-sm text-ink-faint">Nothing left here.</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                {group.date <= data.today && t.open > 0 && (
+                  <button type="button" className={btnPrimary} disabled={busy === key} title={`Count the ${t.open} not counted yet as done as planned`} onClick={() => void groupAll(ws, key)}>✓ All done as planned</button>
+                )}
+                <span className="text-xs text-ink-faint">Click a product's name to change its target or people, move it to another day, or delete it.</span>
+                <button type="button" className={`${btn} ml-auto`} title="Close" onClick={() => setGroup(null)}>Close</button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
       {adding && (
         <AddForPerson key={`${adding.person}|${adding.date}`} data={data} person={adding.person} name={who(adding.person)} date={adding.date}
           onClose={() => setAdding(null)}
