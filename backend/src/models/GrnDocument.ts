@@ -33,6 +33,7 @@ const GrnDocumentSchema = new Schema({
   clientName: { type: String, default: null },
   grnNumber: { type: String, default: null },
   grnDate: { type: String, default: null },         // YYYY-MM-DD
+  grnDateSetBy: { type: String, default: null },    // uid, when a person dated an undated GRN on B2B Billing
   parsedPoNumber: { type: String, default: null },
   poNumber: { type: String, default: null },        // canonical MFlow PO when matched at filing time
   lines: { type: [LineSchema], default: [] },

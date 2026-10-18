@@ -40,6 +40,23 @@ router.get('/register', requireAuth, async (req, res) => {
 // Date a GRN line that carried neither an invoice date nor a GRN date (spec 2026-10-08 §5). Body:
 //   { grnDocId, lineIdx, date: 'YYYY-MM-DD' }. Atomic on the line still being undated — a second click, or a line
 //   dated meanwhile, gets 409 stale instead of a silent overwrite.
+// Date a whole undated GRN (its GRN date), when it should stay its own row rather than join an invoice. Only fills an
+// empty date — never overwrites one.
+router.post('/grn-date', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const b = req.body ?? {}
+  const date = typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? normGrnDate(b.date) : null
+  if (!isId(b.grnDocId) || !date) return res.status(400).json({ error: 'bad_request' })
+  try {
+    const r = await GrnDocument.updateOne({ _id: b.grnDocId, orgId: res.locals.orgId, grnDate: null }, { $set: { grnDate: date, grnDateSetBy: res.locals.uid } })
+    if (!r.modifiedCount) return res.status(409).json({ error: 'stale' })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[billing grn-date]', err)
+    res.status(500).json({ error: 'grn_date_failed' })
+  }
+})
+
 router.post('/grn-line-date', requireAuth, async (req, res) => {
   if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   const b = req.body ?? {}
@@ -160,7 +177,7 @@ async function attachGrn(orgId: string, by: { uid: string; name: string | null }
 
     const cached = await GrnParseCache.findOne({ orgId, fileHash }).lean() as any
     const parsed = cached ? parsedFromCache(cached) : null
-    const docSel = '_id challanIds importedInvoiceIds fileUrl grnNumber parsedPoNumber clientGstin lines.invoiceNo removedAt'
+    const docSel = '_id challanIds importedInvoiceIds fileUrl grnNumber parsedPoNumber clientGstin lines.invoiceNo lines.clientSku lines.qty source sourceEmailId uploadedByName removedAt'
     let existing = await GrnDocument.findOne({ orgId, fileHash }).select(docSel).lean() as any
     const grnNumber = parsed?.grnNumber?.trim() || null
     if (!existing && grnNumber) {
@@ -242,11 +259,18 @@ async function attachGrn(orgId: string, by: { uid: string; name: string | null }
     let reconciled: 'committed' | 'pinned' | 'billing_only' = 'billing_only'
     if (kind === 'challan') try {
       let receipt = await GrnReceipt.findOne({ orgId, 'grns.fileHash': fileHash })
-      if (!receipt && po && cached) {
-        const r = await commitGrn(orgId, po, gstin, {
+      // A GRN already in MFlow that was never filed against its PO (an email GRN that needed manual filing) is filed
+      // from its own lines.
+      if (!receipt && po && (cached || existing)) {
+        const r = await commitGrn(orgId, po, gstin, cached ? {
           uploadedBy: by.uid, uploadedByName: by.name,
           fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null,
           parsedInvoiceNos: cached.parsedInvoiceNos ?? [], parsedLines: cached.parsedLines ?? [],
+        } : {
+          uploadedBy: by.uid, uploadedByName: by.name, fileHash, fileUrl: existing.fileUrl ?? null, parsedPoNumber: existing.parsedPoNumber ?? null,
+          parsedInvoiceNos: [...new Set<string>((existing.lines ?? []).map((l: any) => l.invoiceNo).filter(Boolean))],
+          parsedLines: (existing.lines ?? []).map((l: any) => ({ clientSku: l.clientSku, receivedQty: Number(l.qty) || 0 })),
+          ...(existing.source === 'inbound_email' ? { source: 'inbound_email' as const, sourceEmailId: existing.sourceEmailId ?? undefined } : {}),
         })
         if (r.ok) { receipt = await GrnReceipt.findOne({ _id: r.receiptId, orgId }); reconciled = 'committed' }
       }

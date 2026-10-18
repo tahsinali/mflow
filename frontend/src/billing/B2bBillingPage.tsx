@@ -42,6 +42,14 @@ interface Undated {
   clientGstin: string; customer: string; channel: string | null
   invoiceNo: string | null; clientSku: string; qty: number; value: number | null
 }
+// One undated GRN (pre-fix Hyperpure/Blinkit Excel emails carry no date or invoice no.): its PO and the invoice rows on
+// that PO it could belong to — attaching dates it by that invoice; Set date keeps it its own row.
+interface InvoiceTarget { kind: 'challan' | 'imported'; ids: string[]; invoiceNo: string | null; date: string | null; value: number | null; hasGrn: boolean }
+interface UndatedGrn {
+  grnDocId: string; fileHash: string; fileUrl: string | null; grnNumber: string | null; uploadedAt: string; source: string | null
+  clientGstin: string; customer: string; channel: string | null; poNumber: string | null
+  lines: number; units: number; value: number; invoiceNos: string[]; targets: InvoiceTarget[]
+}
 
 const CHANNELS = [
   { key: 'firstclub', label: 'FirstClub' },
@@ -95,6 +103,7 @@ function periodRange(p: Period, customFrom: string, customTo: string): { from: s
 export default function B2bBillingPage() {
   const [rows, setRows] = useState<Row[]>([])
   const [undated, setUndated] = useState<Undated[]>([])
+  const [undatedGrns, setUndatedGrns] = useState<UndatedGrn[]>([])
   // Period-independent per-PO totals (keyed by canonical MFlow PO number): Ordered ₹, ordered units, dispatch sequence.
   const [poTotals, setPoTotals] = useState<Record<string, PoTotal>>({})
   const [loaded, setLoaded] = useState(false)
@@ -119,8 +128,8 @@ export default function B2bBillingPage() {
     if (!range) return
     setErr('')
     try {
-      const r = await apiGet<{ rows: Row[]; undated: Undated[]; poTotals?: Record<string, PoTotal> }>(`/billing/register?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`)
-      setRows(r.rows); setUndated(r.undated); setPoTotals(r.poTotals ?? {})
+      const r = await apiGet<{ rows: Row[]; undated: Undated[]; undatedGrns?: UndatedGrn[]; poTotals?: Record<string, PoTotal> }>(`/billing/register?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`)
+      setRows(r.rows); setUndated(r.undated); setUndatedGrns(r.undatedGrns ?? []); setPoTotals(r.poTotals ?? {})
       apiGet<{ items: RemovedItem[] }>('/billing/removed').then(x => setRemoved(x.items)).catch(() => {})
     } catch { setErr('Could not load the billing register.') }
     finally { setLoaded(true) }
@@ -233,6 +242,9 @@ export default function B2bBillingPage() {
       .filter(c => c.key !== 'untagged' || c.value > 0)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, customer, poQ, invQ, statusFilter])
+  const undatedGrnsShown = useMemo(() => undatedGrns.filter(u => channelOk(u.channel) && (!customer || u.customer === customer)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [undatedGrns, channel, customer])
   const undatedShown = useMemo(() => undated.filter(u => channelOk(u.channel) && (!customer || u.customer === customer)),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [undated, channel, customer])
@@ -473,17 +485,17 @@ export default function B2bBillingPage() {
 
       {removed.length > 0 && <RemovedList items={removed} onRestored={load} />}
 
-      {undatedShown.length > 0 && (
+      {undatedGrnsShown.length > 0 && (
         <div className="mt-5">
-          <h2 className="font-display font-bold mb-1">GRN lines with no date <span className="text-ink-faint font-normal text-sm">({undatedShown.length})</span></h2>
-          <p className="text-xs text-ink-faint mb-2">The GRN printed neither an invoice date nor a GRN date, so these aren't in any period's total yet. Enter the invoice date from the GRN.</p>
+          <h2 className="font-display font-bold mb-1">GRNs with no date <span className="text-ink-faint font-normal text-sm">({undatedGrnsShown.length} GRN{undatedGrnsShown.length === 1 ? '' : 's'}, {undatedShown.length} lines)</span></h2>
+          <p className="text-xs text-ink-faint mb-2">These GRNs printed no invoice no. and no date, so they aren't in any period's total yet. Attach each to its invoice — the PO's invoices are listed with their value to compare against the GRN — or, if it has no invoice in MFlow, set the date it was received.</p>
           <Card className="overflow-x-auto">
             <table className="w-full">
               <thead><tr>
-                <th className={th}>Filed</th><th className={th}>GRN</th><th className={th}>Customer</th><th className={th}>Invoice no.</th>
-                <th className={th}>SKU</th><th className={thNum}>Qty</th><th className={thNum}>GRN ₹</th><th className={th}>Invoice date</th>
+                <th className={th}>Received</th><th className={th}>Customer</th><th className={th}>PO</th><th className={th}>GRN</th>
+                <th className={thNum}>Units</th><th className={thNum}>GRN ₹</th><th className={th}>Attach to invoice</th><th className={th}>…or set date</th>
               </tr></thead>
-              <tbody>{undatedShown.map(u => <UndatedRow key={`${u.grnDocId}|${u.lineIdx}`} u={u} onDone={load} td={td} tdNum={tdNum} ctl={ctl} />)}</tbody>
+              <tbody>{undatedGrnsShown.map(u => <UndatedGrnRow key={u.grnDocId} u={u} onDone={load} td={td} tdNum={tdNum} ctl={ctl} />)}</tbody>
             </table>
           </Card>
         </div>
@@ -492,34 +504,59 @@ export default function B2bBillingPage() {
   )
 }
 
-function UndatedRow({ u, onDone, td, tdNum, ctl }: { u: Undated; onDone: () => void; td: string; tdNum: string; ctl: string }) {
+function UndatedGrnRow({ u, onDone, td, tdNum, ctl }: { u: UndatedGrn; onDone: () => void; td: string; tdNum: string; ctl: string }) {
+  // Preselect only when exactly one invoice on the PO is still without a GRN — otherwise the person compares and picks.
+  const open = u.targets.map((t, i) => [t, i] as const).filter(([t]) => !t.hasGrn)
+  const [pick, setPick] = useState(open.length === 1 ? String(open[0][1]) : '')
   const [date, setDate] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
-  const save = async () => {
-    if (!date) return
+  const fail = (e: unknown) => {
+    const code = (() => { try { return JSON.parse((e as Error).message).error } catch { return '' } })()
+    setMsg(code === 'stale' ? 'Already dated — refresh.' : ATTACH_ERRORS[code] ?? 'Could not save.')
+  }
+  const attach = async () => {
+    const t = pick === '' ? null : u.targets[Number(pick)]
+    if (!t) return
     setBusy(true); setMsg('')
     try {
-      await apiPost('/billing/grn-line-date', { grnDocId: u.grnDocId, lineIdx: u.lineIdx, date })
+      const r = await apiPostLong<{ ok?: boolean; needsConfirm?: boolean; attachedTo?: string[] }>('/billing/attach-grn', {
+        fileHash: u.fileHash, ...(t.kind === 'challan' ? { challanIds: t.ids } : { importedInvoiceIds: t.ids }), confirm: true,
+      })
+      if (r.needsConfirm) { setMsg(`Already attached to ${r.attachedTo?.join(', ') || 'another invoice'} — use Upload GRN on that row.`); return }
       onDone()
-    } catch (e) {
-      const code = (() => { try { return JSON.parse((e as Error).message).error } catch { return '' } })()
-      setMsg(code === 'stale' ? 'Already dated — refresh.' : 'Could not save.')
-    } finally { setBusy(false) }
+    } catch (e) { fail(e) } finally { setBusy(false) }
   }
+  const saveDate = async () => {
+    if (!date) return
+    setBusy(true); setMsg('')
+    try { await apiPost('/billing/grn-date', { grnDocId: u.grnDocId, date }); onDone() } catch (e) { fail(e) } finally { setBusy(false) }
+  }
+  const label = (t: InvoiceTarget) => `${t.invoiceNo ?? 'Dispatch, no invoice no.'}${t.date ? ` · ${fmtDate(t.date)}` : ''}${t.value != null ? ` · ${inr(t.value)}` : ''}${t.kind === 'imported' ? ' (sheet)' : ''}${t.hasGrn ? ' · has a GRN' : ''}`
   return (
-    <tr>
-      <td className={`${td} whitespace-nowrap`}>{fmtDate(u.uploadedAt)}</td>
-      <td className={`${td} whitespace-nowrap`}>{u.fileUrl ? <a href={u.fileUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">{u.grnNumber ?? 'open'}</a> : (u.grnNumber ?? '—')}</td>
+    <tr className="align-top">
+      <td className={`${td} whitespace-nowrap`}>{fmtDate(u.uploadedAt)}{u.source === 'inbound_email' && <span className="block text-xs text-ink-faint">by email</span>}</td>
       <td className={td}>{u.customer}</td>
-      <td className={`${td} whitespace-nowrap`}>{u.invoiceNo ?? '—'}</td>
-      <td className={td}>{u.clientSku}</td>
-      <td className={tdNum}>{u.qty}</td>
+      <td className={`${td} font-mono whitespace-nowrap`}>{u.poNumber ?? '—'}</td>
+      <td className={`${td} whitespace-nowrap`}>{u.fileUrl ? <a href={u.fileUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">{u.grnNumber ?? 'open'}</a> : (u.grnNumber ?? '—')}
+        {u.invoiceNos.length > 0 && <span className="block text-xs text-ink-faint">cites {u.invoiceNos.join(', ')}</span>}</td>
+      <td className={tdNum}>{u.units}<span className="block text-xs text-ink-faint">{u.lines} lines</span></td>
       <td className={tdNum}>{inr(u.value)}</td>
+      <td className={td}>
+        {u.targets.length ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select value={pick} disabled={busy} onChange={e => setPick(e.target.value)} className={`${ctl} max-w-[18rem]`} aria-label="Invoice">
+              <option value="">Pick the invoice ({u.targets.length} on this PO)</option>
+              {u.targets.map((t, i) => <option key={i} value={String(i)}>{label(t)}</option>)}
+            </select>
+            <button type="button" disabled={pick === '' || busy} onClick={attach} className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt disabled:opacity-40">{busy ? 'Attaching…' : 'Attach'}</button>
+          </div>
+        ) : <span className="text-xs text-ink-faint">{u.poNumber ? 'No invoice on this PO in MFlow yet' : 'No PO on the GRN'}</span>}
+      </td>
       <td className={`${td} whitespace-nowrap`}>
-        <input type="date" value={date} onChange={e => setDate(e.target.value)} className={ctl} aria-label="Invoice date" />
-        <button type="button" disabled={!date || busy} onClick={save} className="ml-2 text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt disabled:opacity-40">Save</button>
-        {msg && <span className="ml-2 text-xs text-bad">{msg}</span>}
+        <input type="date" value={date} onChange={e => setDate(e.target.value)} className={ctl} aria-label="Date received" />
+        <button type="button" disabled={!date || busy} onClick={saveDate} className="ml-2 text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt disabled:opacity-40">Save</button>
+        {msg && <span className="block text-xs text-bad mt-1">{msg}</span>}
       </td>
     </tr>
   )

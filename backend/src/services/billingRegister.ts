@@ -64,6 +64,15 @@ export interface RegisterRow {
 }
 export interface Candidate { challanId: string; invoiceNo: string | null; dispatchedAt: string | null; invoiceValue: number }
 
+// One undated GRN, for attribution: its PO and the invoice rows on that PO (dispatches + sheet invoices of the same
+// client) it could belong to. Attaching it to one dates it by that invoice; or the person types the date.
+export interface InvoiceTarget { kind: 'challan' | 'imported'; ids: string[]; invoiceNo: string | null; date: string | null; value: number | null; hasGrn: boolean }
+export interface UndatedGrn {
+  grnDocId: string; fileHash: string; fileUrl: string | null; grnNumber: string | null; uploadedAt: string; source: string | null
+  clientGstin: string; customer: string; channel: string | null; poNumber: string | null
+  lines: number; units: number; value: number; invoiceNos: string[]; targets: InvoiceTarget[]
+}
+
 export interface UndatedLine {
   grnDocId: string; lineIdx: number; fileUrl: string | null; grnNumber: string | null; uploadedAt: string
   clientGstin: string; customer: string; channel: string | null
@@ -101,7 +110,7 @@ function unionFind() {
 // dispatches: every dispatch of the PO in ANY period, oldest first — the page numbers a row "Dispatch 2 of 3" off it.
 export interface PoTotals { ordered: number; grnToDate: number; fillRate: number | null; orderedUnits: number; receivedUnits: number | null; dispatches: { challanId: string; dispatchedAt: string }[] }
 
-export async function buildBillingRegister(orgId: string, from: Date, to: Date): Promise<{ rows: RegisterRow[]; undated: UndatedLine[]; poTotals: Record<string, PoTotals> }> {
+export async function buildBillingRegister(orgId: string, from: Date, to: Date): Promise<{ rows: RegisterRow[]; undated: UndatedLine[]; undatedGrns: UndatedGrn[]; poTotals: Record<string, PoTotals> }> {
   const fromDay = istDay(from), toDay = istDay(to)
   const inWindow = (d: string | null) => d != null && d >= fromDay && d < toDay
   const notTest = { isTest: { $ne: true } }
@@ -389,7 +398,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   const allChallanIds = [...new Set(rows.flatMap(r => r.challanIds))]
   // Undated GRN lines (step 7) don't depend on the rows — read alongside.
   const undatedDocsP = GrnDocument.find({ orgId, ...notTest, ...live, grnDate: null, lines: { $elemMatch: { invoiceDate: null } }, 'challanIds.0': { $exists: false }, 'importedInvoiceIds.0': { $exists: false } })
-    .select('fileHash fileUrl uploadedAt clientGstin clientName grnNumber lines.invoiceDate lines.invoiceNo lines.clientSku lines.qty lines.value').lean() as Promise<any[]>
+    .select('fileHash fileUrl source uploadedAt clientGstin clientName grnNumber poNumber parsedPoNumber lines.invoiceDate lines.invoiceNo lines.clientSku lines.qty lines.value').lean() as Promise<any[]>
   const [orderedByPo, invs] = await Promise.all([
     orderedValueByPo(orgId, rows.flatMap(r => r.poNumbers), knownPos),
     allChallanIds.length ? Invoice.find({ orgId, challanId: { $in: allChallanIds } }).select('challanId').lean() as Promise<any[]> : Promise.resolve([] as any[]),
@@ -426,6 +435,19 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       invoiceNo: l.invoiceNo ?? null, clientSku: l.clientSku, qty: Number(l.qty) || 0, value: l.value ?? null,
     })
   })
+  const shownUndated = undatedDocs.filter(d => !pinnedUndated.has(d.fileHash))
+  const targets = await invoiceTargetsByPo(orgId, shownUndated.map(d => ({ clientGstin: d.clientGstin, poNumber: d.poNumber ?? d.parsedPoNumber ?? null })))
+  const undatedGrns: UndatedGrn[] = shownUndated.map(d => {
+    const ls = (d.lines ?? []).filter((l: any) => !l.invoiceDate)
+    const po = d.poNumber ?? d.parsedPoNumber ?? null
+    return {
+      grnDocId: String(d._id), fileHash: d.fileHash, fileUrl: d.fileUrl ?? null, grnNumber: d.grnNumber ?? null, uploadedAt: iso(d.uploadedAt)!, source: d.source ?? null,
+      clientGstin: d.clientGstin, customer: customerOf(d.clientGstin, d.clientName), channel: channelOf(d.clientGstin), poNumber: po,
+      lines: ls.length, units: ls.reduce((n: number, l: any) => n + (Number(l.qty) || 0), 0), value: r2(ls.reduce((n: number, l: any) => n + (l.value ?? 0), 0)),
+      invoiceNos: [...new Set<string>(ls.map((l: any) => l.invoiceNo).filter(Boolean))],
+      targets: po ? targets.get(`${d.clientGstin}|${po}`) ?? [] : [],
+    }
+  }).sort((a, b) => a.uploadedAt.localeCompare(b.uploadedAt))
   const poTotals: Record<string, PoTotals> = {}
   for (const [po, ordered] of orderedByPo.value) {
     const orderedUnits = orderedByPo.units.get(po) ?? 0
@@ -437,7 +459,55 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       dispatches: dispatchesByPo.get(po) ?? [],
     }
   }
-  return { rows, undated, poTotals }
+  return { rows, undated, undatedGrns, poTotals }
+}
+
+// The invoice rows a GRN for (client, PO) could belong to: the client's dispatches on that PO (one per invoice number)
+// and its sheet invoices on that PO, oldest first, each with its invoice value and whether a GRN already joins it.
+// One read per collection for all pairs (PO spellings with and without a "PO-" prefix).
+export async function invoiceTargetsByPo(orgId: string, pairs: { clientGstin: string; poNumber: string | null }[]): Promise<Map<string, InvoiceTarget[]>> {
+  const out = new Map<string, InvoiceTarget[]>()
+  const want = pairs.filter((p): p is { clientGstin: string; poNumber: string } => !!p.poNumber)
+  if (!want.length) return out
+  const noPrefix = (p: string) => p.replace(/^PO-?/i, '')
+  const samePo = (a: string, b: string) => poNumbersMatch(a, b) || poNumbersMatch(noPrefix(a), noPrefix(b))
+  const spellings = [...new Set(want.flatMap(p => [p.poNumber, noPrefix(p.poNumber), `PO-${noPrefix(p.poNumber)}`]))]
+  const gstins = [...new Set(want.map(p => p.clientGstin))]
+  const [chs, imps] = await Promise.all([
+    Challan.find({ orgId, isTest: { $ne: true }, status: { $in: DISPATCHED_STATUSES }, clientGstin: { $in: gstins }, poNumbers: { $in: spellings } })
+      .select('clientGstin poNumbers externalInvoiceNo dispatchedAt gstMode lines.dispatchedUnits lines.unitSellPrice lines.gstRate').sort({ dispatchedAt: 1 }).lean() as Promise<any[]>,
+    ImportedInvoice.find({ orgId, isTest: { $ne: true }, removedAt: null, clientGstin: { $in: gstins }, poNumber: { $in: spellings } })
+      .select('clientGstin poNumber invoiceNo invoiceDate dispatchDate total looseKey').sort({ invoiceDate: 1 }).lean() as Promise<any[]>,
+  ])
+  // Which of them already have a GRN: attached to them, or citing their invoice number.
+  const ids = [...chs, ...imps].map(x => x._id)
+  const keys = [...new Set(chs.flatMap(c => isPlaceholderInvoiceNo(c.externalInvoiceNo) ? [] : [...invoiceNoKeys(c.externalInvoiceNo)]))]
+  const withGrn = ids.length ? await GrnDocument.find({ orgId, isTest: { $ne: true }, removedAt: null, $or: [
+    { challanIds: { $in: ids } }, { importedInvoiceIds: { $in: ids } }, ...(keys.length ? [{ 'lines.invoiceKey': { $in: keys } }] : []),
+  ] }).select('challanIds importedInvoiceIds clientGstin lines.invoiceKey').lean() as any[] : []
+  const grnIds = new Set(withGrn.flatMap(d => [...(d.challanIds ?? []), ...(d.importedInvoiceIds ?? [])].map(String)))
+  const grnKeys = new Set(withGrn.flatMap(d => (d.lines ?? []).map((l: any) => `${d.clientGstin}|${l.invoiceKey}`)))
+  for (const p of want) {
+    const k = `${p.clientGstin}|${p.poNumber}`
+    if (out.has(k)) continue
+    const byInv = new Map<string, InvoiceTarget>()
+    for (const c of chs) {
+      if (c.clientGstin !== p.clientGstin || !(c.poNumbers ?? []).some((x: string) => samePo(x, p.poNumber))) continue
+      const placeholder = isPlaceholderInvoiceNo(c.externalInvoiceNo)
+      const key = !placeholder && c.externalInvoiceNo ? `i:${looseInvoiceKey(c.externalInvoiceNo)}` : `c:${c._id}`
+      const has = grnIds.has(String(c._id)) || (!placeholder && [...invoiceNoKeys(c.externalInvoiceNo)].some(x => grnKeys.has(`${c.clientGstin}|${x}`)))
+      const t = byInv.get(key)
+      if (t) { t.ids.push(String(c._id)); t.value = r2((t.value ?? 0) + invoiceValueOf(c.lines, c.gstMode ?? 'inter')); t.hasGrn ||= has }
+      else byInv.set(key, { kind: 'challan', ids: [String(c._id)], invoiceNo: placeholder ? null : c.externalInvoiceNo ?? null,
+        date: c.dispatchedAt ? istDay(c.dispatchedAt) : null, value: invoiceValueOf(c.lines, c.gstMode ?? 'inter'), hasGrn: has })
+    }
+    const sheet = imps.filter(i => i.clientGstin === p.clientGstin && samePo(i.poNumber, p.poNumber)).map(i => ({
+      kind: 'imported' as const, ids: [String(i._id)], invoiceNo: i.invoiceNo, date: i.dispatchDate ?? i.invoiceDate ?? null,
+      value: Number(i.total) || 0, hasGrn: grnIds.has(String(i._id)),
+    }))
+    out.set(k, [...byInv.values(), ...sheet])
+  }
+  return out
 }
 
 // GST-inclusive ordered value per client PO number, read from the live PO (sourcePos is rewritten in place by PO
