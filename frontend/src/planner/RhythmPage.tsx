@@ -292,7 +292,7 @@ function RhythmTab({ data, run, showNow }: { data: SetupResponse; run: Run; show
         <div className="grid min-w-[1050px] grid-cols-7 gap-x-2">
           {DAY_ORDER.map(wd => (
             <h3 key={wd} data-day="1" onClick={() => { setTarget(wd); setSelected(new Set()) }} {...dropZone(wd)}
-              className={`sticky top-0 z-20 cursor-pointer border-b border-line pb-1.5 pt-3 text-center font-display text-sm font-bold ${dropDay === wd ? 'bg-accent-soft' : target === wd ? 'bg-accent-soft' : 'bg-surface-solid'}`}>{WEEKDAY[wd]}</h3>
+              className={`sticky top-0 z-20 cursor-pointer border-b border-line pb-1.5 pt-3 text-center font-display text-sm font-bold shadow-[4px_0_0_0_var(--color-surface-solid),-4px_0_0_0_var(--color-surface-solid)] ${dropDay === wd ? 'bg-accent-soft' : target === wd ? 'bg-accent-soft' : 'bg-surface-solid'}`}>{WEEKDAY[wd]}</h3>
           ))}
           {(() => {
             // Each band splits into one row per step (Stickering … Filling/Casing), so a step sits on one line from Monday
