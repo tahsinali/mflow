@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { STEP_LABEL, STEPS, type Cell, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
 import { fmtHours, personName } from './view'
@@ -42,6 +42,27 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   // The copied line or task. It stays until cleared, so one copy can be pasted on several days.
   // cut: pasting moves it (to another day / person) instead of repeating it, and clears the clipboard.
   const [clip, setClip] = useState<(Line & { cut?: boolean }) | null>(null)
+  // Drag and drop (desktop, Tahsin 2026-10-18): a card (or a group's lines) onto a person's day moves it there, as
+  // Cut → Paste here does; Option/Alt held copies it, as Copy → Paste. Same days allowed as for a paste.
+  const dragging = useRef<{ lines: Line[]; from: string } | null>(null)
+  const [dropAt, setDropAt] = useState<string | null>(null)
+  const canDrop = (id: string, d: string) => { const g = dragging.current; return !!g && g.lines.every(l => (d >= data.today || d === l.date) && !(l.date === d && l.people.includes(id))) }
+  const dragFrom = (lines: Line[], from: string) => (e: React.DragEvent) => {
+    dragging.current = { lines, from }
+    e.dataTransfer.effectAllowed = 'copyMove'
+    e.dataTransfer.setData('text/plain', lines.map(l => l.label).join('\n'))
+  }
+  const dropZone = (id: string, d: string) => ({
+    onDragOver: (e: React.DragEvent) => { if (!canDrop(id, d)) return; e.preventDefault(); e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move'; if (dropAt !== `${id}|${d}`) setDropAt(`${id}|${d}`) },
+    onDragLeave: (e: React.DragEvent) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDropAt(x => (x === `${id}|${d}` ? null : x)) },
+    onDrop: (e: React.DragEvent) => {
+      const g = dragging.current
+      dragging.current = null; setDropAt(null)
+      if (!g || !g.lines.every(l => (d >= data.today || d === l.date) && !(l.date === d && l.people.includes(id)))) return
+      e.preventDefault()
+      for (const l of g.lines) onPaste(l, id, d, !e.altKey)
+    },
+  })
   // A person's day groups 2+ lines of one kind of work into one card; this is the open group's pop-up.
   const [group, setGroup] = useState<{ person: string; date: string; step: Step } | null>(null)
   // Two printouts: the wall chart (whole team, one page) and person sheets (one page each, every product).
@@ -180,7 +201,9 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     const others = l.people.filter(p => p !== id)
     const past = l.date <= data.today
     return (
-      <div key={l.key} className={`rounded-lg border px-1.5 py-1 ${tone(l)} ${extra} print:border-0 print:bg-transparent print:p-0`}>
+      <div key={l.key} draggable onDragStart={dragFrom([l], id)} onDragEnd={() => { dragging.current = null; setDropAt(null) }}
+        title="Drag to another person or day to move it (hold Option/Alt to copy)"
+        className={`cursor-grab rounded-lg border px-1.5 py-1 active:cursor-grabbing ${tone(l)} ${extra} print:border-0 print:bg-transparent print:p-0`}>
         <div className={`${l.kind === 'order' ? 'font-bold' : l.kind === 'routine' ? 'italic' : ''}`}>
           <button type="button" title="Open it: change the target, the count or the people, move it to another day, or delete it" className="text-left hover:underline print:no-underline"
             onClick={e => {
@@ -232,7 +255,9 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     const pct = d <= data.today && t.target ? Math.round(t.done / t.target * 100) : null
     const crew = [...new Set(ws.flatMap(l => l.people))].filter(p => p !== id)
     return (
-      <div key={key} className={`rounded-lg border px-1.5 py-1 print:hidden ${CARD_TONE[groupTone(ws, d)]} border-l-4 ${STEP_STRIPE[st]}`}>
+      <div key={key} draggable onDragStart={dragFrom(ws, id)} onDragEnd={() => { dragging.current = null; setDropAt(null) }}
+        title="Drag to another person or day to move all of these (hold Option/Alt to copy)"
+        className={`cursor-grab rounded-lg border px-1.5 py-1 active:cursor-grabbing print:hidden ${CARD_TONE[groupTone(ws, d)]} border-l-4 ${STEP_STRIPE[st]}`}>
         <button type="button" className="text-left font-bold hover:underline" title="Open: each product, with its target, count, people, move and delete"
           onClick={() => setGroup({ person: id, date: d, step: st })}>{STEP_LABEL[st]} · {ws.length} products</button>
         <div className="font-mono font-bold">
@@ -372,7 +397,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                     const off = !capOf(id, d) && !ls.length
                     const open = ls.filter(l => (l.kind === 'work' ? l.done == null : !l.done)).length
                     return (
-                      <td key={d} className={`border-b border-r border-line p-1.5 align-top print:border-neutral-400 ${off ? 'bg-surface-alt text-ink-faint' : d === data.today ? 'bg-warn-soft/30' : ''}`}>
+                      <td key={d} {...dropZone(id, d)} className={`border-b border-r border-line p-1.5 align-top print:border-neutral-400 ${dropAt === `${id}|${d}` ? 'bg-accent-soft outline-2 -outline-offset-2 outline-dashed outline-accent' : off ? 'bg-surface-alt text-ink-faint' : d === data.today ? 'bg-warn-soft/30' : ''}`}>
                         {off ? (
                           <div className="flex items-center justify-between gap-1">
                             <span>Off</span>

@@ -87,7 +87,10 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   const [toast, setToast] = useState<string | null>(null)
   const [focusFam, setFocusFam] = usePersisted<string | null>('rhythmFamily', null)   // legend click: show only this family
   const clip = useRef<SlotBody[]>([])
-  const undoStack = useRef<({ label: string; created: string[] } | { label: string; deleted: SlotBody[] })[]>([])
+  const undoStack = useRef<({ label: string; created: string[] } | { label: string; deleted: SlotBody[] } | { label: string; moved: { id: string; was: SlotBody }[] })[]>([])
+  // Drag and drop (desktop): the slots being dragged, and the day the pointer is over.
+  const dragging = useRef<string[]>([])
+  const [dropDay, setDropDay] = useState<number | null>(null)
   useEffect(() => { setAlsoOn([]) }, [draft?.id, draft?.kind])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t) }, [toast])
   const fam = (id: string | null) => data.families.find(f => f.id === id)
@@ -148,9 +151,36 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
   const undo = async () => {
     const e = undoStack.current.pop()
     if (!e) { setToast('Nothing to undo'); return }
-    const ok = await run(() => ('created' in e ? apiPost('/planner/rhythm/delete', { ids: e.created }) : apiPost('/planner/rhythm/batch', { slots: e.deleted })))
+    const ok = await run(() => ('created' in e ? apiPost('/planner/rhythm/delete', { ids: e.created })
+      : 'moved' in e ? Promise.all(e.moved.map(m => apiPut(`/planner/rhythm/${m.id}`, m.was)))
+      : apiPost('/planner/rhythm/batch', { slots: e.deleted })))
     if (ok) { setSelected(new Set()); setToast(`Undid ${e.label}`) }
   }
+  // A drop: the dragged slots move to that weekday (Option/Alt held = copies stay where they were too).
+  const drop = async (weekday: number, copy: boolean) => {
+    const slots = data.rhythm.filter(s => dragging.current.includes(s.id))
+    dragging.current = []
+    setDropDay(null)
+    const moving = slots.filter(s => copy || s.weekday !== weekday)
+    if (!moving.length) return
+    if (copy) {
+      let made: RhythmSlot[] = []
+      if (await run(async () => { made = (await apiPost<{ slots: RhythmSlot[] }>('/planner/rhythm/batch', { slots: moving.map(s => ({ ...bodyOf(s), weekday })) })).slots })) {
+        undoStack.current = [...undoStack.current.slice(-19), { label: 'the copy', created: made.map(s => s.id) }]
+        setSelected(new Set(made.map(s => s.id)))
+        setToast(`Copied ${plural(made.length)} to ${WEEKDAY[weekday]} · Ctrl/Cmd+Z to undo`)
+      }
+      return
+    }
+    if (await run(() => Promise.all(moving.map(s => apiPut(`/planner/rhythm/${s.id}`, { ...bodyOf(s), weekday }))))) {
+      undoStack.current = [...undoStack.current.slice(-19), { label: 'the move', moved: moving.map(s => ({ id: s.id, was: bodyOf(s) })) }]
+      setToast(`Moved ${plural(moving.length)} to ${WEEKDAY[weekday]} · Ctrl/Cmd+Z to undo`)
+    }
+  }
+  const dropZone = (weekday: number) => ({
+    onDragOver: (e: React.DragEvent) => { if (!dragging.current.length) return; e.preventDefault(); e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move'; if (dropDay !== weekday) setDropDay(weekday) },
+    onDrop: (e: React.DragEvent) => { if (!dragging.current.length) return; e.preventDefault(); void drop(weekday, e.altKey) },
+  })
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e: KeyboardEvent) => {
     if (draft || typingNow()) return
@@ -188,6 +218,14 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     for (const s of data.rhythm) if (s.weekday === weekday) for (const a of s.assignees) by.set(a, (by.get(a) ?? 0) + s.hours)
     return [...by].sort((a, b) => personName(a[0], names).localeCompare(personName(b[0], names)))
   }
+  // Slots under a light label per step (Stickering, …, Filling), in work order — Tahsin 2026-10-18.
+  const byStep = (slots: RhythmSlot[]) => [
+    ...STEPS.flatMap(st => {
+      const mine = slots.filter(x => x.step === st)
+      return mine.length ? [<span key={`l-${st}`} data-day="1" className="-mb-0.5 mt-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-ink-faint">{STEP_LABEL[st]}</span>, ...mine.map(slotButton)] : []
+    }),
+    ...slots.filter(x => !STEPS.includes(x.step as Step)).map(slotButton),   // a step no longer known: still shown
+  ]
   // A render function, not a component: a component defined in here would be a new type every render, so the
   // first click (which selects) would replace the element and the second click could never make a double-click.
   const slotButton = (s: RhythmSlot) => {
@@ -196,7 +234,13 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
     const faded = focusFam !== null && s.familyId !== focusFam
     return (
     <button key={s.id} type="button" onClick={e => clickSlot(s, e)} onDoubleClick={() => openEdit(s)}
-      aria-pressed={selected.has(s.id)} title="Click to select · double-click to edit"
+      draggable onDragStart={e => {
+        // A selected slot drags the whole selection; any other drags alone.
+        dragging.current = selected.has(s.id) ? [...selected] : [s.id]
+        e.dataTransfer.effectAllowed = 'copyMove'
+        e.dataTransfer.setData('text/plain', dragging.current.join(','))
+      }} onDragEnd={() => { dragging.current = []; setDropDay(null) }}
+      aria-pressed={selected.has(s.id)} title="Click to select · double-click to edit · drag to another day (hold Option/Alt to copy)"
       style={c && !on ? { borderLeftColor: c, background: `color-mix(in srgb, ${c} 11%, var(--color-surface-solid))` } : c ? { borderLeftColor: c } : undefined}
       className={`flex w-full select-none flex-col items-start gap-0.5 rounded-xl border px-2 py-1.5 text-left text-xs transition-opacity hover:border-accent ${c ? 'border-l-4' : ''} ${s.kind === 'routine' ? 'border-dashed' : ''} ${on ? 'border-accent bg-accent-soft outline-2 outline-accent' : 'border-line bg-surface-solid'} ${faded ? 'opacity-25' : ''}`}>
       <span className="font-bold">{slotText(s)}</span>
@@ -234,32 +278,32 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
           <button type="button" className={btn} onClick={() => setSelected(new Set())}>Done</button>
         </div>
       )}
-      <p className="text-xs text-ink-faint">Click a slot to select it (Shift / Cmd-click for more) · double-click or Enter to edit · <b>Ctrl/Cmd+C</b> to copy or <b>Ctrl/Cmd+X</b> to cut, click a day, <b>Ctrl/Cmd+V</b> to paste · <b>Delete</b> removes · <b>Ctrl/Cmd+Z</b> undoes.</p>
+      <p className="text-xs text-ink-faint">Click a slot to select it (Shift / Cmd-click for more) · double-click or Enter to edit · <b>drag</b> a slot to another day (hold <b>Option/Alt</b> to copy) · <b>Ctrl/Cmd+C</b> to copy or <b>Ctrl/Cmd+X</b> to cut, click a day, <b>Ctrl/Cmd+V</b> to paste · <b>Delete</b> removes · <b>Ctrl/Cmd+Z</b> undoes.</p>
       <div className="overflow-x-auto rounded-2xl border border-line bg-surface p-3 backdrop-blur-lg">
         {/* One band per team, then All families, Routine and each person's hours — a labelled divider across the
             whole week, so a band's slots line up from Monday to Sunday (Tahsin 2026-10-18). Click a day's empty
             space (or its name) to pick it for a paste. */}
         <div className="grid min-w-[1050px] grid-cols-7 gap-x-2">
           {DAY_ORDER.map(wd => (
-            <h3 key={wd} data-day="1" onClick={() => { setTarget(wd); setSelected(new Set()) }}
-              className={`cursor-pointer rounded-t-xl border-b border-line pb-1 pt-1 text-center font-display text-sm font-bold ${target === wd ? 'bg-accent-soft/40' : ''}`}>{WEEKDAY[wd]}</h3>
+            <h3 key={wd} data-day="1" onClick={() => { setTarget(wd); setSelected(new Set()) }} {...dropZone(wd)}
+              className={`cursor-pointer rounded-t-xl border-b border-line pb-1 pt-1 text-center font-display text-sm font-bold ${dropDay === wd ? 'bg-accent-soft' : target === wd ? 'bg-accent-soft/40' : ''}`}>{WEEKDAY[wd]}</h3>
           ))}
           {[
             ...lanes.map(l => ({ key: `team-${l.id}`, name: l.name, title: undefined as string | undefined, cell: (wd: number) => {
               const members = data.teams.find(t => t.id === l.id)?.members ?? []
               const allOff = l.id !== null && members.length > 0 && members.every(m => cap(m, wd) === 0)
-              // Family order (Families tab ↑ ↓), then work order (stickering … filling), then as added.
+              // Grouped by step (byStep), and within a step by family order (Families tab ↑ ↓), then as added.
               const famIdx = (id: string | null) => data.families.findIndex(f => f.id === id)
               const slots = data.rhythm.filter(s => s.kind === 'work' && s.familyId !== ALL && s.weekday === wd && (fam(s.familyId)?.teamId ?? null) === l.id)
-                .map((s, i) => ({ s, i })).sort((a, b) => famIdx(a.s.familyId) - famIdx(b.s.familyId) || STEPS.indexOf(a.s.step as Step) - STEPS.indexOf(b.s.step as Step) || a.i - b.i).map(x => x.s)
+                .map((s, i) => ({ s, i })).sort((a, b) => famIdx(a.s.familyId) - famIdx(b.s.familyId) || a.i - b.i).map(x => x.s)
               return <>
                 {allOff && <span data-day="1" className="text-[11px] text-ink-faint">everyone off</span>}
-                {slots.map(slotButton)}
+                {byStep(slots)}
                 {famsOf(l.id).length > 0 && <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink" onClick={() => startWork(wd, l.id)}>+ slot</button>}
               </>
             } })),
             { key: 'all', name: 'All families · pouch prep', title: 'Stickering or batch-coding for every product that needs it, in one slot. Fill from rhythm lists each product with its count.', cell: (wd: number) => <>
-              {data.rhythm.filter(s => s.kind === 'work' && s.weekday === wd && s.familyId === ALL).map(slotButton)}
+              {byStep(data.rhythm.filter(s => s.kind === 'work' && s.weekday === wd && s.familyId === ALL))}
               <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
                 onClick={() => setDraft({ weekday: wd, kind: 'work', team: null, familyId: ALL, step: 'stickering', how: 'hand', task: null, assignees: [], hours: 2, packSizes: [] })}>+ prep slot</button>
             </> },
@@ -282,9 +326,9 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
               <span className="h-0.5 flex-1 rounded bg-line" />
             </div>,
             ...DAY_ORDER.map(wd => (
-              <div key={`${b.key}-${wd}`} data-day="1"
+              <div key={`${b.key}-${wd}`} data-day="1" {...(b.key === 'hours' ? {} : dropZone(wd))}
                 onClick={e => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.day) { setTarget(wd); setSelected(new Set()) } }}
-                className={`flex min-w-0 flex-col gap-1.5 rounded-xl p-1 pt-1.5 ${target === wd ? 'bg-accent-soft/40' : ''}`}>
+                className={`flex min-w-0 flex-col gap-1.5 rounded-xl p-1 pt-1.5 ${dropDay === wd && b.key !== 'hours' ? 'bg-accent-soft outline-2 outline-dashed outline-accent' : target === wd ? 'bg-accent-soft/40' : ''}`}>
                 {b.cell(wd)}
               </div>
             )),
