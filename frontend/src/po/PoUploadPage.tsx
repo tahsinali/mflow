@@ -44,6 +44,7 @@ export default function PoUploadPage() {
       try {
         const body = JSON.parse(e?.message ?? '{}')
         if (body.error === 'po_already_created') { setBlocked({ poNumber: body.poNumber, jobCount: body.jobCount }); return }
+        if (body.error === 'in_multi_po_run') { setErr(`PO ${body.poNumber} is already in MFlow, inside Sales Order ${body.runLabel ?? ''} with other POs. Replacing it would wipe those too — open that Sales Order instead.`); return }
         if (body.error === 'po_already_completed') { setErr(`PO ${body.poNumber} was already produced and dispatched (run ${body.runLabel ?? ''}). Re-uploading it would duplicate that work, so it was blocked.`); return }
       } catch { /* not JSON */ }
       // A big PO from a NEW client can outlive the 60s Firebase Hosting rewrite timeout even though the

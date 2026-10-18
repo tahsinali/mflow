@@ -129,8 +129,18 @@ router.post('/upload', requireAuth, async (req, res) => {
       if (doneRun) return res.status(409).json({ error: 'po_already_completed', poNumber: parsed.poNumber, runLabel: doneRun.get('poNumber'), draftId: String(doneRun._id) })
     }
 
+    // The same PO already in MFlow — as its own Sales Order OR as one PO inside a multi-PO one (whose poNumber is
+    // the joined "A + B + C" label, so an exact match missed it: on 2026-10-18 a hand re-upload of Hyperpure
+    // 41693910007796 made a second Sales Order while the first, an open three-PO run, still held it).
     if (!existing && parsed.poNumber) {
-      existing = await PoDraft.findOne({ orgId, poNumber: parsed.poNumber }).sort({ createdAt: -1 })
+      existing = await PoDraft.findOne({
+        orgId, status: { $ne: 'discarded' },
+        $or: [{ poNumber: parsed.poNumber }, { 'sourcePos.poNumber': parsed.poNumber }],
+      }).sort({ createdAt: -1 })
+      // A forced re-upload replaces the matching Sales Order outright — never one that also holds other POs.
+      if (existing && force && ((existing.get('sourcePos') as any[]) ?? []).length > 1) {
+        return res.status(409).json({ error: 'in_multi_po_run', poNumber: parsed.poNumber, runLabel: existing.get('poNumber'), draftId: String(existing._id) })
+      }
       if (existing && !force) {
         const act = dedupAction(existing.get('status'), false)
         if (act === 'block') return blocked(existing)
