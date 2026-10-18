@@ -213,12 +213,21 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                             {bufferOf(g.id, d) && <span className="rounded-md border border-dashed border-line px-1 text-[10px] text-ink-soft print:border-neutral-500 print:text-black">+ {fmtHours(bufferOf(g.id, d)!.hours)} h buffer: ask the supervisor</span>}
                             {ls.length > 0 && (
                               <div className="flex items-center justify-between gap-1 text-[10px] text-ink-faint print:text-neutral-600">
-                                <span>~{fmtHours(hoursOf(id, d))} h{d <= data.today ? ` · ${open ? `${open} not counted` : 'all counted'}` : ''}</span>
+                                {/* Hours against what the person works that day (HR hours / rhythm), so a manager sees who
+                                    has room before giving more (Tahsin 2026-10-18). Over = red. */}
+                                <span>
+                                  <span className={hoursOf(id, d) > capOf(id, d) + 0.01 ? 'font-bold text-bad print:text-black' : ''}
+                                    title={hoursOf(id, d) > capOf(id, d) + 0.01 ? `Over by ${fmtHours(hoursOf(id, d) - capOf(id, d))} h` : `${fmtHours(Math.max(0, capOf(id, d) - hoursOf(id, d)))} h free`}>
+                                    ~{fmtHours(hoursOf(id, d))} / {fmtHours(capOf(id, d))} h{hoursOf(id, d) > capOf(id, d) + 0.01 ? (capOf(id, d) ? ' · over' : ' · day off') : ''}
+                                  </span>
+                                  {d <= data.today ? ` · ${open ? `${open} not counted` : 'all counted'}` : ''}
+                                </span>
                                 {d <= data.today && open > 0 && (
                                   <button type="button" className={`${btn} px-2 py-0.5 text-[10px] print:hidden`} disabled={busy === `${id}|${d}`} onClick={() => void allAsPlanned(id, d)}>✓ all</button>
                                 )}
                               </div>
                             )}
+                            {!ls.length && data.hours.people.some(p => p.id === id) && <span className="text-[10px] text-ink-faint print:hidden">{fmtHours(capOf(id, d))} h free</span>}
                             <button type="button" className="self-start text-[10px] font-bold text-accent-ink hover:underline print:hidden" onClick={() => setAdding({ person: id, date: d })}>+ Add</button>
                           </div>
                         )}
