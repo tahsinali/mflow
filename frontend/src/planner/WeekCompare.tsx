@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { apiGet } from '../api/client'
 import type { ProgressResponse } from './types'
 import { addDays, fmtDayMonth } from './dates'
-import { eyebrow } from './ui'
+import { eyebrow, withPack } from './ui'
 
 // This week against last, by category (the planner's families): where the load went up and where it eased, so effort
 // can follow it (Tahsin 2026-10-18). One measure at a time — ordered (units due that week, closed orders included),
@@ -68,6 +68,14 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   const lastU = last ? units(last, prevStart, addDays(prevStart, 6)) : new Map<string, number>()
   const rows = [...families.map(f => f.id), ''].map(id => ({ id, label: id ? name.get(id)! : 'No category', now: sum(curU, id), was: sum(lastU, id) }))
     .filter(r => r.now.packs || r.was.packs)
+  // Product level (Tahsin 2026-10-18): the same columns per product, grouped under its category in the same order.
+  const label = new Map<string, string>()
+  for (const d of [last, cur]) { for (const p of d?.products ?? []) label.set(p.ourSku, p.displayName); for (const r of d?.runs ?? []) for (const i of r.items) label.set(i.ourSku, i.displayName) }
+  const famIdx = (sku: string) => { const f = famOf.get(sku) ?? ''; const i = families.findIndex(x => x.id === f); return i < 0 ? families.length : i }
+  const prodRows = [...new Set([...curU.keys(), ...lastU.keys()])]
+    .map(sku => ({ sku, name: withPack(label.get(sku) ?? sku.split(':').pop()!, sizeOf(sku)), cat: name.get(famOf.get(sku) ?? '') ?? 'No category', now: curU.get(sku) ?? 0, was: lastU.get(sku) ?? 0, g: sizeOf(sku) }))
+    .filter(x => x.now || x.was)
+    .sort((a, b) => famIdx(a.sku) - famIdx(b.sku) || a.name.localeCompare(b.name))
   const total = rows.reduce((a, r) => ({ now: a.now + r.now.packs, was: a.was + r.was.packs, nowKg: a.nowKg + r.now.kg, wasKg: a.wasKg + r.was.kg }), { now: 0, was: 0, nowKg: 0, wasKg: 0 })
   // Every order due in all 7 days, each week. A channel that sends a PO every day (NOICE) may still add some to a week
   // not over yet — a tooltip on its row says so (Tahsin 2026-10-18).
@@ -123,6 +131,23 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
                   {delta(total.now, total.was)}
                 </tr>
               )}
+            </tbody>
+          </table>
+          <h4 className="mt-5 font-display text-sm font-bold">By product</h4>
+          <table className="mt-1 w-full min-w-[720px] text-[13px] tabular-nums">
+            <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right">This week</th><th className="text-right">Last week</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
+            <tbody>
+              {prodRows.map((x, i) => (
+                <tr key={x.sku} className={`border-t ${i > 0 && prodRows[i - 1].cat !== x.cat ? 'border-line' : 'border-line-soft'}`}>
+                  <td className="py-1.5 pr-2 font-bold">{x.name}</td>
+                  <td className="pr-2 text-xs text-ink-soft">{x.cat}{ongoing && daily(x.cat) && (
+                    <span className="ml-1 cursor-help text-ink-faint" title="All orders for the week may not have arrived. Please check yourself.">ⓘ</span>)}</td>
+                  <td className="text-right font-mono">{n(x.now)}{x.g && x.now ? <span className="block text-[10px] text-ink-faint">{n((x.now * x.g) / 1000)} kg</span> : null}</td>
+                  <td className="text-right font-mono text-ink-soft">{n(x.was)}{x.g && x.was ? <span className="block text-[10px] text-ink-faint">{n((x.was * x.g) / 1000)} kg</span> : null}</td>
+                  {delta(x.now, x.was)}
+                </tr>
+              ))}
+              {!prodRows.length && <tr><td colSpan={6} className="py-3 text-ink-faint">Nothing either week.</td></tr>}
             </tbody>
           </table>
         </div>
