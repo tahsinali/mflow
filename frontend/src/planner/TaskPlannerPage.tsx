@@ -11,6 +11,7 @@ import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
 import PlanWeek from './PlanWeek'
+import WeekCompare from './WeekCompare'
 import { STEPS, STEP_LABEL, WEEKDAY, type Cell, type PlannerResponse, type PlanTask, type Share, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
@@ -21,11 +22,13 @@ import './planner.css'
 
 // The views, grouped by what each is for. By product and By person are two views of the same plan.
 const TAB_GROUPS: { label: string; tabs: { value: Tab; label: string }[] }[] = [
+  { label: '', tabs: [{ value: 'demand', label: 'Incoming demand' }] },
   { label: 'Plan', tabs: [{ value: 'grid', label: 'By product' }, { value: 'board', label: 'By person' }] },
   { label: 'Track', tabs: [{ value: 'progress', label: 'Progress' }] },
   { label: 'Print', tabs: [{ value: 'sheet', label: 'Task sheet' }] },
 ]
 const TAB_SAYS: Record<Tab, string> = {
+  demand: 'Incoming demand: units ordered by category this week against last — where the load went up, and where it eased',
   grid: 'Plan by product: what each product needs, day by day, and what is still short for its orders · milling is planned in the Milling Planner',
   board: 'Plan by person: give people work, move it between days, see their hours and overtime, tick off what was done',
   progress: 'Track: what was packed and shipped against the plan and the orders',
@@ -34,8 +37,8 @@ const TAB_SAYS: Record<Tab, string> = {
 const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still short'], ['soon', 'Due in next 3 days'], ['behind', 'Behind or missing actuals'], ['today', 'Dispatch today']]
 // The tab is in the address (?view=roster, ?view=sheet&date=…) so a view can be bookmarked or shared and
 // back / forward step between tabs (Tahsin 2026-10-17). No view in the address = the tab you were last on.
-type Tab = 'grid' | 'sheet' | 'board' | 'progress'
-const VIEW: Record<Tab, string> = { grid: 'grid', board: 'roster', sheet: 'sheet', progress: 'progress' }
+type Tab = 'demand' | 'grid' | 'sheet' | 'board' | 'progress'
+const VIEW: Record<Tab, string> = { demand: 'demand', grid: 'grid', board: 'roster', sheet: 'sheet', progress: 'progress' }
 const tabOfView = (v: string | null): Tab | null => (Object.keys(VIEW) as Tab[]).find(t => VIEW[t] === v) ?? null
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s)
 const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
@@ -576,7 +579,7 @@ export default function TaskPlannerPage() {
           <nav aria-label="Views" className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-full bg-surface-alt p-1 backdrop-blur-lg">
             {TAB_GROUPS.map(g => (
               <span key={g.label} className="inline-flex items-center gap-0.5">
-                <span className="px-1.5 text-[10px] font-bold uppercase tracking-wide text-ink-faint">{g.label}</span>
+                {g.label && <span className="px-1.5 text-[10px] font-bold uppercase tracking-wide text-ink-faint">{g.label}</span>}
                 {g.tabs.map(t => (
                   <button key={t.value} type="button" title={TAB_SAYS[t.value]} aria-current={tab === t.value ? 'page' : undefined}
                     onClick={() => { setTab(t.value); setEditing(null); setSelected(new Set()) }}
@@ -651,6 +654,19 @@ export default function TaskPlannerPage() {
       {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onAddWork={addWork} onAddTask={addTask}
         onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d, cut) => void pasteLine(l, p, d, cut)} onStart={s => void load(s)} onLikeLastWeek={() => setLikeOpen(true)} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
+      {/* Incoming demand (Tahsin 2026-10-18): only what was ordered, by category, against last week — no progress around it. */}
+      {tab === 'demand' && (
+        <section className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={btn} aria-label="Previous 7 days" title="The 7 days before" onClick={() => void load(addDays(data.start, -7))}>‹</button>
+            <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>Start <input type="date" className={field} value={data.start} onChange={e => e.target.value && void load(e.target.value)} /></label>
+            <span className="font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
+            <button type="button" className={btn} aria-label="Next 7 days" title="The next 7 days" onClick={() => void load(addDays(data.start, 7))}>›</button>
+          </div>
+          <WeekCompare key={data.start} start={data.start} measures={['ordered']} families={data.families}
+            sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} familyOf={sku => data.products.find(r => r.ourSku === sku)?.familyId ?? null} />
+        </section>
+      )}
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} families={data.families}
         sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} familyOf={sku => data.products.find(r => r.ourSku === sku)?.familyId ?? null} />}
 

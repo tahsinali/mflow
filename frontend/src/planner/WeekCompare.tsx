@@ -15,13 +15,25 @@ const MEASURES: [Measure, string, string][] = [
   ['dispatched', 'Dispatched', 'Units on challans those days'],
 ]
 
-export default function WeekCompare({ start, cur, families, sizeOf, familyOf }: {
-  start: string; cur: ProgressResponse; families: { id: string; name: string }[]; sizeOf: (ourSku: string) => number | null
+// cur: this week's progress when the page already has it (else loaded here). measures: the ones offered (Incoming
+// demand shows only Ordered).
+export default function WeekCompare({ start, cur: given, families, sizeOf, familyOf, measures = MEASURES.map(x => x[0]) }: {
+  start: string; cur?: ProgressResponse | null; families: { id: string; name: string }[]; sizeOf: (ourSku: string) => number | null
   familyOf: (ourSku: string) => string | null   // the planner's family for a product only on an order
+  measures?: Measure[]
 }) {
   const prevStart = addDays(start, -7)
+  const [own, setOwn] = useState<{ start: string; data: ProgressResponse } | null>(null)
+  useEffect(() => {
+    if (given) return
+    let live = true
+    apiGet<ProgressResponse>(`/planner/progress?start=${start}`).then(r => { if (live) setOwn({ start, data: r }) }, () => {})
+    return () => { live = false }
+  }, [start, given])
+  const cur = given ?? (own?.start === start ? own.data : null)
   const [prev, setPrev] = useState<{ start: string; data: ProgressResponse } | null>(null)
-  const [m, setM] = useState<Measure>('ordered')
+  const [picked, setM] = useState<Measure>(measures[0])
+  const m = measures.includes(picked) ? picked : measures[0]
   useEffect(() => {
     let live = true
     apiGet<ProgressResponse>(`/planner/progress?start=${prevStart}`).then(r => { if (live) setPrev({ start: prevStart, data: r }) }, () => {})
@@ -37,6 +49,7 @@ export default function WeekCompare({ start, cur, families, sizeOf, familyOf }: 
     else for (const p of d.products) add(p.ourSku, m === 'planned' ? p.planned : m === 'packed' ? p.packed : p.dispatched.reduce((a, x) => a + x.units, 0))
     return out
   }
+  if (!cur) return <div className="rounded-2xl border border-line bg-surface p-3.5 text-sm text-ink-faint">Loading…</div>
   const famOf = new Map([...cur.products, ...(last?.products ?? [])].map(p => [p.ourSku, p.familyId ?? '']))
   for (const d of [cur, last]) for (const r of d?.runs ?? []) for (const i of r.items) if (!famOf.get(i.ourSku)) famOf.set(i.ourSku, familyOf(i.ourSku) ?? '')
   const name = new Map(families.map(f => [f.id, f.name]))
@@ -70,13 +83,13 @@ export default function WeekCompare({ start, cur, families, sizeOf, familyOf }: 
   return (
     <div className="rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-display text-base font-bold">This week vs last week, by category</h3>
-        <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Measure">
-          {MEASURES.map(([k, label, title]) => (
+        <h3 className="font-display text-base font-bold">{measures.length === 1 ? `${MEASURES.find(x => x[0] === m)![1]}: this week vs last week, by category` : 'This week vs last week, by category'}</h3>
+        {measures.length > 1 && <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Measure">
+          {MEASURES.filter(x => measures.includes(x[0])).map(([k, label, title]) => (
             <button key={k} type="button" role="radio" aria-checked={m === k} title={title} onClick={() => setM(k)}
               className={`rounded-full px-3 py-1 text-xs font-bold ${m === k ? 'bg-accent text-white' : 'bg-surface-alt text-ink-soft hover:text-ink'}`}>{label}</button>
           ))}
-        </div>
+        </div>}
       </div>
       <p className="text-xs text-ink-faint">
         {fmtDayMonth(start)} – {fmtDayMonth(addDays(start, 6))} against {fmtDayMonth(prevStart)} – {fmtDayMonth(addDays(prevStart, 6))}. {MEASURES.find(x => x[0] === m)![2]}, in packs
