@@ -49,7 +49,7 @@ const poStateBadge: Record<PoState, { tone: BadgeTone; label: string; hint: stri
   open: { tone: 'neutral', label: 'open', hint: 'Open — not yet at its dispatch target' },
   open_late: { tone: 'warn', label: 'open · late', hint: 'Open — past its dispatch target, not yet expired; still counted in the plan' },
   open_expired: { tone: 'bad', label: 'open · expired', hint: 'Open — past expiry, out of the plan; close it on Open POs if it is done' },
-  closed_full: { tone: 'good', label: 'closed · fully shipped', hint: '' },
+  closed_full: { tone: 'good', label: 'closed · full', hint: '' },
   closed_short: { tone: 'neutral', label: 'closed · short', hint: '' },
 }
 const PO_STATE_ORDER: Record<PoState, number> = { open: 0, open_late: 1, open_expired: 2, closed_short: 3, closed_full: 4 }
@@ -64,7 +64,7 @@ const units = (n: number) => n.toLocaleString('en-IN')
 const kg = (n: number) => `${n.toLocaleString('en-IN', { maximumFractionDigits: 1 })} kg`
 const fmtBasis = (b: Basis) => (n: number) => b === 'value' ? inr(n) : b === 'kg' ? kg(n) : units(n)
 const tripOf = (t: Triple, b: Basis) => b === 'value' ? t.value : b === 'kg' ? t.kg : t.units
-const pct = (r: number | null) => r == null ? '—' : `${(r * 100).toFixed(2)}%`
+const pct = (r: number | null) => r == null ? '—' : `${(r * 100).toFixed(1)}%`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'
 // [from, to] in ms for a window preset. Custom is handled by the caller.
 //
@@ -614,7 +614,9 @@ export default function SalesOrderDispatcherPage() {
                   </td>
                   <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.poReceivedAt)}</td>
                   <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.dispatchTargetDate)}</td>
-                  <td className={`${td} text-right text-ink-faint whitespace-nowrap`}>{r.dispatchedAt ? fmtDateTime(r.dispatchedAt) : '—'}</td>
+                  <td className={`${td} text-right text-ink-faint whitespace-nowrap`}>
+                    {r.dispatchedAt ? <>{fmtDate(r.dispatchedAt)}<div className="text-[11px]">{new Date(r.dispatchedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div></> : '—'}
+                  </td>
                   <td className={`${td} whitespace-nowrap`} title={r.poStateNote ?? poStateBadge[r.poState].hint}>
                     <Badge tone={poStateBadge[r.poState].tone}>{poStateBadge[r.poState].label}</Badge>
                   </td>
