@@ -212,19 +212,32 @@ export async function summarizeLeftBehindBatch(orgId: string, pos: any[]): Promi
 //   - an expiry that cannot be right (before the PO arrived, or over 30 days after it — most are read off emailed
 //     PDFs by a model, unconfirmed) is NOT acted on: it is returned as `suspect` for a person to check;
 //   - a completed job (made, not dispatched) is left alone; only jobs never finished are cancelled;
-//   - extending the expiry (reopenPo) reopens it.
+//   - extending the expiry (reopenPo) reopens it;
+//   - a multi-PO run lapses on its LATEST PO expiry (runExpiry), not the first.
 export const EXPIRY_GRACE_DAYS = 2
 export const NO_EXPIRY_DAYS = 7
 const DAY = 24 * 60 * 60 * 1000
 const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10)
 const addDay = (k: string, n: number) => new Date(Date.parse(`${k}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10)
 
+// The date a run lapses on: the LATEST expiry among its POs (Tahsin 2026-10-18), never earlier than the
+// run's own poExpiryDate (a date a person set or extended). A multi-PO run keeps the first PO's expiry as
+// its poExpiryDate, and a client extending one of its POs (Hyperpure re-sends) only moves that member's
+// date — so reading poExpiryDate alone closed a run while the client still held some of its POs open.
+export function runExpiry(d: any): Date | null {
+  const get = (k: string) => (typeof d.get === 'function' ? d.get(k) : d[k])
+  const dates = [get('poExpiryDate'), ...((get('sourcePos') as any[]) ?? []).map(m => m?.parsedExpiryDate)]
+    .filter(Boolean).map((x: any) => new Date(x))
+  return dates.length ? new Date(Math.max(...dates.map(x => x.getTime()))) : null
+}
+
 // Open POs whose expiry cannot be right (before the PO was entered, or over 30 days after): never closed
 // automatically — listed on Incoming demand for a person to fix the date or close them.
 export interface PoDateCheck { draftId: string; client: string; poNumbers: string[]; entered: string; target: string | null; expiry: string }
 export async function poDatesToCheck(orgId: string): Promise<PoDateCheck[]> {
-  const drafts = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] }, poExpiryDate: { $ne: null } }).select('clientName createdAt poExpiryDate dispatchTargetDate poNumber sourcePos.poNumber').lean() as any[]
-  return drafts.map(d => ({ d, rec: istDay(d.createdAt), exp: istDay(d.poExpiryDate) }))
+  const drafts = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] }, $or: [{ poExpiryDate: { $ne: null } }, { 'sourcePos.parsedExpiryDate': { $ne: null } }] })
+    .select('clientName createdAt poExpiryDate dispatchTargetDate poNumber sourcePos.poNumber sourcePos.parsedExpiryDate').lean() as any[]
+  return drafts.map(d => ({ d, rec: istDay(d.createdAt), exp: istDay(runExpiry(d)!) }))
     .filter(x => x.exp < x.rec || x.exp > addDay(x.rec, 30))
     .map(({ d, rec, exp }) => ({ draftId: String(d._id), client: d.clientName ?? '', poNumbers: d.sourcePos?.length ? d.sourcePos.map((s: any) => s.poNumber) : [d.poNumber].filter(Boolean),
       entered: rec, target: d.dispatchTargetDate ? istDay(d.dispatchTargetDate) : null, expiry: exp }))
@@ -237,7 +250,8 @@ export async function closeLapsedPos(orgId?: string, now: Date = new Date()): Pr
   const closed: { draftId: string; poNumber: string }[] = [], suspect: string[] = []
   for (const d of drafts) {
     const received = istDay(d.get('createdAt') as Date)
-    const exp = d.get('poExpiryDate') ? istDay(d.get('poExpiryDate') as Date) : null
+    const lapse = runExpiry(d)
+    const exp = lapse ? istDay(lapse) : null
     const target = d.get('dispatchTargetDate') ? istDay(d.get('dispatchTargetDate') as Date) : null
     let closeAfter: string | null
     if (exp) {
