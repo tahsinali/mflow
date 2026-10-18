@@ -116,7 +116,9 @@ export async function refreshJobDispatchState(orgId: string, jobId: string): Pro
 
 // Close ONE member PO: write its immutable PoCloseout snapshot, cancel its single-PO open jobs, and if it
 // was the run's last open member PO, complete the run.
-export async function closeMemberPo(orgId: string, draftId: string, poNumber: string, clientGstin: string, uid: string = 'system', now: Date = new Date(), closeNote?: string): Promise<void> {
+// keepCompletedJobs: leave a COMPLETED job (made, not dispatched) alone — the automatic expiry close and the bulk
+// close must not touch stock built for it; only jobs never finished are cancelled.
+export async function closeMemberPo(orgId: string, draftId: string, poNumber: string, clientGstin: string, uid: string = 'system', now: Date = new Date(), closeNote?: string, opts: { keepCompletedJobs?: boolean } = {}): Promise<void> {
   const draft = await PoDraft.findOne({ _id: draftId, orgId })
   if (!draft) return
   const member = memberPosFromDraft(draft).find(m => m.poNumber === poNumber && m.clientGstin === clientGstin)
@@ -133,7 +135,7 @@ export async function closeMemberPo(orgId: string, draftId: string, poNumber: st
   // dispatched. Full cleanup (expire the job's floor tasks + reverse the parent's makeup accounting for
   // a makeup child), not a bare status flip — a closed-short makeup child must leave nothing behind.
   const jobIds = ((draft.get('createdJobIds') as any[]) ?? []).filter(Boolean)
-  const jobs = await ProductionJob.find({ _id: { $in: jobIds }, orgId, status: { $in: ['pending', 'in_progress', 'qc_hold', 'completed'] } })
+  const jobs = await ProductionJob.find({ _id: { $in: jobIds }, orgId, status: { $in: opts.keepCompletedJobs ? ['pending', 'in_progress', 'qc_hold'] : ['pending', 'in_progress', 'qc_hold', 'completed'] } })
   for (const j of jobs) {
     const allocs = ((j.get('sourceAllocations') as any[]) ?? []).map(a => a.poNumber)
     const onlyThisPo = allocs.length ? allocs.every(p => p === poNumber) : j.get('poNumber') === poNumber
@@ -145,7 +147,8 @@ export async function closeMemberPo(orgId: string, draftId: string, poNumber: st
     orgId,
     $or: members.map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin })),
   })
-  if (closedCount >= members.length) await PoDraft.updateOne({ _id: draft._id, status: 'created' }, { $set: { status: 'completed' } })
+  // A run still in review counts too: once every member PO is closed it is no longer an open order anywhere.
+  if (closedCount >= members.length) await PoDraft.updateOne({ _id: draft._id, status: { $in: ['created', 'review'] } }, { $set: { status: 'completed' } })
 }
 
 export interface DispatchEntry { jobId: string; poNumber: string; clientSku: string; entered: number; remainingOrdered: number; remainingPacked: number }

@@ -9,6 +9,11 @@
 .planner-pulse > td:first-child { background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-solid)); }
 /* Past its due date: kept on its day, greyed, so the week's history stays readable. */
 .planner-flag.closed { background: color-mix(in srgb, var(--color-ink) 16%, var(--color-surface-solid)); color: var(--color-ink-soft); }
+/* A past order by how much of it shipped (Tahsin 2026-10-18), as a soft tint so it never reads as an open (solid) flag:
+   ≥ 90% green · 50–89% amber · 1–49% red · 0% grey (above). The % is on the flag too. */
+.planner-flag.closed.fill-good { background: var(--color-good-soft); color: var(--color-good-ink); }
+.planner-flag.closed.fill-part { background: var(--color-warn-soft); color: var(--color-warn); }
+.planner-flag.closed.fill-low { background: var(--color-bad-soft); color: var(--color-bad); }
 .planner-flag.missed { background: repeating-linear-gradient(135deg, var(--color-bad) 0 6px, color-mix(in srgb, var(--color-bad) 70%, #000) 6px 12px); outline: 2px solid color-mix(in srgb, var(--color-bad) 60%, #000); }
 
 /* Arrow keys scroll a cell into view clear of the sticky header row and product column. */

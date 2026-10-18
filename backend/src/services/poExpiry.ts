@@ -8,7 +8,7 @@ import PackTally from '../models/PackTally'
 import ProductConfig from '../models/ProductConfig'
 import PoCloseout from '../models/PoCloseout'
 import { writeCloseoutsForRun, memberPosFromDraft } from './poCloseout'
-import { orderedForPoBySku, dispatchedToPo, draftForMemberPo } from './dispatchOps'
+import { orderedForPoBySku, dispatchedToPo, draftForMemberPo, closeMemberPo } from './dispatchOps'
 import { reconcileReceivableCreditForPo } from './accountEntries'
 
 // 00:00 IST (UTC+5:30) for the IST day containing `now`, as a UTC Date.
@@ -202,4 +202,58 @@ export async function summarizeLeftBehindBatch(orgId: string, pos: any[]): Promi
     result.set(poId, { producedKg: Math.round(producedKg), strandedPackedUnits, jobs: jobSummaries })
   }
   return result
+}
+
+
+// Close a PO when it lapses (Tahsin 2026-10-18): a PO closes when it is 100% shipped (maybeCompletePo), when someone
+// closes it by hand, or here — 2 days after its own expiry date (the slack lets a dispatch entered a day late still
+// go on it). Safeguards:
+//   - no expiry date: 7 days after our target date instead;
+//   - an expiry that cannot be right (before the PO arrived, or over 30 days after it — most are read off emailed
+//     PDFs by a model, unconfirmed) is NOT acted on: it is returned as `suspect` for a person to check;
+//   - a completed job (made, not dispatched) is left alone; only jobs never finished are cancelled;
+//   - extending the expiry (reopenPo) reopens it.
+export const EXPIRY_GRACE_DAYS = 2
+export const NO_EXPIRY_DAYS = 7
+const DAY = 24 * 60 * 60 * 1000
+const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10)
+const addDay = (k: string, n: number) => new Date(Date.parse(`${k}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10)
+
+// Open POs whose expiry cannot be right (before the PO was entered, or over 30 days after): never closed
+// automatically — listed on Incoming demand for a person to fix the date or close them.
+export interface PoDateCheck { draftId: string; client: string; poNumbers: string[]; entered: string; target: string | null; expiry: string }
+export async function poDatesToCheck(orgId: string): Promise<PoDateCheck[]> {
+  const drafts = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] }, poExpiryDate: { $ne: null } }).select('clientName createdAt poExpiryDate dispatchTargetDate poNumber sourcePos.poNumber').lean() as any[]
+  return drafts.map(d => ({ d, rec: istDay(d.createdAt), exp: istDay(d.poExpiryDate) }))
+    .filter(x => x.exp < x.rec || x.exp > addDay(x.rec, 30))
+    .map(({ d, rec, exp }) => ({ draftId: String(d._id), client: d.clientName ?? '', poNumbers: d.sourcePos?.length ? d.sourcePos.map((s: any) => s.poNumber) : [d.poNumber].filter(Boolean),
+      entered: rec, target: d.dispatchTargetDate ? istDay(d.dispatchTargetDate) : null, expiry: exp }))
+    .sort((a, b) => a.entered.localeCompare(b.entered))
+}
+
+export async function closeLapsedPos(orgId?: string, now: Date = new Date()): Promise<{ closed: { draftId: string; poNumber: string }[]; suspect: string[] }> {
+  const today = istDay(now)
+  const drafts = await PoDraft.find({ ...(orgId ? { orgId } : {}), status: { $in: ['review', 'created'] } })
+  const closed: { draftId: string; poNumber: string }[] = [], suspect: string[] = []
+  for (const d of drafts) {
+    const received = istDay(d.get('createdAt') as Date)
+    const exp = d.get('poExpiryDate') ? istDay(d.get('poExpiryDate') as Date) : null
+    const target = d.get('dispatchTargetDate') ? istDay(d.get('dispatchTargetDate') as Date) : null
+    let closeAfter: string | null
+    if (exp) {
+      if (exp < received || exp > addDay(received, 30)) { suspect.push(String(d._id)); continue }
+      closeAfter = addDay(exp, EXPIRY_GRACE_DAYS)
+    } else closeAfter = target ? addDay(target, NO_EXPIRY_DAYS) : null
+    if (!closeAfter || today <= closeAfter) continue
+    const org = String(d.get('orgId'))
+    for (const m of memberPosFromDraft(d)) {
+      if (await PoCloseout.exists({ orgId: org, poNumber: m.poNumber, clientGstin: m.clientGstin })) continue
+      await closeMemberPo(org, String(d._id), m.poNumber, m.clientGstin, 'system', now,
+        exp ? `Closed automatically: PO expired ${exp}` : `Closed automatically: no expiry date, ${NO_EXPIRY_DAYS} days past target ${target}`, { keepCompletedJobs: true })
+      try { await reconcileReceivableCreditForPo(org, m.poNumber, m.clientGstin) } catch (e) { console.error('[po lapse] ar credit', e) }
+      closed.push({ draftId: String(d._id), poNumber: m.poNumber })
+    }
+  }
+  if (closed.length || suspect.length) console.log(`[po lapse] closed ${closed.length} PO(s); ${suspect.length} with an expiry to check`)
+  return { closed, suspect }
 }

@@ -214,7 +214,7 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
                 </span>
               ))}
               {(r.closedSos ?? []).filter(s => s.target === d).map(s => (
-                <span key={s.key} className="planner-flag closed" title={closedTitle(s.poNumbers)}>⚑ {s.brand} · {s.units} · closed</span>
+                <span key={s.key} className={`planner-flag closed ${fillClass(s.shipped ?? 0, s.units)}`} title={`${closedTitle(s.poNumbers)} · ${(s.shipped ?? 0).toLocaleString('en-IN')} of ${s.units.toLocaleString('en-IN')} shipped`}>⚑ {s.brand} · {s.units} · {fillPct(s.shipped ?? 0, s.units)}</span>
               ))}
               {!open && !p.condensed && n > 0 && <span className="mt-1 block text-[11px] font-semibold text-accent-ink">{n} planned</span>}
             </td>
@@ -308,7 +308,11 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
 const MACHINE_DAY = 24
 
 const poTitle = (pos: string[]) => (pos.length ? `PO ${pos.join(', ')}` : 'No PO number')
-const closedTitle = (pos: string[]) => `Closed: completed, or past its due date — no longer planned · ${poTitle(pos)}`
+const closedTitle = (pos: string[]) => `Closed: shipped, closed or expired — no longer planned · ${poTitle(pos)}`
+// A past order's fill: ≥ 90% green, 50–89% amber, 1–49% red, 0% grey (Tahsin 2026-10-18).
+const fillOf = (shipped: number, units: number) => (units ? Math.min(100, Math.round((shipped / units) * 100)) : 0)
+const fillPct = (shipped: number, units: number) => `${fillOf(shipped, units)}%`
+const fillClass = (shipped: number, units: number) => { const p = fillOf(shipped, units); return p >= 90 ? 'fill-good' : p >= 50 ? 'fill-part' : p > 0 ? 'fill-low' : '' }
 
 // A family's header: name, how it is filled, its Raw / Pack order boxes, and per day the filling planned and
 // the orders due (one flag per client; hover lists the PO numbers).
@@ -338,10 +342,10 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
         {days.map(d => {
           const filled = rows.reduce((a, r) => a + (cellOf(r, headStep, d)?.plannedUnits ?? 0), 0)
           const byBrand = (sos: (r: PlannerRow) => PlannerRow['sos']) => {
-            const due = new Map<string, { units: number; pos: Set<string> }>()
+            const due = new Map<string, { units: number; shipped: number; pos: Set<string> }>()
             for (const r of rows) for (const s of sos(r)) if (s.target === d) {
-              const x = due.get(s.brand) ?? { units: 0, pos: new Set<string>() }
-              x.units += s.units; s.poNumbers.forEach(n => x.pos.add(n)); due.set(s.brand, x)
+              const x = due.get(s.brand) ?? { units: 0, shipped: 0, pos: new Set<string>() }
+              x.units += s.units; x.shipped += s.shipped ?? 0; s.poNumbers.forEach(n => x.pos.add(n)); due.set(s.brand, x)
             }
             return due
           }
@@ -353,7 +357,7 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
                 <span key={brand} className="planner-flag" title={poTitle([...x.pos])}>⚑ {brand} · {x.units.toLocaleString('en-IN')}</span>
               ))}
               {[...closed].map(([brand, x]) => (
-                <span key={`c-${brand}`} className="planner-flag closed" title={closedTitle([...x.pos])}>⚑ {brand} · {x.units.toLocaleString('en-IN')} · closed</span>
+                <span key={`c-${brand}`} className={`planner-flag closed ${fillClass(x.shipped, x.units)}`} title={`${closedTitle([...x.pos])} · ${x.shipped.toLocaleString('en-IN')} of ${x.units.toLocaleString('en-IN')} shipped`}>⚑ {brand} · {x.units.toLocaleString('en-IN')} · {fillPct(x.shipped, x.units)}</span>
               ))}
             </td>
           )
