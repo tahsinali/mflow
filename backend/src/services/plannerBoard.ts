@@ -17,7 +17,8 @@ export interface Person { userId: string; name: string }
 // by the app (rhythm or auto-planned prep) and not edited by hand since.
 // shipped: a Dispatch cell whose actual comes from recorded dispatches (challans), not a typed count.
 // movedFrom: the plan days (and units) whose dispatch went out on this day instead — the saved plan is still there.
-export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean; shipped?: boolean; movedFrom?: { date: string; units: number }[] }
+export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean; shipped?: boolean; movedFrom?: { date: string; units: number }[]
+  shares?: { person: string; plannedUnits: number; doneUnits: number | null }[] }   // split by person: each one's target and count
 export interface StepDto { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: CellDto[] }
 export interface SoChipDto { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean }
 export interface PlannerRowDto {
@@ -110,7 +111,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     .map((p: any) => [p.ourSku as string, { ourSku: p.ourSku as string, familyId: String(p.familyId), packSizeGrams: p.packSizeGrams ?? null, onRolls: !!p.onRolls }]))
   const hoursSlots = (slots as any[]).map(x => ({ weekday: x.weekday, familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', assignees: x.assignees ?? [], hours: x.hours }))
   const windowCells = (cells as any[]).filter(c => c.date >= dates[0] && c.date <= dates[dates.length - 1])
-    .map(c => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [] }))
+    .map(c => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [], shares: c.shares ?? [] }))
   const hrs = planHours(dates, windowCells, engineProducts, cfg.families, cfg.settings, hoursSlots)
   for (const t of tasks as any[]) {
     const i = dates.indexOf(t.date)
@@ -123,7 +124,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     const k = `${c.ourSku}|${c.step}`
     const list = cellsOf.get(k) ?? []
     const h = hrs.cells.get(hoursKey(c))
-    list.push({ date: c.date, plannedUnits: c.plannedUnits ?? 0, doneUnits: c.doneUnits ?? null, assignees: c.assignees ?? [],
+    list.push({ date: c.date, plannedUnits: c.plannedUnits ?? 0, doneUnits: c.doneUnits ?? null, assignees: c.assignees ?? [], ...(c.shares?.length ? { shares: c.shares.map((x: any) => ({ person: x.person, plannedUnits: x.plannedUnits ?? 0, doneUnits: x.doneUnits ?? null })) } : {}),
       hours: h?.hours ?? 0, machine: h?.machine ?? null, machineUnits: h?.machineUnits ?? 0, handUnits: h?.handUnits ?? 0, fromRhythm: c.source === 'rhythm', bySystem: c.source === 'rhythm' || c.source === 'auto' })
     cellsOf.set(k, list)
   }
@@ -266,7 +267,7 @@ export async function buildDaySheet(orgId: string, date: string, onlyUid?: strin
   const fams = new Set(cfg.families.map(f => f.id))
   const engineProducts = new Map((prods as any[]).filter(p => p.familyId && fams.has(String(p.familyId)))
     .map(p => [p.ourSku as string, { ourSku: p.ourSku as string, familyId: String(p.familyId), packSizeGrams: p.packSizeGrams ?? null, onRolls: !!p.onRolls }]))
-  const hrs = planHours([date], (dayCells as any[]).map(c => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [] })),
+  const hrs = planHours([date], (dayCells as any[]).map(c => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [], shares: c.shares ?? [] })),
     engineProducts, cfg.families, cfg.settings, (slots as any[]).map(x => ({ weekday: x.weekday, familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', assignees: x.assignees ?? [], hours: x.hours })))
 
   const byPerson = new Map<string, DayTask[]>()
@@ -274,8 +275,10 @@ export async function buildDaySheet(orgId: string, date: string, onlyUid?: strin
   for (const c of ordered) for (const u of c.assignees as string[]) {
     if (onlyUid && u !== onlyUid) continue
     const list = byPerson.get(u) ?? []
-    list.push({ ourSku: c.ourSku, displayName: label.get(c.ourSku) ?? c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, doneUnits: c.doneUnits ?? null,
-      hours: Math.round((hrs.cells.get(hoursKey(c))?.byPerson.get(u) ?? 0) * 10) / 10, with: (c.assignees as string[]).filter(x => x !== u).map(nm) })
+    // A split line: their own share, and nobody "with" them (each has their own count).
+    const mine = (c.shares ?? []).find((x: any) => x.person === u)
+    list.push({ ourSku: c.ourSku, displayName: label.get(c.ourSku) ?? c.ourSku, step: c.step, date: c.date, plannedUnits: mine ? mine.plannedUnits ?? 0 : c.plannedUnits ?? 0, doneUnits: mine ? mine.doneUnits ?? null : c.doneUnits ?? null,
+      hours: Math.round((hrs.cells.get(hoursKey(c))?.byPerson.get(u) ?? 0) * 10) / 10, with: mine ? [] : (c.assignees as string[]).filter(x => x !== u).map(nm) })
     byPerson.set(u, list)
   }
   const otherOf = new Map<string, DayOtherTask[]>()

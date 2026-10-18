@@ -12,7 +12,7 @@ import type { FamilyCfg, SettingsCfg } from './plannerConfig'
 //     first person) carries the full machine hours; the by-hand rest is split among the others (else the operators)
 // Products in no family have no rates, so they add no hours.
 
-export interface HoursCell { ourSku: string; step: Step; date: string; plannedUnits: number; assignees: string[] }
+export interface HoursCell { ourSku: string; step: Step; date: string; plannedUnits: number; assignees: string[]; shares?: { person: string; plannedUnits: number }[] }
 export interface HoursSlot { weekday: number; familyId: string | null; step: Step | null; how: 'hand' | 'ffs' | 'small'; assignees: string[]; hours?: number }
 // hours: the cell's own (per person for hand work, machine hours for a machine fill); byPerson: each
 // assignee's share of it, which is what their day sheet shows.
@@ -83,6 +83,13 @@ export function planHours(dates: string[], cells: HoursCell[], products: Map<str
         continue
       }
       const rate = packsPerHour(c.step, 'hand', f, p, s)
+      // Split by person: each carries their own share's hours (cell hours = the longest, for the tile).
+      if (c.shares?.length) {
+        const by = new Map(c.shares.map(x => [x.person, rate ? x.plannedUnits / rate : 0]))
+        out.cells.set(hoursKey(c), { hours: Math.max(0, ...by.values()), machine: null, machineUnits: 0, handUnits: c.plannedUnits, byPerson: by })
+        for (const [a, h] of by) add(a, i, h)
+        continue
+      }
       const each = rate ? c.plannedUnits / rate / Math.max(1, c.assignees.length) : 0
       out.cells.set(hoursKey(c), { hours: each, machine: null, machineUnits: 0, handUnits: c.plannedUnits, byPerson: new Map(c.assignees.map(a => [a, each])) })
       for (const a of c.assignees) add(a, i, each)

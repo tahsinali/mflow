@@ -93,7 +93,7 @@ export function errorText(e: unknown): string {
 
 /** A cell change as the server will apply it — a field left out keeps its value; addAssignees adds to the
  *  people already there. Used to show an edit at once, before the save and reload come back. */
-export interface LocalPatch { ourSku: string; step: Step; date: string; plannedUnits?: number; doneUnits?: number | null; assignees?: string[]; addAssignees?: boolean; auto?: boolean }
+export interface LocalPatch { ourSku: string; step: Step; date: string; plannedUnits?: number; doneUnits?: number | null; assignees?: string[]; addAssignees?: boolean; auto?: boolean; person?: string }
 
 /** The plan with these patches applied. Untouched products keep their identity, so the grid skips them. */
 export function withPatches(data: PlannerResponse, patches: LocalPatch[]): PlannerResponse {
@@ -120,6 +120,17 @@ export function withPatches(data: PlannerResponse, patches: LocalPatch[]): Plann
             const planEdit = p.plannedUnits !== undefined || p.assignees !== undefined
             const next: Cell = { date: p.date, plannedUnits: p.plannedUnits ?? old.plannedUnits, doneUnits: p.doneUnits === undefined ? old.doneUnits : p.doneUnits, assignees,
               bySystem: planEdit ? !!p.auto : old.bySystem }
+            // A split line (as the server keeps it): a person's count goes to their share; a whole-line ✓ / ✗ / clear
+            // to every share; a plan edit that clears it ends the split. The cell's count is the shares' sum.
+            if (old.shares?.length && !(planEdit && !next.plannedUnits && !next.assignees.length)) {
+              const shares = old.shares.map(x => (p.doneUnits === undefined ? x
+                : p.person ? (x.person === p.person ? { ...x, doneUnits: p.doneUnits } : x)
+                : { ...x, doneUnits: p.doneUnits === null ? null : p.doneUnits === 0 ? 0 : x.plannedUnits }))
+              next.shares = shares
+              next.plannedUnits = old.plannedUnits
+              next.assignees = old.assignees
+              next.doneUnits = shares.some(x => x.doneUnits != null) ? shares.reduce((a, x) => a + (x.doneUnits ?? 0), 0) : null
+            }
             if (i >= 0) cells[i] = next; else cells.push(next)
           }
           return { ...s, cells }

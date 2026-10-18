@@ -14,9 +14,10 @@ import WallChart from './WallChart'
 //   ✓ = done as planned · a number = partly done · ✗ = not done. Today and earlier only.
 // + Add on a person's day records what they say they did (packs, planned or not) or adds a task.
 // Copy on a card, then Paste on any day from today: the same line or task for that person (Tahsin 2026-10-18).
-export interface DoneEntry { ourSku: string; step: Step; date: string; doneUnits: number }
+export interface DoneEntry { ourSku: string; step: Step; date: string; doneUnits: number; person?: string }
 export type Line =
-  | { kind: 'work'; key: string; ourSku: string; step: Step; date: string; label: string; planned: number; done: number | null; people: string[]; hours: number }
+  // person: one person's own share of a split line (their target and count); key then ends in |person.
+  | { kind: 'work'; key: string; ourSku: string; step: Step; date: string; label: string; planned: number; done: number | null; people: string[]; hours: number; person?: string }
   | { kind: 'routine' | 'order'; key: string; id: string; date: string; label: string; done: boolean; people: string[]; hours: number }
 
 export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask, onGiveTo, onPaste, onStart, onLikeLastWeek }: {
@@ -98,6 +99,11 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     const out: Line[] = []
     for (const r of data.products) for (const s of r.steps) if (s.on) for (const c of s.cells)
       if ((c.plannedUnits > 0 || (c.doneUnits ?? 0) > 0) && c.assignees.length)
+        if (c.shares?.length) {
+          // Split by person: a card each, with their own target and count (Tahsin 2026-10-18).
+          for (const x of c.shares) if (x.plannedUnits > 0 || (x.doneUnits ?? 0) > 0)
+            out.push({ kind: 'work', key: `${r.ourSku}|${s.step}|${c.date}|${x.person}`, ourSku: r.ourSku, step: s.step, date: c.date, label: `${STEP_LABEL[s.step]} · ${withPack(r.displayName, r.packSizeGrams)}`, planned: x.plannedUnits, done: x.doneUnits, people: [x.person], hours: 0, person: x.person })
+        } else
         out.push({ kind: 'work', key: `${r.ourSku}|${s.step}|${c.date}`, ourSku: r.ourSku, step: s.step, date: c.date, label: `${STEP_LABEL[s.step]} · ${withPack(r.displayName, r.packSizeGrams)}`, planned: c.plannedUnits, done: c.doneUnits, people: c.assignees, hours: c.hours ?? 0 })
     for (const t of data.tasks) if (t.assignees.length)
       out.push({ kind: t.kind, key: t.id, id: t.id, date: t.date, label: t.task, done: t.done, people: t.assignees, hours: t.hours })
@@ -157,13 +163,13 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
 
   const run = async (key: string, fn: () => Promise<void>) => { setBusy(key); try { await fn() } finally { setBusy(null) } }
   const setWork = (l: Extract<Line, { kind: 'work' }>, doneUnits: number) => run(l.key, async () => {
-    await onDone([{ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits }])
+    await onDone([{ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits, person: l.person }])
     setTyped(t => { const n = { ...t }; delete n[l.key]; return n })
   })
   const allAsPlanned = (person: string, d: string) => run(`${person}|${d}`, async () => {
     const open = of(person, d).filter(l => (l.kind === 'work' ? l.done == null : !l.done))
     const work = open.filter((l): l is Extract<Line, { kind: 'work' }> => l.kind === 'work')
-    if (work.length) await onDone(work.map(l => ({ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits: l.planned })))
+    if (work.length) await onDone(work.map(l => ({ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits: l.planned, person: l.person })))
     for (const t of open) if (t.kind !== 'work') await onTaskDone(t.id, true)
   })
   // Status = the plan grid's colours (cellTone): purple planned, green done, amber part done, red none done,
@@ -193,7 +199,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   // Each line counted as planned, for a group's ✓ all: only the ones not counted yet.
   const groupAll = (ws: Work[], key: string) => run(key, async () => {
     const open = ws.filter(l => l.done == null)
-    if (open.length) await onDone(open.map(l => ({ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits: l.planned })))
+    if (open.length) await onDone(open.map(l => ({ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits: l.planned, person: l.person })))
   })
 
   // One line's card: on the day (a line alone of its kind), in the printout (every line), and in a group's pop-up.
@@ -207,7 +213,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
         <div className={`${l.kind === 'order' ? 'font-bold' : l.kind === 'routine' ? 'italic' : ''}`}>
           <button type="button" title="Open it: change the target, the count or the people, move it to another day, or delete it" className="text-left hover:underline print:no-underline"
             onClick={e => {
-              if (l.kind === 'work') onOpenCell(l.key, e.currentTarget.getBoundingClientRect())
+              if (l.kind === 'work') onOpenCell(`${l.ourSku}|${l.step}|${l.date}`, e.currentTarget.getBoundingClientRect())
               else { const t = data.tasks.find(x => x.id === l.id); if (t) onOpenTask(t.date, t) }
             }}>{l.label}</button>
           {l.kind === 'work' && (l.planned > 0
@@ -215,6 +221,12 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
             : <><b className="font-mono"> {(l.done ?? 0).toLocaleString('en-IN')}</b> <span className="text-[10px] text-ink-faint">not planned</span></>)}
         </div>
         {others.length > 0 && <div className="text-[10px] text-accent-ink print:text-black">↔ with {others.map(who).join(', ')}{l.kind === 'work' ? ' · one count' : ''}</div>}
+        {l.kind === 'work' && l.person && (() => {
+          // A split line: this is their own share; the others on the same product and step that day have theirs.
+          const c = data.products.find(r => r.ourSku === l.ourSku)?.steps.find(x => x.step === l.step)?.cells.find(x => x.date === l.date)
+          const rest = (c?.shares ?? []).filter(x => x.person !== l.person)
+          return rest.length ? <div className="text-[10px] text-ink-soft print:text-black">own count · also {rest.map(x => `${who(x.person)} ${x.plannedUnits.toLocaleString('en-IN')}`).join(', ')}</div> : null
+        })()}
         <span className="mt-1 inline-flex gap-1 print:hidden">
           {([false, true] as const).map(cut => {
             const on = clip?.key === l.key && !!clip.cut === cut

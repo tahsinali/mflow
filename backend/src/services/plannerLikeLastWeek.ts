@@ -63,7 +63,7 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   const cap = (u: string, d: string) => capOn(u, d, hr, cfg.teams, employed)
 
   // ---- 1. last week's crews -------------------------------------------------------------------------
-  const work = lastCells.map(c => ({ ourSku: c.ourSku, step: c.step as Step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: (c.assignees ?? []) as string[] }))
+  const work = lastCells.map(c => ({ ourSku: c.ourSku, step: c.step as Step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: (c.assignees ?? []) as string[], shares: (c.shares ?? []) as { person: string; plannedUnits: number }[] }))
   const hrs = planHours(last, work.filter(c => c.step !== 'dispatch'), engineProducts, cfg.families, cfg.settings, rhythm)
   type Crew = { weekday: number; familyId: string; step: Step; how: EngineSlot['how']; people: Map<string, number> }   // person → hours last week
   const crews = new Map<string, Crew>()
@@ -158,7 +158,7 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
     .map(t => ({ ...t, assignees: t.assignees.filter(here(t.date)) }))
 
   // ---- what it costs: hours against each person's day ---------------------------------------------
-  const keptCells = held.map((c: any) => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [] }))
+  const keptCells = held.map((c: any) => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [], shares: c.shares ?? [] }))
   const after = planHours(dates, [...keptCells, ...write].filter(c => c.step !== 'dispatch'), engineProducts, cfg.families, cfg.settings, rhythm)
   const keptTasks = have.filter(t => !mine(t))
   for (const t of [...keptTasks, ...tasks]) {

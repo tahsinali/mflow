@@ -16,7 +16,10 @@ export interface Cell {
   shipped?: boolean    // a Dispatch actual from recorded dispatches (challans), not a typed count
   movedFrom?: { date: string; units: number }[]   // plan days whose dispatch went out on this day instead (saved plan still on them)
   bySystem?: boolean   // made by the app (Fill from rhythm, or prep before a new dispatch) and not edited by hand since
+  // Split by person (two people on the same hand work): each one's own target and count; the cell holds their sums.
+  shares?: Share[]
 }
+export interface Share { person: string; plannedUnits: number; doneUnits: number | null }
 export interface StepRow { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: Cell[] }
 export interface SoChip { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean }
 export interface PlannerRow {

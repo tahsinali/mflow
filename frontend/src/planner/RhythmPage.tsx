@@ -306,8 +306,7 @@ function RhythmTab({ data, run, showNow }: { data: SetupResponse; run: Run; show
               })),
               ...(all.some(x => !STEPS.includes(x.step as Step)) ? [{ key: `${key}-other`, label: 'Other', cell: (wd: number) => <>{all.filter(x => !STEPS.includes(x.step as Step) && x.weekday === wd).map(slotButton)}</> }] : []),
             ]
-            const bands: { key: string; name: string; title?: string; rows: Row[] }[] = [
-              ...lanes.map(l => {
+            const teamBand = (l: typeof lanes[number]) => {
                 const mine = data.rhythm.filter(s => s.kind === 'work' && s.familyId !== ALL && (fam(s.familyId)?.teamId ?? null) === l.id)
                 const members = data.teams.find(t => t.id === l.id)?.members ?? []
                 return { key: `team-${l.id}`, name: l.name, rows: [
@@ -317,12 +316,17 @@ function RhythmTab({ data, run, showNow }: { data: SetupResponse; run: Run; show
                     {famsOf(l.id).length > 0 && <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink" onClick={() => startWork(wd, l.id)}>+ slot</button>}
                   </> },
                 ] }
-              }),
+              }
+            // Outsourced work sits last, just above Routine (Tahsin 2026-10-18); the other teams in their order.
+            const outsourced = (l: typeof lanes[number]) => /outsourc/i.test(l.name)
+            const bands: { key: string; name: string; title?: string; rows: Row[] }[] = [
+              ...lanes.filter(l => !outsourced(l)).map(teamBand),
               { key: 'all', name: 'All families · pouch prep', title: 'Stickering or batch-coding for every product that needs it, in one slot. Fill from rhythm lists each product with its count.', rows: [
                 ...stepRows('all', data.rhythm.filter(s => s.kind === 'work' && s.familyId === ALL)),
                 { key: 'all-add', cell: (wd: number) => <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
                   onClick={() => setDraft({ weekday: wd, kind: 'work', team: null, familyId: ALL, step: 'stickering', how: 'hand', task: null, assignees: [], hours: 2, packSizes: [] })}>+ prep slot</button> },
               ] },
+              ...lanes.filter(outsourced).map(teamBand),
               { key: 'routine', name: 'Routine', rows: [{ key: 'routine-1', cell: (wd: number) => <>
                 {data.rhythm.filter(s => s.kind === 'routine' && s.weekday === wd).map(slotButton)}
                 <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"

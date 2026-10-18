@@ -20,7 +20,7 @@ const router = Router()
 // Mirrors PLANNER_ROLES in frontend/src/nav/navItems.ts. Workers only get /my-day.
 export const PLANNER_EDIT_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
 const canEdit = (res: Response) => PLANNER_EDIT_ROLES.some(r => hasRole(res, r))
-const STATUS: Record<PatchError, number> = { unknown_product: 404, step_off: 409, done_in_future: 400, unknown_assignee: 400, duplicate_cell: 400 }
+const STATUS: Record<PatchError, number> = { unknown_product: 404, step_off: 409, done_in_future: 400, unknown_assignee: 400, duplicate_cell: 400, split_cell: 409 }
 
 router.get('/', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
@@ -80,6 +80,20 @@ router.post('/cells/move', requireAuth, async (req, res) => {
     if ('error' in r) return res.status(MOVE_STATUS[r.error]).json({ error: r.error })
     res.json(r)
   } catch (err) { console.error('[planner] move failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
+})
+
+// One person's own target on a line (+ Add, paste): a line one other person is on splits — each their own target and
+// count; a crew line (two or more on one count) takes them into the crew. 0 = take their share off.
+router.post('/cells/share', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const b = req.body ?? {}
+  const patch = parsePatch({ ourSku: b.ourSku, step: b.step, date: b.date, share: { person: b.person, plannedUnits: b.plannedUnits } }, false)
+  if (!patch) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const r = await applyPatches(res.locals.orgId, res.locals.uid, [patch])
+    if (r.skipped.length) { const e = r.skipped[0].error; return res.status(STATUS[e]).json({ error: e }) }
+    res.json({ ok: true })
+  } catch (err) { console.error('[planner] share failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
 })
 
 // Done counts from the printed day sheet: actuals only, nothing else on the cell changes.

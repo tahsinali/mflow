@@ -13,12 +13,65 @@ import { plannerToday } from './plannerBoard'
 export const MAX_UNITS = 1_000_000
 export const MAX_BATCH = 500
 
+export interface Share { person: string; plannedUnits: number; doneUnits: number | null }
 export interface CellPatch {
   ourSku: string; step: Step; date: string
   plannedUnits?: number; doneUnits?: number | null; assignees?: string[]; addAssignees?: boolean
   auto?: boolean   // planned by the app, not a person (prep before a new dispatch): the tile shows the system icon
+  person?: string           // with a done-only patch on a split line: that person's count
+  shares?: Share[]          // the whole split (cell editor): each person's target and count
+  share?: { person: string; plannedUnits: number }   // one person's own target (+ Add, paste): splits a one-person line
 }
-export type PatchError = 'unknown_product' | 'step_off' | 'done_in_future' | 'unknown_assignee' | 'duplicate_cell'
+export type PatchError = 'unknown_product' | 'step_off' | 'done_in_future' | 'unknown_assignee' | 'duplicate_cell' | 'split_cell'
+
+// A line split by person: its total, count and people follow from the shares. A share with no target and no count goes.
+export interface CellState { plannedUnits: number; doneUnits: number | null; assignees: string[]; shares: Share[] }
+const fromShares = (all: Share[]): CellState => {
+  const shares = all.filter(s => s.plannedUnits > 0 || s.doneUnits != null)
+  if (shares.length <= 1) return { plannedUnits: shares[0]?.plannedUnits ?? 0, doneUnits: shares[0]?.doneUnits ?? null, assignees: shares.map(s => s.person), shares: [] }
+  return { plannedUnits: shares.reduce((a, s) => a + s.plannedUnits, 0), doneUnits: shares.some(s => s.doneUnits != null) ? shares.reduce((a, s) => a + (s.doneUnits ?? 0), 0) : null, assignees: shares.map(s => s.person), shares }
+}
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every(x => b.includes(x))
+
+/** What a patch makes of a cell (pure). 'split_cell' = a whole-line change a split line cannot take (change it per person). */
+export function nextCell(c: CellState | null, p: CellPatch): CellState | 'split_cell' {
+  const cur: CellState = c ? { ...c, shares: (c.shares ?? []).map(s => ({ ...s })) } : { plannedUnits: 0, doneUnits: null, assignees: [], shares: [] }
+  if (p.shares) return fromShares(p.shares.map(s => ({ ...s })))
+  if (p.share) {
+    const { person, plannedUnits } = p.share
+    if (cur.shares.length) {
+      const s = cur.shares.find(x => x.person === person)
+      return fromShares(s ? cur.shares.map(x => (x === s ? { ...x, plannedUnits } : x)) : [...cur.shares, { person, plannedUnits, doneUnits: null }])
+    }
+    if (!cur.assignees.length || (cur.assignees.length === 1 && cur.assignees[0] === person)) return { ...cur, plannedUnits, assignees: [person] }
+    // One other person on it: it splits — theirs stays as it was, this person gets their own.
+    if (cur.assignees.length === 1) return fromShares([{ person: cur.assignees[0], plannedUnits: cur.plannedUnits, doneUnits: cur.doneUnits }, { person, plannedUnits, doneUnits: null }])
+    return { ...cur, assignees: [...cur.assignees, person] }   // a crew line (one shared count): they join the crew
+  }
+  if (cur.shares.length) {
+    const doneOnly = p.plannedUnits === undefined && p.assignees === undefined
+    if (doneOnly && p.doneUnits !== undefined) {
+      if (p.person) {
+        const s = cur.shares.find(x => x.person === p.person)
+        return s ? fromShares(cur.shares.map(x => (x === s ? { ...x, doneUnits: p.doneUnits! } : x))) : 'split_cell'
+      }
+      // The whole line at once: not entered, done as planned, or none done — anything else is per person.
+      if (p.doneUnits === null) return fromShares(cur.shares.map(x => ({ ...x, doneUnits: null })))
+      if (p.doneUnits === cur.plannedUnits) return fromShares(cur.shares.map(x => ({ ...x, doneUnits: x.plannedUnits })))
+      if (p.doneUnits === 0) return fromShares(cur.shares.map(x => ({ ...x, doneUnits: 0 })))
+      return 'split_cell'
+    }
+    // Clear (no plan, nobody): the split goes; an entered count stays, as on any line.
+    if (p.plannedUnits === 0 && p.assignees?.length === 0 && !p.addAssignees) return { plannedUnits: 0, doneUnits: p.doneUnits !== undefined ? p.doneUnits : cur.doneUnits, assignees: [], shares: [] }
+    // Saved as it was (an editor opened and closed): kept. Any other whole-line change goes through the shares.
+    const sameP = (p.plannedUnits ?? cur.plannedUnits) === cur.plannedUnits
+    const sameA = p.assignees === undefined || (p.addAssignees ? p.assignees.every(a => cur.assignees.includes(a)) : sameSet(p.assignees, cur.assignees))
+    const sameD = p.doneUnits === undefined || p.doneUnits === cur.doneUnits
+    return sameP && sameA && sameD ? cur : 'split_cell'
+  }
+  const assignees = p.assignees === undefined ? cur.assignees : p.addAssignees ? [...new Set([...cur.assignees, ...p.assignees])] : p.assignees
+  return { plannedUnits: p.plannedUnits ?? cur.plannedUnits, doneUnits: p.doneUnits !== undefined ? p.doneUnits : cur.doneUnits, assignees, shares: [] }
+}
 
 const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= MAX_UNITS
 
@@ -41,6 +94,23 @@ export function parsePatch(raw: unknown, allowDone: boolean): CellPatch | null {
   }
   if (b.addAssignees !== undefined) { if (typeof b.addAssignees !== 'boolean') return null; p.addAssignees = b.addAssignees }
   if (b.auto !== undefined) { if (typeof b.auto !== 'boolean') return null; p.auto = b.auto }
+  const who = (x: unknown): string | null => (typeof x !== 'string' || !x ? null : isGuest(x) ? normalizeGuest(x) : x)
+  if (b.person !== undefined) { const w = who(b.person); if (!w) return null; p.person = w }
+  if (b.shares !== undefined) {
+    if (!allowDone || !Array.isArray(b.shares) || b.shares.length > 20) return null
+    const shares: Share[] = []
+    for (const r of b.shares as any[]) {
+      const w = who(r?.person)
+      if (!w || !isCount(r.plannedUnits) || (r.doneUnits !== null && r.doneUnits !== undefined && !isCount(r.doneUnits)) || shares.some(s => s.person === w)) return null
+      shares.push({ person: w, plannedUnits: r.plannedUnits, doneUnits: r.doneUnits ?? null })
+    }
+    p.shares = shares
+  }
+  if (b.share !== undefined) {
+    const r = b.share as any, w = who(r?.person)
+    if (!w || !isCount(r.plannedUnits)) return null
+    p.share = { person: w, plannedUnits: r.plannedUnits }
+  }
   return p
 }
 
@@ -50,7 +120,7 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
   const [{ today }, products, workers, existing] = await Promise.all([
     plannerToday(orgId, now),
     PlannerProduct.find({ orgId, ourSku: { $in: [...new Set(patches.map(p => p.ourSku))] } }).select('ourSku optionalSteps familyId onRolls').lean(),
-    patches.some(p => p.assignees?.some(u => !isGuest(u))) ? enrolledWorkers(orgId) : Promise.resolve([]),
+    patches.some(p => [...(p.assignees ?? []), ...(p.shares ?? []).map(x => x.person), ...(p.share ? [p.share.person] : [])].some(u => !isGuest(u))) ? enrolledWorkers(orgId) : Promise.resolve([]),
     PlanCell.find({ orgId, $or: patches.map(p => ({ ourSku: p.ourSku, step: p.step, date: p.date })) }).lean(),
   ])
   const prod = new Map((products as any[]).map(p => [p.ourSku as string, p]))
@@ -68,25 +138,26 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
       !product ? 'unknown_product'
       : !stepOn(p.step, product, product.familyId ? fams.get(String(product.familyId)) ?? null : null) ? 'step_off'
       : p.doneUnits != null && p.date > today ? 'done_in_future'
-      : (p.assignees ?? []).some(u => { if (isGuest(u)) return false; const w = worker.get(u); return !w || !employedOn(w, p.date) }) ? 'unknown_assignee'
+      : p.shares?.some(s => s.doneUnits != null) && p.date > today ? 'done_in_future'
+      : [...(p.assignees ?? []), ...(p.shares ?? []).map(s => s.person), ...(p.share ? [p.share.person] : [])].some(u => { if (isGuest(u)) return false; const w = worker.get(u); return !w || !employedOn(w, p.date) }) ? 'unknown_assignee'
       : touched.has(k) ? 'duplicate_cell'
       : null
     if (error) { skipped.push({ index, error }); return }
     touched.add(k)
     const c = cur.get(k)
-    const prev: string[] = c?.assignees ?? []
-    const plannedUnits = p.plannedUnits ?? c?.plannedUnits ?? 0
-    const doneUnits = p.doneUnits !== undefined ? p.doneUnits : (c?.doneUnits ?? null)
-    const assignees = p.assignees === undefined ? prev : p.addAssignees ? [...new Set([...prev, ...p.assignees])] : p.assignees
+    const next = nextCell(c ? { plannedUnits: c.plannedUnits ?? 0, doneUnits: c.doneUnits ?? null, assignees: c.assignees ?? [], shares: c.shares ?? [] } : null, p)
+    if (next === 'split_cell') { skipped.push({ index, error: 'split_cell' }); touched.delete(k); return }
+    const { plannedUnits, doneUnits, assignees, shares } = next
     const filter = { orgId, ourSku: p.ourSku, step: p.step, date: p.date }
+    const countOnly = p.plannedUnits === undefined && p.assignees === undefined && !p.shares && !p.share
     if (!plannedUnits && !assignees.length && doneUnits == null) ops.push({ deleteOne: { filter } })
     // A hand edit takes the cell over from the rhythm: a later refill leaves it alone (rhythm plan, decision 6).
     // 'auto' (planned by the app) is also kept by a refill, but shows the system icon until someone edits it.
     // Entering only a done count records output; it does not change the plan, so the cell keeps who made it.
     else ops.push({ updateOne: { filter, update: p.auto
-      ? { $set: { plannedUnits, doneUnits, assignees, updatedBy: uid, source: 'auto' } }
-      : p.plannedUnits === undefined && p.assignees === undefined ? { $set: { doneUnits, updatedBy: uid } }
-      : { $set: { plannedUnits, doneUnits, assignees, updatedBy: uid }, $unset: { source: 1 } }, upsert: true } })
+      ? { $set: { plannedUnits, doneUnits, assignees, shares, updatedBy: uid, source: 'auto' } }
+      : countOnly ? { $set: { doneUnits, shares, updatedBy: uid } }
+      : { $set: { plannedUnits, doneUnits, assignees, shares, updatedBy: uid }, $unset: { source: 1 } }, upsert: true } })
   })
   if (ops.length) await PlanCell.bulkWrite(ops, { ordered: false })
   return { applied: ops.length, skipped }
@@ -110,6 +181,30 @@ export async function moveCell(orgId: string, uid: string, m: { ourSku: string; 
     PlanCell.findOne({ orgId, ourSku: m.ourSku, step: m.step, date: m.to }).lean() as Promise<any>,
   ])
   if (!src) return { error: 'not_found' }
+  // A split line (or onto one): each person's leftover moves as their own share and adds to theirs that day.
+  const asShares = (c: any): Share[] | null => c?.shares?.length ? c.shares.map((x: any) => ({ person: x.person, plannedUnits: x.plannedUnits ?? 0, doneUnits: x.doneUnits ?? null }))
+    : !c ? [] : (c.assignees ?? []).length === 1 ? [{ person: c.assignees[0], plannedUnits: c.plannedUnits ?? 0, doneUnits: c.doneUnits ?? null }]
+    : !(c.assignees ?? []).length && !(c.plannedUnits ?? 0) ? [] : null
+  if (src.shares?.length || dst?.shares?.length) {
+    const from = asShares(src), into = asShares(dst)
+    if (!from || !into) return { error: 'split_cell' }
+    const leftOf = (x: Share) => (x.doneUnits != null ? Math.max(0, x.plannedUnits - x.doneUnits) : x.plannedUnits)
+    const moved = from.reduce((a, x) => a + leftOf(x), 0)
+    if (!moved) return { error: 'nothing_to_move' }
+    const target = into.map(x => ({ ...x }))
+    for (const x of from) {
+      if (!leftOf(x)) continue
+      const t = target.find(y => y.person === x.person)
+      if (t) t.plannedUnits += leftOf(x); else target.push({ person: x.person, plannedUnits: leftOf(x), doneUnits: null })
+    }
+    const intoR = await applyPatches(orgId, uid, [{ ourSku: m.ourSku, step: m.step, date: m.to, shares: target }], now)
+    if (intoR.skipped.length) return { error: intoR.skipped[0].error }
+    await applyPatches(orgId, uid, [{ ourSku: m.ourSku, step: m.step, date: m.from, shares: from.map(x => ({ ...x, plannedUnits: x.doneUnits ?? 0 })) }], now)
+    return { moved, to: m.to, before: [
+      { date: m.from, plannedUnits: src.plannedUnits ?? 0, assignees: src.assignees ?? [] },
+      { date: m.to, plannedUnits: dst?.plannedUnits ?? 0, assignees: dst?.assignees ?? [] },
+    ] }
+  }
   const done: number | null = src.doneUnits ?? null
   const left = done != null ? Math.max(0, (src.plannedUnits ?? 0) - done) : (src.plannedUnits ?? 0)
   if (!left) return { error: 'nothing_to_move' }

@@ -119,3 +119,43 @@ test('moveCell carries over what is left, adds to the to-day, keeps the done par
   expect(await moveCell(ORG, 'mgr', { ...base, from: '2026-10-09', to: '2026-10-17' }, NOW)).toEqual({ error: 'unknown_assignee' })
   expect(await get('2026-10-09')).toMatchObject({ plannedUnits: 10, assignees: [gone] })
 })
+
+test('nextCell: a second person on a one-person line splits it; crew lines take them in; split lines change per person', async () => {
+  const { nextCell } = await import('./services/plannerCells')
+  const base = { ourSku: 'MS-A', step: 'stickering' as const, date: '2026-10-15' }
+  const devi = { plannedUnits: 350, doneUnits: null, assignees: ['devi'], shares: [] }
+  // Vedika's own 350 next to Devi's: two shares, the line totals 700.
+  const split = nextCell(devi, { ...base, share: { person: 'vedika', plannedUnits: 350 } }) as any
+  expect(split).toEqual({ plannedUnits: 700, doneUnits: null, assignees: ['devi', 'vedika'], shares: [
+    { person: 'devi', plannedUnits: 350, doneUnits: null }, { person: 'vedika', plannedUnits: 350, doneUnits: null }] })
+  // Each counts their own; the line's count is the sum of what is counted.
+  const counted = nextCell(split, { ...base, doneUnits: 300, person: 'devi' }) as any
+  expect(counted).toMatchObject({ doneUnits: 300, shares: [{ person: 'devi', doneUnits: 300 }, { person: 'vedika', doneUnits: null }] })
+  // Whole-line count: done as planned / none / not entered work; anything else must be per person.
+  expect(nextCell(split, { ...base, doneUnits: 700 })).toMatchObject({ doneUnits: 700, shares: [{ doneUnits: 350 }, { doneUnits: 350 }] })
+  expect(nextCell(split, { ...base, doneUnits: 500 })).toBe('split_cell')
+  // A whole-line plan change is refused; clear removes the split; saved unchanged is kept.
+  expect(nextCell(split, { ...base, plannedUnits: 800, assignees: ['devi', 'vedika'] })).toBe('split_cell')
+  expect(nextCell(split, { ...base, plannedUnits: 0, assignees: [] })).toEqual({ plannedUnits: 0, doneUnits: null, assignees: [], shares: [] })
+  expect(nextCell(split, { ...base, plannedUnits: 700, assignees: ['vedika', 'devi'] })).toEqual(split)
+  // Taking one share to 0 leaves a plain one-person line again.
+  expect(nextCell(split, { ...base, share: { person: 'vedika', plannedUnits: 0 } })).toEqual({ plannedUnits: 350, doneUnits: null, assignees: ['devi'], shares: [] })
+  // A crew line (two on one count) takes a third person into the crew, plan unchanged.
+  expect(nextCell({ plannedUnits: 600, doneUnits: null, assignees: ['mithun', 'navratan'], shares: [] }, { ...base, share: { person: 'bharat', plannedUnits: 600 } }))
+    .toEqual({ plannedUnits: 600, doneUnits: null, assignees: ['mithun', 'navratan', 'bharat'], shares: [] })
+})
+
+test('split lines in the store: share route, per-person count, move carries each leftover', async () => {
+  const { a, b } = await setup()
+  const { moveCell } = await import('./services/plannerCells')
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-15', plannedUnits: 300, assignees: [a] }], NOW)
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-15', share: { person: b, plannedUnits: 200 } }], NOW)
+  expect(await get('2026-10-15')).toMatchObject({ plannedUnits: 500, assignees: [a, b], shares: [{ person: a, plannedUnits: 300 }, { person: b, plannedUnits: 200 }] })
+  await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-15', doneUnits: 250, person: a }], NOW)
+  const r = await applyPatches(ORG, 'mgr', [{ ...base, date: '2026-10-15', plannedUnits: 900 }], NOW)
+  expect(r.skipped).toEqual([{ index: 0, error: 'split_cell' }])
+  // Move: A's 50 left and B's 200 go to the 16th as their own shares; the 15th keeps A's 250 done.
+  expect(await moveCell(ORG, 'mgr', { ...base, from: '2026-10-15', to: '2026-10-16' }, NOW)).toMatchObject({ moved: 250 })
+  expect(await get('2026-10-16')).toMatchObject({ plannedUnits: 250, shares: [{ person: a, plannedUnits: 50 }, { person: b, plannedUnits: 200 }] })
+  expect(await get('2026-10-15')).toMatchObject({ plannedUnits: 250, doneUnits: 250, assignees: [a], shares: [] })
+})

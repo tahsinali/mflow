@@ -12,6 +12,10 @@ const PlanCellSchema = new mongoose.Schema({
   plannedUnits: { type: Number, default: 0, min: 0 },
   assignees: { type: [String], default: [] },       // Firebase uids (User.firebaseUid), or 'name:<Name>' for people not in MFlow
   doneUnits: { type: Number, default: null, min: 0 },
+  // Split by person (hand work two people do side by side — Tahsin 2026-10-18): each person's own target and count.
+  // When set, plannedUnits / doneUnits / assignees are their sums / people, kept in step by every write. Empty = one
+  // shared line (a crew: one target, one count), as before.
+  shares: { type: [{ _id: false, person: { type: String, required: true }, plannedUnits: { type: Number, default: 0, min: 0 }, doneUnits: { type: Number, default: null, min: 0 } }], default: [] },
   // Who made it: 'rhythm' = Fill from rhythm (a refill may replace it); 'auto' = planned by the app (prep before a
   // new dispatch; a refill keeps it). Any hand edit clears it, so the tile's icon turns from system to person.
   source: { type: String, enum: ['rhythm', 'auto', null], default: null },

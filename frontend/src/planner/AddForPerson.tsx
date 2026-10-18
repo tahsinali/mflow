@@ -39,15 +39,21 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
   const [units, setUnits] = useState<number | null>(null)
   const [target, setTarget] = useState<{ key: string; n: number | null } | null>(null)
   const cellKey = `${sku}|${st}`
-  const tgt = target?.key === cellKey ? target.n : (cell?.plannedUnits || null)
   const [task, setTask] = useState('')
   const [hours, setHours] = useState(1)
   const [done, setDone] = useState(canCount)
   const [withs, setWiths] = useState<string[]>([])
+  // Solo (no With): the target is this person's own — their share of a split line, the line if it is theirs alone; a
+  // line someone else is on splits so each has their own (Tahsin 2026-10-18). With a crew: the line's one shared target.
+  const crew = withs.length > 0
+  const myShare = cell?.shares?.find(x => x.person === person)
+  const myLine = myShare ? { planned: myShare.plannedUnits, done: myShare.doneUnits } : cell?.assignees.includes(person) ? { planned: cell.plannedUnits, done: cell.doneUnits } : null
+  const base = crew ? (cell?.plannedUnits ?? 0) : (myLine?.planned ?? 0)
+  const tgt = target?.key === cellKey ? target.n : (base || null)
   const names = new Map(data.people.map(p => [p.userId, p.name]))
 
   // 0 is a real answer: planned but did none (Tahsin 2026-10-17) — it counts the line as not done.
-  const newTarget = tgt != null && tgt !== (cell?.plannedUnits ?? 0)
+  const newTarget = tgt != null && tgt !== base
   // Putting someone on a line that already has the target you want is a goal too: the target box starts at the
   // line's plan, so 350 on a line planned 350 changes nothing but still puts this person on it (Tahsin 2026-10-18).
   const onLine = cell?.assignees ?? []
@@ -107,10 +113,15 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
           )}
           {row && st && (
             <span className="-mt-1 text-xs text-ink-soft">
-              {cell ? <>Planned {cell.plannedUnits.toLocaleString('en-IN')}{cell.doneUnits != null ? <>, {cell.doneUnits.toLocaleString('en-IN')} counted so far</> : ''}. </> : 'Not planned that day. '}
-              {newTarget ? <>Target becomes <b>{tgt!.toLocaleString('en-IN')}</b>. </> : ''}
+              {!crew ? (
+                myLine ? <>{name}'s target {myLine.planned.toLocaleString('en-IN')}{myLine.done != null ? <>, {myLine.done.toLocaleString('en-IN')} counted</> : ''}{cell?.shares?.length ? ' (their own share)' : ''}. </>
+                : !cell || !cell.assignees.length ? 'Not planned that day. '
+                : cell.assignees.length > 1 && !cell.shares?.length ? <>A crew's line (one shared count): {name} joins the crew. </>
+                : <>{onLine.map(u => personName(u, names)).join(', ')} {onLine.length > 1 ? 'have' : 'has'} it — {name} gets <b>their own</b> target and count. </>
+              ) : cell ? <>Planned {cell.plannedUnits.toLocaleString('en-IN')}{cell.doneUnits != null ? <>, {cell.doneUnits.toLocaleString('en-IN')} counted so far</> : ''}. </> : 'Not planned that day. '}
+              {newTarget ? <>{crew ? 'Target' : `${name}'s target`} becomes <b>{tgt!.toLocaleString('en-IN')}</b>. </> : ''}
               {units == null && joins && tgt != null && tgt > 0 ? <>{[person, ...withs].filter(u => !onLine.includes(u)).map(u => u === person ? name : personName(u, names)).join(', ')} {withs.length ? 'join' : 'joins'} it{withs.length || onLine.length ? <> — the {tgt.toLocaleString('en-IN')} is <b>one</b> target for all of them, counted once</> : ''}. </> : ''}
-              {units != null ? <>Count becomes <b>{((cell?.doneUnits ?? 0) + units).toLocaleString('en-IN')}</b>{!(cell?.doneUnits) && units === 0 ? ' (not done)' : ''}{joins ? `, and ${[person, ...withs].filter(u => !onLine.includes(u)).map(u => u === person ? name : personName(u, names)).join(', ')} ${withs.length ? 'join' : 'joins'} it` : ''}.</> : joins && tgt != null && tgt > 0 ? '' : canCount ? 'Set a target, or add what they did — what you type in Packs done is added to the count.' : `Set ${name}'s target for the day.`}
+              {units != null ? <>{crew ? 'Count' : `${name}'s count`} becomes <b>{((crew ? cell?.doneUnits : myLine?.done) ?? 0) + units}</b>{!(cell?.doneUnits) && units === 0 ? ' (not done)' : ''}{joins ? `, and ${[person, ...withs].filter(u => !onLine.includes(u)).map(u => u === person ? name : personName(u, names)).join(', ')} ${withs.length ? 'join' : 'joins'} it` : ''}.</> : joins && tgt != null && tgt > 0 ? '' : canCount ? 'Set a target, or add what they did — what you type in Packs done is added to the count.' : `Set ${name}'s target for the day.`}
             </span>
           )}
         </>) : (<>

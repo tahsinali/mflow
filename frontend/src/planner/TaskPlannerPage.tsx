@@ -11,7 +11,7 @@ import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
 import PlanWeek from './PlanWeek'
-import { STEPS, STEP_LABEL, WEEKDAY, type PlannerResponse, type PlanTask, type Step } from './types'
+import { STEPS, STEP_LABEL, WEEKDAY, type Cell, type PlannerResponse, type PlanTask, type Share, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
 import { byFamily, cellKey, cellOf, errorText, gridRows, hasWork, narrowToStep, parseCellKey, personName, stepTotals, visibleProducts, withPatches, type Filter, type LocalPatch, type StepFilter } from './view'
@@ -40,7 +40,7 @@ const tabOfView = (v: string | null): Tab | null => (Object.keys(VIEW) as Tab[])
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s)
 const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
 
-type CellBody = { ourSku: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; assignees: string[] }
+type CellBody = { ourSku: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; shares?: Share[] }
 // What a change overwrote (Decision 9). A bulk change keeps the plan + people of the cells it changed;
 // a cell edit keeps the whole cell, actual included.
 // A new dispatch with its prep keeps both: the dispatch cell whole (its actual too) and the prep cells' plan.
@@ -192,7 +192,8 @@ export default function TaskPlannerPage() {
   // The editor closes at once and the cell shows the new value; the save runs behind. A refused save
   // puts the server's plan back and says why. key: a cell other than the open editor's (the duty roster's
   // "Give to…" saves through here too, so it gets the same undo and dispatch rules).
-  const saveCell = (v: { plannedUnits: number; doneUnits: number | null; assignees: string[] }, key = editing?.key) => {
+  // shares: a split line saved from the editor, each person's target and count (the server sums them).
+  const saveCell = (v: { plannedUnits: number; doneUnits: number | null; assignees: string[]; shares?: Share[] }, key = editing?.key) => {
     if (!key || !data) return
     const at = parseCellKey(key)
     const row = data.products.find(r => r.ourSku === at.ourSku)
@@ -212,7 +213,7 @@ export default function TaskPlannerPage() {
     const entry: UndoEntry = {
       label: prep.length ? (at.step === 'dispatch' ? 'the dispatch and its prep' : 'the filling and its dispatch') : 'the cell edit',
       // Undo of a made-real move: the ship day back to what it held before (the moved units leave it), the plan days back.
-      cell: { ...at, plannedUnits: (c?.plannedUnits ?? 0) - moves.reduce((a, m) => a + m.units, 0), doneUnits: c?.shipped ? null : c?.doneUnits ?? null, assignees: c?.assignees ?? [] },
+      cell: { ...at, plannedUnits: (c?.plannedUnits ?? 0) - moves.reduce((a, m) => a + m.units, 0), doneUnits: c?.shipped ? null : c?.doneUnits ?? null, assignees: c?.assignees ?? [], ...(c?.shares?.length ? { shares: c.shares } : v.shares ? { shares: [] } : {}) },
       patches: [...prep.map(p => ({ ...p, plannedUnits: 0 })), ...moveBack],
     }
     remember(entry)
@@ -422,6 +423,19 @@ export default function TaskPlannerPage() {
       } catch (e) { setErr(errorText(e)) }
       return
     }
+    if (cut && l.kind === 'work' && l.person) {
+      // One person's share of a split line: what is left of it becomes the target's own (added to theirs that day).
+      const row = data.products.find(r => r.ourSku === l.ourSku)
+      const left = l.done != null ? Math.max(0, l.planned - l.done) : l.planned
+      const there = mineOn(row ? cellOf(row, l.step, date) : undefined, person)
+      try {
+        await shareTo(l.ourSku, l.step, date, person, (there?.planned ?? 0) + left)
+        await shareTo(l.ourSku, l.step, l.date, l.person, l.done ?? 0)
+        say(`Moved ${left.toLocaleString('en-IN')} to ${personName(person, new Map(data.people.map(p => [p.userId, p.name])))} · ${fmtDayMonth(date)}`)
+        await reload()
+      } catch (e) { setErr(errorText(e)); void reload() }
+      return
+    }
     if (cut && l.kind === 'work') {
       const row = data.products.find(r => r.ourSku === l.ourSku)
       const dst = row && cellOf(row, l.step, date)
@@ -449,9 +463,20 @@ export default function TaskPlannerPage() {
     }
     const row = data.products.find(r => r.ourSku === l.ourSku)
     const c = row && cellOf(row, l.step, date)
-    const assignees = [...new Set([...(c?.assignees ?? []), ...people])]
-    saveCell({ plannedUnits: c?.plannedUnits || l.planned, doneUnits: c?.doneUnits ?? null, assignees }, cellKey(l.ourSku, l.step, date))
-    if (c?.plannedUnits) say(`Already planned ${c.plannedUnits.toLocaleString('en-IN')} on ${fmtDayMonth(date)} — kept; ${people.length > 1 ? 'they join' : 'joined'}`, true)
+    // An empty day, or a crew pasted onto one of its own: the line as it was (people, its target) — and a new filling
+    // brings its dispatch, as on the grid. Anyone else gets their own card: their own target, the copied card's.
+    if (!c || (!c.plannedUnits && !c.assignees.length) || (l.people.length > 1 && l.people.includes(person))) {
+      const assignees = [...new Set([...(c?.assignees ?? []), ...people])]
+      saveCell({ plannedUnits: c?.plannedUnits || l.planned, doneUnits: c?.doneUnits ?? null, assignees }, cellKey(l.ourSku, l.step, date))
+      if (c?.plannedUnits) say(`Already planned ${c.plannedUnits.toLocaleString('en-IN')} on ${fmtDayMonth(date)} — kept; ${people.length > 1 ? 'they join' : 'joined'}`, true)
+      return
+    }
+    if (mineOn(c, person)) { say(`${personName(person, new Map(data.people.map(p => [p.userId, p.name])))} is already on it that day`); return }
+    try {
+      await shareTo(l.ourSku, l.step, date, person, l.planned)
+      say(c.assignees.length > 1 && !c.shares?.length ? 'Joined the crew on that line (one shared count)' : `Pasted — their own target ${l.planned.toLocaleString('en-IN')}`)
+      await reload()
+    } catch (e) { setErr(errorText(e)); void reload() }
   }
   // Duty roster "Needs someone": give an unassigned line or task to one person.
   const giveTo = async (line: { key: string } | { taskId: string }, person: string) => {
@@ -484,17 +509,36 @@ export default function TaskPlannerPage() {
   }
   // Week board + Add: packs a person says they did ADD to the cell's count, and they join the cell. If they are
   // already on it only the count changes (the cell keeps who made it, rhythm or hand).
+  // One person's own target on a line: the server splits a one-person line, adds to a split one, starts an empty one,
+  // or takes them into a crew line (Tahsin 2026-10-18).
+  const shareTo = (ourSku: string, step: Step, date: string, person: string, plannedUnits: number) =>
+    queueSave(() => apiPost('/planner/cells/share', { ourSku, step, date, person, plannedUnits }))
+  // What a person has on a line: their share of a split line, the whole line if they are on a plain one.
+  const mineOn = (c: Cell | undefined, person: string) => {
+    const x = c?.shares?.find(y => y.person === person)
+    return x ? { planned: x.plannedUnits, done: x.doneUnits } : c?.assignees.includes(person) ? { planned: c.plannedUnits, done: c.doneUnits } : null
+  }
   const addWork = async (w: WorkAdd) => {
     if (!data) return
     const cell = data.products.find(r => r.ourSku === w.ourSku)?.steps.find(s => s.step === w.step)?.cells.find(c => c.date === w.date)
-    // Target only (units null): the count stays as it was.
-    const doneUnits = w.units == null ? (cell?.doneUnits ?? null) : (cell?.doneUnits ?? 0) + w.units
     try {
-      const everyone = [w.person, ...w.with]
-      if (everyone.every(u => cell?.assignees.includes(u)) && w.target == null && doneUnits != null) await queueSave(() => apiPost('/planner/cells/done', { cells: [{ ourSku: w.ourSku, step: w.step, date: w.date, doneUnits }] }))
-      else await queueSave(() => apiPut('/planner/cells', { ourSku: w.ourSku, step: w.step, date: w.date, plannedUnits: w.target ?? cell?.plannedUnits ?? 0, doneUnits, assignees: [...new Set([...(cell?.assignees ?? []), ...everyone])] }))
-      say(w.units == null ? `${STEP_LABEL[w.step]} target set: ${(w.target ?? cell?.plannedUnits ?? 0).toLocaleString('en-IN')}`
-        : w.units ? `${w.units.toLocaleString('en-IN')} ${STEP_LABEL[w.step].toLowerCase()} added` : `${STEP_LABEL[w.step]} counted: ${(doneUnits ?? 0).toLocaleString('en-IN')}`)
+      if (w.with.length) {
+        // A crew ("With"): one shared line, one target and one count for all of them.
+        const everyone = [w.person, ...w.with]
+        const doneUnits = w.units == null ? (cell?.doneUnits ?? null) : (cell?.doneUnits ?? 0) + w.units
+        await queueSave(() => apiPut('/planner/cells', { ourSku: w.ourSku, step: w.step, date: w.date, plannedUnits: w.target ?? cell?.plannedUnits ?? 0, doneUnits, assignees: [...new Set([...(cell?.assignees ?? []), ...everyone])] }))
+      } else {
+        const before = mineOn(cell, w.person)
+        // Not on the line yet: their own target (unplanned work they did: the target is what they did).
+        if (w.target != null || !before) await shareTo(w.ourSku, w.step, w.date, w.person, w.target ?? w.units ?? 0)
+        if (w.units != null) {
+          // Their count: their own share's, or the whole line's when it is theirs alone (or a crew's).
+          const mine = before ?? (cell && !cell.assignees.length ? { planned: 0, done: cell.doneUnits } : null)
+          await queueSave(() => apiPost('/planner/cells/done', { cells: [{ ourSku: w.ourSku, step: w.step, date: w.date, doneUnits: (mine?.done ?? 0) + w.units!, person: w.person }] }))
+        }
+      }
+      say(w.units == null ? `${STEP_LABEL[w.step]} target set: ${(w.target ?? 0).toLocaleString('en-IN')}`
+        : w.units ? `${w.units.toLocaleString('en-IN')} ${STEP_LABEL[w.step].toLowerCase()} added` : `${STEP_LABEL[w.step]} counted`)
       await reload()
     } catch (e) { setErr(errorText(e)); void reload() }
   }
