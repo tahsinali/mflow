@@ -335,6 +335,7 @@ export async function processInboundGrn(
 function autoDispatchNote(a: AutoDispatch | undefined): string[] {
   const out: string[] = []
   if (a?.recorded && a.lines?.length) out.push(`MFlow's dispatches didn't cover this GRN, so it recorded a dispatch of what the GRN lists: ${a.lines.map(l => `${l.clientSku}×${l.units}`).join(', ')}${a.closed ? ' — that completes the order, so the PO is now closed' : ''}.`)
+  if (a?.overOrder?.length) out.push(`The GRN shows more than the PO ordered for ${a.overOrder.join(', ')} — dispatched only up to the order. Check the GRN.`)
   if (a?.notOnPo?.length) out.push(`Not on the PO, so not dispatched (no price to bill it at): ${a.notOnPo.join(', ')}.`)
   return out
 }

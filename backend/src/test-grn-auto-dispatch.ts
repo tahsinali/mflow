@@ -88,4 +88,12 @@ describe('a GRN arriving records the dispatch of what it lists, where MFlow has 
     expect(rs.filter(r => r.ok)).toHaveLength(1)
     expect(await unitsOn(org, 'PO-7')).toEqual({ S1: 10, S2: 4 })
   })
+
+  it('never dispatches past what the PO ordered, whatever the GRN says', async () => {
+    const org = await makeOrg()
+    await seedPo(org, 'PO-8')
+    const r = await commitGrn(org, 'PO-8', 'G1', grn('h8', [{ clientSku: 'S1', receivedQty: 500 }]), false, ON)
+    expect(r.autoDispatch).toMatchObject({ recorded: true, overOrder: ['S1'], lines: [{ clientSku: 'S1', units: 10 }] })
+    expect(await unitsOn(org, 'PO-8')).toEqual({ S1: 10 })
+  })
 })

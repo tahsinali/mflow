@@ -28,6 +28,7 @@ export interface RecognizeResult {
   lines?: { clientSku: string; units: number }[]
   dispatchedUnits?: number
   notOnPo?: string[]           // GRN items with no order line to price them from — not dispatched
+  overOrder?: string[]         // GRN items received beyond what the PO ordered — dispatched only up to the order
   receivedValue?: number | null
   grnStatus?: string
 }
@@ -85,13 +86,19 @@ async function recordShortfall(
   const sent = await dispatchedToPo(orgId, poNumber, clientGstin)
   const due: { sku: string; units: number }[] = []
   const notOnPo: string[] = []
+  const overOrder: string[] = []
   for (const [sku, q] of received) {
-    const units = q - (sent.get(sku) ?? 0)
-    if (units <= 0) continue
+    const gap = q - (sent.get(sku) ?? 0)
+    if (gap <= 0) continue
     if (!orderBySku.has(sku)) { notOnPo.push(sku); continue }
-    due.push({ sku, units })
+    // Never past what the PO still owes — the same ceiling the dispatch screen enforces. A GRN that reads more
+    // than was ordered (a misparse, or a document that isn't what it claims) can't book revenue beyond the order.
+    const owed = (Number(orderBySku.get(sku).qty) || 0) - (sent.get(sku) ?? 0)
+    const units = Math.min(gap, owed)
+    if (units < gap) overOrder.push(sku)
+    if (units > 0) due.push({ sku, units })
   }
-  if (!due.length) return { ok: false, error: 'nothing_to_record', notOnPo }
+  if (!due.length) return { ok: false, error: 'nothing_to_record', notOnPo, overOrder }
 
   // Net pack weight per SKU (order lines rarely carry it) → dispatchedWeightKg, so MIS can cost the lines.
   const masters = await ClientSkuMapping.find({ orgId, clientGstin, clientSku: { $in: due.map(d => d.sku) } }).select('clientSku packSizeGrams').lean()
@@ -135,7 +142,7 @@ async function recordShortfall(
     ok: true, challanId: String(ins.insertedId),
     lines: due.map(d => ({ clientSku: d.sku, units: d.units })),
     dispatchedUnits: due.reduce((s, d) => s + d.units, 0),
-    notOnPo,
+    notOnPo, overOrder,
     receivedValue: after?.reconciliation?.totalReceivedValue ?? null,
     grnStatus: after?.status,
   }
@@ -144,15 +151,15 @@ async function recordShortfall(
 // The same, unasked, every time a GRN arrives (commitGrn with autoDispatch): Tahsin was clicking "record dispatch
 // from GRN" PO by PO. An open PO that this ships in full then closes by the ordinary fully-shipped rule. Never
 // throws: filing the GRN must not fail because of this.
-export interface AutoDispatch { recorded: boolean; reason?: RecognizeError; lines?: { clientSku: string; units: number }[]; notOnPo?: string[]; closed?: boolean }
+export interface AutoDispatch { recorded: boolean; reason?: RecognizeError; lines?: { clientSku: string; units: number }[]; notOnPo?: string[]; overOrder?: string[]; closed?: boolean }
 export async function autoRecordDispatchFromGrn(orgId: string, poNumber: string, clientGstin: string): Promise<AutoDispatch> {
   try {
     const r = await recognizeDispatchFromGrn(orgId, poNumber, clientGstin, 'system')
-    if (!r.ok) return { recorded: false, reason: r.error, notOnPo: r.notOnPo }
+    if (!r.ok) return { recorded: false, reason: r.error, notOnPo: r.notOnPo, overOrder: r.overOrder }
     const wasClosed = await isPoClosed(orgId, poNumber, clientGstin)
     let closed = false
     if (!wasClosed) try { closed = await maybeCompletePoByNumber(orgId, poNumber, clientGstin) } catch (e) { console.error('[grn auto-dispatch close]', e) }
-    return { recorded: true, lines: r.lines, notOnPo: r.notOnPo, closed }
+    return { recorded: true, lines: r.lines, notOnPo: r.notOnPo, overOrder: r.overOrder, closed }
   } catch (e) {
     console.error('[grn auto-dispatch]', poNumber, e)
     return { recorded: false }
