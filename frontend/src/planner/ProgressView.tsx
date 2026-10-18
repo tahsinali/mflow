@@ -29,7 +29,12 @@ const AT_RISK: RunState[] = ['late', 'closed_short', 'short']
 const CHANNEL_COLORS = ['#3d6fe0', '#e0742f', '#169c6f', '#c9449c', '#8358d1', '#b8901a', '#1f9fae', '#d93d54', '#5f8a26', '#9a5a2e']
 const pct = (a: number, b: number) => (b ? `${Math.round((Math.min(a, b) / b) * 100)}%` : '—')
 
-export default function ProgressView({ start, today, onStart }: { start: string; today: string; onStart: (start: string) => void }) {
+// families: the planner's product families — the categories (Spice in jars, NOICE Flour, …), in their order.
+// sizeOf: a product's pack size in grams, for kg totals (a category mixes 400 g and 5 kg packs).
+export default function ProgressView({ start, today, onStart, families = [], sizeOf = () => null }: {
+  start: string; today: string; onStart: (start: string) => void
+  families?: { id: string; name: string }[]; sizeOf?: (ourSku: string) => number | null
+}) {
   const [data, setData] = useState<ProgressResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [riskOnly, setRiskOnly] = usePersisted('riskOnly', false)
@@ -150,6 +155,56 @@ export default function ProgressView({ start, today, onStart }: { start: string;
                 </table>
               </div>
             </div>
+
+            {/* By category (the planner's families), the same columns summed — packs, plus kg where the pack size is
+                known, since a category mixes sizes (Tahsin 2026-10-18). */}
+            {(() => {
+              const order = new Map(families.map((f, i) => [f.id, i]))
+              const name = new Map(families.map(f => [f.id, f.name]))
+              const groups = new Map<string, typeof data.products>()
+              for (const p of data.products) { const k = p.familyId && name.has(p.familyId) ? p.familyId : ''; groups.set(k, [...(groups.get(k) ?? []), p]) }
+              const rows = [...groups.entries()].sort((a, b) => (a[0] ? order.get(a[0])! : 999) - (b[0] ? order.get(b[0])! : 999)).map(([k, ps]) => {
+                const sum = (f: (p: typeof ps[number]) => number) => ps.reduce((a, p) => a + f(p), 0)
+                const kg = (f: (p: typeof ps[number]) => number) => sum(p => (sizeOf(p.ourSku) ?? 0) * f(p)) / 1000
+                return {
+                  key: k || 'none', label: k ? name.get(k)! : 'No category', count: ps.length, sized: ps.every(p => sizeOf(p.ourSku) != null),
+                  planned: sum(p => p.planned), packed: sum(p => p.packed), notCounted: sum(p => p.notCounted), later: sum(p => p.plannedLater ?? 0),
+                  dispatchPlanned: sum(p => p.dispatchPlanned ?? 0), shipped: sum(shippedOf), packedKg: kg(p => p.packed), plannedKg: kg(p => p.planned),
+                }
+              })
+              if (!rows.length) return null
+              const kgTxt = (x: number) => `${Math.round(x).toLocaleString('en-IN')} kg`
+              return (
+                <div className={card}>
+                  <h3 className="font-display text-base font-bold">Production: packed and dispatched by category</h3>
+                  <p className="text-xs text-ink-faint">Each category is a product family from Rhythm &amp; setup; the products below, added up. Packs, with kg where the pack size is known (~ = some sizes unknown).</p>
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full min-w-[900px] text-[13px] tabular-nums">
+                      <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right">Planned</th><th className="text-right">Packed</th><th className="text-right">Gap</th><th className="w-24" /><th className="text-right">Later</th><th className="pl-3 text-right">Dispatch plan</th><th className="pl-3 text-right">Dispatched</th><th className="text-right">Fill</th></tr></thead>
+                      <tbody>
+                        {rows.map(r => {
+                          const gap = r.packed - (r.planned - r.notCounted)
+                          return (
+                            <tr key={r.key} className="border-t border-line-soft">
+                              <td className="py-1.5 pr-2 font-bold">{r.label} <span className="text-[11px] font-normal text-ink-faint">· {r.count} product{r.count === 1 ? '' : 's'}</span></td>
+                              <td className="text-right font-mono">{r.planned ? n(r.planned) : '—'}{r.planned && r.plannedKg ? <span className="block text-[10px] text-ink-faint">{r.sized ? '' : '~'}{kgTxt(r.plannedKg)}</span> : null}</td>
+                              <td className="text-right font-mono">{n(r.packed)}{r.notCounted ? <span className="ml-1 rounded-full border border-dashed border-ink-faint px-1.5 text-[10px] text-ink-soft">{n(r.notCounted)} not counted</span> : null}
+                                {r.packedKg ? <span className="block text-[10px] text-ink-faint">{r.sized ? '' : '~'}{kgTxt(r.packedKg)}</span> : null}</td>
+                              <td className={`text-right font-mono ${gap < 0 ? 'font-bold text-bad' : 'text-good-ink'}`}>{r.planned - r.notCounted > 0 ? (gap < 0 ? n(gap) : '✓') : ''}</td>
+                              <td className="pl-2"><div className="h-1.5 overflow-hidden rounded bg-line-soft"><i className={`block h-full ${gap < 0 ? 'bg-warn' : 'bg-good'}`} style={{ width: `${r.planned ? Math.min(100, (r.packed / r.planned) * 100) : 0}%` }} /></div></td>
+                              <td className="text-right font-mono text-ink-soft">{r.later ? n(r.later) : ''}</td>
+                              <td className="pl-3 text-right font-mono">{r.dispatchPlanned ? n(r.dispatchPlanned) : '—'}</td>
+                              <td className="pl-3 text-right font-mono">{r.shipped ? n(r.shipped) : '—'}</td>
+                              <td className={`text-right font-mono ${r.dispatchPlanned && r.shipped < r.dispatchPlanned ? 'font-bold text-warn' : 'text-good-ink'}`}>{r.dispatchPlanned ? pct(r.shipped, r.dispatchPlanned) : ''}</td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )
+            })()}
 
             <div className={card}>
               <h3 className="font-display text-base font-bold">Production: packed and dispatched by product</h3>
