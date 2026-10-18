@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { STEP_LABEL, type PlannerResponse, type PlanTask, type Step } from './types'
+import { STEP_LABEL, type Cell, type PlannerResponse, type PlanTask, type Step } from './types'
 import { fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
 import { fmtHours, personName } from './view'
 import { btn, btnPrimary, withPack } from './ui'
 import { usePersisted } from './persist'
+import { CARD_TONE, STEP_STRIPE, TASK_STRIPE, cellTone, type Tone } from './cellTone'
 import AddForPerson, { type TaskAdd, type WorkAdd } from './AddForPerson'
 
 // The week by person: on screen, where the day sheets' counts are ticked off; printed, the wall chart.
@@ -64,10 +65,10 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   // is left out: the family's routine dispatch task covers it, as on the grid (never 'short' there either).
   const unassigned = useMemo(() => {
     const famIds = new Set(data.families.map(f => f.id))
-    const out: { key: string; date: string; label: string; planned: number; taskId?: string }[] = []
+    const out: { key: string; date: string; label: string; planned: number; taskId?: string; step?: Step }[] = []
     for (const r of data.products) for (const s of r.steps) if (s.on && !(s.step === 'dispatch' && r.familyId && famIds.has(r.familyId)))
       for (const c of s.cells) if (c.date >= data.today && c.plannedUnits > 0 && !c.assignees.length)
-        out.push({ key: `${r.ourSku}|${s.step}|${c.date}`, date: c.date, label: `${STEP_LABEL[s.step]} · ${withPack(r.displayName, r.packSizeGrams)}`, planned: c.plannedUnits })
+        out.push({ key: `${r.ourSku}|${s.step}|${c.date}`, date: c.date, label: `${STEP_LABEL[s.step]} · ${withPack(r.displayName, r.packSizeGrams)}`, planned: c.plannedUnits, step: s.step })
     for (const t of data.tasks) if (t.date >= data.today && !t.assignees.length) out.push({ key: t.id, taskId: t.id, date: t.date, label: t.task, planned: 0 })
     return out
   }, [data])
@@ -99,10 +100,13 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     if (work.length) await onDone(work.map(l => ({ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits: l.planned })))
     for (const t of open) if (t.kind !== 'work') await onTaskDone(t.id, true)
   })
+  // Status = the plan grid's colours (cellTone): purple planned, green done, amber part done, red none done,
+  // dashed grey = a past day not counted. Kind of work = the stripe on the left (Tahsin 2026-10-18).
   const tone = (l: Line) => {
-    if (l.date > data.today) return 'border-line bg-surface-solid'
-    if (l.kind === 'work') return l.done == null ? 'border-dashed border-ink-faint bg-surface-solid' : l.done >= l.planned ? 'border-transparent bg-good-soft' : l.done === 0 ? 'border-transparent bg-bad-soft' : 'border-transparent bg-warn-soft'
-    return l.done ? 'border-transparent bg-good-soft' : 'border-dashed border-ink-faint bg-surface-solid'
+    const t: Tone = l.kind === 'work'
+      ? cellTone({ date: l.date, plannedUnits: l.planned, doneUnits: l.done, assignees: l.people } as Cell, data.today)
+      : l.done ? 'met' : l.date < data.today ? 'nodone' : 'planned'
+    return `${CARD_TONE[t]} border-l-4 ${l.kind === 'work' ? STEP_STRIPE[l.step] : TASK_STRIPE[l.kind]}`
   }
   const ctl = 'h-6 w-6 rounded-md border border-line text-[11px] font-bold disabled:opacity-40'
 
@@ -114,6 +118,17 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
           planned work nobody is on yet. Then tick off each day from the count sheet: <b>✓</b> done as planned, a number if partly done,
           <b>✗</b> not done. A line two people share is one target and one count, on both cards. Everything here is the plan grid’s
           too. Printed, this is the wall chart.
+          <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 print:hidden">
+            {([['planned', 'Planned / not counted yet'], ['met', 'Done'], ['under', 'Part done'], ['zero', 'None done'], ['nodone', 'Past, not counted']] as [Tone, string][]).map(([t, n]) => (
+              <span key={t} className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-4 rounded border ${CARD_TONE[t]}`} />{n}</span>
+            ))}
+            <span className="text-line">|</span>
+            {(['filling_casing', 'stickering', 'batch_coding', 'grinding', 'mixing', 'dispatch'] as Step[]).map(st => (
+              <span key={st} className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-1 rounded-sm border-l-4 ${STEP_STRIPE[st]}`} />{STEP_LABEL[st]}</span>
+            ))}
+            <span className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-1 rounded-sm border-l-4 ${TASK_STRIPE.routine}`} />Task</span>
+            <span className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-1 rounded-sm border-l-4 ${TASK_STRIPE.order}`} />Material order</span>
+          </span>
         </p>
         {clip && (
           <div className="flex items-center gap-2 rounded-xl border border-accent bg-accent-soft px-3 py-1.5 text-xs text-accent-ink">
@@ -154,7 +169,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                   <td key={d} className="border-b border-r border-line bg-warn-soft/40 p-1.5 align-top">
                     <div className="flex flex-col gap-1">
                       {unassigned.filter(u => u.date === d).map(u => (
-                        <div key={u.key} className="rounded-lg border border-dashed border-warn bg-surface-solid px-1.5 py-1">
+                        <div key={u.key} className={`rounded-lg border border-l-4 border-dashed border-warn bg-surface-solid px-1.5 py-1 ${u.step ? STEP_STRIPE[u.step] : TASK_STRIPE.routine}`}>
                           <button type="button" title="Edit" className="text-left hover:underline"
                             onClick={e => {
                               if (!u.taskId) onOpenCell(u.key, e.currentTarget.getBoundingClientRect())
