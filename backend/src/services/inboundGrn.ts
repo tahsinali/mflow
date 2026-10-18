@@ -1,14 +1,15 @@
 import Organization from '../models/Organization'
 import { pdfHash } from './poDedup'
 import { parseGrnPdf, type ParsedGrn } from './grnParse'
-import { parseGrnXlsx } from './grnParseXlsx'
+import { parseGrnXlsx, parseGrnXlsxPerPo } from './grnParseXlsx'
 import { resolveGrnToPo, parenPoRef, type GrnResolution } from './grnMatch'
 import { commitGrn } from './grnReceipt'
+import { podInvoicesFromNames, applyPodInvoices } from './podInvoices'
 import { fileGrnDocument } from './grnDocument'
 import { poDispatchedSkus, grnSkuOverlap } from './dispatchAttribution'
 import { checkGrnSkus } from './grnSkuValidate'
 import ClientSkuMapping from '../models/ClientSkuMapping'
-import { fetchInboundPdfBase64, fetchInboundXlsxBase64, fetchInboundEmailText, senderAllowed, extractEmail, FORWARDING_CONFIRMATION_SENDER, forwardingRequester } from './resendInbound'
+import { fetchInboundPdfBase64, fetchInboundXlsxBase64, fetchInboundEmailText, fetchInboundZipNames, senderAllowed, extractEmail, FORWARDING_CONFIRMATION_SENDER, forwardingRequester } from './resendInbound'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 
 // Orchestrates one inbound `email.received` event into a GRN. The webhook route has already verified
@@ -59,7 +60,7 @@ export async function resolveInboundOrg(
 }
 
 // Is the parse trustworthy enough to auto-commit without a human? Requires a PO number, a client
-// identifier, at least one line, and every line a positive integer-ish quantity. Anything weaker
+// identifier, at least one line, every quantity a real number ≥ 0 and at least one received. Anything weaker
 // routes to human review even when the PO matched.
 //
 // `requireClient` (default true) is the LLM-PDF safety net: a client name/GSTIN cross-checks that
@@ -71,7 +72,9 @@ export function parseConfident(parsed: ParsedGrn, requireClient = true): boolean
   if (!parsed?.poNumber) return false
   if (requireClient && !parsed.client?.gstin && !parsed.client?.name) return false
   if (!parsed.lines?.length) return false
-  return parsed.lines.every(l => Number.isFinite(l.receivedQty) && l.receivedQty > 0)
+  // A 0 line is information, not a misread: Hyperpure's GRN lists every PO line, and one that wasn't delivered
+  // reads 0. Every quantity must still be a real number ≥ 0, and something must have been received.
+  return parsed.lines.every(l => Number.isFinite(l.receivedQty) && l.receivedQty >= 0) && parsed.lines.some(l => l.receivedQty > 0)
 }
 
 // PURE decision: given the PO-match result + the parse, what should happen? Duplicate ⇒ skip; a clean
@@ -106,6 +109,8 @@ export interface InboundGrnDeps {
   parsePdf?: (base64: string) => Promise<ParsedGrn>
   fetchXlsx?: (emailId: string, apiKey: string) => Promise<{ filename: string; base64: string } | null>
   parseXlsx?: (base64: string) => Promise<ParsedGrn>
+  parseXlsxPerPo?: (base64: string) => Promise<ParsedGrn[]>
+  fetchZipNames?: (emailId: string, apiKey: string) => Promise<string[]>
   fetchBody?: (emailId: string, apiKey: string) => Promise<string>
 }
 
@@ -117,6 +122,10 @@ export async function processInboundGrn(
   const fetchXlsx = deps.fetchXlsx ?? fetchInboundXlsxBase64
   const parseXlsx = deps.parseXlsx ?? parseGrnXlsx
   const fetchBody = deps.fetchBody ?? fetchInboundEmailText
+  // A test that injects only parseXlsx keeps its one-PO behaviour; production splits a consolidated report by PO.
+  const parseXlsxPerPo = deps.parseXlsxPerPo ?? (deps.parseXlsx ? async (b: string) => [await deps.parseXlsx!(b)] : parseGrnXlsxPerPo)
+  // A test that fakes the Excel fetch gets no zip unless it fakes that too (never a live Resend call).
+  const fetchZipNames = deps.fetchZipNames ?? (deps.fetchXlsx ? async () => [] : fetchInboundZipNames)
 
   const org = await resolveInboundOrg(evt.to ?? [])
   if (!org) return { status: 'ignored', reason: 'no_matching_org' }
@@ -181,115 +190,133 @@ export async function processInboundGrn(
       return { status: 'error', reason: 'no_pdf' }
     }
 
-    const parsed = await parse(file.base64)
-    // A debit note that slipped past the subject discriminator (inboundDebitNote) must never be filed as a GRN.
-    if (parsed.documentKind === 'debit_note') {
-      await notify(org.settings, 'A debit note reached the GRN inbox — not filed', [
-        `"${evt.subject ?? '(no subject)'}" from ${extractEmail(evt.from)} reads as a DEBIT NOTE, not a GRN, so it was NOT filed as a receipt.`,
-        'Upload it on the Credit Notes page instead — a credit note must be raised against it.',
-      ])
-      return { status: 'review', reason: 'debit_note_not_grn' }
-    }
+    // One email can carry several GRNs: Hyperpure's consolidated Excel covers every PO it received that day. Split it
+    // by PO and file each as its own GRN (a per-PO file hash keeps re-forwards idempotent). Their zip names each
+    // delivery's invoice (`<PO>_<invoice>.pdf`) — the only place the email ties a PO to our invoice number.
+    const parsedList = usedXlsx ? await parseXlsxPerPo(file.base64) : [await parse(file.base64)]
+    const pods = usedXlsx ? podInvoicesFromNames(await fetchZipNames(evt.emailId, apiKey).catch(() => [])) : new Map<string, string[]>()
+    const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)   // IST — the day the GRN email came in
     // Some clients name OUR PO only in the covering email (their GRN cites their own PO number). Best-effort:
     // mine a parenthesised PO ref from the email subject + body and let the matcher try it before the
     // document's PO number. A body-fetch hiccup must not sink the GRN — fall back to the attachment alone.
     const body = await fetchBody(evt.emailId, apiKey).catch(() => '')
-    const priorityPoRef = parenPoRef(`${evt.subject ?? ''}\n${body}`)
-    if (priorityPoRef) parsed.priorityPoRef = priorityPoRef
-    const fileHash = pdfHash(file.base64)
-    const resolution = await resolveGrnToPo(org.orgId, parsed, fileHash)
-    const decision = decideInboundGrn(resolution, parsed, !usedXlsx)
+    const priorityPoRef = parsedList.length === 1 ? parenPoRef(`${evt.subject ?? ''}\n${body}`) : null
 
-    // B2B Billing source of truth: file EVERY readable GRN first, whatever happens to the PO match below (spec
-    // 2026-10-08). Dedup inside makes a re-forward harmless. Never fatal to the PO path.
-    let billed = false
-    try {
-      const b = await fileGrnDocument({
-        orgId: org.orgId, parsed, fileHash, fileUrl: null, source: 'inbound_email', sourceEmailId: evt.emailId,
-        uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
-        poNumber: resolution.resolution === 'matched' ? resolution.matchedPo!.poNumber : null,
-        fallbackGstin: resolution.matchedPo?.clientGstin ?? null, fallbackClientName: resolution.matchedPo?.clientName ?? null,
-      })
-      billed = b.ok || b.error === 'duplicate'
-    } catch (e) { console.error('[inbound-grn] billing file failed', e) }
-    const billedNote = billed ? ['Its value is already counted on B2B Billing; this only attaches it to the PO for reconciliation.'] : []
+    const fileOne = async (parsed: ParsedGrn, fileHash: string): Promise<InboundGrnOutcome> => {
+      // A debit note that slipped past the subject discriminator (inboundDebitNote) must never be filed as a GRN.
+      if (parsed.documentKind === 'debit_note') {
+        await notify(org.settings, 'A debit note reached the GRN inbox — not filed', [
+          `"${evt.subject ?? '(no subject)'}" from ${extractEmail(evt.from)} reads as a DEBIT NOTE, not a GRN, so it was NOT filed as a receipt.`,
+          'Upload it on the Credit Notes page instead — a credit note must be raised against it.',
+        ])
+        return { status: 'review', reason: 'debit_note_not_grn' }
+      }
+      if (priorityPoRef) parsed.priorityPoRef = priorityPoRef
+      const resolution = await resolveGrnToPo(org.orgId, parsed, fileHash)
+      const decision = decideInboundGrn(resolution, parsed, !usedXlsx)
 
-    if (decision.action === 'skip') {
-      return { status: 'skipped', reason: decision.reason }   // duplicate — already filed, stay quiet
-    }
+      // B2B Billing source of truth: file EVERY readable GRN first, whatever happens to the PO match below (spec
+      // 2026-10-08). Dedup inside makes a re-forward harmless. Never fatal to the PO path.
+      let billed = false
+      try {
+        const b = await fileGrnDocument({
+          orgId: org.orgId, parsed, fileHash, fileUrl: null, source: 'inbound_email', sourceEmailId: evt.emailId,
+          uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
+          poNumber: resolution.resolution === 'matched' ? resolution.matchedPo!.poNumber : null,
+          fallbackGstin: resolution.matchedPo?.clientGstin ?? null, fallbackClientName: resolution.matchedPo?.clientName ?? null,
+        })
+        billed = b.ok || b.error === 'duplicate'
+      } catch (e) { console.error('[inbound-grn] billing file failed', e) }
+      const billedNote = billed ? ['Its value is already counted on B2B Billing; this only attaches it to the PO for reconciliation.'] : []
 
-    if (decision.action === 'commit') {
-      const po = resolution.matchedPo!
-      // SKU-overlap guard: a matched PO whose dispatched SKUs share NOTHING with the GRN's lines is almost
-      // certainly a wrong-PO/wrong-SKU (client cited the wrong PO, or the parse misread) — don't auto-file
-      // a phantom-discrepancy GRN; hand it to a human instead.
-      const overlap = grnSkuOverlap(parsed.lines.map(l => l.clientSku), await poDispatchedSkus(org.orgId, po.poNumber))
-      if (!overlap.anyMatch) {
-        await notify(org.settings, `GRN needs manual filing — SKUs not on ${po.poNumber}`, [
-          `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber}, but none of its SKUs (${overlap.unmatched.join(', ')}) were dispatched on that PO.`,
-          'That usually means the client cited the wrong PO/SKU, or the parse misread the code — so it was NOT auto-filed. Please review and file it on the GRN page.',
-          ...billedNote,
-        ])
-        return { status: 'review', reason: 'sku_mismatch', poNumber: po.poNumber }
+      if (decision.action === 'skip') {
+        return { status: 'skipped', reason: decision.reason }   // duplicate — already filed, stay quiet
       }
-      // Known-SKU guard: every parsed SKU must be a real code for this client (ClientSkuMapping). A SKU
-      // that isn't almost always means the LLM mis-read the code off the PDF (e.g. "783207"→"78LCL"),
-      // which the overlap guard above misses (it passes on ANY one good SKU, and is skipped entirely when
-      // the PO has no recorded dispatch). Don't auto-file a garbled code that would silently read
-      // "not received" — hand it to a human, with a nearest-known hint. We never auto-correct GRN data.
-      const known = await ClientSkuMapping.find({ orgId: org.orgId, clientGstin: po.clientGstin }).distinct('clientSku') as string[]
-      const skuCheck = checkGrnSkus(parsed.lines, known)
-      if (!skuCheck.ok) {
-        await notify(org.settings, `GRN needs manual filing — unrecognised SKU on ${po.poNumber}`, [
-          `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber}, but ${skuCheck.unknown.length} of its item codes are not known SKUs for ${po.clientName ?? 'this client'}:`,
-          skuCheck.unknown.map(u => `  • "${u.clientSku}"${u.suggestion ? ` — did you mean "${u.suggestion}"?` : ''}`).join('\n'),
-          'This usually means the SKU code was mis-read from the document, so it was NOT auto-filed. Please review and file it on the GRN page.',
-          ...billedNote,
+
+      if (decision.action === 'commit') {
+        const po = resolution.matchedPo!
+        // SKU-overlap guard: a matched PO whose dispatched SKUs share NOTHING with the GRN's lines is almost
+        // certainly a wrong-PO/wrong-SKU (client cited the wrong PO, or the parse misread) — don't auto-file
+        // a phantom-discrepancy GRN; hand it to a human instead.
+        const overlap = grnSkuOverlap(parsed.lines.map(l => l.clientSku), await poDispatchedSkus(org.orgId, po.poNumber))
+        if (!overlap.anyMatch) {
+          await notify(org.settings, `GRN needs manual filing — SKUs not on ${po.poNumber}`, [
+            `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber}, but none of its SKUs (${overlap.unmatched.join(', ')}) were dispatched on that PO.`,
+            'That usually means the client cited the wrong PO/SKU, or the parse misread the code — so it was NOT auto-filed. Please review and file it on the GRN page.',
+            ...billedNote,
+          ])
+          return { status: 'review', reason: 'sku_mismatch', poNumber: po.poNumber }
+        }
+        // Known-SKU guard: every parsed SKU must be a real code for this client (ClientSkuMapping). A SKU
+        // that isn't almost always means the LLM mis-read the code off the PDF (e.g. "783207"→"78LCL"),
+        // which the overlap guard above misses (it passes on ANY one good SKU, and is skipped entirely when
+        // the PO has no recorded dispatch). Don't auto-file a garbled code that would silently read
+        // "not received" — hand it to a human, with a nearest-known hint. We never auto-correct GRN data.
+        const known = await ClientSkuMapping.find({ orgId: org.orgId, clientGstin: po.clientGstin }).distinct('clientSku') as string[]
+        const skuCheck = checkGrnSkus(parsed.lines, known)
+        if (!skuCheck.ok) {
+          await notify(org.settings, `GRN needs manual filing — unrecognised SKU on ${po.poNumber}`, [
+            `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber}, but ${skuCheck.unknown.length} of its item codes are not known SKUs for ${po.clientName ?? 'this client'}:`,
+            skuCheck.unknown.map(u => `  • "${u.clientSku}"${u.suggestion ? ` — did you mean "${u.suggestion}"?` : ''}`).join('\n'),
+            'This usually means the SKU code was mis-read from the document, so it was NOT auto-filed. Please review and file it on the GRN page.',
+            ...billedNote,
+          ])
+          return { status: 'review', reason: 'sku_unknown', poNumber: po.poNumber }
+        }
+        const r = await commitGrn(org.orgId, po.poNumber, po.clientGstin, {
+          uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
+          fileHash, fileUrl: null, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedLines: parsed.lines,
+          source: 'inbound_email', sourceEmailFrom: extractEmail(evt.from), sourceEmailId: evt.emailId,
+        })
+        if (!r.ok) {
+          // A re-forward of an already-filed GRN (same numbers, different bytes) — skip quietly, don't double-count.
+          if (r.error === 'duplicate_content') return { status: 'skipped', reason: 'duplicate_content' }
+          // Lost a race (committed between resolve and commit) or another guard fired → hand to a human.
+          await notify(org.settings, `GRN email could not be auto-filed (${po.poNumber})`, [
+            `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber} but could not be filed automatically (${r.error}).`,
+            'Please review and upload it on the GRN page.',
+            ...billedNote,
+          ])
+          return { status: 'review', reason: r.error ?? 'commit_failed', poNumber: po.poNumber }
+        }
+        await notify(org.settings, `GRN auto-filed against ${po.poNumber}`, [
+          `A GRN emailed by ${extractEmail(evt.from)} was parsed and filed automatically against PO ${po.poNumber} (${po.clientName ?? 'client'}).`,
+          `Lines received: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.`,
+          'Open MFlow to review the reconciliation.',
         ])
-        return { status: 'review', reason: 'sku_unknown', poNumber: po.poNumber }
+        return { status: 'committed', reason: 'matched', poNumber: po.poNumber }
       }
-      const r = await commitGrn(org.orgId, po.poNumber, po.clientGstin, {
-        uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
-        fileHash, fileUrl: null, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedLines: parsed.lines,
-        source: 'inbound_email', sourceEmailFrom: extractEmail(evt.from), sourceEmailId: evt.emailId,
-      })
-      if (!r.ok) {
-        // A re-forward of an already-filed GRN (same numbers, different bytes) — skip quietly, don't double-count.
-        if (r.error === 'duplicate_content') return { status: 'skipped', reason: 'duplicate_content' }
-        // Lost a race (committed between resolve and commit) or another guard fired → hand to a human.
-        await notify(org.settings, `GRN email could not be auto-filed (${po.poNumber})`, [
-          `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber} but could not be filed automatically (${r.error}).`,
-          'Please review and upload it on the GRN page.',
-          ...billedNote,
-        ])
-        return { status: 'review', reason: r.error ?? 'commit_failed', poNumber: po.poNumber }
+
+      // The PO simply isn't in MFlow (or the GRN names none): the GRN is already counted on B2B Billing as
+      // "PO not in system", so stay quiet (D6). Without a billing filing it still needs a human, as before.
+      if (billed && (decision.reason === 'no_po' || (decision.reason === 'low_confidence' && !parsed.poNumber && !parsed.priorityPoRef))) {
+        return { status: 'billed', reason: 'no_po' }
       }
-      await notify(org.settings, `GRN auto-filed against ${po.poNumber}`, [
-        `A GRN emailed by ${extractEmail(evt.from)} was parsed and filed automatically against PO ${po.poNumber} (${po.clientName ?? 'client'}).`,
-        `Lines received: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.`,
-        'Open MFlow to review the reconciliation.',
+
+      // review — no PO / ambiguous / low-confidence parse.
+      const detail = decision.reason === 'no_po' ? 'no matching PO was found'
+        : decision.reason === 'ambiguous' ? 'it matched more than one PO'
+        : 'the parse was not confident enough to file automatically'
+      await notify(org.settings, 'GRN email needs manual filing', [
+        `A GRN from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") could not be auto-filed because ${detail}.`,
+        parsed.poNumber ? `Parsed PO: ${parsed.poNumber}.` : 'No PO number was read from the document.',
+        parsed.lines?.length ? `Parsed lines: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.` : 'No lines were read.',
+        'Please upload it on the GRN page.',
+        ...billedNote,
       ])
-      return { status: 'committed', reason: 'matched', poNumber: po.poNumber }
+      return { status: 'review', reason: decision.reason }
     }
 
-    // The PO simply isn't in MFlow (or the GRN names none): the GRN is already counted on B2B Billing as
-    // "PO not in system", so stay quiet (D6). Without a billing filing it still needs a human, as before.
-    if (billed && (decision.reason === 'no_po' || (decision.reason === 'low_confidence' && !parsed.poNumber && !parsed.priorityPoRef))) {
-      return { status: 'billed', reason: 'no_po' }
+    const outcomes: InboundGrnOutcome[] = []
+    for (const parsed of parsedList) {
+      if (usedXlsx) await applyPodInvoices(org.orgId, parsed, pods, today)
+      const fileHash = parsedList.length > 1 ? pdfHash(`${pdfHash(file.base64)}:${parsed.poNumber ?? ''}`) : pdfHash(file.base64)
+      outcomes.push(await fileOne(parsed, fileHash))
     }
-
-    // review — no PO / ambiguous / low-confidence parse.
-    const detail = decision.reason === 'no_po' ? 'no matching PO was found'
-      : decision.reason === 'ambiguous' ? 'it matched more than one PO'
-      : 'the parse was not confident enough to file automatically'
-    await notify(org.settings, 'GRN email needs manual filing', [
-      `A GRN from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") could not be auto-filed because ${detail}.`,
-      parsed.poNumber ? `Parsed PO: ${parsed.poNumber}.` : 'No PO number was read from the document.',
-      parsed.lines?.length ? `Parsed lines: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.` : 'No lines were read.',
-      'Please upload it on the GRN page.',
-      ...billedNote,
-    ])
-    return { status: 'review', reason: decision.reason }
+    if (outcomes.length === 1) return outcomes[0]
+    // Several POs: report the first that needs a person, else the first filed; the log line carries every outcome.
+    const pick = outcomes.find(o => o.status === 'review' || o.status === 'error') ?? outcomes[0]
+    return { ...pick, reason: `${outcomes.length} POs: ${outcomes.map(o => `${o.poNumber ?? '—'} ${o.status}`).join(', ')}` }
   } catch (err) {
     // Details stay server-side; the operator email is deliberately non-technical + actionable. The
     // failure-notify is itself best-effort so a mail hiccup can't mask the original error in the log.

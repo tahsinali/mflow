@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { zipEntryNames } from './podInvoices'
 
 // --- Resend inbound (email.received) plumbing --------------------------------------------------
 // Resend delivers inbound mail as a Svix-signed `email.received` webhook whose payload is METADATA
@@ -168,6 +169,16 @@ export function fetchInboundXlsxBase64(
     const ct = a.contentType.toLowerCase(), fn = a.filename.toLowerCase()
     return ct.includes('spreadsheetml') || ct.includes('ms-excel') || fn.endsWith('.xlsx') || fn.endsWith('.xls')
   }, 'grn.xlsx')
+}
+
+// The file NAMES inside an inbound email's zip attachment (Hyperpure/Blinkit send "GRN_POD_DN_PDFs.zip"); [] when the
+// email has no zip. Names only — see podInvoices.ts.
+export async function fetchInboundZipNames(emailId: string, apiKey: string): Promise<string[]> {
+  const z = await fetchInboundAttachmentBase64(emailId, apiKey, a => {
+    const ct = a.contentType.toLowerCase(), fn = a.filename.toLowerCase()
+    return ct.includes('zip') || fn.endsWith('.zip')
+  }, 'grn.zip', 'pod')
+  return z ? zipEntryNames(Buffer.from(z.base64, 'base64')) : []
 }
 
 // Fetch a channel sell-through CSV attachment as UTF-8 text. Prefers a "report"-named file (the

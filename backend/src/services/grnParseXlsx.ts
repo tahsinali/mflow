@@ -168,6 +168,33 @@ function parseGrnFromWorkbook(wb: ExcelJS.Workbook): ParsedGrn {
   })
 }
 
+// A consolidated report can cover several POs (Hyperpure's "Combined GRN"). The single-GRN parse above refuses to
+// pick one; this splits the sheet by its po_number column into one ParsedGrn per PO, each parsed exactly like a
+// one-PO sheet. A sheet with no po column, or a single PO, gives one ParsedGrn — identical to parseGrnXlsx.
+export async function parseGrnXlsxPerPo(base64Xlsx: string): Promise<ParsedGrn[]> {
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(Buffer.from(base64Xlsx, 'base64') as any)
+  let ws: ExcelJS.Worksheet | undefined, col: GrnCols | undefined
+  for (const sheet of wb.worksheets) { const found = findGrnColumns(sheet); if (found) { ws = sheet; col = found; break } }
+  if (!ws || !col?.po) return [parseGrnFromWorkbook(wb)]
+  const rowsByPo = new Map<string, number[]>()
+  for (let r = 2; r <= ws.rowCount; r++) {
+    const p = cellText(ws.getRow(r).getCell(col.po).value)
+    if (p) rowsByPo.set(p, [...(rowsByPo.get(p) ?? []), r])
+  }
+  if (rowsByPo.size <= 1) return [parseGrnFromWorkbook(wb)]
+  // One single-sheet workbook per PO (header row + that PO's rows), through the same extraction.
+  const out: ParsedGrn[] = []
+  for (const rows of rowsByPo.values()) {
+    const one = new ExcelJS.Workbook()
+    const sh = one.addWorksheet('GRN')
+    sh.addRow(ws.getRow(1).values as any[])
+    for (const r of rows) sh.addRow(ws.getRow(r).values as any[])
+    out.push(parseGrnFromWorkbook(one))
+  }
+  return out
+}
+
 export async function parseGrnXlsx(base64Xlsx: string): Promise<ParsedGrn> {
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load(Buffer.from(base64Xlsx, 'base64') as any)

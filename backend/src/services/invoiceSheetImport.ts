@@ -120,7 +120,7 @@ export function paymentOf(r: Pick<SheetRow, 'total' | 'receivedOn' | 'receivedAm
 
 // ---- plan ---------------------------------------------------------------------------------------------------
 
-export type IssueCode = 'client_unresolved' | 'number_clash' | 'in_mflow' | 'already_imported' | 'duplicate_in_sheet' | 'grn_po_differs' | 'previously_removed'
+export type IssueCode = 'client_unresolved' | 'number_clash' | 'number_reused' | 'in_mflow' | 'already_imported' | 'duplicate_in_sheet' | 'grn_po_differs' | 'previously_removed'
 export interface PlanRow {
   sheetRow: number; sheetInvoiceNo: string; invoiceNo: string; invoiceDate: string; poNumber: string | null; total: number
   dispatchDate: string; dispatchDateSource: 'sheet' | 'invoice_date'
@@ -167,7 +167,7 @@ export async function buildPlan(orgId: string, sheet: SheetRow[], decisions: Dec
   }
 
   // MFlow's own invoices, prior imports, and what GRNs cite — all by (loose key).
-  const mflowInv = await Invoice.find({ orgId }).select('invoiceNo clientGstin challanId').lean() as any[]
+  const mflowInv = await Invoice.find({ orgId }).select('invoiceNo clientGstin challanId poNumber').lean() as any[]
   const mflowByKey = new Map<string, any[]>()
   for (const i of mflowInv) { const k = looseInvoiceKey(i.invoiceNo); mflowByKey.set(k, [...(mflowByKey.get(k) ?? []), i]) }
   const importedRows = await ImportedInvoice.find({ orgId }).select('clientGstin looseKey removedAt removeReason').lean() as any[]
@@ -219,7 +219,12 @@ export async function buildPlan(orgId: string, sheet: SheetRow[], decisions: Dec
     const renames: PlanRow['renames'] = []
     if (clientGstin) {
       const mf = mflowByKey.get(key) ?? []
-      if (mf.some(i => i.clientGstin === clientGstin)) { issues.push({ code: 'in_mflow', detail: `MFlow already has ${mf.find(i => i.clientGstin === clientGstin).invoiceNo} for this client` }); decision = 'skip' }
+      // Same client + same number is the same invoice only if the PO agrees too: the sheet and MFlow reused numbers
+      // even within one client (sheet MS1253 Hyperpure PO 41693910007796 vs MFlow MS001253 Hyperpure PO 36025110004292).
+      const samePo = (i: any) => !r.poNumber || !i.poNumber || poMatch(i.poNumber, r.poNumber)
+      const mine = mf.filter(i => i.clientGstin === clientGstin)
+      if (mine.some(samePo)) { issues.push({ code: 'in_mflow', detail: `MFlow already has ${mine.find(samePo).invoiceNo} for this client and PO` }); decision = 'skip' }
+      else if (mine.length) { issues.push({ code: 'number_reused', detail: `MFlow's ${mine.map(i => `${i.invoiceNo} (PO ${i.poNumber ?? '—'})`).join(', ')} is the same number for this client on a different PO — rename one in the sheet before importing` }); decision = 'skip' }
       const others = mf.filter(i => i.clientGstin !== clientGstin)
       if (others.length) {
         const base = r.sheetInvoiceNo.replace(/_[A-Za-z]{1,3}$/, '').toUpperCase()

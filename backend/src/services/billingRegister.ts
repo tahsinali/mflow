@@ -218,6 +218,8 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     }
   }
   // ---- 5. Merge ----------------------------------------------------------------------------------------
+  const noPrefix = (p: string) => p.replace(/^PO-?/i, '')
+  const samePo = (a: string, b: string) => poNumbersMatch(a, b) || poNumbersMatch(noPrefix(a), b) || poNumbersMatch(a, noPrefix(b))
   const uf = unionFind()
   // (client | loose invoice key) → the dispatches ('c:') and imported invoices ('m:') answering to it.
   const byLoose = new Map<string, string[]>()
@@ -227,8 +229,14 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   for (const g of groups.values()) {
     const node = `g:${g.key}`
     uf.find(node)
+    // An invoice number joins only when the POs agree too (when both sides name one). The old sheet and MFlow reused
+    // the same numbers — even for one client (sheet MS1253, Hyperpure PO 41693910007796 vs MFlow MS001253, Hyperpure
+    // PO 36025110004292) — so a number alone can name two different invoices.
+    const gPos = [...g.docs.values()].map(d => d.poNumber ?? d.parsedPoNumber).filter(Boolean) as string[]
+    const nodePos = (n: string): string[] => n.startsWith('c:') ? (challans.get(n.slice(2))?.poNumbers ?? []) : [imports.get(n.slice(2))?.poNumber].filter(Boolean)
+    const poAgrees = (n: string) => { const np = nodePos(n); return !gPos.length || !np.length || gPos.some(a => np.some(b => samePo(a, b))) }
     const gk = groupLoose(g)
-    const byKey = gk ? byLoose.get(gk) ?? [] : []
+    const byKey = (gk ? byLoose.get(gk) ?? [] : []).filter(poAgrees)
     for (const n of byKey) uf.union(node, n)
     const manual = [...g.docs.values()].flatMap(docPins).filter(id => challans.has(id))
     for (const id of manual) uf.union(node, `c:${id}`)
