@@ -27,6 +27,19 @@ const fetchBoth = () => Promise.all([
   apiGet<{ rows: ClosedPo[] }>('/challans/closed-pos'),
 ])
 
+type SortKey = 'client' | 'target' | 'expiry' | 'shipped' | 'left'
+// Dates are 'YYYY-MM-DD' keys, so they compare as strings; a missing date sorts last either way.
+function sortCmp(a: OpenPo, b: OpenPo, key: SortKey, dir: 1 | -1): number {
+  const date = (x: string | null, y: string | null) => x === y ? 0 : x == null ? 1 : y == null ? -1 : dir * x.localeCompare(y)
+  switch (key) {
+    case 'client': return dir * a.client.localeCompare(b.client)
+    case 'target': return date(a.target, b.target)
+    case 'expiry': return date(a.expiry, b.expiry)
+    case 'shipped': return dir * ((a.orderedUnits ? a.shippedUnits / a.orderedUnits : 0) - (b.orderedUnits ? b.shippedUnits / b.orderedUnits : 0))
+    case 'left': return dir * (a.remainingUnits - b.remainingUnits)
+  }
+}
+
 export default function OpenPosView({ initialQuery = '' }: { initialQuery?: string }) {
   const [tab, setTab] = useStickyState('openpos.tab', 'needs') as [Tab, (v: Tab) => void]
   const [rows, setRows] = useState<OpenPo[] | null>(null)
@@ -43,6 +56,8 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
   const [busy, setBusy] = useState(false)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [reopenAsk, setReopenAsk] = useState<string | null>(null)
+  // Header sort; none = each tab's own order (Needs closing: longest overdue first; All open: soonest target).
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null)
 
   const apply = useCallback(([o, c]: [{ rows: OpenPo[]; reasons: string[] }, { rows: ClosedPo[] }]) => {
     setRows(o.rows); setReasons(o.reasons); setClosedRows(c.rows); setErr('')
@@ -63,8 +78,16 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
   const shown = useMemo(() => {
     const base = (rows ?? []).filter(r => (tab === 'needs' ? needs(r) : true) && match(r))
     // Needs closing: the longest-overdue first. All open: soonest target first (server order).
+    if (sort) return [...base].sort((a, b) => sortCmp(a, b, sort.key, sort.dir) || a.poNumber.localeCompare(b.poNumber))
     return tab === 'needs' ? [...base].sort((a, b) => (b.daysLate ?? 9999) - (a.daysLate ?? 9999) || a.poNumber.localeCompare(b.poNumber)) : base
-  }, [rows, tab, match])
+  }, [rows, tab, match, sort])
+  // First click sorts ascending, second descending, third goes back to the tab's own order.
+  const sortBy = (key: SortKey) => setSort(cur => !cur || cur.key !== key ? { key, dir: 1 } : cur.dir === 1 ? { key, dir: -1 } : null)
+  const sortTh = (key: SortKey, label: string, extra = '', title?: string) => (
+    <th className={`${th} ${extra} cursor-pointer select-none hover:text-ink`} title={title} onClick={() => sortBy(key)}>
+      {label}{sort?.key === key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}
+    </th>
+  )
   const shownClosed = useMemo(() => (closedRows ?? []).filter(match), [closedRows, match])
 
   // Only rows on screen are ever acted on: a picked row hidden by a filter must not be closed unseen.
@@ -159,9 +182,9 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
           <table className="w-full tabular-nums">
             <thead><tr>
               <th className={th}><input type="checkbox" aria-label="Select all shown" checked={allPicked} onChange={() => pick(allPicked ? [] : shown.map(keyOf))} /></th>
-              <th className={th}>PO</th><th className={th}>Client</th><th className={th}>Target</th>
-              <th className={th} title="The order's expiry date. The planner keeps a late PO until this date.">Expiry</th>
-              <th className={`${th} text-right`}>Shipped</th><th className={`${th} text-right`}>Left</th>
+              <th className={th}>PO</th>{sortTh('client', 'Client')}{sortTh('target', 'Target')}
+              {sortTh('expiry', 'Expiry', '', "The order's expiry date. The planner keeps a late PO until this date.")}
+              {sortTh('shipped', 'Shipped', 'text-right', 'Sorts by the share of the order shipped')}{sortTh('left', 'Left', 'text-right', 'Sorts by units left')}
               <th className={th}>In plan?</th><th className={th}></th>
             </tr></thead>
             <tbody>
