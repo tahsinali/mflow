@@ -4,7 +4,6 @@ import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import { aggregatePoLines, allocationsForSku, determineLines, rawLine, type SourcePo } from './poRun'
-import { createJobForLine, unconfirmedSkusFor } from './poCreate'
 import { cancelJobWithCleanup } from './makeup'
 import { dueDateFromParsed, isRush } from './poDates'
 import { hasFixedPoDate } from './clientPoDates'
@@ -17,8 +16,8 @@ import { flagPoPriceMismatches } from './priceDiscrepancies'
 // was indistinguishable from a pointless re-forward — which is how an un-noticed amendment (216 → 469
 // units) left an order short by 253 pouches with nothing anywhere saying why.
 //
-// The thing to understand: a job does NOT reference its PO's contents, it COPIES them at creation
-// (poCreate.createJobForLine) — qty in kg, targetUnits, unitSellPrice, hsn, gstRate — and each task
+// The thing to understand: a job does NOT reference its PO's contents, it COPIED them at creation
+// (jobs are no longer created, since 2026-10-18; older runs still have them) — qty in kg, targetUnits, unitSellPrice, hsn, gstRate — and each task
 // copies the number AGAIN as its `volume`. So there is no pointer to re-aim: applying a revision means
 // WRITING the new numbers onto the run, its jobs, and their still-open tasks.
 //
@@ -466,16 +465,9 @@ async function reconcileJobs(
       continue
     }
 
-    // New to the run → spawn a job through the SAME path Create uses, but only once its SKU mapping is
-    // confirmed (MFlow never builds a live job on an LLM-proposed classification).
-    if (!prev?.jobId) {
-      const unconfirmed = await unconfirmedSkusFor(orgId, draft.get('clientGstin') as string | undefined, [line])
-      if (unconfirmed.length) { held.push({ clientSku: sku, reason: 'unconfirmed_sku' }); continue }
-      const job = await createJobForLine(orgId, draft, line, members, actor)
-      line.jobId = job._id
-      jobsCreated++
-      continue
-    }
+    // New to the run → no job is built for it: jobs are no longer created (Tahsin 2026-10-18). The order line
+    // itself is already updated above, and that is what demand, the planner and dispatch read.
+    if (!prev?.jobId) continue
 
     // Quantity and/or price moved → rewrite the job's copies + its still-open tasks.
     const job = await ProductionJob.findOne({ _id: prev.jobId, orgId })

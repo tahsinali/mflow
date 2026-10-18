@@ -37,15 +37,6 @@ describe('PO discard (#11b)', () => {
   })
 })
 
-describe('PO create requires a dispatch target date (#11b/#11a)', () => {
-  it('rejects job creation when dispatchTargetDate is unset', async () => {
-    const draft = await makePoDraft(ORG, { poNumber: 'LC-C1', lines: [aLine] })
-    const res = await as(pm).post(`/api/po/${draft._id}/create`)
-    expect(res.status).toBe(400)
-    expect(res.body.error).toBe('dispatch_date_required')
-    expect((await PoDraft.findById(draft._id).lean())!.status).toBe('review') // unchanged
-  })
-})
 
 describe('PO delete + jobs (#11b)', () => {
   it('blocks deletion (409) when a task is already done, deleting nothing', async () => {

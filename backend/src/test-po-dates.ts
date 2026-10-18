@@ -67,43 +67,4 @@ describe('PO dates — dispatchTargetDate drives rush (#11a)', () => {
   })
 })
 
-describe('PO dates — job scheduling flows from dispatchTargetDate (#11a)', () => {
-  it('create derives job.deliveryDeadline from dispatchTargetDate, not poExpiryDate', async () => {
-    const dispatch = daysFromNow(10)
-    const expiry = daysFromNow(20) // deliberately different — must NOT be used for scheduling
-    const draft = await makePoDraft(ORG, {
-      poNumber: 'DT-3', dispatchTargetDate: dispatch, poExpiryDate: expiry,
-      lines: [{ clientSku: 'SKU-DT', description: 'Ragi 1kg', qty: 5, grainVariety: 'ragi', productLabel: 'Ragi Flour', packSizeGrams: 1000, packForm: 'pouch', productionMode: 'in_house' }],
-    })
-    await seedConfirmedSku('SKU-DT')
-    const res = await as(pm).post(`/api/po/${draft._id}/create`)
-    expect(res.status).toBe(200)
-    const job = await ProductionJob.findOne({ orgId: ORG, poNumber: 'DT-3' }).lean()
-    expect(job).toBeTruthy()
-    expect(atMidnight(job!.deliveryDeadline as Date).getTime()).toBe(dispatch.getTime())
-  })
-})
 
-describe('PO dates — editable after creation, propagates to jobs (fix data-entry mistakes)', () => {
-  it('PATCH on a CREATED PO updates the dates and pushes the new dispatch date onto member jobs', async () => {
-    const dispatch = daysFromNow(10)
-    const draft = await makePoDraft(ORG, {
-      poNumber: 'DT-4', dispatchTargetDate: dispatch, poExpiryDate: daysFromNow(20),
-      lines: [{ clientSku: 'SKU-DT4', description: 'Ragi 1kg', qty: 5, grainVariety: 'ragi', productLabel: 'Ragi Flour', packSizeGrams: 1000, packForm: 'pouch', productionMode: 'in_house' }],
-    })
-    await seedConfirmedSku('SKU-DT4')
-    expect((await as(pm).post(`/api/po/${draft._id}/create`)).status).toBe(200)
-    const before = await ProductionJob.findOne({ orgId: ORG, poNumber: 'DT-4' }).lean()
-    expect(atMidnight(before!.deliveryDeadline as Date).getTime()).toBe(dispatch.getTime())
-
-    // manager corrects a mistyped dispatch date on the now-created PO
-    const corrected = daysFromNow(14)
-    const res = await as(pm).patch(`/api/po/${draft._id}`).send({ dispatchTargetDate: corrected.toISOString() })
-    expect(res.status).toBe(200) // was 404 before — created POs were locked
-
-    const draftAfter = await PoDraft.findById(draft._id).lean()
-    expect(atMidnight(draftAfter!.dispatchTargetDate as Date).getTime()).toBe(corrected.getTime())
-    const jobAfter = await ProductionJob.findOne({ orgId: ORG, poNumber: 'DT-4' }).lean()
-    expect(atMidnight(jobAfter!.deliveryDeadline as Date).getTime()).toBe(corrected.getTime())
-  })
-})

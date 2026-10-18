@@ -23,41 +23,9 @@ beforeAll(async () => {
   await connectDB()
 })
 
-describe('job routes — auth & role gating', () => {
-  it('rejects unauthenticated create with 401', async () => {
-    const res = await anon().post('/api/jobs').send(validBody)
-    expect(res.status).toBe(401)
-  })
-
-  it('rejects create by a non-manager role (403)', async () => {
-    const res = await as(supA).post('/api/jobs').send(validBody)
-    expectDenied(res, [403])
-  })
-
-  it('creates a job (and its task graph) for a manager', async () => {
-    const res = await as(pmA).post('/api/jobs').send(validBody)
-    expect(res.status).toBe(200)
-    expect(res.body.orgId).toBe(ORG_A)
-    const tasks = await Task.countDocuments({ jobId: res.body._id })
-    expect(tasks).toBeGreaterThan(0) // workflow fanned out
-  })
-})
-
-describe('job routes — body field allowlist (the mass-assignment footgun)', () => {
-  it('derives orgId/createdBy from the server, ignoring spoofed body fields', async () => {
-    const res = await as(pmA).post('/api/jobs').send({
-      ...validBody,
-      orgId: ORG_B,          // must be ignored — comes from token claim
-      createdBy: 'attacker',  // must be ignored — comes from res.locals.uid
-      status: 'done',         // must be ignored — not an accepted create field
-      shortId: 'HACK-1',      // must be ignored — server-assigned
-    })
-    expect(res.status).toBe(200)
-    const job = await ProductionJob.findById(res.body._id).lean()
-    expect(job!.orgId).toBe(ORG_A)
-    expect(job!.createdBy).toBe('pm-a')
-    expect(job!.status).not.toBe('done') // not mass-assigned
-    expect(job!.shortId).not.toBe('HACK-1')
+describe('job routes — no job creation (retired 2026-10-18)', () => {
+  it('POST /api/jobs no longer exists', async () => {
+    expect((await as(pmA).post('/api/jobs').send(validBody)).status).toBe(404)
   })
 })
 

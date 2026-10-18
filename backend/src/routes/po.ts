@@ -8,7 +8,6 @@ import { normalizeGstInclusivePrices } from '../services/poPriceGst'
 import { pdfHash, dedupAction } from '../services/poDedup'
 import { ensureProductConfig, resolveNewSkuFlags } from '../services/skuDetermination'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from '../services/poRun'
-import { createJobsFromDraft } from '../services/poCreate'
 import { parseDispatchTarget, isRush, dueDateFromParsed } from '../services/poDates'
 import { fixedPoDate, hasFixedPoDate } from '../services/clientPoDates'
 import { promoteBufferedPos, promoteBufferedPosAllOrgs } from '../services/inboundPoPromote'
@@ -600,27 +599,7 @@ router.delete('/:id/line/:idx', requireAuth, async (req, res) => {
   }
 })
 
-// Create one production job per line via the shared job substrate (services/poCreate). Accepts a
-// `review` OR `buffering` draft — "Create now" on a still-buffering auto-ingested run skips the wait.
-// The unconfirmed-SKU gate + dispatch-date check live in createJobsFromDraft, so this manual path and
-// the inbound-email auto-promotion behave identically.
-router.post('/:id/create', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  try {
-    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering'] } })
-    if (!draft) return res.status(404).json({ error: 'not_found' })
-    const r = await createJobsFromDraft(res.locals.orgId, draft, res.locals.uid, { skipMergeCheck: req.body?.skipMergeCheck === true })
-    if (!r.ok && r.reason === 'dispatch_date_required') return res.status(400).json({ error: 'dispatch_date_required' })
-    if (!r.ok && r.reason === 'no_lines') return res.status(400).json({ error: 'no_lines' })
-    if (!r.ok && r.reason === 'unconfirmed_skus') return res.status(409).json({ error: 'unconfirmed_skus', skus: r.skus })
-    if (!r.ok && r.reason === 'mergeable_sibling') return res.status(409).json({ error: 'mergeable_sibling', siblings: r.siblings })
-    if (!r.ok) return res.status(400).json({ error: 'po_create_failed' })
-    res.json({ ok: true, created: r.created })
-  } catch (err) {
-    console.error('[po create]', err)
-    res.status(400).json({ error: 'po_create_failed' })
-  }
-})
+// No POST /:id/create — Sales Orders no longer build production jobs (Tahsin 2026-10-18). A review run IS the live order.
 
 // Merge other OPEN drafts INTO this run — combine same-client POs that ended up as separate drafts (a
 // straggler that arrived after the grouping window, a run held in review, two separate uploads) so the

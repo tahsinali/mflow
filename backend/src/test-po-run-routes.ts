@@ -99,27 +99,4 @@ describe('PO run — add another PO at upload (#run)', () => {
     expect(r2.body.error).toBe('po_already_completed')
   })
 
-  it('stamps each job with per-PO sourceAllocations when creating a multi-PO run', async () => {
-    const org = 'org-run-create'
-    parseMock.mockResolvedValueOnce(parsedPo({ poNumber: 'CA' }))
-    const r1 = await as(pm(org)).post('/api/po/upload').send({ dataBase64: 'Y3JlYXRlLWE=' })
-    const runId = r1.body._id
-    parseMock.mockResolvedValueOnce(parsedPo({
-      poNumber: 'CB',
-      lines: [{ clientSku: 'SH-1KG', description: 'Sharbati 1kg', qty: 60, unitPrice: 50, hsn: '1101', gstRate: 5 }],
-    }))
-    await as(pm(org)).post('/api/po/upload').send({ dataBase64: 'Y3JlYXRlLWI=', runId })
-    await as(pm(org)).patch(`/api/po/${runId}`).send({ dispatchTargetDate: '2026-07-30', poExpiryDate: '2026-08-05' })
-    // New-SKU gate: uploaded lines create PENDING (LLM-proposed) mappings — a manager must confirm them
-    // before jobs can be created. Confirm here to reach the create path under test.
-    await ClientSkuMapping.updateMany({ orgId: org }, { $set: { status: 'confirmed' } })
-
-    const rc = await as(pm(org)).post(`/api/po/${runId}/create`)
-    expect(rc.status).toBe(200)
-    const job = await ProductionJob.findOne({ orgId: org, clientSku: 'SH-1KG' }).lean()
-    expect(job!.sourceAllocations).toEqual([
-      { poNumber: 'CA', clientGstin: NOICE, units: 100 },
-      { poNumber: 'CB', clientGstin: NOICE, units: 60 },
-    ])
-  })
 })

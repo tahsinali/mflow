@@ -15,7 +15,7 @@ const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'uid-pm' }
 beforeAll(async () => { await connectDB(); await makeOrg(ORG) })
 
 describe('PO manual entry + editable table', () => {
-  it('creates an empty manual draft, adds a line, confirms it inline, and Creates a job', async () => {
+  it('creates an empty manual draft, adds a line and confirms it inline', async () => {
     const created = await as(pm).post('/api/po/manual').send({ clientName: 'Moksh', clientGstin: 'GMK', poNumber: 'M-100' })
     expect(created.status).toBe(200)
     const id = created.body._id
@@ -36,20 +36,9 @@ describe('PO manual entry + editable table', () => {
     const map = await ClientSkuMapping.findOne({ orgId: ORG, clientSku: 'ATTA-1KG' }).lean() as any
     expect(map.status).toBe('confirmed')
 
-    // set a date, then Create
-    await as(pm).patch(`/api/po/${id}`).send({ dispatchTargetDate: '2026-08-20' })
-    const res = await as(pm).post(`/api/po/${id}/create`)
-    expect(res.status).toBe(200)
-    expect(res.body.created).toBe(1)
-    expect(await ProductionJob.countDocuments({ orgId: ORG, clientSku: 'ATTA-1KG' })).toBe(1)
-  })
-
-  it('refuses to Create an empty draft (no_lines)', async () => {
-    const created = await as(pm).post('/api/po/manual').send({ clientName: 'Empty' })
-    await as(pm).patch(`/api/po/${created.body._id}`).send({ dispatchTargetDate: '2026-08-20' })
-    const res = await as(pm).post(`/api/po/${created.body._id}/create`)
-    expect(res.status).toBe(400)
-    expect(res.body.error).toBe('no_lines')
+    // No Create step: jobs are no longer built (2026-10-18), and the route is gone.
+    expect((await as(pm).post(`/api/po/${id}/create`)).status).toBe(404)
+    expect(await ProductionJob.countDocuments({ orgId: ORG, clientSku: 'ATTA-1KG' })).toBe(0)
   })
 
   it('removes a line', async () => {

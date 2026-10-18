@@ -5,8 +5,8 @@ import { sendResendEmail, resolvePoRecipients, esc } from './email'
 
 // Settles buffered inbound-email PO runs whose grouping window (bufferUntil) has closed. Jobs are NOT
 // created any more (decided 2026-10-15: production jobs are no longer used — dispatch, invoicing, demand
-// reports and the Task Planner all read `review` Sales Orders directly). A manager can still Create jobs by
-// hand from the draft. The window itself stays: it still groups same-client, same-day POs into ONE run.
+// reports and the Task Planner all read `review` Sales Orders directly; the manual Create was removed 2026-10-18).
+// The window itself stays: it still groups same-client, same-day POs into ONE run.
 // The outcome is ALWAYS reported by email, so a PO never arrives silently:
 //   • all SKUs confirmed + a delivery date  → `review` → "PO received" email (check the date)
 //   • a line rides an unconfirmed (LLM) SKU → `review` → "confirm these SKUs" email

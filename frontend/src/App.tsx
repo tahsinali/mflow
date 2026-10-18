@@ -10,7 +10,6 @@ import ProductConfigPage from './config/ProductConfigPage'
 import SystemAdminPage from './admin/SystemAdminPage'
 import StockView from './stock/StockView'
 import StockAlertsPage from './stock/StockAlertsPage'
-import CreateJobPage from './jobs/CreateJobPage'
 import JobsPage from './jobs/JobsPage'
 import SkuCatalogPage from './catalog/SkuCatalogPage'
 import PoUploadPage from './po/PoUploadPage'
@@ -139,7 +138,6 @@ export default function App() {
             <Route path="/stock" element={<StockView />} />
             <Route path="/stock-alerts" element={<StockAlertsPage />} />
             <Route path="/jobs" element={<JobsPage />} />
-            <Route path="/jobs/new" element={<CreateJobPage />} />
             <Route path="/jobs/held" element={<HeldJobsPage />} />
             <Route path="/jobs/makeup" element={<MakeupJobsPage />} />
             <Route path="/finished-goods/config" element={<SkuCatalogPage />} />

@@ -255,34 +255,13 @@ describe('applyPoRevision — live run', () => {
     expect((await Task.findById(done._id).lean() as any).expectedMinutes).toBe(99)
   })
 
-  it('spawns a job for a SKU the revision ADDS, once its mapping is confirmed', async () => {
+  it('never builds a job for a SKU the revision ADDS — the order line is updated, that is all (jobs retired 2026-10-18)', async () => {
     await confirmSku('ATTA-1KG'); await confirmSku('ATTA-5KG', 'Sharbati Atta 5kg')
     const { draft } = await seedCreatedRun()
     const r = await applyPoRevision(ORG, draft, revisedPo([line('ATTA-1KG', 216), line('ATTA-5KG', 40, 240, 'Sharbati Atta 5kg')]), 'inbound-email')
-
-    expect(r.ok && r.jobsCreated).toBe(1)
-    const spawned = await ProductionJob.findOne({ orgId: ORG, clientSku: 'ATTA-5KG' }).lean() as any
-    expect(spawned.targetUnits).toBe(40)
-    expect(await Task.countDocuments({ orgId: ORG, jobId: spawned._id })).toBeGreaterThan(0)   // real task graph
-    const saved = await PoDraft.findById(draft._id).lean() as any
-    expect(String(saved.lines.find((l: any) => l.clientSku === 'ATTA-5KG').jobId)).toBe(String(spawned._id))
-  })
-
-  it('HOLDS an added SKU whose mapping is still unconfirmed (never builds a job on a guess)', async () => {
-    await confirmSku('ATTA-1KG')
-    await ClientSkuMapping.create({
-      orgId: ORG, clientGstin: GST, clientSku: 'ATTA-5KG', productLabel: 'Sharbati Atta 5kg',
-      grainVariety: 'sharbati', packSizeGrams: 5000, status: 'pending',
-    })
-    const { draft } = await seedCreatedRun()
-    const r = await applyPoRevision(ORG, draft, revisedPo([line('ATTA-1KG', 216), line('ATTA-5KG', 40, 240, 'Sharbati Atta 5kg')]), 'inbound-email')
-
     expect(r.ok && r.jobsCreated).toBe(0)
-    expect(r.ok && r.held).toMatchObject([{ clientSku: 'ATTA-5KG', reason: 'unconfirmed_sku' }])
     expect(await ProductionJob.countDocuments({ orgId: ORG, clientSku: 'ATTA-5KG' })).toBe(0)
-    // the order itself still records what the client now wants
-    expect((await PoDraft.findById(draft._id).lean() as any).lines).toHaveLength(2)
-    expect(await SystemFlag.countDocuments({ orgId: ORG, type: 'po_revision_held' })).toBe(1)
+    expect((await PoDraft.findById(draft._id).lean() as any).lines.find((l: any) => l.clientSku === 'ATTA-5KG').qty).toBe(40)
   })
 
   it('cancels the job for a SKU the revision DROPS', async () => {

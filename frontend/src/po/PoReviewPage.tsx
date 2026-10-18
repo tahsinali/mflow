@@ -187,39 +187,11 @@ export default function PoReviewPage() {
   const doMerge = async () => {
     if (!mergePick.size) return
     setBusy(true); setErr(null)
-    try { await apiPost(`/po/${id}/merge`, { sourceIds: [...mergePick] }); setMergeOpen(false); setMergeBlock(false); await load() }
+    try { await apiPost(`/po/${id}/merge`, { sourceIds: [...mergePick] }); setMergeOpen(false); await load() }
     catch (e) {
       let body: { error?: string } = {}; try { body = JSON.parse((e as Error).message) } catch { /* */ }
       setErr(body.error === 'mixed_client' ? 'Those POs are for a different client — only same-client POs can be merged.' : "Couldn't merge — check the backend connection.")
     } finally { setBusy(false) }
-  }
-
-  const [mergeBlock, setMergeBlock] = useState(false)   // true when the server just refused Create because an open same-client/same-day sibling exists
-  const create = async (force = false) => {
-    if (!d) return
-    if (!force && !confirm(`Create ${d.lines.length} production job(s) for Sales Order ${d.poNumber}?\nScheduling runs backward from the dispatch target date.`)) return
-    setBusy(true); setErr(null); if (!force) setMergeBlock(false)
-    try {
-      const r = await apiPost<{ created: number }>(`/po/${id}/create`, force ? { skipMergeCheck: true } : undefined)
-      alert(`Created ${r.created} jobs.`); nav('/po')
-    }
-    catch (e) {
-      // Surface the server-side gates: unconfirmed (LLM-guessed) SKUs, or an open same-client/same-day
-      // sibling that likely belongs in the same run (the auto-group at ingestion only catches this when
-      // both POs parse cleanly at the same time — a manually-completed review draft skips that entirely).
-      let parsed: { error?: string; skus?: { clientSku: string; productLabel?: string }[]; siblings?: { draftId: string; poNumber?: string; status: string }[] } = {}
-      try { parsed = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
-      if (parsed.error === 'unconfirmed_skus') {
-        setErr(`${parsed.skus?.length ?? 0} new SKU(s) need confirming first: ${(parsed.skus ?? []).map(s => s.productLabel || s.clientSku).join(', ')}. Review each and tap "Save line + confirm SKU".`)
-        await load()
-      } else if (parsed.error === 'mergeable_sibling') {
-        const list = (parsed.siblings ?? []).map(s => s.poNumber || '(no PO#)').join(', ')
-        setErr(`Another open Sales Order from this client has the SAME delivery day (${list}) — likely meant to be produced together. Merge it in below, or tap "Create anyway" to keep them separate.`)
-        setMergeBlock(true)
-        await openMerge()
-      } else setErr("Couldn't create jobs — check the dispatch date is set and the backend is reachable.")
-    }
-    finally { setBusy(false) }
   }
 
   // Delete the PO (any state) and any jobs it created. The backend blocks (409) if a task is already
@@ -249,7 +221,6 @@ export default function PoReviewPage() {
   const buffering = d.status === 'buffering'
   const multiPo = (d.sourcePos?.length ?? 0) > 1   // structural line edits (qty/SKU/add/remove) are disabled
   const unconfirmed = d.lines.filter(isPending)
-  const canCreate = !!d.dispatchTargetDate && unconfirmed.length === 0   // expiry is optional (matches the server gate)
   const missingMrp = d.lines.filter(l => l.skuMrp == null).length
 
   return (
@@ -267,7 +238,7 @@ export default function PoReviewPage() {
         <div className="bg-accent-soft border border-accent rounded-lg px-3 py-2 text-xs text-accent">
           <span className="font-semibold">Grouping window open</span> — more POs from this client for the same delivery day
           will join this run{d.bufferUntil ? ` until ${new Date(d.bufferUntil).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}` : ''},
-          then jobs are created automatically. Use <b>Create</b> below to skip the wait.
+          then it moves to review on its own.
         </div>
       )}
 
@@ -484,23 +455,13 @@ export default function PoReviewPage() {
       {err && <p className="text-xs text-bad">{err}</p>}
       <div className="space-y-2">
         {!created && !readOnly && (
-          <>
-            <button onClick={() => create()} disabled={busy || !canCreate}
-              className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
-              {busy ? 'Working…' : `Create Sales Order + ${d.lines.length} job${d.lines.length === 1 ? '' : 's'}`}</button>
-            {mergeBlock && (
-              <button onClick={() => create(true)} disabled={busy || !canCreate}
-                className="w-full text-xs text-ink-soft underline disabled:opacity-50">
-                Create anyway — keep separate from {mergeable.length === 1 ? 'that Sales Order' : 'those Sales Orders'}
-              </button>
-            )}
-            {unconfirmed.length > 0
-              ? <p className="text-[10px] text-warn text-center">{unconfirmed.length} new SKU(s) need confirming before jobs can be created — review the amber lines above.</p>
-              : d.lines.length === 0
-                ? <p className="text-[10px] text-warn text-center">Add at least one line before creating jobs.</p>
-                : !canCreate && <p className="text-[10px] text-warn text-center">Set the dispatch target date above before creating jobs.</p>}
-            {canCreate && !d.poExpiryDate && <p className="text-[10px] text-ink-faint text-center">Tip: set a Sales Order expiry too (optional) — it marks the order EXPIRED once the date passes. It never closes it.</p>}
-          </>
+          // No Create step (Tahsin 2026-10-18): production jobs are no longer made. The order is live as it stands —
+          // demand, the Task Planner, the Dispatcher and invoicing all read it from here.
+          <div className="text-[11px] text-ink-soft text-center space-y-0.5">
+            <p>This Sales Order is live — it counts in demand, the Task Planner and the Dispatcher. Nothing to create.</p>
+            {unconfirmed.length > 0 && <p className="text-warn">{unconfirmed.length} new SKU(s) need confirming — review the amber lines above so they plan under the right product.</p>}
+            {!d.dispatchTargetDate && <p className="text-warn">Set the dispatch target date above — an undated order is left out of the plan.</p>}
+          </div>
         )}
         {!readOnly && (
           <button onClick={del} disabled={busy}
