@@ -67,9 +67,18 @@ column and there are no item lines; the other tabs are printed invoices. Compari
      then commit.
    - Rows from imported invoices show a "from sheet" tag and "dispatch not in MFlow".
 
+## Upload GRN on every invoice row (user, 2026-10-18: "I will be doing the GRN upload for all")
+
+- **Upload GRN** shows on every awaiting row, whether it's an MFlow dispatch or an imported invoice.
+- `/billing/attach-grn` takes `importedInvoiceIds` instead of `challanIds`. A GrnDocument gains
+  `importedInvoiceIds`, which the register joins on whatever number the GRN prints. Same warn-and-confirm
+  checks; invoice numbers are compared loosely within the client.
+- Sheet invoices file billing-only: no GrnReceipt, since their POs predate MFlow dispatches.
+- **Add GRN file** shows on rows whose GRN came by email (no viewable copy). Uploading the same GRN (same file
+  or same GRN number) attaches the file to the existing record, so there's no duplicate.
+
 ## Not in scope
 
-- Upload GRN on an imported-invoice row (the button stays dispatch-only).
 - Item-level short/excess for imported invoices (the summary has no lines).
 - Rows before 2026-09-01.
 

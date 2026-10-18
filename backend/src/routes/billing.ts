@@ -5,7 +5,8 @@ import GrnReceipt from '../models/GrnReceipt'
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import GrnDocument from '../models/GrnDocument'
 import GrnParseCache from '../models/GrnParseCache'
-import { normGrnDate, invoiceNoKeys } from '../services/grnParse'
+import ImportedInvoice from '../models/ImportedInvoice'
+import { normGrnDate, looseInvoiceKey } from '../services/grnParse'
 import { fileGrnDocument, normGstin, parsedFromCache } from '../services/grnDocument'
 import { commitGrn } from '../services/grnReceipt'
 import { resolvePoForClient, poNumbersMatch } from '../services/grnMatch'
@@ -115,32 +116,49 @@ router.post('/grn-attribution', requireAuth, async (req, res) => {
   }
 })
 
-// "Upload GRN" on an awaiting invoice row (spec 2026-10-18-b2b-billing-upload-grn-flat-rows.md). The file was
-// parsed by POST /grn/resolve (cached by fileHash); this attaches it to the row's dispatch(es). Body:
-//   { fileHash, challanIds: [the row's dispatches], confirm?: true, pinMode?: 'move' | 'add' }
-// Without `confirm`, a GRN that prints a different PO / invoice / client than the row answers needsConfirm with
-// the differences and writes nothing — the person decides (warn, allow). A GRN already in MFlow (same file or
-// same GRN number) is not refused: it gets attached. If it's already attached elsewhere, `pinMode` must say
-// whether to move it here or attach it to both.
+// "Upload GRN" on an invoice row (specs 2026-10-18-b2b-billing-upload-grn-flat-rows.md, …-imported-invoices-from-sheet.md).
+// The file was parsed by POST /grn/resolve (cached by fileHash); this attaches it to the row's invoice — its MFlow
+// dispatch(es) OR its imported (sheet) invoice(s), exactly one of:
+//   { fileHash, challanIds | importedInvoiceIds, confirm?: true, pinMode?: 'move' | 'add' }
+// Without `confirm`, a GRN that prints a different PO / invoice / client than the row answers needsConfirm with the
+// differences and writes nothing — the person decides (warn, allow). A GRN already in MFlow (same file or same GRN
+// number) is not refused: it gets attached, and gains the uploaded file if it had none (GRNs filed from email carry no
+// viewable copy). If it's already attached elsewhere, `pinMode` must say whether to move it here or attach it to both.
 router.post('/attach-grn', requireAuth, async (req, res) => {
   if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const b = req.body ?? {}
   const fileHash = typeof b.fileHash === 'string' && /^[a-f0-9]{16,128}$/i.test(b.fileHash) ? b.fileHash : ''
-  const challanIds = Array.isArray(b.challanIds) ? [...new Set(b.challanIds as unknown[])] : []
+  const idList = (v: unknown) => Array.isArray(v) ? [...new Set(v as unknown[])] : []
+  const challanIds = idList(b.challanIds), importIds = idList(b.importedInvoiceIds)
   const confirm = b.confirm === true
   const pinMode: 'move' | 'add' | null = b.pinMode === 'move' || b.pinMode === 'add' ? b.pinMode : null
-  if (!fileHash || !challanIds.length || challanIds.length > 20 || !challanIds.every(isId)) return res.status(400).json({ error: 'bad_request' })
+  const targetIds = challanIds.length ? challanIds : importIds
+  if (!fileHash || (challanIds.length > 0) === (importIds.length > 0) || targetIds.length > 20 || !targetIds.every(isId)) return res.status(400).json({ error: 'bad_request' })
+  const kind: 'challan' | 'imported' = challanIds.length ? 'challan' : 'imported'
   try {
-    const chs = await Challan.find({ orgId, _id: { $in: challanIds }, status: { $in: DISPATCHED_STATUSES } })
-      .select('clientGstin clientName poNumbers externalInvoiceNo').lean() as any[]
-    if (chs.length !== challanIds.length) return res.status(400).json({ error: 'challan_not_found' })
-    const gstin: string = chs[0].clientGstin
-    if (chs.some(c => c.clientGstin !== gstin)) return res.status(400).json({ error: 'mixed_clients' })
+    // The row: what the GRN is compared with and attached to.
+    let gstin: string, clientName: string | null, rowPos: string[], rowInvoiceNos: string[]
+    if (kind === 'challan') {
+      const chs = await Challan.find({ orgId, _id: { $in: challanIds }, status: { $in: DISPATCHED_STATUSES } })
+        .select('clientGstin clientName poNumbers externalInvoiceNo').lean() as any[]
+      if (chs.length !== challanIds.length) return res.status(400).json({ error: 'challan_not_found' })
+      gstin = chs[0].clientGstin; clientName = chs[0].clientName ?? null
+      if (chs.some(c => c.clientGstin !== gstin)) return res.status(400).json({ error: 'mixed_clients' })
+      rowPos = [...new Set<string>(chs.flatMap(c => c.poNumbers ?? []))]
+      rowInvoiceNos = chs.map(c => c.externalInvoiceNo).filter(Boolean)
+    } else {
+      const imps = await ImportedInvoice.find({ orgId, _id: { $in: importIds } }).select('clientGstin clientName poNumber invoiceNo').lean() as any[]
+      if (imps.length !== importIds.length) return res.status(400).json({ error: 'invoice_not_found' })
+      gstin = imps[0].clientGstin; clientName = imps[0].clientName ?? null
+      if (imps.some(i => i.clientGstin !== gstin)) return res.status(400).json({ error: 'mixed_clients' })
+      rowPos = [...new Set<string>(imps.map(i => i.poNumber).filter(Boolean))]
+      rowInvoiceNos = imps.map(i => i.invoiceNo)
+    }
 
     const cached = await GrnParseCache.findOne({ orgId, fileHash }).lean() as any
     const parsed = cached ? parsedFromCache(cached) : null
-    const docSel = '_id challanIds grnNumber parsedPoNumber clientGstin lines.invoiceNo'
+    const docSel = '_id challanIds importedInvoiceIds fileUrl grnNumber parsedPoNumber clientGstin lines.invoiceNo'
     let existing = await GrnDocument.findOne({ orgId, fileHash }).select(docSel).lean() as any
     const grnNumber = parsed?.grnNumber?.trim() || null
     if (!existing && grnNumber) {
@@ -149,26 +167,34 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
     }
     if (!existing && !parsed) return res.status(410).json({ error: 'parse_expired' })
 
-    // What the GRN prints vs the row.
+    // What the GRN prints vs the row. Invoice numbers compare loosely (MS1233 ≡ MS001233 ≡ MS1233_F) — same client.
     const printedPo: string | null = parsed?.poNumber ?? existing?.parsedPoNumber ?? null
     const printedInv = [...new Set<string>(parsed
       ? [...(parsed.invoiceNos ?? []), ...(parsed.lines ?? []).map((l: any) => l.invoiceNo)].filter(Boolean)
       : (existing.lines ?? []).map((l: any) => l.invoiceNo).filter(Boolean))]
     const printedGstin = normGstin(parsed?.client?.gstin) ?? existing?.clientGstin ?? null
-    const rowPos: string[] = [...new Set<string>(chs.flatMap(c => c.poNumbers ?? []))]
-    const rowKeys = new Set(chs.flatMap(c => [...invoiceNoKeys(c.externalInvoiceNo)]))
-    const rowInvoiceNos = chs.map(c => c.externalInvoiceNo).filter(Boolean)
+    const looseSet = (ns: string[]) => new Set(ns.flatMap(n => [n, ...String(n).split(/[\s,;|&]+/)]).map(looseInvoiceKey).filter(k => /\d/.test(k)))
+    const rowKeys = looseSet(rowInvoiceNos)
+    const poOk = (p: string) => rowPos.some(r => poNumbersMatch(r, p) || poNumbersMatch(r.replace(/^PO-?/i, ''), p.replace(/^PO-?/i, '')))
     const warnings: string[] = []
-    if (printedPo && rowPos.length && !rowPos.some(p => poNumbersMatch(p, printedPo))) warnings.push('po_mismatch')
-    if (printedInv.length && rowKeys.size && !printedInv.some(n => [...invoiceNoKeys(n)].some(k => rowKeys.has(k)))) warnings.push('invoice_mismatch')
+    if (printedPo && rowPos.length && !poOk(printedPo)) warnings.push('po_mismatch')
+    if (printedInv.length && rowKeys.size && ![...looseSet(printedInv)].some(k => rowKeys.has(k))) warnings.push('invoice_mismatch')
     if (printedGstin && printedGstin !== gstin) warnings.push('client_mismatch')
-    const ids = new Set(challanIds.map(String))
-    const elsewhere = ((existing?.challanIds ?? []) as any[]).map(String).filter(id => !ids.has(id))
+
+    const ids = new Set(targetIds.map(String))
+    const pinnedChallans = ((existing?.challanIds ?? []) as any[]).map(String)
+    const pinnedImports = ((existing?.importedInvoiceIds ?? []) as any[]).map(String)
+    const elsewhereC = pinnedChallans.filter(id => kind !== 'challan' || !ids.has(id))
+    const elsewhereI = pinnedImports.filter(id => kind !== 'imported' || !ids.has(id))
     let attachedTo: string[] = []
-    if (elsewhere.length) {
-      attachedTo = ((await Challan.find({ orgId, _id: { $in: elsewhere } }).select('externalInvoiceNo').lean()) as any[]).map(c => c.externalInvoiceNo || 'a dispatch with no invoice no.')
+    if (elsewhereC.length || elsewhereI.length) {
+      attachedTo = [
+        ...((await Challan.find({ orgId, _id: { $in: elsewhereC } }).select('externalInvoiceNo').lean()) as any[]).map(c => c.externalInvoiceNo || 'a dispatch with no invoice no.'),
+        ...((await ImportedInvoice.find({ orgId, _id: { $in: elsewhereI } }).select('invoiceNo').lean()) as any[]).map(i => i.invoiceNo),
+      ]
     }
-    if ((warnings.length && !confirm) || (elsewhere.length && !pinMode)) {
+    const elsewhere = elsewhereC.length + elsewhereI.length > 0
+    if ((warnings.length && !confirm) || (elsewhere && !pinMode)) {
       return res.json({
         needsConfirm: true, warnings, attachedTo,
         printed: { poNumber: printedPo, invoiceNos: printedInv, grnNumber: grnNumber ?? existing?.grnNumber ?? null, gstin: printedGstin },
@@ -177,9 +203,10 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
       })
     }
 
-    // The PO to file under: the row's PO the GRN names, else the row's first PO — if MFlow knows it.
+    // A dispatch row's PO: the one the GRN names, else the row's first — if MFlow knows it. Sheet invoices predate
+    // MFlow's POs/dispatches, so they file billing-only.
     const rowPo = (printedPo && rowPos.find(p => poNumbersMatch(p, printedPo))) || rowPos[0] || null
-    const po = rowPo ? await resolvePoForClient(orgId, gstin, rowPo) : null
+    const po = kind === 'challan' && rowPo ? await resolvePoForClient(orgId, gstin, rowPo) : null
 
     let docId: string
     if (existing) docId = String(existing._id)
@@ -187,7 +214,7 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
       const r = await fileGrnDocument({
         orgId, parsed: parsed!, fileHash, fileUrl: cached.fileUrl ?? null, source: 'upload',
         uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
-        poNumber: po, fallbackGstin: gstin, fallbackClientName: chs[0].clientName ?? null,
+        poNumber: po, fallbackGstin: gstin, fallbackClientName: clientName,
       })
       if (r.ok) docId = r.id
       else if (r.error === 'duplicate') {
@@ -196,13 +223,19 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
         docId = String(d._id)
       } else return res.status(400).json({ error: r.error })
     }
-    const pins = pinMode === 'add' ? [...new Set([...elsewhere, ...ids])] : [...ids]
-    await GrnDocument.updateOne({ _id: docId, orgId }, { $set: { challanIds: pins.map(id => new mongoose.Types.ObjectId(id)) } })
+    const oid = (xs: string[]) => xs.map(id => new mongoose.Types.ObjectId(id))
+    const set: Record<string, unknown> = pinMode === 'add'
+      ? kind === 'challan' ? { challanIds: oid([...new Set([...pinnedChallans, ...ids])]) } : { importedInvoiceIds: oid([...new Set([...pinnedImports, ...ids])]) }
+      : { challanIds: kind === 'challan' ? oid([...ids]) : [], importedInvoiceIds: kind === 'imported' ? oid([...ids]) : [] }
+    const fileAdded = !!existing && !existing.fileUrl && !!cached?.fileUrl
+    if (fileAdded) set.fileUrl = cached.fileUrl
+    await GrnDocument.updateOne({ _id: docId, orgId }, { $set: set })
+    const pins = pinMode === 'add' && kind === 'challan' ? [...new Set([...pinnedChallans, ...ids])] : [...ids]
 
-    // Reconciliation side (GrnReceipt) — best effort: billing is already right. Commit a new upload against a
-    // known PO, then pin the receipt's upload to the same dispatches so the Dispatcher's view agrees.
+    // Reconciliation side (GrnReceipt) — dispatch rows only, best effort: billing is already right. Commit a new upload
+    // against a known PO, then pin the receipt's upload to the same dispatches so the Dispatcher's view agrees.
     let reconciled: 'committed' | 'pinned' | 'billing_only' = 'billing_only'
-    try {
+    if (kind === 'challan') try {
       let receipt = await GrnReceipt.findOne({ orgId, 'grns.fileHash': fileHash })
       if (!receipt && po && cached) {
         const r = await commitGrn(orgId, po, gstin, {
@@ -228,7 +261,7 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
     } catch (e) { console.error('[billing attach-grn receipt]', e) }
     await resolveMismatchFlags(orgId, fileHash, res.locals.uid)
     if (cached) await GrnParseCache.deleteOne({ orgId, fileHash })
-    res.json({ ok: true, alreadyInMflow: !!existing, reconciled })
+    res.json({ ok: true, alreadyInMflow: !!existing, fileAdded, reconciled })
   } catch (err) {
     console.error('[billing attach-grn]', err)
     res.status(500).json({ error: 'attach_failed' })

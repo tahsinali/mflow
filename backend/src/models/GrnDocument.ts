@@ -39,6 +39,8 @@ const GrnDocumentSchema = new Schema({
   // Dispatches a human attached this GRN to from a B2B Billing row ("Upload GRN" on an awaiting invoice). The
   // register joins on it whatever invoice number the GRN prints — or none (Hyperpure's Excel GRN).
   challanIds: { type: [Schema.Types.ObjectId], default: [] },
+  // …or the invoice(s) made outside MFlow (ImportedInvoice, the old sheet) it was attached to the same way.
+  importedInvoiceIds: { type: [Schema.Types.ObjectId], default: [] },
   isTest: { type: Boolean, default: false },
 }, { timestamps: true })
 
@@ -48,5 +50,6 @@ GrnDocumentSchema.index({ orgId: 1, 'lines.invoiceDate': 1 })
 GrnDocumentSchema.index({ orgId: 1, grnDate: 1 })
 GrnDocumentSchema.index({ orgId: 1, 'lines.invoiceKey': 1 })
 GrnDocumentSchema.index({ orgId: 1, challanIds: 1 })
+GrnDocumentSchema.index({ orgId: 1, importedInvoiceIds: 1 })
 
 export default model('GrnDocument', GrnDocumentSchema)

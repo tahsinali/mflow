@@ -417,10 +417,13 @@ export default function B2bBillingPage() {
                   {r.unpricedLines > 0 && <span className="ml-1.5 text-[10px] font-bold text-warn" title="Lines with no rate on the GRN or the PO — counted as ₹0">{r.unpricedLines} unpriced</span>}
                   {r.pin && <button type="button" onClick={() => setOpenPin(p => p === r.rowId ? null : r.rowId)} className="ml-1.5 text-[11px] text-accent hover:underline">match dispatch</button>}
                   {!r.dispatchInMflow && r.importedInvoiceIds.length > 0 && <span className="ml-1.5 text-[10px] text-ink-faint" title="The goods shipped (there is an invoice, and a GRN if received) but MFlow has no dispatch record for it">dispatch not in MFlow</span>}
-                  {r.status === 'awaiting' && r.challanIds.length > 0 && (
-                    <button type="button" onClick={() => setOpenUpload(p => p === r.rowId ? null : r.rowId)}
-                      className="ml-1.5 text-[11px] font-semibold text-accent hover:underline" title="The client's GRN didn't arrive by email? Upload it here and it's attached to this invoice">Upload GRN</button>
-                  )}
+                  {(r.challanIds.length > 0 || r.importedInvoiceIds.length > 0) && (r.status === 'awaiting'
+                    ? <button type="button" onClick={() => setOpenUpload(p => p === r.rowId ? null : r.rowId)}
+                        className="ml-1.5 text-[11px] font-semibold text-accent hover:underline" title="The client's GRN didn't arrive by email? Upload it here and it's attached to this invoice">Upload GRN</button>
+                    : r.grnDocs.length > 0 && r.grnDocs.every(g => !g.fileUrl) && (
+                      <button type="button" onClick={() => setOpenUpload(p => p === r.rowId ? null : r.rowId)}
+                        className="ml-1.5 text-[11px] text-accent hover:underline" title="This GRN came by email, so MFlow has no copy to open. Upload the file and it's kept with this invoice">Add GRN file</button>
+                    ))}
                 </td>
               </tr>
               {r.pin && openPin === r.rowId && (
@@ -607,6 +610,7 @@ const ATTACH_ERRORS: Record<string, string> = {
   parse_expired: 'The upload expired. Pick the file again.',
   no_lines: 'No item lines could be read from that GRN.',
   challan_not_found: 'This dispatch is no longer dispatched. Refresh the page.',
+  invoice_not_found: 'This invoice is no longer in MFlow. Refresh the page.',
 }
 const errCode = (e: unknown) => { try { return JSON.parse((e as Error).message).error as string } catch { return '' } }
 
@@ -621,11 +625,11 @@ function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void
   const [pinMode, setPinMode] = useState<'move' | 'add' | ''>('')
 
   const attach = async (p: Parsed, opts: { confirm?: boolean; pinMode?: 'move' | 'add' } = {}) => {
-    const r = await apiPost<{ ok?: boolean; needsConfirm?: boolean; alreadyInMflow?: boolean } & Partial<NeedsConfirm>>('/billing/attach-grn', {
-      fileHash: p.fileHash, challanIds: row.challanIds, ...(opts.confirm ? { confirm: true } : {}), ...(opts.pinMode ? { pinMode: opts.pinMode } : {}),
+    const r = await apiPost<{ ok?: boolean; needsConfirm?: boolean; alreadyInMflow?: boolean; fileAdded?: boolean } & Partial<NeedsConfirm>>('/billing/attach-grn', {
+      fileHash: p.fileHash, ...(row.challanIds.length ? { challanIds: row.challanIds } : { importedInvoiceIds: row.importedInvoiceIds }), ...(opts.confirm ? { confirm: true } : {}), ...(opts.pinMode ? { pinMode: opts.pinMode } : {}),
     })
     if (r.needsConfirm) { setCheck(r as NeedsConfirm); return }
-    if (r.alreadyInMflow) window.alert('This GRN was already in MFlow. It is now attached to this invoice.')
+    if (r.alreadyInMflow) window.alert(r.fileAdded ? 'This GRN was already in MFlow (from email). Its file is now kept with this invoice.' : 'This GRN was already in MFlow. It is now attached to this invoice.')
     onDone()
   }
 

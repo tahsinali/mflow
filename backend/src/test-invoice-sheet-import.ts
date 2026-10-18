@@ -7,6 +7,8 @@ import Challan from './models/Challan'
 import Invoice from './models/Invoice'
 import ClientTerms from './models/ClientTerms'
 import ImportedInvoice from './models/ImportedInvoice'
+import GrnDocument from './models/GrnDocument'
+import GrnParseCache from './models/GrnParseCache'
 import AccountEntry from './models/AccountEntry'
 import { fileGrnDocument } from './services/grnDocument'
 import { normalizeParsedGrn, looseInvoiceKey } from './services/grnParse'
@@ -148,6 +150,45 @@ describe('POST /api/billing/invoice-import', () => {
     const ar = (await as(pm(o)).get('/api/accounts/receivables')).body.entries.find((e: any) => e.source.ref === 'MS1190')
     expect(ar?.dispatch).toMatchObject({ invoiceNo: 'MS1190', poNumbers: ['PO-185818'], dispatchDateAssumed: false })
     expect(ar?.dispatch.dispatchedAt.slice(0, 10)).toBe('2026-10-06')   // IST midnight of 07 Oct, in UTC
+  })
+
+  test('Upload GRN on a sheet invoice row: warns on a different number, attaches on confirm; fills in a missing file', async () => {
+    const o = await setup()
+    await challan(o, FC, 'PO-185818-FRHBLRKKH01', 'MS0999', '2026-08-01T10:00:00+05:30')
+    await as(pm(o)).post('/api/billing/invoice-import/commit').send({ dataBase64: await sheet([
+      ['MS1181', '04-10-2026', 'PO-185818', 1050], ['MS1182', '05-10-2026', 'PO-185818', 2100]]) })
+    const reg = async () => (await as(pm(o)).get(`/api/billing/register?${OCT}`)).body.rows as any[]
+    const r1 = (await reg()).find(r => r.invoiceNo === 'MS1181')
+    expect(r1).toMatchObject({ status: 'awaiting', importedInvoiceIds: [expect.any(String)], challanIds: [] })
+
+    // A GRN printing someone else's invoice number: needsConfirm, nothing written; attaches on confirm.
+    const H = 'c'.repeat(64)
+    await GrnParseCache.create({ orgId: o, fileHash: H, fileUrl: `https://x/grn%2F${o}%2Fa.pdf`, parsedPoNumber: 'PO-185818', parsedInvoiceNos: ['MS7777'],
+      parsedClient: { name: 'FirstClub', gstin: FC }, grnNumber: 'G-1', grnDate: null, createdAt: new Date(),
+      parsedLines: [{ clientSku: 'S1', receivedQty: 1, invoiceNo: 'MS7777', invoiceDate: null, unitRate: 1000, gstRate: 5 }] })
+    const first = await as(pm(o)).post('/api/billing/attach-grn').send({ fileHash: H, importedInvoiceIds: r1.importedInvoiceIds })
+    expect(first.body).toMatchObject({ needsConfirm: true, warnings: ['invoice_mismatch'], row: { invoiceNos: ['MS1181'] } })
+    expect(await GrnDocument.countDocuments({ orgId: o })).toBe(0)
+    const ok = await as(pm(o)).post('/api/billing/attach-grn').send({ fileHash: H, importedInvoiceIds: r1.importedInvoiceIds, confirm: true })
+    expect(ok.body).toMatchObject({ ok: true, alreadyInMflow: false, reconciled: 'billing_only' })
+    expect((await reg()).find(r => r.invoiceNo === 'MS1181')).toMatchObject({ status: 'received', grnValue: 1050, grnDocs: [expect.objectContaining({ fileUrl: expect.stringContaining('a.pdf') })] })
+
+    // A GRN that came by email (no viewable file) on MS1182: uploading the same GRN number adds the file.
+    await fileGrnDocument({ orgId: o, parsed: normalizeParsedGrn({ client: { name: 'x', gstin: FC }, grnNumber: 'G-2', lines: [{ clientSku: 'S1', receivedQty: 2, invoiceNo: 'MS1182', invoiceDate: '05/10/2026', unitRate: 1000, gstRate: 5 }] }),
+      fileHash: 'd'.repeat(64), source: 'inbound_email', uploadedBy: 'inbound-email' })
+    const r2 = (await reg()).find(r => r.invoiceNo === 'MS1182')
+    expect(r2).toMatchObject({ status: 'received', grnDocs: [expect.objectContaining({ fileUrl: null })] })
+    const H2 = 'e'.repeat(64)
+    await GrnParseCache.create({ orgId: o, fileHash: H2, fileUrl: `https://x/grn%2F${o}%2Fb.pdf`, parsedPoNumber: 'PO-185818', parsedInvoiceNos: ['MS1182'],
+      parsedClient: { name: 'FirstClub', gstin: FC }, grnNumber: 'G-2', grnDate: null, createdAt: new Date(),
+      parsedLines: [{ clientSku: 'S1', receivedQty: 2, invoiceNo: 'MS1182', invoiceDate: null, unitRate: 1000, gstRate: 5 }] })
+    const add = await as(pm(o)).post('/api/billing/attach-grn').send({ fileHash: H2, importedInvoiceIds: r2.importedInvoiceIds })
+    expect(add.body).toMatchObject({ ok: true, alreadyInMflow: true, fileAdded: true })
+    expect(await GrnDocument.countDocuments({ orgId: o })).toBe(2)
+    expect((await reg()).find(r => r.invoiceNo === 'MS1182').grnDocs[0].fileUrl).toContain('b.pdf')
+
+    // Exactly one kind of target.
+    expect((await as(pm(o)).post('/api/billing/attach-grn').send({ fileHash: H2, importedInvoiceIds: r2.importedInvoiceIds, challanIds: [String(new mongoose.Types.ObjectId())] })).status).toBe(400)
   })
 
   test('a chosen client must be a known one; non plant-manager is forbidden', async () => {

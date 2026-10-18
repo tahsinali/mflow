@@ -141,16 +141,18 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   const windowIdSet = new Set(windowIds.map(String))
   const pinnedHashes = pinnedToWindow.flatMap(r => (r.grns ?? []).filter((g: any) => (g.challanIds ?? []).some((id: any) => windowIdSet.has(String(id)))).map((g: any) => g.fileHash))
 
-  const docSel = 'fileHash fileUrl uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber lines challanIds'
+  const docSel = 'fileHash fileUrl uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber lines challanIds importedInvoiceIds'
   const docs = new Map<string, any>()
   const addDocs = (xs: any[]) => { for (const d of xs) docs.set(String(d._id), d) }
   addDocs(await GrnDocument.find({ orgId, ...notTest, $or: [
     { 'lines.invoiceDate': { $gte: fromDay, $lt: toDay } },
     { grnDate: { $gte: fromDay, $lt: toDay } },
   ] }).select(docSel).lean() as any[])
-  if (windowKeys.length || pinnedHashes.length || windowIds.length) {
+  const windowImportIds = [...imports.keys()].map(id => imports.get(id)._id)
+  if (windowKeys.length || pinnedHashes.length || windowIds.length || windowImportIds.length) {
     addDocs(await GrnDocument.find({ orgId, ...notTest, $or: [
       { 'lines.invoiceKey': { $in: windowKeys } }, { fileHash: { $in: pinnedHashes } }, { challanIds: { $in: windowIds } },
+      { importedInvoiceIds: { $in: windowImportIds } },
     ] }).select(docSel).lean() as any[])
   }
 
@@ -170,11 +172,19 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   if (pinnedIds.length) {
     for (const c of await Challan.find({ orgId, ...notTest, _id: { $in: pinnedIds } }).select(challanSel).lean() as any[]) challans.set(String(c._id), c)
   }
+  // GRNs attached to a sheet invoice from its billing row.
+  const importPins = (d: any): string[] => ((d.importedInvoiceIds ?? []) as any[]).map(String)
+  const pinnedImportIds = [...new Set([...docs.values()].flatMap(importPins))].filter(id => !imports.has(id))
+  if (pinnedImportIds.length) {
+    for (const i of await ImportedInvoice.find({ orgId, ...notTest, _id: { $in: pinnedImportIds } }).select(importSel).lean() as any[]) imports.set(String(i._id), i)
+  }
 
   // ---- 3. GRN lines → groups by (client, invoice). Date: invoice date → GRN date → the dispatch the GRN is pinned
   // to (an invoice is dated the day it ships; Hyperpure's Excel GRN prints neither date). Still undated ⇒ listed
   // apart and never counted. ----------------------------------------------------------------------------------
   const pinnedDay = (d: any): string | null => {
+    const impDays = importPins(d).map(id => imports.get(id)?.invoiceDate).filter(Boolean).sort()
+    if (impDays.length) return impDays[0]
     const days = (docPins(d).length ? docPins(d) : ((uploadByHash.get(d.fileHash)?.upload.challanIds ?? []) as any[]))
       .map(id => challans.get(String(id))?.dispatchedAt).filter(Boolean).map((t: any) => istDay(t)).sort()
     return days[0] ?? null
@@ -220,7 +230,9 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     for (const n of byKey) uf.union(node, n)
     const manual = [...g.docs.values()].flatMap(docPins).filter(id => challans.has(id))
     for (const id of manual) uf.union(node, `c:${id}`)
-    if (byKey.length || manual.length) continue
+    const manualImp = [...g.docs.values()].flatMap(importPins).filter(id => imports.has(id))
+    for (const id of manualImp) uf.union(node, `m:${id}`)
+    if (byKey.length || manual.length || manualImp.length) continue
     // No invoice-number match: fall back to the GrnReceipt pin. Join a pinned placeholder-numbered dispatch, or the
     // single dispatch the GRN was pinned to (a human resolved a mismatch by picking it).
     for (const d of g.docs.values()) {
@@ -364,7 +376,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
 
   // ---- 7. Undated GRN lines (no invoice date, no GRN date) — any period; out of every total until dated ----
   // A GRN attached to a dispatch from a billing row is dated by that dispatch, so it is never "undated".
-  const undatedDocs = await GrnDocument.find({ orgId, ...notTest, grnDate: null, lines: { $elemMatch: { invoiceDate: null } }, 'challanIds.0': { $exists: false } })
+  const undatedDocs = await GrnDocument.find({ orgId, ...notTest, grnDate: null, lines: { $elemMatch: { invoiceDate: null } }, 'challanIds.0': { $exists: false }, 'importedInvoiceIds.0': { $exists: false } })
     .select('fileHash fileUrl uploadedAt clientGstin clientName grnNumber lines').lean() as any[]
   const undatedHashes = undatedDocs.map(d => d.fileHash)
   const pinnedUndated = new Set<string>(undatedHashes.length
