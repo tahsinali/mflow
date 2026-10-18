@@ -56,14 +56,18 @@ service firebase.storage {
         && (request.resource.contentType == 'application/pdf'
             || request.resource.contentType.matches('image/.*'));
     }
-    // Client GRN PDFs archived at upload, matched to a PO. PDFs (a GRN is a document); 25 MB cap.
+    // Client GRN files archived at upload, matched to a PO. PDFs, plus the Excel/CSV some clients send instead
+    // (Hyperpure/Blinkit's GRN report is an .xlsx); 25 MB cap.
     match /grn/{orgId}/{allPaths=**} {
       allow read: if request.auth != null && request.auth.token.orgId == orgId;
       allow write: if request.auth != null
         && request.auth.token.orgId == orgId
         && request.resource.size < 25 * 1024 * 1024
         && (request.resource.contentType == 'application/pdf'
-            || request.resource.contentType.matches('image/.*'));
+            || request.resource.contentType.matches('image/.*')
+            || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            || request.resource.contentType == 'application/vnd.ms-excel'
+            || request.resource.contentType == 'text/csv');
     }
     // Monthly bank statement files (PDF/CSV), uploaded by the accountant/plant_manager for
     // resolve→commit parsing. PDFs and CSVs (not photos); 25 MB cap, matching grn.
