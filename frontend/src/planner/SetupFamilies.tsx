@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { usePersisted } from './persist'
 import { apiDelete, apiPost, apiPut } from '../api/client'
 import { FILLING_LABEL, OPTIONAL_STEPS, STEP_LABEL, type Family, type Filling, type SetupResponse } from './types'
@@ -43,26 +43,8 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
       {data.guests.map(g => <option key={g} value={g}>{personName(g, names)} (not in MFlow)</option>)}
     </select>
   )
-  return (
-    <div className="flex flex-col gap-3">
-      {data.families.length > 1 && <p className="text-xs text-ink-faint">The order here is the order slots are listed in on each day of the rhythm (and the families’ colours). Use ↑ ↓ to move a family.</p>}
-      {data.families.map((f, i) => (
-        <div key={f.id} className="flex flex-wrap items-start justify-between gap-2 rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
-          <div className="min-w-0 text-sm">
-            <h3 className="font-display text-base font-bold">{f.name}</h3>
-            <p>{teamName(f.teamId)} · {FILLING_LABEL[f.filling]} · steps: {[...f.steps.map(s => STEP_LABEL[s]), 'Filling'].join(' → ')}</p>
-            <p className="text-xs text-ink-soft">{(n => `${n} product${n === 1 ? '' : 's'}`)(data.products.filter(p => p.familyId === f.id && !p.ourSku.endsWith('~roll')).length)} · orders: raw by {f.buyers.raw ? personName(f.buyers.raw, names) : 'nobody'}, packing by {f.buyers.pack ? personName(f.buyers.pack, names) : 'nobody'}{f.fillAhead != null ? ` · fills orders ${AHEAD_LABEL(f.fillAhead)}, each dispatched on its due date` : ''}</p>
-          </div>
-          <div className="flex gap-2">
-            <button type="button" className={`${btn} px-2.5`} aria-label={`Move ${f.name} up`} disabled={i === 0} onClick={() => void move(i, -1)}>↑</button>
-            <button type="button" className={`${btn} px-2.5`} aria-label={`Move ${f.name} down`} disabled={i === data.families.length - 1} onClick={() => void move(i, 1)}>↓</button>
-            <button type="button" className={btn} onClick={() => setDraft({ ...f })}>Edit</button>
-            <button type="button" className={`${btn} text-bad`} onClick={() => void remove(f)}>Remove</button>
-          </div>
-        </div>
-      ))}
-      {!draft && <button type="button" className={`${btn} self-start`} onClick={() => setDraft(blank())}>+ Add a family</button>}
-      {draft && (
+  // The family form: under the family being edited (Tahsin 2026-10-18), or at the bottom for a new one.
+  const editor = draft && (
         <form className="flex flex-col gap-3 rounded-2xl border border-accent bg-surface-solid p-3.5" onSubmit={e => { e.preventDefault(); void save() }}>
           <h3 className="font-display text-base font-bold">{draft.id ? 'Edit family' : 'New family'}</h3>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
@@ -128,7 +110,30 @@ export default function SetupFamilies({ data, run, onMachines }: { data: SetupRe
             <button type="button" className={btn} onClick={() => setDraft(null)}>Cancel</button>
           </div>
         </form>
-      )}
+  )
+  return (
+    <div className="flex flex-col gap-3">
+      {data.families.length > 1 && <p className="text-xs text-ink-faint">The order here is the order slots are listed in on each day of the rhythm (and the families’ colours). Use ↑ ↓ to move a family.</p>}
+      {data.families.map((f, i) => (
+        <Fragment key={f.id}>
+        <div className={`flex flex-wrap items-start justify-between gap-2 rounded-2xl border bg-surface p-3.5 backdrop-blur-lg ${draft?.id === f.id ? 'border-accent' : 'border-line'}`}>
+          <div className="min-w-0 text-sm">
+            <h3 className="font-display text-base font-bold">{f.name}</h3>
+            <p>{teamName(f.teamId)} · {FILLING_LABEL[f.filling]} · steps: {[...f.steps.map(s => STEP_LABEL[s]), 'Filling'].join(' → ')}</p>
+            <p className="text-xs text-ink-soft">{(n => `${n} product${n === 1 ? '' : 's'}`)(data.products.filter(p => p.familyId === f.id && !p.ourSku.endsWith('~roll')).length)} · orders: raw by {f.buyers.raw ? personName(f.buyers.raw, names) : 'nobody'}, packing by {f.buyers.pack ? personName(f.buyers.pack, names) : 'nobody'}{f.fillAhead != null ? ` · fills orders ${AHEAD_LABEL(f.fillAhead)}, each dispatched on its due date` : ''}</p>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" className={`${btn} px-2.5`} aria-label={`Move ${f.name} up`} disabled={i === 0} onClick={() => void move(i, -1)}>↑</button>
+            <button type="button" className={`${btn} px-2.5`} aria-label={`Move ${f.name} down`} disabled={i === data.families.length - 1} onClick={() => void move(i, 1)}>↓</button>
+            <button type="button" className={btn} onClick={() => setDraft(draft?.id === f.id ? null : { ...f })}>{draft?.id === f.id ? 'Close' : 'Edit'}</button>
+            <button type="button" className={`${btn} text-bad`} onClick={() => void remove(f)}>Remove</button>
+          </div>
+        </div>
+        {draft?.id === f.id && editor}
+        </Fragment>
+      ))}
+      {!draft && <button type="button" className={`${btn} self-start`} onClick={() => setDraft(blank())}>+ Add a family</button>}
+      {draft && !draft.id && editor}
       <section className="rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-base font-bold">Products</h3>
