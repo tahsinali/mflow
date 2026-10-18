@@ -29,10 +29,12 @@ export default function DemandTrend({ start }: { start: string }) {
 
 const W = 480, H = 190, L = 46, R = 16, T = 18, B = 30
 
-function niceMax(v: number) {
-  if (v <= 0) return 1
-  const p = 10 ** Math.floor(Math.log10(v)), m = v / p
-  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p
+// Round gridlines: a 1 / 2 / 5 step with up to 4 steps above 0 (10k, 20k, 30k — not 12.5k, 25k, 37.5k).
+function ticks(v: number) {
+  if (v <= 0) return [0, 1]
+  const raw = v / 4, p = 10 ** Math.floor(Math.log10(raw)), m = raw / p
+  const step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p
+  return Array.from({ length: Math.ceil(v / step) + 1 }, (_, i) => i * step)
 }
 const short = (n: number) => (n >= 1e5 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : `${Math.round(n)}`)
 
@@ -43,7 +45,8 @@ function Line({ title, weeks, value, fmt, unit, note }: {
   const card = 'rounded-2xl border border-line bg-surface-solid p-3.5'
   if (!weeks) return <div className={`${card} h-[236px] text-sm text-ink-faint`}>{title}<p className="mt-2">Loading…</p></div>
   const vals = weeks.map(value)
-  const max = niceMax(Math.max(...vals))
+  const grid = ticks(Math.max(...vals))
+  const max = grid[grid.length - 1]
   const x = (i: number) => L + (i * (W - L - R)) / Math.max(1, weeks.length - 1)
   const y = (v: number) => T + (H - T - B) * (1 - v / max)
   const firm = weeks.map((w, i) => ({ w, i })).filter(p => !p.w.partial)
@@ -64,10 +67,10 @@ function Line({ title, weeks, value, fmt, unit, note }: {
         aria-label={`${title}: ${weeks.map((w, i) => `${fmtDateMonth(w.start)} ${fmt(vals[i])}`).join(', ')}`}
         onMouseLeave={() => setHover(null)}>
         {/* recessive grid + y labels, 0 at the bottom */}
-        {[0, 0.25, 0.5, 0.75, 1].map(f => (
-          <g key={f}>
-            <line x1={L} x2={W - R} y1={y(max * f)} y2={y(max * f)} stroke="var(--color-line)" strokeWidth={1} />
-            <text x={L - 6} y={y(max * f) + 3.5} textAnchor="end" fontSize={10} fill="var(--color-ink-faint)">{short(max * f)}</text>
+        {grid.map(v => (
+          <g key={v}>
+            <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="var(--color-line)" strokeWidth={1} />
+            <text x={L - 6} y={y(v) + 3.5} textAnchor="end" fontSize={10} fill="var(--color-ink-faint)">{short(v)}</text>
           </g>
         ))}
         {weeks.map((w, i) => (
