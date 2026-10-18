@@ -1,14 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { connectDB } from './db'
-import { as, makeOrg } from './test/http'
+import { makeOrg } from './test/http'
+import { recognizeDispatchFromGrn } from './services/grnDispatchRecognition'
 import PoDraft from './models/PoDraft'
 import GrnReceipt from './models/GrnReceipt'
 import Challan from './models/Challan'
 import PoCloseout from './models/PoCloseout'
 import ProductionJob from './models/ProductionJob'
 
-const mgr = (org: string) => ({ roles: ['plant_manager'], orgId: org })
-const operator = (org: string) => ({ roles: ['supervisor'], orgId: org })
 
 async function seedForgottenDispatch(org: string, po: string, gstin = 'G1') {
   await PoDraft.create({
@@ -27,16 +26,16 @@ async function seedForgottenDispatch(org: string, po: string, gstin = 'G1') {
   })
 }
 
-describe('POST /api/challans/grn-overview/record-dispatch', () => {
+describe('recognizeDispatchFromGrn — the dispatch a GRN records', () => {
   beforeAll(async () => { await connectDB() })
 
   it('records the missing dispatch from order lines and reconciles the GRN, leaving the PO open', async () => {
     const org = await makeOrg()
     await seedForgottenDispatch(org, 'PO-A')
-    const res = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-A', clientGstin: 'G1' })
-    expect(res.status).toBe(200)
-    expect(res.body.ok).toBe(true)
-    expect(res.body.dispatchedUnits).toBe(14)
+    const res = await recognizeDispatchFromGrn(org, 'PO-A', 'G1', 'u1')
+    expect(res.ok).toBe(true)
+    expect(res.ok).toBe(true)
+    expect(res.dispatchedUnits).toBe(14)
 
     const ch = await Challan.findOne({ orgId: org, poNumbers: 'PO-A' }).lean() as any
     expect(ch).not.toBeNull()
@@ -59,10 +58,10 @@ describe('POST /api/challans/grn-overview/record-dispatch', () => {
   it('is idempotent — a second call finds nothing left to record (409)', async () => {
     const org = await makeOrg()
     await seedForgottenDispatch(org, 'PO-B')
-    expect((await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-B', clientGstin: 'G1' })).status).toBe(200)
-    const res2 = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-B', clientGstin: 'G1' })
-    expect(res2.status).toBe(409)
-    expect(res2.body.error).toBe('nothing_to_record')
+    expect((await recognizeDispatchFromGrn(org, 'PO-B', 'G1', 'u1')).ok).toBe(true)
+    const res2 = await recognizeDispatchFromGrn(org, 'PO-B', 'G1', 'u1')
+    expect(res2.ok).toBe(false)
+    expect(res2.error).toBe('nothing_to_record')
     expect(await Challan.countDocuments({ orgId: org, poNumbers: 'PO-B' })).toBe(1)   // no double challan
   })
 
@@ -71,9 +70,9 @@ describe('POST /api/challans/grn-overview/record-dispatch', () => {
     await seedForgottenDispatch(org, 'PO-E')
     // The client received only 7 of the 10 S1 and none of S2.
     await GrnReceipt.updateOne({ orgId: org, poNumber: 'PO-E' }, { $set: { 'grns.0.parsedLines': [{ clientSku: 'S1', receivedQty: 7 }] } })
-    const res = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-E', clientGstin: 'G1' })
-    expect(res.status).toBe(200)
-    expect(res.body.lines).toEqual([{ clientSku: 'S1', units: 7 }])
+    const res = await recognizeDispatchFromGrn(org, 'PO-E', 'G1', 'u1')
+    expect(res.ok).toBe(true)
+    expect(res.lines).toEqual([{ clientSku: 'S1', units: 7 }])
     const ch = await Challan.findOne({ orgId: org, poNumbers: 'PO-E' }).lean() as any
     expect(ch.lines.map((l: any) => [l.clientSku, l.dispatchedUnits, l.unitSellPrice])).toEqual([['S1', 7, 100]])
   })
@@ -82,9 +81,9 @@ describe('POST /api/challans/grn-overview/record-dispatch', () => {
     const org = await makeOrg()
     await seedForgottenDispatch(org, 'PO-F')
     await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-F', clientSku: 'S1', clientGstin: 'G1', status: 'completed', packedUnits: 10 })
-    const res = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-F', clientGstin: 'G1' })
-    expect(res.status).toBe(200)
-    expect(res.body.dispatchedUnits).toBe(14)
+    const res = await recognizeDispatchFromGrn(org, 'PO-F', 'G1', 'u1')
+    expect(res.ok).toBe(true)
+    expect(res.dispatchedUnits).toBe(14)
   })
 
   it('works on a closed PO: the PO stays closed and its close record picks up the shipment', async () => {
@@ -92,8 +91,8 @@ describe('POST /api/challans/grn-overview/record-dispatch', () => {
     await seedForgottenDispatch(org, 'PO-G')
     await PoCloseout.create({ orgId: org, poNumber: 'PO-G', clientGstin: 'G1', closeReason: 'all_dispatched', closedAt: new Date('2026-10-18'), closedBy: 'u1', closeNote: 'Bulk close',
       orderedUnits: 14, orderedValue: 1200, dispatchedUnits: 0, dispatchedValue: 0 })
-    const res = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-G', clientGstin: 'G1' })
-    expect(res.status).toBe(200)
+    const res = await recognizeDispatchFromGrn(org, 'PO-G', 'G1', 'u1')
+    expect(res.ok).toBe(true)
     const co = await PoCloseout.findOne({ orgId: org, poNumber: 'PO-G' }).lean() as any
     expect(co.dispatchedUnits).toBe(14)
     expect(co.dispatchedValue).toBeGreaterThan(0)
@@ -105,15 +104,9 @@ describe('POST /api/challans/grn-overview/record-dispatch', () => {
     const org = await makeOrg()
     await PoDraft.create({ orgId: org, poNumber: 'PO-C', clientGstin: 'G1', createdBy: 'seed', status: 'created', createdJobIds: [],
       sourcePos: [{ poNumber: 'PO-C', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 5, unitPrice: 10, gstRate: 5 }] }] })
-    const res = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-C', clientGstin: 'G1' })
-    expect(res.status).toBe(400)
-    expect(res.body.error).toBe('no_grn')
+    const res = await recognizeDispatchFromGrn(org, 'PO-C', 'G1', 'u1')
+    expect(res.ok).toBe(false)
+    expect(res.error).toBe('no_grn')
   })
 
-  it('is manager-only (403 for operators) and validates the body (400)', async () => {
-    const org = await makeOrg()
-    await seedForgottenDispatch(org, 'PO-D')
-    expect((await as(operator(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-D', clientGstin: 'G1' })).status).toBe(403)
-    expect((await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-D' })).status).toBe(400)
-  })
 })

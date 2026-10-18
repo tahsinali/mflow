@@ -151,7 +151,6 @@ export default function SalesOrderDispatcherPage() {
   const [picked, setPicked] = useState<string[]>([])
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
-  const [recording, setRecording] = useState<string | null>(null)   // "po|gstin" of the row being recognised
   const [openingPdf, setOpeningPdf] = useState<string | null>(null)   // "po|gstin" whose invoice PDF is loading
 
   // Every invoice raised on this PO as one PDF, saved straight to Downloads (a blob: tab broke
@@ -250,28 +249,6 @@ export default function SalesOrderDispatcherPage() {
       } catch { /* raw */ }
       setListErr(msg)
     } finally { setMoving(null) }
-  }
-
-  // The GRN lists more than MFlow has dispatched: record the difference, item by item, from the GRN.
-  async function recordDispatch(r: OverviewRow) {
-    if (!window.confirm(`Record the dispatch for ${r.poNumber} from its GRN? It dispatches exactly what the GRN lists beyond what's already dispatched, and books the receivable. (New GRNs do this automatically.)`)) return
-    setRecording(`${r.poNumber}|${r.clientGstin}`)
-    setListErr('')
-    try {
-      await apiPost('/challans/grn-overview/record-dispatch', { poNumber: r.poNumber, clientGstin: r.clientGstin })
-      await loadOverview()
-    } catch (e) {
-      let msg = String((e as Error).message ?? e)
-      try {
-        const j = JSON.parse(msg)
-        if (j.error === 'nothing_to_record') msg = `${r.poNumber}'s dispatches already cover everything its GRN lists${j.notOnPo?.length ? ` (not on the PO, so not dispatched: ${j.notOnPo.join(', ')})` : ''}.`
-        else if (j.error === 'busy') msg = `A dispatch for ${r.poNumber} is being recorded right now — refresh in a moment.`
-        else if (j.error === 'no_grn') msg = `${r.poNumber} has no received GRN — nothing to record a dispatch from.`
-        else if (j.error === 'no_order') msg = `${r.poNumber} has no order lines in MFlow — add the PO order first.`
-        else if (j.error) msg = j.error
-      } catch { /* raw */ }
-      setListErr(msg)
-    } finally { setRecording(null) }
   }
 
   // Delete the underlying Sales Order draft and every job/task it created — irreversible, and blocked
@@ -616,14 +593,6 @@ export default function SalesOrderDispatcherPage() {
                   </td>
                   <td className={`${td} font-display font-bold whitespace-nowrap`}>
                     {r.poNumber}
-                    {r.grnReceiptId && r.accepted.units > r.dispatched.units && (
-                      <button type="button" disabled={recording === `${r.poNumber}|${r.clientGstin}`}
-                        className="block mt-0.5 text-[11px] font-sans font-semibold text-accent hover:underline disabled:text-ink-faint"
-                        title="A GRN is in but no dispatch was recorded — record it from the PO's order lines, book the receivable, and close the PO."
-                        onClick={() => recordDispatch(r)}>
-                        {recording === `${r.poNumber}|${r.clientGstin}` ? 'recording…' : '⤵ record dispatch from GRN'}
-                      </button>
-                    )}
                     {canDelete && (
                       <button type="button" disabled={deleting === r.draftId}
                         className="block mt-0.5 text-[11px] font-sans font-semibold text-bad hover:underline disabled:text-ink-faint"

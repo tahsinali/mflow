@@ -19,7 +19,6 @@ import { buildDispatchHistory } from '../services/dispatchHistory'
 import { reReconcilePoGrn, removeGrnDoc, moveGrnDoc } from '../services/grnReceipt'
 import { lineValue } from '../services/grnReconcile'
 import { resolvePoForClient } from '../services/grnMatch'
-import { recognizeDispatchFromGrn } from '../services/grnDispatchRecognition'
 import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -309,32 +308,6 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     rows: outRows, counts, moneyAccess: money,
     clients: (allClients ?? []).filter(Boolean).sort((a, b) => a.localeCompare(b)),
   })
-})
-
-// Record a dispatch from the PO's GRN: whatever the GRN says arrived that no dispatch covers yet, item by item
-// (services/grnDispatchRecognition.ts). Open or closed PO alike. Manager-only (books revenue + AR). orgId/uid
-// from the token; nothing trusted from the body but the PO key + optional invoice number and date.
-router.post('/grn-overview/record-dispatch', requireAuth, async (req, res) => {
-  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
-  const poNumber = String(req.body?.poNumber ?? '').trim()
-  const clientGstin = String(req.body?.clientGstin ?? '').trim()
-  if (!poNumber || !clientGstin) return res.status(400).json({ error: 'bad_request' })
-  const externalInvoiceNo = typeof req.body?.externalInvoiceNo === 'string' ? req.body.externalInvoiceNo.trim() : undefined
-  let dispatchedAt: Date | undefined
-  if (req.body?.dispatchedAt != null) {
-    const d = new Date(req.body.dispatchedAt)
-    if (isNaN(d.getTime())) return res.status(400).json({ error: 'bad_dispatch_date' })
-    if (d.getTime() > Date.now() + 24 * 60 * 60 * 1000) return res.status(400).json({ error: 'future_dispatch_date' })
-    dispatchedAt = d
-  }
-  try {
-    const r = await recognizeDispatchFromGrn(res.locals.orgId, poNumber, clientGstin, res.locals.uid, { externalInvoiceNo, dispatchedAt })
-    if (!r.ok) return res.status(r.error === 'nothing_to_record' || r.error === 'busy' ? 409 : 400).json({ error: r.error, notOnPo: r.notOnPo })
-    res.json(r)
-  } catch (err) {
-    console.error('[grn record-dispatch]', err)
-    res.status(400).json({ error: 'record_dispatch_failed' })
-  }
 })
 
 // GRN detail — every ingested GRN document on a per-PO receipt, with the lines parsed off each PDF
