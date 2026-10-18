@@ -60,7 +60,7 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
           <select className={field} aria-label="Day" value={date} onChange={e => onDate(e.target.value)}>
             {options.map(d => <option key={d} value={d}>{fmtDayMonth(d)}{d === today ? ' (today)' : ''}</option>)}
           </select>
-          <button type="button" className={btnPrimary} disabled={working.length > 0 && printing === 0} onClick={() => window.print()}>Print day sheet</button>
+          <button type="button" className={btnPrimary} disabled={working.length > 0 && printing === 0} onClick={() => window.print()}>Print Task Sheet</button>
         </div>
       </div>
       {err && <p className="mt-2 text-xs text-bad">{err}</p>}

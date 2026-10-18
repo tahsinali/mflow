@@ -523,7 +523,7 @@ export default function TaskPlannerPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/task-planner/rhythm" className={btn}>Rhythm &amp; setup</Link>
-          <SegmentedControl options={[{ value: 'grid', label: 'Plan grid' }, { value: 'board', label: 'Duty roster' }, { value: 'sheet', label: 'Day sheet' }, { value: 'progress', label: 'Progress' }]} value={tab}
+          <SegmentedControl options={[{ value: 'grid', label: 'Plan grid' }, { value: 'board', label: 'Weekly roster' }, { value: 'sheet', label: 'Day sheet' }, { value: 'progress', label: 'Progress' }]} value={tab}
             onChange={v => { setTab(v); setEditing(null); setSelected(new Set()) }} />
         </div>
       </header>

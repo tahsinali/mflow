@@ -295,7 +295,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
       {printing === 'wall' && <WallChart data={data} lines={lines} who={who} groups={groups} unassigned={unassigned} capOf={capOf} hoursOf={hoursOf} />}
       <div className={`overflow-x-auto rounded-2xl border border-line bg-surface-solid print:overflow-visible print:rounded-none print:border-0 ${printing === 'wall' ? 'print:hidden' : ''}`}>
         <div className="hidden items-baseline justify-between gap-2 border-b-2 border-black pb-1.5 print:flex">
-          <h2 className="font-display text-lg font-bold">Duty roster · {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} {data.dates[6].slice(0, 4)}</h2>
+          <h2 className="font-display text-lg font-bold">Weekly roster · {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} {data.dates[6].slice(0, 4)}</h2>
           <span className="text-[11px]">Bold = place an order that day · italic = routine task · numbers are packs</span>
         </div>
         <table className="w-full min-w-[1100px] table-fixed border-separate border-spacing-0 text-[11.5px] leading-snug print:min-w-0 print:border-collapse print:text-[10px]">
