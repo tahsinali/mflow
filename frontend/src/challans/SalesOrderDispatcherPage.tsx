@@ -38,7 +38,7 @@ interface Detail { _id: string; grns: DetailGrn[] }
 
 // hint = the hover text; it states the rule grn-overview derives the status by (routes/challans.ts).
 const grnBadge: Record<GrnStatus, { tone: BadgeTone; label: string; hint: string }> = {
-  awaiting_dispatch: { tone: 'neutral', label: 'not shipped', hint: 'Nothing dispatched yet, so no GRN is expected.' },
+  awaiting_dispatch: { tone: 'neutral', label: 'no GRN', hint: 'No GRN yet, and no dispatch recorded in MFlow. (It may still have shipped outside MFlow — a GRN arriving records the dispatch.)' },
   awaiting_grn: { tone: 'warn', label: 'awaiting GRN', hint: "Dispatched, but the client's GRN hasn't come in yet." },
   discrepancy: { tone: 'bad', label: 'discrepancy', hint: "The GRN doesn't match what we dispatched: an item was received short, in excess or not at all, or the received value differs from the dispatched value by more than ₹1. Expand the row to see the GRN's lines." },
   reconciled: { tone: 'good', label: 'reconciled', hint: 'The GRN matches what we dispatched: every item received in the same quantity, and the received value within ₹1 of the dispatched value.' },
@@ -377,7 +377,10 @@ export default function SalesOrderDispatcherPage() {
   const pickedClientName = pickedRows[0]?.clientShortName || pickedRows[0]?.clientName || pickedGstin
   // Only an open PO can be dispatched — closed ones have no Dispatch button either.
   // A closed PO can still be dispatched against while it owes units (closed before its last shipment was keyed in).
-  const canDispatch = (r: OverviewRow) => r.poStatus === 'open' || r.dispatched.units < r.demand.units
+  // The Dispatch button and bulk-select are for open POs. A closed PO that still owes units can take a late shipment
+  // too, but that's rare — it gets a small link instead, so 300+ closed-short rows don't each carry a button.
+  const canDispatch = (r: OverviewRow) => r.poStatus === 'open'
+  const canDispatchLate = (r: OverviewRow) => r.poStatus === 'closed' && r.dispatched.units < r.demand.units
   const selectable = (r: OverviewRow) => canDispatch(r) && (pickedGstin == null || r.clientGstin === pickedGstin)
   const togglePick = (r: OverviewRow) => {
     const k = rowKey(r)
@@ -646,6 +649,13 @@ export default function SalesOrderDispatcherPage() {
                       <Link to={`/sales-order-dispatcher/dispatch?po=${encodeURIComponent(r.poNumber)}&gstin=${encodeURIComponent(r.clientGstin)}`}
                         className={buttonClasses('primary')}>
                         Dispatch
+                      </Link>
+                    )}
+                    {canDispatchLate(r) && (
+                      <Link to={`/sales-order-dispatcher/dispatch?po=${encodeURIComponent(r.poNumber)}&gstin=${encodeURIComponent(r.clientGstin)}`}
+                        title="This PO is closed but still owes units — record a late shipment against it."
+                        className="block text-[11px] font-semibold text-accent hover:underline whitespace-nowrap">
+                        + dispatch more
                       </Link>
                     )}
                     {/* A closed PO that shipped: its last invoice may still be correctable (no GRN yet,
