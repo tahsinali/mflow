@@ -119,7 +119,7 @@ describe('POST /api/challans/po-invoice-bulk', () => {
     expect(await Invoice.countDocuments({ orgId: org })).toBe(0)
   })
 
-  it('cancels the batch when one PO is already fully shipped — a closed PO is no excuse, the order is', async () => {
+  it('cancels the batch when one PO is already closed', async () => {
     const org = await seedOrg()
     await seedPo(org, 'CLOSED-A', 10)
     await seedPo(org, 'CLOSED-B')
@@ -127,7 +127,8 @@ describe('POST /api/challans/po-invoice-bulk', () => {
     const res = await raiseBulk(org, [{ poNumber: 'CLOSED-A', units: 1 }, { poNumber: 'CLOSED-B', units: 5 }])
 
     expect(res.status).toBe(409)
-    expect(res.body.error).toBe('exceeds_remaining')
+    expect(res.body.error).toBe('po_closed')
+    expect(res.body.poNumber).toBe('CLOSED-A')
     expect(await Invoice.countDocuments({ orgId: org })).toBe(1)       // only the first, legitimate one
   })
 

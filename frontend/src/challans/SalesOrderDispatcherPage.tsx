@@ -377,10 +377,9 @@ export default function SalesOrderDispatcherPage() {
   const pickedClientName = pickedRows[0]?.clientShortName || pickedRows[0]?.clientName || pickedGstin
   // Only an open PO can be dispatched — closed ones have no Dispatch button either.
   // A closed PO can still be dispatched against while it owes units (closed before its last shipment was keyed in).
-  // The Dispatch button and bulk-select are for open POs. A closed PO that still owes units can take a late shipment
-  // too, but that's rare — it gets a small link instead, so 300+ closed-short rows don't each carry a button.
+  // Dispatch is for open POs. A closed PO takes no manual dispatch (reopen it first); a GRN arriving still records
+  // its dispatch on its own.
   const canDispatch = (r: OverviewRow) => r.poStatus === 'open'
-  const canDispatchLate = (r: OverviewRow) => r.poStatus === 'closed' && r.dispatched.units < r.demand.units
   const selectable = (r: OverviewRow) => canDispatch(r) && (pickedGstin == null || r.clientGstin === pickedGstin)
   const togglePick = (r: OverviewRow) => {
     const k = rowKey(r)
@@ -649,13 +648,6 @@ export default function SalesOrderDispatcherPage() {
                       <Link to={`/sales-order-dispatcher/dispatch?po=${encodeURIComponent(r.poNumber)}&gstin=${encodeURIComponent(r.clientGstin)}`}
                         className={buttonClasses('primary')}>
                         Dispatch
-                      </Link>
-                    )}
-                    {canDispatchLate(r) && (
-                      <Link to={`/sales-order-dispatcher/dispatch?po=${encodeURIComponent(r.poNumber)}&gstin=${encodeURIComponent(r.clientGstin)}`}
-                        title="This PO is closed but still owes units — record a late shipment against it."
-                        className="block text-[11px] font-semibold text-accent hover:underline whitespace-nowrap">
-                        + dispatch more
                       </Link>
                     )}
                     {/* A closed PO that shipped: its last invoice may still be correctable (no GRN yet,

@@ -83,7 +83,7 @@ function dispatchErrorText(e: unknown): string {
     const on = j.poNumber ? ` on ${j.poNumber}` : ''
     if (j.error === 'exceeds_remaining') return `${j.clientSku}${on}: only ${j.remainingUnits} can be recorded, entered ${j.entered}.`
     if (j.error === 'sku_not_on_po') return `${j.clientSku} isn't on ${j.poNumber ?? 'this PO'} — refresh and try again.`
-    if (j.error === 'po_closed') return `${j.poNumber ?? 'This PO'} is already closed — remove it from the selection.`
+    if (j.error === 'po_closed') return `${j.poNumber ?? 'This PO'} is closed — reopen it under Open POs → Recently closed to dispatch against it.`
     if (j.error === 'po_not_found') return 'One of these POs does not belong to this client — go back and reselect.'
     if (j.error === 'pricing_missing') return `No price, HSN or GST rate for ${(j.skus ?? []).join(', ')}${on} — a tax invoice can't be raised without them. Set them on the PO first.`
     if (j.error === 'future_dispatch_date') return 'A dispatch date in the future is not allowed — pick today or a past date.'

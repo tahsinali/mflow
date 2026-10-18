@@ -13,7 +13,7 @@ import { invoiceTotals } from './invoicePdf'
 import Invoice from '../models/Invoice'
 import AccountEntry from '../models/AccountEntry'
 import PoCloseout from '../models/PoCloseout'
-import { draftForMemberPo, dispatchedToPo, orderedForPoBySku } from './dispatchOps'
+import { draftForMemberPo, dispatchedToPo, orderedForPoBySku, isPoClosed } from './dispatchOps'
 import { memberPosFromDraft, refreshCloseoutReconForPo } from './poCloseout'
 
 // Create Invoice -> Dispatch, for one PO. Lifted out of routes/challans.ts so the single-PO and the
@@ -62,6 +62,8 @@ export interface PreparedDispatch {
 export async function preparePoDispatch(
   orgId: string, poNumber: string, clientGstin: string, inLines: unknown[],
 ): Promise<PreparedDispatch> {
+  // A closed PO takes no manual dispatch — reopen it first (Open POs → Recently closed). A GRN arriving still records its dispatch (grnDispatchRecognition), which doesn't come through here.
+  if (await isPoClosed(orgId, poNumber, clientGstin)) throw new DispatchError('po_closed', { poNumber })
   const { header, lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
   const bySku = new Map(lines.map(l => [l.clientSku, l]))
 

@@ -403,6 +403,12 @@ router.post('/finalize', requireAuth, async (req, res) => {
   const challans = await Challan.find({ _id: { $in: ids }, orgId, status: 'draft' })
   if (challans.length !== ids.length) return res.status(404).json({ error: 'not_found' })
 
+  // Reject if any target member PO is closed. A closed PO takes no manual dispatch — reopen it first (Open POs → Recently closed). A GRN arriving still records its dispatch (grnDispatchRecognition), which doesn't come through here.
+  for (const c of challans) {
+    const po = ((c.get('poNumbers') as string[]) ?? [])[0]
+    if (po && await isPoClosed(orgId, po, c.get('clientGstin'))) return res.status(409).json({ error: 'po_closed', poNumber: po })
+  }
+
   // Build validation entries (both caps).
   // filter(Boolean): skip job-less GRN-recognized lines (jobId: null) so "null" never reaches the ObjectId cast.
   const jobIds = [...new Set(challans.flatMap(c => (c.get('lines') as any[]).map(l => l.jobId).filter(Boolean).map(String)))]
@@ -557,6 +563,8 @@ router.post('/po-draft', requireAuth, async (req, res) => {
   const inLines = Array.isArray(req.body?.lines) ? req.body.lines : []
   if (!poNumber || !clientGstin || !inLines.length) return res.status(400).json({ error: 'invalid_value' })
   try {
+    // A closed PO takes no manual dispatch — reopen it first (Open POs → Recently closed). A GRN arriving still records its dispatch (grnDispatchRecognition), which doesn't come through here.
+    if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed' })
     const { header, lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
     const bySku = new Map(lines.map(l => [l.clientSku, l]))
     // One entry per SKU: how many are going out now, and the batch they came from. A part shipment is
