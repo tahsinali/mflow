@@ -77,6 +77,20 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     return out
   }, [data])
   const everyone = [...data.people.map(p => p.userId), ...data.guests].sort((a, b) => who(a).localeCompare(who(b)))
+  // Target vs actual per person, for the window's days up to today, per kind of work — packs of different steps
+  // are never summed (filling 1,000 and dispatching the same 1,000 is not 2,000). Only counted lines score, so
+  // today's open work and a missed count don't drag the % down; they show as 'not counted'. A crew line counts
+  // in full for each of its people (Tahsin 2026-10-18).
+  const scoreOf = (person: string) => {
+    const mine = lines.filter(l => l.date <= data.today && l.people.includes(person))
+    const steps = STEPS.map(st => {
+      const w = mine.filter((l): l is Extract<Line, { kind: 'work' }> => l.kind === 'work' && l.step === st && l.done != null)
+      return { st, target: w.reduce((a, l) => a + l.planned, 0), done: w.reduce((a, l) => a + (l.done ?? 0), 0), n: w.length }
+    }).filter(x => x.n)
+    const tasks = mine.filter(l => l.kind !== 'work')
+    const open = mine.filter(l => l.kind === 'work' && l.done == null).length
+    return { steps, tasks: { done: tasks.filter(t => t.done).length, of: tasks.length }, open }
+  }
   const of = (person: string, d: string) => lines.filter(l => l.date === d && l.people.includes(person))
   const busyPeople = new Set(lines.flatMap(l => l.people))
   const groups = [
@@ -154,7 +168,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
         </div>
         <table className="w-full min-w-[1100px] table-fixed border-separate border-spacing-0 text-[11.5px] leading-snug print:min-w-0 print:border-collapse print:text-[10px]">
           <thead><tr>
-            <th className="sticky left-0 z-10 w-28 border-b border-r border-line bg-surface-solid p-2 text-left text-[11px] font-bold uppercase tracking-wide text-ink-faint print:static print:border-neutral-400 print:bg-neutral-100">Person</th>
+            <th className="sticky left-0 z-10 w-36 border-b border-r border-line bg-surface-solid p-2 text-left text-[11px] font-bold uppercase tracking-wide text-ink-faint print:static print:border-neutral-400 print:bg-neutral-100">Person</th>
             {data.dates.map(d => (
               <th key={d} className={`border-b border-r border-line bg-surface-solid p-2 text-center print:border-neutral-400 print:bg-neutral-100 ${d === data.today ? 'text-warn' : 'text-ink'}`}>
                 <span className="text-[11px] font-bold uppercase tracking-wide">{fmtWeekday(d)}{d === data.today ? ' · today' : ''}</span>
@@ -196,7 +210,25 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
               <tr key={`g-${g.name}`}><td colSpan={8} className="border-b border-line bg-surface-alt px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-faint print:border-neutral-400 print:bg-neutral-200 print:text-black">{g.name}</td></tr>,
               ...g.ids.map(id => (
                 <tr key={id}>
-                  <td className="sticky left-0 z-10 border-b border-r border-line bg-surface-solid p-2 align-top font-display text-[13px] font-bold print:static print:border-neutral-400">{who(id)}</td>
+                  <td className="sticky left-0 z-10 border-b border-r border-line bg-surface-solid p-2 align-top print:static print:border-neutral-400">
+                    <div className="font-display text-[13px] font-bold">{who(id)}</div>
+                    {(sc => (sc.steps.length || sc.tasks.of || sc.open) ? (
+                      <div className="mt-1 flex flex-col gap-0.5 text-[10px] leading-tight text-ink-soft print:hidden" title="Up to today, this window: counted lines only">
+                        {sc.steps.map(x => {
+                          const pct = x.target ? Math.round(x.done / x.target * 100) : null
+                          return (
+                            <div key={x.st} className={`border-l-2 pl-1 ${STEP_STRIPE[x.st]}`}>
+                              {STEP_LABEL[x.st]}
+                              <span className="block font-mono text-ink">{x.done.toLocaleString('en-IN')} / {x.target.toLocaleString('en-IN')}
+                                {pct != null && <b className={pct >= 100 ? 'text-good-ink' : pct > 0 ? 'text-warn' : 'text-bad'}> · {pct}%</b>}</span>
+                            </div>
+                          )
+                        })}
+                        {sc.tasks.of > 0 && <div className={`border-l-2 pl-1 ${TASK_STRIPE.routine}`}>Tasks <span className="font-mono text-ink">{sc.tasks.done} / {sc.tasks.of}</span></div>}
+                        {sc.open > 0 && <div className="italic text-ink-faint">{sc.open} not counted</div>}
+                      </div>
+                    ) : null)(scoreOf(id))}
+                  </td>
                   {data.dates.map(d => {
                     const ls = of(id, d)
                     const off = !capOf(id, d) && !ls.length
