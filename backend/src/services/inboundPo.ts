@@ -317,10 +317,12 @@ async function handleRepeatPoNumber(
   const stored = findMember(draft, poNumber)
   const lineDiff = diffPoLines(stored.lines, revised.lines)
   const dateDiff = diffPoDates(stored.dispatchDate, stored.expiryDate, revised.dispatchDate, revised.expiryDate)
-  const delta = summarizeLineDiff(lineDiff)
-  const dateLine = dateDiff.changed
-    ? `The document also shows delivery ${fmtDate(dateDiff.newDispatch)}${dateDiff.newExpiry ? ` and expiry ${fmtDate(dateDiff.newExpiry)}` : ''} (we hold ${fmtDate(dateDiff.oldDispatch)}).`
-    : null
+  // Only what actually moved — an unchanged date never appears, so the email never sends anyone to check it.
+  const delta = [
+    ...summarizeLineDiff(lineDiff),
+    ...(dateDiff.dispatchMoved ? [`• Delivery date: ${fmtDate(dateDiff.oldDispatch)} → ${fmtDate(dateDiff.newDispatch)}`] : []),
+    ...(dateDiff.expiryMoved ? [`• PO expiry: ${fmtDate(dateDiff.oldExpiry)} → ${fmtDate(dateDiff.newExpiry)}`] : []),
+  ]
 
   if (!hasLineChanges(lineDiff) && !dateDiff.changed) {
     // Unchanged re-forward: the original behaviour, unchanged.
@@ -332,6 +334,16 @@ async function handleRepeatPoNumber(
         : 'It was NOT added again — the existing draft is still open. Open it to review or create.',
     ], link)
     return { status: 'skipped', reason: 'duplicate', poNumber, draftId: String(draft._id) }
+  }
+
+  // Expiry-only re-send (same lines, same delivery date): the client extending a PO we haven't filled yet —
+  // Hyperpure re-sends the whole PO every time it does. Nothing on the order or the floor moves, so it is
+  // recorded (member expiry + revision history) without asking for intent and without an email.
+  if (!hasLineChanges(lineDiff) && !dateDiff.dispatchMoved) {
+    const applied = await applyPoRevision(org.orgId, draft, revised, 'inbound-email')
+    return applied.ok
+      ? { status: 'revised', reason: 'expiry_extended', poNumber, draftId: String(draft._id) }
+      : { status: 'skipped', reason: 'duplicate', poNumber, draftId: String(draft._id) }
   }
 
   // INTENT. Subject first; only pull the body when the subject is silent.
@@ -354,7 +366,7 @@ async function handleRepeatPoNumber(
     } catch (e) { console.error('[inbound-po] unannounced-revision flag failed', e) }
     await notify(org.settings, `PO re-sent with different quantities — is this a revision? (${poNumber})`, [
       `A PO forwarded by ${who} ("${subject}") carries PO number ${poNumber}, which MFlow already holds as run "${runLabel}" (status: ${status}) — but the document does NOT match what we hold, and nothing in the email says it is an amendment or revision.`,
-      'What is different:', ...delta, ...(dateLine ? [dateLine] : []),
+      'What is different:', ...delta,
       'NOTHING was changed. If this is a revision, open the order and apply it; if the client sent it by mistake, ignore this.',
     ], link)
     return { status: 'revision_review', reason: 'unannounced_change', poNumber, draftId: String(draft._id) }
@@ -366,7 +378,7 @@ async function handleRepeatPoNumber(
     if (applied.reason === 'dispatch_history') {
       await notify(org.settings, `PO revision could NOT be applied — already shipped (${poNumber})`, [
         `${who} forwarded a revision of PO ${poNumber} (${clientName}), but part of run "${runLabel}" has already been dispatched and invoiced, so MFlow did NOT change it.`,
-        'What the client changed:', ...delta, ...(dateLine ? [dateLine] : []),
+        'What the client changed:', ...delta,
         'Rewriting the order now would leave the invoice disagreeing with the order the customer’s GRN matches. Settle it as a credit note, a short-close, or a top-up shipment.',
       ], link)
       return { status: 'revision_review', reason: 'dispatch_history', poNumber, draftId: String(draft._id) }
@@ -374,7 +386,7 @@ async function handleRepeatPoNumber(
     if (applied.reason === 'run_not_revisable') {
       await notify(org.settings, `PO revision could NOT be applied — order is closed (${poNumber})`, [
         `${who} forwarded a revision of PO ${poNumber} (${clientName}), but run "${runLabel}" is ${status}, so MFlow did NOT change it.`,
-        'What the client changed:', ...delta, ...(dateLine ? [dateLine] : []),
+        'What the client changed:', ...delta,
         'Enter it as a new order if the client still expects these goods.',
       ], link)
       return { status: 'revision_review', reason: 'run_not_revisable', poNumber, draftId: String(draft._id) }
@@ -392,10 +404,10 @@ async function handleRepeatPoNumber(
   } else {
     body.push('No production had started, so only the order was updated — nothing on the floor changed.')
   }
-  if (dateLine) {
+  if (dateDiff.dispatchMoved) {
     body.push(applied.datesApplied
-      ? `${dateLine} The delivery date has been updated.`
-      : `${dateLine} MFlow has NOT moved the delivery date — that reschedules every job on the order, so open the order and set it if the new date is right.`)
+      ? 'The delivery date on the order has been updated.'
+      : 'MFlow has NOT moved the delivery date on the order — that reschedules every job on it, so open the order and set it if the new date is right.')
   }
   for (const o of applied.overproduced) {
     body.push(`⚠ ${o.clientSku} is already packed at ${o.packedUnits} units but the revision orders only ${o.newTarget} — ${o.packedUnits - o.newTarget} units now have no order behind them.`)

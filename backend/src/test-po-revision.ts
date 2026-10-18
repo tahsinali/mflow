@@ -131,6 +131,11 @@ describe('diffPoDates', () => {
     expect(diffPoDates(aug20, null, aug20, null).changed).toBe(false)
     expect(diffPoDates(aug20, null, null, null).changed).toBe(false)
   })
+
+  it('says WHICH date moved', () => {
+    const aug20 = new Date('2026-08-20T00:00:00Z'), aug30 = new Date('2026-08-30T00:00:00Z')
+    expect(diffPoDates(aug20, aug20, aug20, aug30)).toMatchObject({ dispatchMoved: false, expiryMoved: true, changed: true })
+  })
 })
 
 describe('mentionsRevision', () => {
@@ -430,6 +435,43 @@ describe('processInboundPo — a PO number we already hold', () => {
     expect(spy.mock.calls[0][1]).toMatch(/is this a revision/i)
     expect(spy.mock.calls[0][3]).toMatch(/216 → 469 units/)
     expect(await SystemFlag.countDocuments({ orgId: ORG, type: 'po_revision_unannounced' })).toBe(1)
+    spy.mockRestore()
+  })
+
+  it('records an expiry-only re-send (client extending the PO) silently — no email, no flag', async () => {
+    await seedInboundOrg()
+    const draft = await seedRun('review')
+    const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+
+    const out = await processInboundPo(
+      { emailId: 'e-rev6', from, to, subject: 'PO-REV-1' },   // no "revised" keyword — Hyperpure's re-sends carry none either
+      deps({ ...parsedPo([{ clientSku: 'ATTA-1KG', qty: 216 }]), expiryDate: '2026-08-30' }),
+    )
+
+    expect(out).toMatchObject({ status: 'revised', reason: 'expiry_extended' })
+    const after = await PoDraft.findById(draft._id).lean() as any
+    expect(after.lines[0].qty).toBe(216)
+    expect(after.revisions).toHaveLength(1)                       // still on the order's history
+    expect(spy).not.toHaveBeenCalled()
+    expect(await SystemFlag.countDocuments({ orgId: ORG, type: 'po_revision_unannounced' })).toBe(0)
+    spy.mockRestore()
+  })
+
+  it('names a moved date in "What changed" and stays quiet about a date that did not move', async () => {
+    await seedInboundOrg()
+    await seedRun('review')
+    const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+
+    await processInboundPo(
+      { emailId: 'e-rev7', from, to, subject: 'Amended PO PO-REV-1' },
+      deps({ ...parsedPo([{ clientSku: 'ATTA-1KG', qty: 469 }]), expiryDate: '2026-08-30' }),
+    )
+
+    const body = spy.mock.calls[0][3] as string
+    expect(body).toMatch(/216 → 469 units/)
+    expect(body).toMatch(/PO expiry: .* → 30 Aug 2026/)
+    expect(body).not.toMatch(/Delivery date/)
+    expect(body).not.toMatch(/NOT moved the delivery date/)
     spy.mockRestore()
   })
 

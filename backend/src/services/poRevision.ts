@@ -127,6 +127,7 @@ export function hasLineChanges(d: PoLineDiff): boolean {
 export interface DateDelta {
   oldDispatch: Date | null; newDispatch: Date | null
   oldExpiry: Date | null; newExpiry: Date | null
+  dispatchMoved: boolean; expiryMoved: boolean
   changed: boolean
 }
 
@@ -140,6 +141,7 @@ export function diffPoDates(
   return {
     oldDispatch: oldDispatch ?? null, newDispatch: newDispatch ?? null,
     oldExpiry: oldExpiry ?? null, newExpiry: newExpiry ?? null,
+    dispatchMoved, expiryMoved,
     changed: dispatchMoved || expiryMoved,
   }
 }
