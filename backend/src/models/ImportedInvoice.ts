@@ -32,6 +32,12 @@ const ImportedInvoiceSchema = new Schema({
   fileHash: { type: String, default: null },
   importedBy: { type: String, required: true },
   importedByName: { type: String, default: null },
+  // Removed by a plant manager from B2B Billing (a duplicate, usually) — hidden everywhere, kept for the audit trail and
+  // restorable. Never resurrected by a re-forward or re-import (dedup still finds it).
+  removedAt: { type: Date, default: null },
+  removedBy: { type: String, default: null },
+  removedByName: { type: String, default: null },
+  removeReason: { type: String, default: null },
   isTest: { type: Boolean, default: false },
 }, { timestamps: true })
 

@@ -41,6 +41,12 @@ const GrnDocumentSchema = new Schema({
   challanIds: { type: [Schema.Types.ObjectId], default: [] },
   // …or the invoice(s) made outside MFlow (ImportedInvoice, the old sheet) it was attached to the same way.
   importedInvoiceIds: { type: [Schema.Types.ObjectId], default: [] },
+  // Removed by a plant manager from B2B Billing (a duplicate, usually) — hidden everywhere, kept for the audit trail and
+  // restorable. Never resurrected by a re-forward or re-import (dedup still finds it).
+  removedAt: { type: Date, default: null },
+  removedBy: { type: String, default: null },
+  removedByName: { type: String, default: null },
+  removeReason: { type: String, default: null },
   isTest: { type: Boolean, default: false },
 }, { timestamps: true })
 

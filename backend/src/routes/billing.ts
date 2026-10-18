@@ -10,7 +10,8 @@ import { normGrnDate, looseInvoiceKey } from '../services/grnParse'
 import { fileGrnDocument, normGstin, parsedFromCache } from '../services/grnDocument'
 import { commitGrn } from '../services/grnReceipt'
 import { resolvePoForClient, poNumbersMatch } from '../services/grnMatch'
-import { parseInvoiceSheet, buildPlan, commitPlan, type Decisions } from '../services/invoiceSheetImport'
+import { parseInvoiceSheet, buildPlan, commitPlan, settledTolerance, IMPORT_UID, type Decisions } from '../services/invoiceSheetImport'
+import AccountEntry from '../models/AccountEntry'
 import { buildBillingRegister } from '../services/billingRegister'
 import { candidateChallans, resolveMismatchFlags, isPlaceholderInvoiceNo } from '../services/invoiceAttribution'
 
@@ -158,7 +159,7 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
 
     const cached = await GrnParseCache.findOne({ orgId, fileHash }).lean() as any
     const parsed = cached ? parsedFromCache(cached) : null
-    const docSel = '_id challanIds importedInvoiceIds fileUrl grnNumber parsedPoNumber clientGstin lines.invoiceNo'
+    const docSel = '_id challanIds importedInvoiceIds fileUrl grnNumber parsedPoNumber clientGstin lines.invoiceNo removedAt'
     let existing = await GrnDocument.findOne({ orgId, fileHash }).select(docSel).lean() as any
     const grnNumber = parsed?.grnNumber?.trim() || null
     if (!existing && grnNumber) {
@@ -229,6 +230,9 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
       : { challanIds: kind === 'challan' ? oid([...ids]) : [], importedInvoiceIds: kind === 'imported' ? oid([...ids]) : [] }
     const fileAdded = !!existing && !existing.fileUrl && !!cached?.fileUrl
     if (fileAdded) set.fileUrl = cached.fileUrl
+    // A person uploading a GRN that was removed earlier (as a duplicate) brings it back.
+    const restored = !!existing?.removedAt
+    if (restored) Object.assign(set, { removedAt: null, removedBy: null, removedByName: null, removeReason: null })
     await GrnDocument.updateOne({ _id: docId, orgId }, { $set: set })
     const pins = pinMode === 'add' && kind === 'challan' ? [...new Set([...pinnedChallans, ...ids])] : [...ids]
 
@@ -261,10 +265,88 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
     } catch (e) { console.error('[billing attach-grn receipt]', e) }
     await resolveMismatchFlags(orgId, fileHash, res.locals.uid)
     if (cached) await GrnParseCache.deleteOne({ orgId, fileHash })
-    res.json({ ok: true, alreadyInMflow: !!existing, fileAdded, reconciled })
+    res.json({ ok: true, alreadyInMflow: !!existing, fileAdded, restored, reconciled })
   } catch (err) {
     console.error('[billing attach-grn]', err)
     res.status(500).json({ error: 'attach_failed' })
+  }
+})
+
+// Remove a duplicate from B2B Billing — a GRN (GrnDocument) or an imported sheet invoice. Plant manager only. Soft: the
+// record is hidden from every total, kept for audit (who / when / reason), restorable, and never resurrected by a
+// re-forward or re-import. MFlow dispatches and tax invoices are NOT removable here — receivables, stock, closeout and
+// traceability hang off them. Body: { kind: 'grn' | 'invoice', id, reason }.
+const removeKind = (k: unknown): 'grn' | 'invoice' | null => k === 'grn' || k === 'invoice' ? k : null
+router.post('/remove', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const b = req.body ?? {}
+  const kind = removeKind(b.kind)
+  const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 300) : ''
+  if (!kind || !isId(b.id)) return res.status(400).json({ error: 'bad_request' })
+  if (!reason) return res.status(400).json({ error: 'reason_required' })
+  const stamp = { removedAt: new Date(), removedBy: res.locals.uid, removedByName: res.locals.displayName ?? null, removeReason: reason }
+  try {
+    const Model: any = kind === 'grn' ? GrnDocument : ImportedInvoice
+    const doc = await Model.findOneAndUpdate({ _id: b.id, orgId, removedAt: null }, { $set: stamp }).select('_id').lean()
+    if (!doc) return res.status(409).json({ error: 'stale' })   // gone, or already removed
+    if (kind === 'invoice') {
+      // Its receivable goes too — a duplicate invoice isn't owed twice.
+      await AccountEntry.updateOne({ orgId, 'source.kind': 'imported_invoice', 'source.id': doc._id },
+        { $set: { status: 'cancelled', note: `Invoice removed from B2B Billing by ${stamp.removedByName ?? 'a plant manager'}: ${reason}` } })
+    }
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[billing remove]', err)
+    res.status(500).json({ error: 'remove_failed' })
+  }
+})
+
+router.post('/restore', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const b = req.body ?? {}
+  const kind = removeKind(b.kind)
+  if (!kind || !isId(b.id)) return res.status(400).json({ error: 'bad_request' })
+  try {
+    const Model: any = kind === 'grn' ? GrnDocument : ImportedInvoice
+    const doc = await Model.findOneAndUpdate({ _id: b.id, orgId, removedAt: { $ne: null } },
+      { $set: { removedAt: null, removedBy: null, removedByName: null, removeReason: null } }, { returnDocument: 'after' }).lean() as any
+    if (!doc) return res.status(409).json({ error: 'stale' })
+    if (kind === 'invoice') {
+      const settled = doc.outstanding <= settledTolerance(doc.total)
+      await AccountEntry.updateOne({ orgId, 'source.kind': 'imported_invoice', 'source.id': doc._id, status: 'cancelled' },
+        { $set: { status: settled ? 'settled' : 'open', ...(settled ? { settledAt: new Date(), settledBy: IMPORT_UID } : {}),
+                  note: `Restored on B2B Billing by ${res.locals.displayName ?? 'a plant manager'}.` } })
+    }
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[billing restore]', err)
+    res.status(500).json({ error: 'restore_failed' })
+  }
+})
+
+// What has been removed, newest first — the page's "Removed" list.
+router.get('/removed', requireAuth, async (_req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  try {
+    const sel = 'removedAt removedByName removeReason clientGstin clientName'
+    const [grns, invs] = await Promise.all([
+      GrnDocument.find({ orgId, removedAt: { $ne: null } }).select(`${sel} grnNumber source lines.invoiceNo lines.value`).sort({ removedAt: -1 }).limit(200).lean() as any,
+      ImportedInvoice.find({ orgId, removedAt: { $ne: null } }).select(`${sel} invoiceNo total invoiceDate`).sort({ removedAt: -1 }).limit(200).lean() as any,
+    ])
+    const items = [
+      ...grns.map((d: any) => ({ kind: 'grn', id: String(d._id), label: `GRN ${d.grnNumber ?? '(no number)'}`, invoiceNo: [...new Set((d.lines ?? []).map((l: any) => l.invoiceNo).filter(Boolean))].join(', ') || null,
+        value: Math.round((d.lines ?? []).reduce((s: number, l: any) => s + (l.value ?? 0), 0) * 100) / 100, client: d.clientName ?? d.clientGstin,
+        removedAt: d.removedAt, removedByName: d.removedByName, reason: d.removeReason })),
+      ...invs.map((i: any) => ({ kind: 'invoice', id: String(i._id), label: `Sheet invoice ${i.invoiceNo}`, invoiceNo: i.invoiceNo, value: i.total, client: i.clientName ?? i.clientGstin,
+        removedAt: i.removedAt, removedByName: i.removedByName, reason: i.removeReason })),
+    ].sort((a, b) => new Date(b.removedAt).getTime() - new Date(a.removedAt).getTime())
+    res.json({ items })
+  } catch (err) {
+    console.error('[billing removed]', err)
+    res.status(500).json({ error: 'removed_failed' })
   }
 })
 

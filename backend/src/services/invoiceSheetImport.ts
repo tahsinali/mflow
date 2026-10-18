@@ -21,7 +21,7 @@ export const IMPORT_CUTOFF = '2026-09-01'      // user decision: older invoices 
 export const IMPORT_UID = 'sheet-import'
 // Still owed that counts as paid: rounding, or the ~0.1% clients deduct at source (TDS u/s 194Q) — 225 of the 242
 // paid rows in the sheet (Sep–Oct 2026) are short by ≤ 0.12%; the next is 2.9%.
-const settledTolerance = (total: number) => Math.max(10, total * 0.005)
+export const settledTolerance = (total: number) => Math.max(10, total * 0.005)
 
 export interface SheetRow {
   sheetRow: number; sheetInvoiceNo: string; invoiceDate: string | null; dispatchDate: string | null; poNumber: string | null
@@ -120,7 +120,7 @@ export function paymentOf(r: Pick<SheetRow, 'total' | 'receivedOn' | 'receivedAm
 
 // ---- plan ---------------------------------------------------------------------------------------------------
 
-export type IssueCode = 'client_unresolved' | 'number_clash' | 'in_mflow' | 'already_imported' | 'duplicate_in_sheet' | 'grn_po_differs'
+export type IssueCode = 'client_unresolved' | 'number_clash' | 'in_mflow' | 'already_imported' | 'duplicate_in_sheet' | 'grn_po_differs' | 'previously_removed'
 export interface PlanRow {
   sheetRow: number; sheetInvoiceNo: string; invoiceNo: string; invoiceDate: string; poNumber: string | null; total: number
   dispatchDate: string; dispatchDateSource: 'sheet' | 'invoice_date'
@@ -170,7 +170,9 @@ export async function buildPlan(orgId: string, sheet: SheetRow[], decisions: Dec
   const mflowInv = await Invoice.find({ orgId }).select('invoiceNo clientGstin challanId').lean() as any[]
   const mflowByKey = new Map<string, any[]>()
   for (const i of mflowInv) { const k = looseInvoiceKey(i.invoiceNo); mflowByKey.set(k, [...(mflowByKey.get(k) ?? []), i]) }
-  const imported = new Set(((await ImportedInvoice.find({ orgId }).select('clientGstin looseKey').lean()) as any[]).map(i => `${i.clientGstin}|${i.looseKey}`))
+  const importedRows = await ImportedInvoice.find({ orgId }).select('clientGstin looseKey removedAt removeReason').lean() as any[]
+  const imported = new Set(importedRows.map(i => `${i.clientGstin}|${i.looseKey}`))
+  const removed = new Map(importedRows.filter(i => i.removedAt).map(i => [`${i.clientGstin}|${i.looseKey}`, i]))
   const grnPos = new Map<string, Set<string>>()
   for (const d of grnDocs) for (const l of d.lines ?? []) if (l.invoiceNo) {
     const k = `${d.clientGstin}|${looseInvoiceKey(l.invoiceNo)}`
@@ -227,12 +229,14 @@ export async function buildPlan(orgId: string, sheet: SheetRow[], decisions: Dec
         }
         issues.push({ code: 'number_clash', detail: `MFlow's ${others.map(o => `${o.invoiceNo} (${nameOf.get(o.clientGstin) ?? o.clientGstin})`).join(', ')} uses the same number — this one becomes ${invoiceNo}${renames.length ? `, MFlow's becomes ${renames.map(x => x.to).join(', ')}` : ''}` })
       }
-      if (imported.has(`${clientGstin}|${key}`)) issues.push({ code: 'already_imported', detail: 'Imported before — payment details will be refreshed' })
+      const gone = removed.get(`${clientGstin}|${key}`)
+      if (gone) { issues.push({ code: 'previously_removed', detail: `Removed from B2B Billing earlier${gone.removeReason ? ` ("${gone.removeReason}")` : ''} — restore it there to bring it back` }); decision = 'skip' }
+      else if (imported.has(`${clientGstin}|${key}`)) issues.push({ code: 'already_imported', detail: 'Imported before — payment details will be refreshed' })
       const gp = grnPos.get(`${clientGstin}|${key}`)
       if (gp?.size && r.poNumber && ![...gp].some(p => poMatch(p, r.poNumber!))) issues.push({ code: 'grn_po_differs', detail: `The GRN citing this number is for PO ${[...gp].join(', ')}; the sheet says ${r.poNumber}` })
     }
     if (dec.skip === true) decision = 'skip'
-    else if (dec.skip === false && clientGstin) decision = 'import'
+    else if (dec.skip === false && clientGstin && !issues.some(i => i.code === 'previously_removed')) decision = 'import'
 
     const pay = paymentOf(r)
     return {

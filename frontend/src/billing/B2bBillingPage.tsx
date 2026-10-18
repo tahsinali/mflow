@@ -30,7 +30,9 @@ interface Row {
   // importedInvoiceIds: invoices made outside MFlow (the old sheet). dispatchDate: MFlow's dispatch, else the sheet's
   // dispatch date — or the invoice date when the sheet gave none (dispatchDateAssumed).
   importedInvoiceIds: string[]; dispatchInMflow: boolean; dispatchDate: string | null; dispatchDateAssumed: boolean
-  challanIds: string[]; invoiceIds: string[]; grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null }[]
+  // grnDocs[].value: that GRN's lines on THIS row. importedInvoices: the sheet invoice(s) behind it.
+  challanIds: string[]; invoiceIds: string[]; grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null; value: number; source: string | null; uploadedAt: string | null }[]
+  importedInvoices: { id: string; invoiceNo: string; total: number }[]
   matchedByQty: boolean; pin: Pin | null
 }
 // Per PO, lifetime. receivedUnits null = no GRN yet, so no fill rate (not 0%). dispatches: every dispatch, any period, oldest first.
@@ -108,6 +110,8 @@ export default function B2bBillingPage() {
   const [openPin, setOpenPin] = useState<string | null>(null)
   const [openUpload, setOpenUpload] = useState<string | null>(null)
   const [showImport, setShowImport] = useState(false)
+  const [openRemove, setOpenRemove] = useState<string | null>(null)
+  const [removed, setRemoved] = useState<RemovedItem[]>([])
 
   const range = useMemo(() => periodRange(period, customFrom, customTo), [period, customFrom, customTo])
 
@@ -117,6 +121,7 @@ export default function B2bBillingPage() {
     try {
       const r = await apiGet<{ rows: Row[]; undated: Undated[]; poTotals?: Record<string, PoTotal> }>(`/billing/register?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`)
       setRows(r.rows); setUndated(r.undated); setPoTotals(r.poTotals ?? {})
+      apiGet<{ items: RemovedItem[] }>('/billing/removed').then(x => setRemoved(x.items)).catch(() => {})
     } catch { setErr('Could not load the billing register.') }
     finally { setLoaded(true) }
   }, [range])
@@ -417,6 +422,10 @@ export default function B2bBillingPage() {
                   {r.unpricedLines > 0 && <span className="ml-1.5 text-[10px] font-bold text-warn" title="Lines with no rate on the GRN or the PO — counted as ₹0">{r.unpricedLines} unpriced</span>}
                   {r.pin && <button type="button" onClick={() => setOpenPin(p => p === r.rowId ? null : r.rowId)} className="ml-1.5 text-[11px] text-accent hover:underline">match dispatch</button>}
                   {!r.dispatchInMflow && r.importedInvoiceIds.length > 0 && <span className="ml-1.5 text-[10px] text-ink-faint" title="The goods shipped (there is an invoice, and a GRN if received) but MFlow has no dispatch record for it">dispatch not in MFlow</span>}
+                  {(r.grnDocs.length > 0 || r.importedInvoices.length > 0) && (
+                    <button type="button" onClick={() => setOpenRemove(p => p === r.rowId ? null : r.rowId)}
+                      className="ml-1.5 text-[11px] text-ink-faint hover:text-bad hover:underline" title="Remove a duplicate GRN or sheet invoice from this row">Remove…</button>
+                  )}
                   {(r.challanIds.length > 0 || r.importedInvoiceIds.length > 0) && (r.status === 'awaiting'
                     ? <button type="button" onClick={() => setOpenUpload(p => p === r.rowId ? null : r.rowId)}
                         className="ml-1.5 text-[11px] font-semibold text-accent hover:underline" title="The client's GRN didn't arrive by email? Upload it here and it's attached to this invoice">Upload GRN</button>
@@ -434,6 +443,11 @@ export default function B2bBillingPage() {
               {openUpload === r.rowId && (
                 <tr><td colSpan={11} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
                   <UploadGrnCard row={r} onDone={() => { setOpenUpload(null); load() }} onCancel={() => setOpenUpload(null)} />
+                </td></tr>
+              )}
+              {openRemove === r.rowId && (
+                <tr><td colSpan={11} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
+                  <RemoveCard row={r} onDone={() => { setOpenRemove(null); load() }} onCancel={() => setOpenRemove(null)} />
                 </td></tr>
               )}
               </Fragment>
@@ -456,6 +470,8 @@ export default function B2bBillingPage() {
           )}
         </table>
       </Card>
+
+      {removed.length > 0 && <RemovedList items={removed} onRestored={load} />}
 
       {undatedShown.length > 0 && (
         <div className="mt-5">
@@ -834,5 +850,95 @@ function ImportInvoicesCard({ onDone, onCancel }: { onDone: () => void; onCancel
         </>
       )}
     </Card>
+  )
+}
+
+// Remove a duplicate from a row: one of its GRNs, or the sheet invoice behind it. Soft and audited — it moves to the
+// "Removed" list below, where it can be restored. MFlow dispatches / tax invoices aren't removable here.
+interface RemovedItem { kind: 'grn' | 'invoice'; id: string; label: string; invoiceNo: string | null; value: number; client: string; removedAt: string; removedByName: string | null; reason: string | null }
+
+function RemoveCard({ row, onDone, onCancel }: { row: Row; onDone: () => void; onCancel: () => void }) {
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const remove = async (kind: 'grn' | 'invoice', id: string, what: string) => {
+    if (!reason.trim()) { setMsg('Say why first (e.g. "same GRN received as PDF and Excel").'); return }
+    if (!window.confirm(`Remove ${what} from B2B Billing?${kind === 'invoice' ? ' Its money-owed entry is cancelled too.' : ''} You can restore it from the Removed list.`)) return
+    setBusy(true); setMsg('')
+    try { await apiPost('/billing/remove', { kind, id, reason: reason.trim() }); onDone() }
+    catch (e) { setMsg(errCode(e) === 'stale' ? 'Already removed — refresh the page.' : 'Could not remove it.') }
+    finally { setBusy(false) }
+  }
+  const several = row.grnDocs.length > 1
+  return (
+    <div className="pt-2 text-sm space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-ink-soft">Remove a duplicate from invoice <b className="text-ink">{row.invoiceNo ?? 'pending'}</b>{several && <> — it has <b className="text-ink">{row.grnDocs.length} GRNs</b> totalling {inr(row.grnValue)}</>}</span>
+        <input value={reason} onChange={e => setReason(e.target.value)} maxLength={300} placeholder="Why? (required)"
+          className="text-xs border border-line rounded-lg px-2 py-1 bg-surface w-72" />
+        <button type="button" onClick={onCancel} className="text-xs text-ink-faint hover:underline">Cancel</button>
+      </div>
+      <div className="space-y-1">
+        {row.grnDocs.map(g => (
+          <div key={g.id} className="flex flex-wrap items-center gap-x-3 text-xs">
+            <span className="w-48">GRN <b>{g.grnNumber ?? '(no number)'}</b></span>
+            <span className="w-24 tabular-nums">{inr(g.value)}</span>
+            <span className="text-ink-faint w-56">{g.source === 'inbound_email' ? 'by email' : g.source === 'upload' ? 'uploaded' : g.source ?? ''}{g.uploadedAt ? ` · ${fmtDate(g.uploadedAt)}` : ''}{g.fileUrl ? ' · ' : ''}{g.fileUrl && <a href={g.fileUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">open</a>}</span>
+            <button type="button" disabled={busy} onClick={() => remove('grn', g.id, `GRN ${g.grnNumber ?? '(no number)'} (${inr(g.value)})`)}
+              className="text-bad hover:underline disabled:opacity-40">Remove GRN</button>
+          </div>
+        ))}
+        {row.importedInvoices.map(i => (
+          <div key={i.id} className="flex flex-wrap items-center gap-x-3 text-xs">
+            <span className="w-48">Sheet invoice <b>{i.invoiceNo}</b></span>
+            <span className="w-24 tabular-nums">{inr(i.total)}</span>
+            <span className="text-ink-faint w-56">imported from the invoice sheet</span>
+            <button type="button" disabled={busy} onClick={() => remove('invoice', i.id, `sheet invoice ${i.invoiceNo} (${inr(i.total)})`)}
+              className="text-bad hover:underline disabled:opacity-40">Remove invoice</button>
+          </div>
+        ))}
+        {row.challanIds.length > 0 && <p className="text-[11px] text-ink-faint">The MFlow dispatch / tax invoice on this row can't be removed here — receivables, stock and traceability depend on it.</p>}
+      </div>
+      {msg && <p className="text-xs text-bad">{msg}</p>}
+    </div>
+  )
+}
+
+function RemovedList({ items, onRestored }: { items: RemovedItem[]; onRestored: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
+  const restore = async (it: RemovedItem) => {
+    setBusy(it.id)
+    try { await apiPost('/billing/restore', { kind: it.kind, id: it.id }); onRestored() }
+    catch { window.alert('Could not restore it — refresh and try again.') }
+    finally { setBusy(null) }
+  }
+  return (
+    <div className="mt-5">
+      <button type="button" onClick={() => setOpen(v => !v)} className="font-display font-bold text-sm hover:underline">
+        {open ? '▾' : '▸'} Removed <span className="text-ink-faint font-normal">({items.length})</span>
+      </button>
+      {open && (
+        <Card className="overflow-x-auto mt-1">
+          <table className="w-full text-xs">
+            <thead><tr className="text-left text-[10.5px] uppercase tracking-wide text-ink-faint">
+              <th className="px-3 py-2">What</th><th className="px-3 py-2">Invoice</th><th className="px-3 py-2">Customer</th><th className="px-3 py-2 text-right">₹</th>
+              <th className="px-3 py-2">Removed</th><th className="px-3 py-2">Why</th><th className="px-3 py-2"></th>
+            </tr></thead>
+            <tbody>
+              {items.map(it => (
+                <tr key={it.id} className="border-t border-line">
+                  <td className="px-3 py-1.5">{it.label}</td><td className="px-3 py-1.5">{it.invoiceNo ?? '—'}</td><td className="px-3 py-1.5">{it.client}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">{inr(it.value)}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap">{fmtDate(it.removedAt)}{it.removedByName ? ` · ${it.removedByName}` : ''}</td>
+                  <td className="px-3 py-1.5 text-ink-soft">{it.reason}</td>
+                  <td className="px-3 py-1.5"><button type="button" disabled={busy === it.id} onClick={() => restore(it)} className="text-accent hover:underline disabled:opacity-40">Restore</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+    </div>
   )
 }

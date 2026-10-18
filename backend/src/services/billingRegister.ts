@@ -56,7 +56,8 @@ export interface RegisterRow {
   dispatchDate: string | null         // YYYY-MM-DD — the MFlow dispatch, else the sheet invoice's dispatch date
   dispatchDateAssumed: boolean        // true ⇒ the sheet gave no dispatch date, so it's the invoice date
   dispatchInMflow: boolean            // false ⇒ goods shipped (GRN / sheet invoice) but MFlow has no dispatch record
-  grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null }[]
+  grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null; value: number; source: string | null; uploadedAt: string | null }[]   // value: this GRN's lines on THIS row
+  importedInvoices: { id: string; invoiceNo: string; total: number }[]
   matchedByQty: boolean
   // Present on GRN-only rows whose GRN is filed against an MFlow PO: lets a human pin it to a dispatch.
   pin: { grnReceiptId: string; fileHash: string; parsedInvoiceNos: string[]; candidates: Candidate[] } | null
@@ -77,7 +78,7 @@ const DAY = 24 * 3600 * 1000
 const invoiceValueOf = (lines: any[], mode: 'intra' | 'inter') =>
   r2((lines ?? []).reduce((s, l) => s + lineValue(Number(l.dispatchedUnits) || 0, Number(l.unitSellPrice) || 0, Number(l.gstRate) || 0, mode), 0))
 
-interface GLine { clientSku: string; qty: number; value: number | null; amountMismatch: boolean; date: string; dateSource: 'invoice' | 'grn' | 'dispatch' }
+interface GLine { docId: string; clientSku: string; qty: number; value: number | null; amountMismatch: boolean; date: string; dateSource: 'invoice' | 'grn' | 'dispatch' }
 interface Group { key: string; gstin: string; invoiceKey: string | null; invoiceNo: string | null; lines: GLine[]; docs: Map<string, any> }
 
 // Tiny union-find over string node ids.
@@ -104,6 +105,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   const fromDay = istDay(from), toDay = istDay(to)
   const inWindow = (d: string | null) => d != null && d >= fromDay && d < toDay
   const notTest = { isTest: { $ne: true } }
+  const live = { removedAt: null }   // GRNs / sheet invoices a plant manager removed (duplicates) never count
 
   const terms = await ClientTerms.find({ orgId }).select('clientGstin clientName shortName channel').lean() as any[]
   const termsBy = new Map(terms.map(t => [String(t.clientGstin), t]))
@@ -127,7 +129,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   }
   // Invoices made outside MFlow, dated in the window (more join below by invoice number).
   const importSel = 'invoiceNo looseKey clientGstin clientName invoiceDate dispatchDate dispatchDateSource poNumber total'
-  const imports = new Map<string, any>(((await ImportedInvoice.find({ orgId, ...notTest, invoiceDate: { $gte: fromDay, $lt: toDay } }).select(importSel).lean()) as any[]).map(i => [String(i._id), i]))
+  const imports = new Map<string, any>(((await ImportedInvoice.find({ orgId, ...notTest, ...live, invoiceDate: { $gte: fromDay, $lt: toDay } }).select(importSel).lean()) as any[]).map(i => [String(i._id), i]))
   const unsuffixed = (n: string) => String(n).replace(/_[A-Za-z]{1,3}$/, '')
 
   const windowKeys = [...new Set([
@@ -141,16 +143,16 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   const windowIdSet = new Set(windowIds.map(String))
   const pinnedHashes = pinnedToWindow.flatMap(r => (r.grns ?? []).filter((g: any) => (g.challanIds ?? []).some((id: any) => windowIdSet.has(String(id)))).map((g: any) => g.fileHash))
 
-  const docSel = 'fileHash fileUrl uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber lines challanIds importedInvoiceIds'
+  const docSel = 'fileHash fileUrl source uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber lines challanIds importedInvoiceIds'
   const docs = new Map<string, any>()
   const addDocs = (xs: any[]) => { for (const d of xs) docs.set(String(d._id), d) }
-  addDocs(await GrnDocument.find({ orgId, ...notTest, $or: [
+  addDocs(await GrnDocument.find({ orgId, ...notTest, ...live, $or: [
     { 'lines.invoiceDate': { $gte: fromDay, $lt: toDay } },
     { grnDate: { $gte: fromDay, $lt: toDay } },
   ] }).select(docSel).lean() as any[])
   const windowImportIds = [...imports.keys()].map(id => imports.get(id)._id)
   if (windowKeys.length || pinnedHashes.length || windowIds.length || windowImportIds.length) {
-    addDocs(await GrnDocument.find({ orgId, ...notTest, $or: [
+    addDocs(await GrnDocument.find({ orgId, ...notTest, ...live, $or: [
       { 'lines.invoiceKey': { $in: windowKeys } }, { fileHash: { $in: pinnedHashes } }, { challanIds: { $in: windowIds } },
       { importedInvoiceIds: { $in: windowImportIds } },
     ] }).select(docSel).lean() as any[])
@@ -176,7 +178,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   const importPins = (d: any): string[] => ((d.importedInvoiceIds ?? []) as any[]).map(String)
   const pinnedImportIds = [...new Set([...docs.values()].flatMap(importPins))].filter(id => !imports.has(id))
   if (pinnedImportIds.length) {
-    for (const i of await ImportedInvoice.find({ orgId, ...notTest, _id: { $in: pinnedImportIds } }).select(importSel).lean() as any[]) imports.set(String(i._id), i)
+    for (const i of await ImportedInvoice.find({ orgId, ...notTest, ...live, _id: { $in: pinnedImportIds } }).select(importSel).lean() as any[]) imports.set(String(i._id), i)
   }
 
   // ---- 3. GRN lines → groups by (client, invoice). Date: invoice date → GRN date → the dispatch the GRN is pinned
@@ -197,7 +199,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       if (!date) return   // surfaced by the undated query below
       const key = `${d.clientGstin}|${l.invoiceKey ?? `grn:${d.fileHash}`}`
       const g: Group = groups.get(key) ?? { key, gstin: d.clientGstin, invoiceKey: l.invoiceKey ?? null, invoiceNo: l.invoiceNo ?? null, lines: [], docs: new Map() }
-      g.lines.push({ clientSku: l.clientSku, qty: Number(l.qty) || 0, value: l.value ?? null, amountMismatch: !!l.amountMismatch, date, dateSource: l.invoiceDate ? 'invoice' : d.grnDate ? 'grn' : 'dispatch' })
+      g.lines.push({ docId: String(d._id), clientSku: l.clientSku, qty: Number(l.qty) || 0, value: l.value ?? null, amountMismatch: !!l.amountMismatch, date, dateSource: l.invoiceDate ? 'invoice' : d.grnDate ? 'grn' : 'dispatch' })
       g.docs.set(String(d._id), d)
       groups.set(key, g)
     })
@@ -211,7 +213,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       dispatchedAt: { $gte: new Date(from.getTime() - 120 * DAY), $lt: new Date(to.getTime() + 120 * DAY) } }).select(challanSel).lean() as any[]
     const wanted = new Set([...groups.values()].map(groupLoose).filter(Boolean))
     for (const c of near) if ([...looseKeysOf(c.externalInvoiceNo)].some(k => wanted.has(`${c.clientGstin}|${k}`))) challans.set(String(c._id), c)
-    for (const i of await ImportedInvoice.find({ orgId, ...notTest, clientGstin: { $in: groupGstins } }).select(importSel).lean() as any[]) {
+    for (const i of await ImportedInvoice.find({ orgId, ...notTest, ...live, clientGstin: { $in: groupGstins } }).select(importSel).lean() as any[]) {
       if (wanted.has(`${i.clientGstin}|${i.looseKey}`)) imports.set(String(i._id), i)
     }
   }
@@ -332,7 +334,9 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       importedInvoiceIds: imps.map(i => String(i._id)), dispatchInMflow: chs.length > 0,
       dispatchDate: chs[0]?.dispatchedAt ? istDay(chs[0].dispatchedAt) : imps[0]?.dispatchDate ?? null,
       dispatchDateAssumed: !chs.length && !!imps.length && imps[0].dispatchDateSource !== 'sheet',
-      grnDocs: groupDocs.map(d => ({ id: String(d._id), fileUrl: d.fileUrl ?? null, grnNumber: d.grnNumber ?? null })),
+      grnDocs: groupDocs.map(d => ({ id: String(d._id), fileUrl: d.fileUrl ?? null, grnNumber: d.grnNumber ?? null,
+        value: r2(gLines.filter(l => l.docId === String(d._id)).reduce((s, l) => s + (l.value ?? 0), 0)), source: d.source ?? null, uploadedAt: iso(d.uploadedAt) })),
+      importedInvoices: imps.map(i => ({ id: String(i._id), invoiceNo: i.invoiceNo, total: Number(i.total) || 0 })),
       matchedByQty: uploads.some(u => u.upload.matchedBy === 'qty_fit'),
       pin: null,
     }
@@ -376,7 +380,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
 
   // ---- 7. Undated GRN lines (no invoice date, no GRN date) — any period; out of every total until dated ----
   // A GRN attached to a dispatch from a billing row is dated by that dispatch, so it is never "undated".
-  const undatedDocs = await GrnDocument.find({ orgId, ...notTest, grnDate: null, lines: { $elemMatch: { invoiceDate: null } }, 'challanIds.0': { $exists: false }, 'importedInvoiceIds.0': { $exists: false } })
+  const undatedDocs = await GrnDocument.find({ orgId, ...notTest, ...live, grnDate: null, lines: { $elemMatch: { invoiceDate: null } }, 'challanIds.0': { $exists: false }, 'importedInvoiceIds.0': { $exists: false } })
     .select('fileHash fileUrl uploadedAt clientGstin clientName grnNumber lines').lean() as any[]
   const undatedHashes = undatedDocs.map(d => d.fileHash)
   const pinnedUndated = new Set<string>(undatedHashes.length
@@ -465,7 +469,7 @@ async function grnReceivedUnitsByPo(orgId: string, poNumbers: string[]): Promise
 async function grnToDateByPo(orgId: string, poNumbers: string[]): Promise<Map<string, number>> {
   const out = new Map<string, number>()
   if (!poNumbers.length) return out
-  const docs = await GrnDocument.find({ orgId, isTest: { $ne: true }, $or: [
+  const docs = await GrnDocument.find({ orgId, isTest: { $ne: true }, removedAt: null, $or: [
     { poNumber: { $in: poNumbers } }, { poNumber: null, parsedPoNumber: { $in: poNumbers } },
   ] }).select('poNumber parsedPoNumber lines.value').lean() as any[]
   for (const d of docs) {
