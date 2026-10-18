@@ -48,7 +48,7 @@ export async function recognizeDispatchFromGrn(
   for (let i = 0; i < 20 && !gr; i++) {
     gr = await GrnReceipt.findOneAndUpdate(
       { orgId, poNumber, clientGstin, $or: [{ dispatchLockAt: null }, { dispatchLockAt: { $lt: new Date(Date.now() - LOCK_MS) } }] },
-      { $set: { dispatchLockAt: new Date(), dispatchLockBy: token } }, { new: true },
+      { $set: { dispatchLockAt: new Date(), dispatchLockBy: token } }, { returnDocument: 'after' },
     ).lean()
     if (!gr) {
       if (!(await GrnReceipt.exists({ orgId, poNumber, clientGstin }))) return { ok: false, error: 'no_grn' }
