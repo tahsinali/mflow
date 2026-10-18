@@ -263,7 +263,9 @@ export default function SalesOrderDispatcherPage() {
       let parsed: { error?: string; completedCount?: number } = {}
       try { parsed = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
       if (parsed.error === 'dispatch_history_exists') {
-        setListErr(`${r.poNumber} already has a dispatch or close-out on record — it can't be deleted. Close it instead if you no longer plan to fulfil it.`)
+        setListErr(r.poStatus === 'closed'
+          ? `${r.poNumber} is already closed, and its close record keeps it from being deleted. Nothing more to do.`
+          : `${r.poNumber} already has a dispatch on record, so it can't be deleted. Close it on Open POs instead if you no longer plan to fulfil it.`)
       } else if (parsed.error === 'tasks_completed') {
         if (window.confirm(`⚠ ${parsed.completedCount} task(s) on ${r.poNumber} are already completed. Delete anyway and erase that progress?`)) {
           try { await apiDelete(`/po/${r.draftId}?force=true`); await loadOverview(); return }

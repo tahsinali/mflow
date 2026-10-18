@@ -47,7 +47,7 @@ export default function PlanPos() {
           {counted.map(r => {
             const k = `${r.poNumber}|${r.clientGstin}`, b = plannerBadge(r)
             return (
-              <Fragment key={k}>
+              <Fragment key={`${r.draftId}|${k}`}>
                 <tr className="border-t border-line-soft">
                   <td className="py-1 pr-2">{r.client}</td>
                   <td className="pr-2 font-mono">

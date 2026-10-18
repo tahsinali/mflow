@@ -192,7 +192,8 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
                 const k = keyOf(r), b = plannerBadge(r)
                 const pct = r.orderedUnits ? Math.round((r.shippedUnits / r.orderedUnits) * 100) : 0
                 return (
-                  <Fragment key={k}>
+                  // draftId too: one PO can sit in two Sales Orders, and a repeated key duplicates rows on re-sort.
+                  <Fragment key={`${r.draftId}|${k}`}>
                     <tr>
                       <td className={td}><input type="checkbox" aria-label={`Select ${r.poNumber}`} checked={picked.includes(k)} onChange={() => toggle(r)} /></td>
                       <td className={`${td} whitespace-nowrap`}>
