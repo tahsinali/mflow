@@ -133,14 +133,16 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
       setToast(`Pasted ${plural(made.length)} on ${WEEKDAY[day]} · Ctrl/Cmd+Z to undo`)
     }
   }
-  const del = async () => {
+  // cut: the slots go onto the clipboard first, then come off the rhythm (Ctrl/Cmd+X — Tahsin 2026-10-18).
+  const del = async (cut = false) => {
     const ids = [...selected]
     if (!ids.length) return
+    if (cut) clip.current = data.rhythm.filter(s => selected.has(s.id)).map(bodyOf)
     let gone: RhythmSlot[] = []
     if (await run(async () => { gone = (await apiPost<{ deleted: RhythmSlot[] }>('/planner/rhythm/delete', { ids })).deleted })) {
-      undoStack.current = [...undoStack.current.slice(-19), { label: 'the delete', deleted: gone.map(bodyOf) }]
+      undoStack.current = [...undoStack.current.slice(-19), { label: cut ? 'the cut' : 'the delete', deleted: gone.map(bodyOf) }]
       setSelected(new Set())
-      setToast(`Removed ${plural(gone.length)} · Ctrl/Cmd+Z to undo`)
+      setToast(cut ? `Cut ${plural(gone.length)} · click a day, then Ctrl/Cmd+V · Ctrl/Cmd+Z to undo` : `Removed ${plural(gone.length)} · Ctrl/Cmd+Z to undo`)
     }
   }
   const undo = async () => {
@@ -157,7 +159,8 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
       e.preventDefault()
       clip.current = data.rhythm.filter(s => selected.has(s.id)).map(bodyOf)
       setToast(`Copied ${plural(clip.current.length)} · click a day, then Ctrl/Cmd+V`)
-    } else if (mod && k === 'v') { e.preventDefault(); void paste() }
+    } else if (mod && k === 'x' && selected.size) { e.preventDefault(); void del(true) }
+    else if (mod && k === 'v') { e.preventDefault(); void paste() }
     else if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); void undo() }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) { e.preventDefault(); void del() }
     else if (e.key === 'Enter' && selected.size === 1) { e.preventDefault(); const one = data.rhythm.find(x => selected.has(x.id)); if (one) openEdit(one) }
@@ -231,7 +234,7 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
           <button type="button" className={btn} onClick={() => setSelected(new Set())}>Done</button>
         </div>
       )}
-      <p className="text-xs text-ink-faint">Click a slot to select it (Shift / Cmd-click for more) · double-click or Enter to edit · <b>Ctrl/Cmd+C</b> to copy, click a day, <b>Ctrl/Cmd+V</b> to paste · <b>Delete</b> removes · <b>Ctrl/Cmd+Z</b> undoes.</p>
+      <p className="text-xs text-ink-faint">Click a slot to select it (Shift / Cmd-click for more) · double-click or Enter to edit · <b>Ctrl/Cmd+C</b> to copy or <b>Ctrl/Cmd+X</b> to cut, click a day, <b>Ctrl/Cmd+V</b> to paste · <b>Delete</b> removes · <b>Ctrl/Cmd+Z</b> undoes.</p>
       <div className="overflow-x-auto rounded-2xl border border-line bg-surface p-3 backdrop-blur-lg">
         <div className="grid min-w-[1050px] grid-cols-7 gap-2">
           {DAY_ORDER.map(wd => (

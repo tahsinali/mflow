@@ -14,7 +14,7 @@ import PlanWeek from './PlanWeek'
 import { STEPS, STEP_LABEL, WEEKDAY, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
-import { byFamily, cellKey, cellOf, errorText, gridRows, hasWork, narrowToStep, parseCellKey, stepTotals, visibleProducts, withPatches, type Filter, type LocalPatch, type StepFilter } from './view'
+import { byFamily, cellKey, cellOf, errorText, gridRows, hasWork, narrowToStep, parseCellKey, personName, stepTotals, visibleProducts, withPatches, type Filter, type LocalPatch, type StepFilter } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import { readPersisted, usePersisted, usePersistedSet, writePersisted } from './persist'
 import './planner.css'
@@ -407,9 +407,38 @@ export default function TaskPlannerPage() {
   // Duty roster Paste: the copied line or task on another person's day. The crew comes along when pasted on
   // one of its own people (Mithun's FFS line onto Mithun's Tuesday brings Navratan); anyone else gets it alone.
   // A product line that day already planned keeps its target — the people join it; never a silent overwrite.
-  const pasteLine = async (l: Line, person: string, date: string) => {
+  const pasteLine = async (l: Line, person: string, date: string, cut = false) => {
     if (!data) return
     const people = l.people.includes(person) ? l.people : [person]
+    // Cut + paste moves it: a task to that day and person; a line's plan (what is left of it) to that day, given to
+    // that person (or its crew, pasted on one of them) — Tahsin 2026-10-18.
+    if (cut && l.kind !== 'work') {
+      const t = data.tasks.find(x => x.id === l.id)
+      if (!t) return
+      try {
+        await queueSave(() => apiPut(`/planner/tasks/${t.id}`, { task: t.task, assignees: people, hours: t.hours, done: t.done, date }))
+        say(`Moved to ${personName(person, new Map(data.people.map(p => [p.userId, p.name])))} · ${fmtDayMonth(date)}`)
+        await reload()
+      } catch (e) { setErr(errorText(e)) }
+      return
+    }
+    if (cut && l.kind === 'work') {
+      const row = data.products.find(r => r.ourSku === l.ourSku)
+      const dst = row && cellOf(row, l.step, date)
+      if (date === l.date) {   // same day, another person: the line changes hands
+        const c = row && cellOf(row, l.step, date)
+        if (c) saveCell({ plannedUnits: c.plannedUnits, doneUnits: c.doneUnits, assignees: people }, cellKey(l.ourSku, l.step, date))
+        return
+      }
+      await moveCellTo(cellKey(l.ourSku, l.step, l.date), date)
+      // The move takes the line's people along; pasted on someone outside the crew, it is theirs instead (with
+      // whoever was already on that day's line). Worked out from before the move — `data` here is that plan.
+      if (!l.people.includes(person)) {
+        const left = l.done != null ? Math.max(0, l.planned - l.done) : l.planned
+        saveCell({ plannedUnits: (dst?.plannedUnits ?? 0) + left, doneUnits: dst?.doneUnits ?? null, assignees: [...new Set([...(dst?.assignees ?? []), ...people])] }, cellKey(l.ourSku, l.step, date))
+      }
+      return
+    }
     if (l.kind !== 'work') {
       try {
         await queueSave(() => apiPost('/planner/tasks', { date, task: l.label, assignees: people, hours: l.hours }))
@@ -576,7 +605,7 @@ export default function TaskPlannerPage() {
       )}
 
       {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onAddWork={addWork} onAddTask={addTask}
-        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d) => void pasteLine(l, p, d)} onStart={s => void load(s)} onLikeLastWeek={() => setLikeOpen(true)} />}
+        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d, cut) => void pasteLine(l, p, d, cut)} onStart={s => void load(s)} onLikeLastWeek={() => setLikeOpen(true)} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} families={data.families}
         sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />}

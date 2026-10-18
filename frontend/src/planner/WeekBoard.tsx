@@ -29,7 +29,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   onOpenCell: (key: string, rect: DOMRect) => void
   onOpenTask: (date: string, task: PlanTask) => void
   onGiveTo: (line: { key: string } | { taskId: string }, person: string) => void
-  onPaste: (line: Line, person: string, date: string) => void
+  onPaste: (line: Line, person: string, date: string, cut: boolean) => void
   onStart: (start: string) => void   // the same 7-day window as the plan grid (one window, both tabs)
   onLikeLastWeek: () => void
 }) {
@@ -40,7 +40,8 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   const [search, setSearch] = usePersisted('rosterSearch', '')
   const [adding, setAdding] = useState<{ person: string; date: string } | null>(null)
   // The copied line or task. It stays until cleared, so one copy can be pasted on several days.
-  const [clip, setClip] = useState<Line | null>(null)
+  // cut: pasting moves it (to another day / person) instead of repeating it, and clears the clipboard.
+  const [clip, setClip] = useState<(Line & { cut?: boolean }) | null>(null)
   // A person's day groups 2+ lines of one kind of work into one card; this is the open group's pop-up.
   const [group, setGroup] = useState<{ person: string; date: string; step: Step } | null>(null)
   // Two printouts: the wall chart (whole team, one page) and person sheets (one page each, every product).
@@ -69,7 +70,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   const pasteHere = (id: string, d: string) => !!clip && (d >= data.today || d === clip.date) && !(clip.date === d && clip.people.includes(id))
   const pasteBtn = (id: string, d: string) => pasteHere(id, d) && (
     <button type="button" className="self-start rounded-md border border-dashed border-accent px-1.5 py-0.5 text-[10px] font-bold text-accent-ink hover:bg-accent-soft print:hidden"
-      title={`Paste ${clip!.label} for ${who(id)} on ${fmtDayMonth(d)}${clip!.kind === 'work' ? ' — if that line is already planned that day, its target stays and they join it' : ''}`} onClick={() => onPaste(clip!, id, d)}>Paste</button>
+      title={clip!.cut ? `Move ${clip!.label} to ${who(id)} on ${fmtDayMonth(d)}` : `Paste ${clip!.label} for ${who(id)} on ${fmtDayMonth(d)}${clip!.kind === 'work' ? ' — if that line is already planned that day, its target stays and they join it' : ''}`} onClick={() => { onPaste(clip!, id, d, !!clip!.cut); if (clip!.cut) setClip(null) }}>{clip!.cut ? 'Paste here' : 'Paste'}</button>
   )
 
   const lines = useMemo(() => {
@@ -191,9 +192,16 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
             : <><b className="font-mono"> {(l.done ?? 0).toLocaleString('en-IN')}</b> <span className="text-[10px] text-ink-faint">not planned</span></>)}
         </div>
         {others.length > 0 && <div className="text-[10px] text-accent-ink print:text-black">↔ with {others.map(who).join(', ')}{l.kind === 'work' ? ' · one count' : ''}</div>}
-        <button type="button" className={`mt-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold print:hidden ${clip?.key === l.key ? 'border-accent bg-accent text-white' : 'border-line bg-surface-solid text-accent-ink hover:border-accent'}`}
-          title={clip?.key === l.key ? 'Copied — click Paste on any day to add it there. Click again to stop.' : 'Copy this line, then click Paste on another day or person to repeat it'}
-          onClick={() => { setClip(clip?.key === l.key ? null : l); if (clip?.key !== l.key) setGroup(null) }}>{clip?.key === l.key ? 'Copied ✓' : '⧉ Copy'}</button>
+        <span className="mt-1 inline-flex gap-1 print:hidden">
+          {([false, true] as const).map(cut => {
+            const on = clip?.key === l.key && !!clip.cut === cut
+            return (
+              <button key={String(cut)} type="button" className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${on ? 'border-accent bg-accent text-white' : 'border-line bg-surface-solid text-accent-ink hover:border-accent'}`}
+                title={on ? 'Click Paste where it goes. Click again to stop.' : cut ? 'Cut: then click Paste on another day or person to move it there' : 'Copy this line, then click Paste on another day or person to repeat it'}
+                onClick={() => { setClip(on ? null : { ...l, cut }); if (!on) setGroup(null) }}>{on ? (cut ? 'Cut ✓' : 'Copied ✓') : cut ? '✂ Cut' : '⧉ Copy'}</button>
+            )
+          })}
+        </span>
         {past && (
           <div className="mt-1 flex items-center gap-1 print:hidden">
             {!(l.kind === 'work' && l.planned === 0) && <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
@@ -269,7 +277,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
         </p>
         {clip && (
           <div className="flex items-center gap-2 rounded-xl border border-accent bg-accent-soft px-3 py-1.5 text-xs text-accent-ink">
-            <span>Copied <b>{clip.label}</b>{clip.kind === 'work' && clip.planned > 0 ? ` · ${clip.planned.toLocaleString('en-IN')}` : ''} — click <b>Paste</b> on a day</span>
+            <span>{clip.cut ? 'Cut' : 'Copied'} <b>{clip.label}</b>{clip.kind === 'work' && clip.planned > 0 ? ` · ${clip.planned.toLocaleString('en-IN')}` : ''} — click <b>{clip.cut ? 'Paste here' : 'Paste'}</b> {clip.cut ? 'where it goes' : 'on a day'}</span>
             <button type="button" className="font-bold hover:underline" title="Stop pasting: clears what you copied (Esc does the same)" onClick={() => setClip(null)}>Done</button>
           </div>
         )}
