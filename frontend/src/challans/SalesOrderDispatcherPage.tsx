@@ -7,7 +7,6 @@ import ThemeToggle from '../ui/ThemeToggle'
 import Card from '../ui/Card'
 import Badge, { type BadgeTone } from '../ui/Badge'
 import Avatar from '../ui/Avatar'
-import FillRing from '../ui/FillRing'
 import SegmentedControl from '../ui/SegmentedControl'
 import { buttonClasses } from '../ui/Button'
 import DateRangePicker from '../ui/DateRangePicker'
@@ -548,6 +547,7 @@ export default function SalesOrderDispatcherPage() {
             <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('clientName')}>Client{sortArrow('clientName')}</th>
             <th className={thNum} onClick={() => sortBy('poReceivedAt')} title="When this PO was entered into MFlow.">PO Received{sortArrow('poReceivedAt')}</th>
             <th className={thNum} onClick={() => sortBy('dispatchTargetDate')} title="When this PO is due to ship.">Dispatch Target{sortArrow('dispatchTargetDate')}</th>
+            <th className={thNum} onClick={() => sortBy('dispatchedAt')} title="When it actually shipped — the latest dispatch, if it shipped more than once.">Actual Dispatch{sortArrow('dispatchedAt')}</th>
             <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('poState')} title="Is the PO still open, and if closed, did everything ship?">PO status{sortArrow('poState')}</th>
             <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('grnStatus')}>GRN{sortArrow('grnStatus')}</th>
             <th className={`${th} text-right`} title="What the client ordered on this PO">Ordered</th>
@@ -555,7 +555,7 @@ export default function SalesOrderDispatcherPage() {
             <th className={thNum} onClick={() => sortBy('receivedValue')}>Received{sortArrow('receivedValue')}</th>
             <th className={thNum} onClick={() => sortBy('variance')} title="Dispatched minus received — the value not yet acknowledged by a GRN.">Variance{sortArrow('variance')}</th>
             <th className={thNum} onClick={() => sortBy('fillRate')} title="Accepted ÷ demand, once a GRN is in.">Fill %{sortArrow('fillRate')}</th>
-            <th className={`${th} text-right cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('dispatchedAt')}>Invoice PDF{sortArrow('dispatchedAt')}</th>
+            <th className={`${th} text-right`}>Invoice PDF</th>
             <th className={th}></th>
           </tr></thead>
           <tbody>
@@ -591,8 +591,9 @@ export default function SalesOrderDispatcherPage() {
                           : `Already dispatching ${pickedClientName} — one client per dispatch. Clear the selection to pick this one.`} />
                     )}
                   </td>
-                  <td className={`${td} font-display font-bold whitespace-nowrap`}>
-                    {r.poNumber}
+                  <td className={`${td} font-display font-bold max-w-[9rem]`}>
+                    {/* Long PO numbers (PO-196513-FRHBLRKKH01) wrap after a hyphen instead of widening the table. */}
+                    {r.poNumber.split('-').map((part, i, all) => <span key={i}>{part}{i < all.length - 1 && <>-<wbr /></>}</span>)}
                     {canDelete && (
                       <button type="button" disabled={deleting === r.draftId}
                         className="block mt-0.5 text-[11px] font-sans font-semibold text-bad hover:underline disabled:text-ink-faint"
@@ -613,6 +614,7 @@ export default function SalesOrderDispatcherPage() {
                   </td>
                   <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.poReceivedAt)}</td>
                   <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.dispatchTargetDate)}</td>
+                  <td className={`${td} text-right text-ink-faint whitespace-nowrap`}>{r.dispatchedAt ? fmtDateTime(r.dispatchedAt) : '—'}</td>
                   <td className={`${td} whitespace-nowrap`} title={r.poStateNote ?? poStateBadge[r.poState].hint}>
                     <Badge tone={poStateBadge[r.poState].tone}>{poStateBadge[r.poState].label}</Badge>
                   </td>
@@ -622,22 +624,18 @@ export default function SalesOrderDispatcherPage() {
                     {r.grnReceivedAt && <div className="text-[11px] text-ink-faint whitespace-nowrap mt-0.5" title={r.grnCount > 1 ? 'When the latest GRN arrived' : 'When the GRN arrived'}>{fmtDateTime(r.grnReceivedAt)}</div>}
                   </td>
                   <td className={`${td} text-right text-ink-faint`}>{fmt(orderedVal)}</td>
-                  <td className={`${td} text-right`}>
-                    {fmt(dispatchedVal)}
-                    {r.dispatchedAt && <div className="text-[11px] text-ink-faint whitespace-nowrap mt-0.5" title="When it was dispatched (the latest dispatch, if it shipped more than once)">{fmtDateTime(r.dispatchedAt)}</div>}
-                  </td>
+                  <td className={`${td} text-right`}>{fmt(dispatchedVal)}</td>
                   <td className={`${td} text-right`}>{receivedVal == null ? '—' : fmt(receivedVal)}</td>
                   <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'awaiting_grn' || r.grnStatus === 'awaiting_dispatch' ? 'text-warn' : 'text-bad') : 'text-ink-faint'}`}>{fmt(varianceVal)}</td>
-                  <td className={`${td} text-right`}><FillRing pct={fillFrac == null ? null : fillFrac * 100} label={pct(fillFrac)} /></td>
+                  <td className={`${td} text-right`}>{pct(fillFrac)}</td>
                   <td className={`${td} text-right text-ink-faint`}>
-                    {fmtDate(r.dispatchedAt)}
-                    {r.dispatchedAt && (
+                    {r.dispatchedAt ? (
                       <button type="button" disabled={openingPdf === `${r.poNumber}|${r.clientGstin}`}
-                        className="block ml-auto mt-0.5 text-[11px] font-semibold text-accent hover:underline disabled:text-ink-faint"
+                        className="block ml-auto text-[11px] font-semibold text-accent hover:underline disabled:text-ink-faint"
                         onClick={() => openPoInvoices(r)}>
                         {openingPdf === `${r.poNumber}|${r.clientGstin}` ? 'downloading…' : 'Invoice PDF ↓'}
                       </button>
-                    )}
+                    ) : '—'}
                   </td>
                   <td className={`${td} text-right`}>
                     {canDispatch(r) && (
@@ -660,8 +658,8 @@ export default function SalesOrderDispatcherPage() {
                 {isOpen && r.grnReceiptId && (
                   <tr>
                     <td></td>
-                    {/* 15 columns; one is taken by the empty cell above, so the expansion spans 14. */}
-                    <td colSpan={14} className="px-3 py-1">
+                    {/* 16 columns; one is taken by the empty cell above, so the expansion spans 15. */}
+                    <td colSpan={15} className="px-3 py-1">
                       {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
                         ? <span className="text-sm text-ink-faint">Loading…</span>
                         : (details[r.grnReceiptId] as Detail).grns.length === 0
@@ -746,8 +744,8 @@ export default function SalesOrderDispatcherPage() {
               </Fragment>
               )
             })}
-            {loaded && visible.length === 0 && <tr><td colSpan={15} className="px-3 py-3 text-sm text-ink-faint">No POs match the current filters.</td></tr>}
-            {!loaded && <tr><td colSpan={15} className="px-3 py-3 text-sm text-ink-faint">Loading…</td></tr>}
+            {loaded && visible.length === 0 && <tr><td colSpan={16} className="px-3 py-3 text-sm text-ink-faint">No POs match the current filters.</td></tr>}
+            {!loaded && <tr><td colSpan={16} className="px-3 py-3 text-sm text-ink-faint">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
