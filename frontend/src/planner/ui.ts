@@ -11,3 +11,8 @@ export const numField = 'rounded-lg border border-line bg-surface-solid px-2.5 p
 export const eyebrow = 'text-[11px] font-bold uppercase tracking-wide text-ink-faint'
 export const popover = 'rounded-2xl border border-line bg-surface-solid text-ink shadow-xl'
 export const personChip = 'rounded-full bg-accent-soft px-2.5 py-1 text-xs font-bold text-accent-ink'
+
+// Pack size, for telling apart products that share a name (Khapli Atta 400 g / 1 kg / 2 kg — Tahsin 2026-10-18).
+export const fmtPack = (g: number) => (g >= 1000 ? `${g / 1000} kg` : `${g} g`)
+// The name with its pack size, unless the name already says it.
+export const withPack = (name: string, g: number | null) => (g && !/\d\s*(g|gm|kg)\b/i.test(name) ? `${name} · ${fmtPack(g)}` : name)

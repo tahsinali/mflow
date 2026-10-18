@@ -7,7 +7,7 @@ import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
 import { cellTone, TONE_CLASS } from './cellTone'
 import { cellKey, cellOf, fmtHours, hasWork, personName, shownDates, shownSteps, type DayTotal } from './view'
 import type { Cell } from './types'
-import { btn, eyebrow } from './ui'
+import { btn, eyebrow, withPack } from './ui'
 
 export interface PlanGridProps {
   rows: PlannerRow[]; dates: string[]; today: string; people: Person[]
@@ -173,7 +173,7 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
               </button>
             )}
             <div className="flex min-w-0 flex-col gap-1">
-              <div className="font-display text-[15px] font-bold tracking-tight">{r.displayName}</div>
+              <div className="font-display text-[15px] font-bold tracking-tight">{withPack(r.displayName, r.packSizeGrams)}</div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-ink">
                   {r.requiredUnits.toLocaleString('en-IN')} units{r.requiredKg != null ? ` · ${r.requiredKg.toLocaleString('en-IN')} kg` : ''}

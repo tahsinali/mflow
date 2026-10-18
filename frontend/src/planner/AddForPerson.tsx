@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { STEP_LABEL, type PlannerResponse, type Step } from './types'
 import { fmtDayMonth } from './dates'
 import NumberField from './NumberField'
-import { btn, btnPrimary, eyebrow, field, popover } from './ui'
+import { btn, btnPrimary, eyebrow, field, popover, withPack } from './ui'
 
 // From the week board: give one person's day a target, add what they tell you at the end of it — packs of a
 // product they did (planned or not) — or add a task. Packs ADD to the cell's count: a cell is one count shared
@@ -21,11 +21,11 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
   const [find, setFind] = useState('')
   const products = useMemo(() => data.products
     .filter(r => r.inCatalog && r.steps.some(s => s.on))
-    .sort((a, b) => a.displayName.localeCompare(b.displayName)), [data.products])
+    .sort((a, b) => a.displayName.localeCompare(b.displayName) || (a.packSizeGrams ?? 0) - (b.packSizeGrams ?? 0)), [data.products])
   // The person's own lines that day first: what they were planned on is the likeliest answer.
   const mine = new Set(data.products.filter(r => r.steps.some(s => s.cells.some(c => c.date === date && c.assignees.includes(person)))).map(r => r.ourSku))
   const shown = products
-    .filter(r => !find.trim() || r.displayName.toLowerCase().includes(find.trim().toLowerCase()) || r.ourSku.toLowerCase().includes(find.trim().toLowerCase()))
+    .filter(r => !find.trim() || withPack(r.displayName, r.packSizeGrams).toLowerCase().includes(find.trim().toLowerCase()) || r.ourSku.toLowerCase().includes(find.trim().toLowerCase()))
     .sort((a, b) => Number(mine.has(b.ourSku)) - Number(mine.has(a.ourSku)))
   const [sku, setSku] = useState<string>('')
   const row = products.find(r => r.ourSku === sku) ?? null
@@ -73,9 +73,11 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
           <div role="listbox" aria-label="Product" className="-mt-2 flex max-h-40 flex-col overflow-y-auto rounded-lg border border-line bg-surface-solid p-1">
             {shown.map(r => (
               <button key={r.ourSku} type="button" role="option" aria-selected={r.ourSku === sku}
-                className={`rounded-md px-2 py-1 text-left text-sm ${r.ourSku === sku ? 'bg-accent text-white' : 'text-ink hover:bg-surface-alt'}`}
+                className={`flex items-baseline justify-between gap-2 rounded-md px-2 py-1 text-left text-sm ${r.ourSku === sku ? 'bg-accent text-white' : 'text-ink hover:bg-surface-alt'}`}
                 onClick={() => { setSku(r.ourSku); setStep('') }}>
-                {mine.has(r.ourSku) ? '★ ' : ''}{r.displayName}
+                <span>{mine.has(r.ourSku) ? '★ ' : ''}{withPack(r.displayName, r.packSizeGrams)}</span>
+                {/* What the open orders still need: the same number as the grid's row header. */}
+                <span className={`flex-none text-xs ${r.ourSku === sku ? 'text-white/80' : 'text-ink-faint'}`}>{r.requiredUnits ? `${r.requiredUnits.toLocaleString('en-IN')} on order` : 'no open orders'}</span>
               </button>
             ))}
             {!shown.length && <span className="px-2 py-1 text-xs text-ink-faint">No product matches.</span>}
