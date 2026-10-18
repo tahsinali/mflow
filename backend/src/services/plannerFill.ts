@@ -57,7 +57,10 @@ export async function fillContext(orgId: string, start: string, now: Date, repla
     for (const s of [...r.sos].sort((a, b) => String(a.target).localeCompare(String(b.target)))) {
       const units = Math.max(0, s.remainingUnits - credit)
       credit = Math.max(0, credit - s.remainingUnits)
-      if (units > 0 && s.target) need.push({ ourSku: r.ourSku, soKey: s.key, target: s.target, units })
+      if (!(units > 0 && s.target)) continue
+      // Past our target but the PO not expired: fill it first, by its expiry at the latest (Tahsin 2026-10-18).
+      if (s.target < (dates[0] ?? today) && s.expiresOn && s.expiresOn >= (dates[0] ?? today)) need.push({ ourSku: r.ourSku, soKey: s.key, target: s.expiresOn, units, overdue: s.target })
+      else need.push({ ourSku: r.ourSku, soKey: s.key, target: s.target, units })
     }
   }
   // A person who has left by that date is dropped from it, as every other planner write would refuse them.

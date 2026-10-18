@@ -23,7 +23,9 @@ import type { FamilyCfg, SettingsCfg, RateRow } from './plannerConfig'
 // slot first. Pouch prep is skipped for rolls. Whatever finds no room is overflow.
 
 export interface EngineProduct { ourSku: string; familyId: string; packSizeGrams: number | null; onRolls: boolean }
-export interface EngineDemand { ourSku: string; soKey: string; target: string; units: number }
+// overdue: the order's own target (past); `target` is then the PO's expiry — the last day it can still be filled. An
+// overdue order is filled first (sorted by its old target) and dispatched the day it is filled.
+export interface EngineDemand { ourSku: string; soKey: string; target: string; units: number; overdue?: string }
 // packSizes (filling only): the sizes this slot runs, in running order; empty = any size.
 export interface EngineSlot { id: string; weekday: number; kind: 'work' | 'routine'; familyId: string | null; step: Step | null; how: 'hand' | 'ffs' | 'small'; task: string | null; assignees: string[]; hours: number; packSizes?: number[] }
 export interface EngineInput {
@@ -98,7 +100,7 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
   const left = inp.demand
     .filter(d => d.units > 0 && prod.has(d.ourSku) && fam.has(prod.get(d.ourSku)!.familyId))
     .map(d => ({ ...d }))
-    .sort((a, b) => a.target.localeCompare(b.target) || a.ourSku.localeCompare(b.ourSku) || a.soKey.localeCompare(b.soKey))
+    .sort((a, b) => (a.overdue ?? a.target).localeCompare(b.overdue ?? b.target) || a.ourSku.localeCompare(b.ourSku) || a.soKey.localeCompare(b.soKey))
   const fills: Fill[] = []
   for (const date of inp.dates) {
     let smallLeft = inp.settings.small.dailyMax
@@ -113,7 +115,7 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
         for (const d of queue) {
           if (hours <= EPS) break
           if (d.units <= 0 || d.target < date || prod.get(d.ourSku)!.familyId !== f.id) continue
-          if (f.fillAhead != null && daysBetween(date, d.target) > f.fillAhead) continue
+          if (f.fillAhead != null && !d.overdue && daysBetween(date, d.target) > f.fillAhead) continue
           const p = prod.get(d.ourSku)!
           const rate = packsPerHour('filling_casing', slot.how, f, p, inp.settings) * (slot.how === 'hand' ? Math.max(1, slot.assignees.length) : 1)
           if (rate <= 0) continue
@@ -130,7 +132,7 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
           if (slot.how === 'small') smallLeft -= take
           if (slot.how === 'ffs') ffsLast = d.ourSku
           put(d.ourSku, 'filling_casing', date, take, slot.assignees)
-          fills.push({ ourSku: d.ourSku, date, units: take, due: d.target })
+          fills.push({ ourSku: d.ourSku, date, units: take, due: d.overdue ? date : d.target })
         }
       }
     }

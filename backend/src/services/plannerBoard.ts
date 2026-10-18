@@ -90,7 +90,9 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   // A product whose only orders this window are past their date still gets its row, for the closed flag
   // and the work already done for it. No open orders = nothing to cover, so it is never short.
   const demand = [...open, ...closed.filter(c => !open.some(o => o.ourSku === c.ourSku)).map(c => ({ ...c, sos: [] }))]
-  const closedOf = new Map(closed.map(c => [c.ourSku, c.sos]))
+  // An order past its target but still open (its PO not expired) is planned, not "closed": one flag, the red one.
+  const openKeys = new Set(open.flatMap(r => r.sos.map(s => s.key)))
+  const closedOf = new Map(closed.map(c => [c.ourSku, c.sos.filter(s => !openKeys.has(s.key))]))
   const products = new Map((await ensurePlannerProducts(orgId, demand)).map((p: any) => [p.ourSku as string, p]))
   const cfg = await loadPlannerConfig(orgId)
   const fams = new Map(cfg.families.map(f => [f.id, f]))

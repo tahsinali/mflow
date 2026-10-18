@@ -1,4 +1,5 @@
 import PoDraft from '../models/PoDraft'
+import PoCloseout from '../models/PoCloseout'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import PlannerProduct from '../models/PlannerProduct'
 import { ROLL_SUFFIX, baseSku, isRollKey } from './plannerMath'
@@ -30,6 +31,7 @@ export interface SoDemand {
   poNumbers: string[]    // the client PO numbers behind this line (a run can hold several)
   target: string | null  // local YYYY-MM-DD of dispatchTargetDate; null = undated
   receivedOn: string     // local date the SO was created — start of the past-work credit window
+  expiresOn: string | null  // the PO's own expiry (local date): an open PO past its target stays planned until then
   orderedUnits: number
   dispatchedUnits: number
   remainingUnits: number
@@ -44,7 +46,7 @@ export interface ProductDemand {
 
 // Only what demandOf reads (memberPosFromDraft + orderedLinesForPo). A whole draft is ~12 KB and the M0 cluster
 // sends ~100 KB/s, so the full documents made every planner load ~1 s slower (Tahsin 2026-10-18: slow moves).
-const DEMAND_FIELDS = 'poNumber clientGstin clientName dispatchTargetDate createdAt status sourcePos.poNumber sourcePos.clientGstin ' +
+const DEMAND_FIELDS = 'poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status sourcePos.poNumber sourcePos.clientGstin ' +
   'sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.hsn sourcePos.lines.description ' +
   'lines.clientSku lines.qty lines.unitPrice lines.gstRate lines.hsn lines.description lines.productLabel lines.packSizeGrams'
 
@@ -53,11 +55,14 @@ const dayBefore = (key: string) => new Date(Date.parse(`${key}T00:00:00Z`) - 24 
 
 export async function openDemand(orgId: string, tz: string, now: Date = new Date()): Promise<ProductDemand[]> {
   const today = localDateKey(now, tz)
-  // Past-due orders are dropped below anyway; leaving them out of the query skips loading them and their
-  // challans (most open orders are past due). The bound is a day early so no time zone can cut today off.
-  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null, $gte: dayBefore(today) } }).select(DEMAND_FIELDS)
-  return (await demandOf(orgId, tz, drafts))
-    .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0 && !!s.target && s.target >= today) }))
+  // An order stays to be planned until its target date — and past it, while the PO itself has not expired (its own
+  // expiry date, from the PO): our target is an internal rule, the client may still take it (Tahsin 2026-10-18).
+  // Closed POs never count. Leaving older ones out of the query skips loading them and their challans. The bound is a
+  // day early so no time zone can cut today off.
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null },
+    $or: [{ dispatchTargetDate: { $gte: dayBefore(today) } }, { poExpiryDate: { $gte: dayBefore(today) } }] }).select(DEMAND_FIELDS)
+  return (await demandOf(orgId, tz, drafts, true))
+    .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0 && !!s.target && (s.target >= today || (!!s.expiresOn && s.expiresOn >= today))) }))
     .filter(r => r.sos.length > 0)
 }
 
@@ -93,9 +98,16 @@ export async function windowOrders(orgId: string, tz: string, from: string, to: 
   return { rows, statusOf }
 }
 
-async function demandOf(orgId: string, tz: string, drafts: any[]): Promise<ProductDemand[]> {
+// skipClosed: leave out member POs that have been closed (open demand). History (windowOrders) keeps them: an order
+// that came is demand, whatever happened to it after.
+async function demandOf(orgId: string, tz: string, drafts: any[], skipClosed = false): Promise<ProductDemand[]> {
   if (!drafts.length) return []
-  const members = drafts.flatMap(d => memberPosFromDraft(d).map(m => ({ draft: d, poNumber: m.poNumber, clientGstin: m.clientGstin })))
+  let members = drafts.flatMap(d => memberPosFromDraft(d).map(m => ({ draft: d, poNumber: m.poNumber, clientGstin: m.clientGstin })))
+  if (skipClosed && members.length) {
+    const closed = new Set((await PoCloseout.find({ orgId, poNumber: { $in: [...new Set(members.map(m => m.poNumber))] } }).select('poNumber clientGstin').lean() as any[])
+      .map(c => poKey(c.poNumber, c.clientGstin)))
+    members = members.filter(m => !closed.has(poKey(m.poNumber, m.clientGstin)))
+  }
   const skus = new Set<string>()
   const withLines = members.map(m => {
     const ordered = orderedLinesForPo(m.draft, m.poNumber)
@@ -135,6 +147,7 @@ async function demandOf(orgId: string, tz: string, drafts: any[]): Promise<Produ
           poNumbers: [],
           target: due ? localDateKey(new Date(due), tz) : null,
           receivedOn: localDateKey(new Date(d.get('createdAt') as Date), tz),
+          expiresOn: d.get('poExpiryDate') ? localDateKey(new Date(d.get('poExpiryDate') as Date), tz) : null,
           orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0,
         }
         row.sos.push(so)
