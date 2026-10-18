@@ -1,10 +1,10 @@
 // Mirrors backend/src/services/plannerBoard.ts response shapes. Keep in step.
-// Work order: pouch prep first, then grinding / mixing, then filling (backend plannerMath STEPS).
-export const STEPS = ['stickering', 'batch_coding', 'grinding', 'mixing', 'filling_casing', 'dispatch'] as const
+// Work order: pouch prep first, then grinding / mixing / making, then filling (backend plannerMath STEPS).
+export const STEPS = ['stickering', 'batch_coding', 'grinding', 'mixing', 'making', 'filling_casing', 'dispatch'] as const
 export type Step = typeof STEPS[number]
-export const OPTIONAL_STEPS: Step[] = ['stickering', 'batch_coding', 'grinding', 'mixing']
+export const OPTIONAL_STEPS: Step[] = ['stickering', 'batch_coding', 'grinding', 'mixing', 'making']
 export const STEP_LABEL: Record<Step, string> = {
-  grinding: 'Grinding', mixing: 'Mixing', batch_coding: 'Batch-coding', stickering: 'Stickering',
+  grinding: 'Grinding', mixing: 'Mixing', making: 'Making', batch_coding: 'Batch-coding', stickering: 'Stickering',
   filling_casing: 'Filling/Casing', dispatch: 'Dispatch',
 }
 
@@ -47,7 +47,7 @@ export interface DayOtherTask { id: string; kind: 'routine' | 'order'; task: str
 export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[]; other: DayOtherTask[] }
 
 // ---- Rhythm & setup page (backend routes/plannerSetup.ts) ----------------------------------------------
-export interface FamilyRates { stickering: number; batch_coding: number; grinding: number; mixing: number; hand_filling: number }
+export interface FamilyRates { stickering: number; batch_coding: number; grinding: number; mixing: number; making: number; hand_filling: number }
 // fillAhead: fill only orders due within N days of the fill day (1 = today + tomorrow); null = any open order.
 export interface Family extends FamilyLite { rates: FamilyRates; sort: number; fillAhead?: number | null }
 export interface RateRow { packSizeGrams: number; roll?: number; pouch?: number; rate?: number }

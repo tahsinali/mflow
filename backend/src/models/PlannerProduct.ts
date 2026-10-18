@@ -9,7 +9,7 @@ const PlannerProductSchema = new mongoose.Schema({
   ourSku: { type: String, required: true },
   displayName: { type: String, required: true },
   packSizeGrams: { type: Number, default: null },
-  optionalSteps: { type: [{ type: String, enum: ['grinding', 'mixing', 'batch_coding', 'stickering'] }], default: [] },
+  optionalSteps: { type: [{ type: String, enum: ['grinding', 'mixing', 'making', 'batch_coding', 'stickering'] }], default: [] },
   // The family it is planned in (PlannerFamily _id). In a family, its steps come from the family, not optionalSteps.
   familyId: { type: String, default: null },
   // '<ourSku>~roll' rows: the same catalog product packed from rolls on the FFS (no stickering / batch-coding).

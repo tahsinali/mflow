@@ -293,7 +293,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
               <span key={t} className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-4 rounded border ${CARD_TONE[t]}`} />{n}</span>
             ))}
             <span className="text-line">|</span>
-            {(['filling_casing', 'stickering', 'batch_coding', 'grinding', 'mixing', 'dispatch'] as Step[]).map(st => (
+            {(['filling_casing', 'stickering', 'batch_coding', 'grinding', 'mixing', 'making', 'dispatch'] as Step[]).map(st => (
               <span key={st} className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-1 rounded-sm border-l-4 ${STEP_STRIPE[st]}`} />{STEP_LABEL[st]}</span>
             ))}
             <span className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-1 rounded-sm border-l-4 ${TASK_STRIPE.routine}`} />Task</span>

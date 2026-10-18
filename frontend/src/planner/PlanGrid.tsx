@@ -272,7 +272,7 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
   if (c && tone !== 'empty') {
     q = date <= today && c.doneUnits != null ? <>{c.doneUnits}{small(`/ ${c.plannedUnits} ${c.shipped ? 'shipped' : 'done'}`)}{step === 'dispatch' && <ActualBy shipped={c.shipped} />}{c.movedFrom?.length ? <span className="block text-[10px] font-medium text-ink-soft">planned {c.movedFrom.map(m => fmtWeekday(m.date)).join(', ')}</span> : null}</>
       : date < today ? <>{c.plannedUnits}{small('done?')}</>
-      : <>{c.plannedUnits || '—'}{(step === 'mixing' || step === 'grinding') && packSizeGrams ? small(`${(c.plannedUnits * packSizeGrams / 1000).toLocaleString('en-IN')} kg`) : null}</>
+      : <>{c.plannedUnits || '—'}{(step === 'mixing' || step === 'grinding' || step === 'making') && packSizeGrams ? small(`${(c.plannedUnits * packSizeGrams / 1000).toLocaleString('en-IN')} kg`) : null}</>
   }
   return (
     <td className={`border-b border-r border-line-soft p-[3px] ${date === today ? todayBg : ''} ${isTarget ? 'shadow-[inset_-2px_0_0_var(--color-ink-faint)]' : ''}`}>

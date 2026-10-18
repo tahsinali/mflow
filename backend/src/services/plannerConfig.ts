@@ -8,7 +8,7 @@ import { effectiveWageRows } from './attendanceCalendar'
 
 export interface FamilyCfg {
   id: string; name: string; teamId: string | null; steps: string[]; filling: 'hand' | 'ffs' | 'small'
-  rates: { stickering: number; batch_coding: number; grinding: number; mixing: number; hand_filling: number }
+  rates: { stickering: number; batch_coding: number; grinding: number; mixing: number; making: number; hand_filling: number }
   buyers: { raw: string | null; pack: string | null }; sort: number
   fillAhead?: number | null   // fill only orders due within N days of the fill day; null = any
 }
@@ -23,7 +23,7 @@ export interface PlannerConfig { families: FamilyCfg[]; teams: TeamCfg[]; settin
 
 export const familyDto = (f: any): FamilyCfg => ({
   id: String(f._id), name: f.name, teamId: f.teamId ?? null, steps: f.steps ?? [], filling: f.filling ?? 'hand',
-  rates: { stickering: f.rates?.stickering ?? 500, batch_coding: f.rates?.batch_coding ?? 800, grinding: f.rates?.grinding ?? 200, mixing: f.rates?.mixing ?? 200, hand_filling: f.rates?.hand_filling ?? 120 },
+  rates: { stickering: f.rates?.stickering ?? 500, batch_coding: f.rates?.batch_coding ?? 800, grinding: f.rates?.grinding ?? 200, mixing: f.rates?.mixing ?? 200, making: f.rates?.making ?? 20, hand_filling: f.rates?.hand_filling ?? 120 },
   buyers: { raw: f.buyers?.raw ?? null, pack: f.buyers?.pack ?? null }, sort: f.sort ?? 0, fillAhead: f.fillAhead ?? null,
 })
 export const teamDto = (t: any): TeamCfg => ({ id: String(t._id), name: t.name, members: t.members ?? [], hours: t.hours ?? [0, 8, 8, 8, 8, 8, 8],

@@ -84,13 +84,15 @@ function parseFamily(b: any): Record<string, unknown> | null {
   const keys = ['stickering', 'batch_coding', 'grinding', 'mixing', 'hand_filling'] as const
   // Speeds can be below 1 (e.g. grinding 0.5 kg/h) but never 0: they divide the work.
   if (!keys.every(k => num(r[k], 0.01, 100_000))) return null
+  // making came later: a page from before it sends none, and the stored speed stays.
+  if (r.making !== undefined && !num(r.making, 0.01, 100_000)) return null
   const raw = person(b.buyers?.raw ?? null), pack = person(b.buyers?.pack ?? null)
   if (raw === undefined || pack === undefined) return null
   // Left out = unchanged (a page from before this field keeps the stored value).
   if (b.fillAhead !== undefined && b.fillAhead !== null && !(Number.isInteger(b.fillAhead) && b.fillAhead >= 0 && b.fillAhead <= 14)) return null
   return {
     name: b.name.trim(), teamId: b.teamId ?? null, steps: [...new Set(b.steps as string[])], filling: b.filling,
-    rates: Object.fromEntries(keys.map(k => [k, r[k]])), buyers: { raw, pack },
+    rates: { ...Object.fromEntries(keys.map(k => [k, r[k]])), ...(r.making !== undefined ? { making: r.making } : {}) }, buyers: { raw, pack },
     ...(num(b.sort, -1000, 1000) ? { sort: b.sort } : {}),
     ...(b.fillAhead !== undefined ? { fillAhead: b.fillAhead } : {}),
   }

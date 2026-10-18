@@ -130,5 +130,5 @@ export default function WallChart({ data, lines, who, groups, unassigned, capOf,
 }
 
 // Short step names: the wall chart's cells are narrow.
-const SHORT: Record<Step, string> = { stickering: 'Sticker', batch_coding: 'Batch', grinding: 'Grind', mixing: 'Mix', filling_casing: 'Fill', dispatch: 'Dispatch' }
+const SHORT: Record<Step, string> = { stickering: 'Sticker', batch_coding: 'Batch', grinding: 'Grind', mixing: 'Mix', making: 'Make', filling_casing: 'Fill', dispatch: 'Dispatch' }
 const short = (st: Step) => SHORT[st]

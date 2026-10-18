@@ -61,7 +61,7 @@ export function packsPerHour(step: Step, how: EngineSlot['how'], fam: FamilyCfg,
     if (how === 'small') return rateRow(s.small.rates, p.packSizeGrams)?.rate ?? 0
     return fam.rates.hand_filling
   }
-  if (step === 'grinding' || step === 'mixing') {
+  if (step === 'grinding' || step === 'mixing' || step === 'making') {
     const kgPerPack = (p.packSizeGrams ?? 1000) / 1000   // rate is kg per hour
     return fam.rates[step] / kgPerPack
   }
@@ -151,7 +151,7 @@ export function fillFromRhythm(inp: EngineInput): EngineResult {
   // Fills are taken in date order across all families, so a shared 'All families' slot (pouch prep for every
   // product in one go) serves the earliest fills first. A slot's hours are shared by every fill it serves.
   const room = new Map<string, number>()   // slot id + date → hours left
-  for (const step of ['stickering', 'batch_coding', 'grinding', 'mixing'] as Step[]) {
+  for (const step of ['stickering', 'batch_coding', 'grinding', 'mixing', 'making'] as Step[]) {
     const owed = (inp.prepNeeds ?? []).filter(x => x.step === step && prod.has(x.ourSku) && fam.has(prod.get(x.ourSku)!.familyId))
       .map(x => ({ ourSku: x.ourSku, date: x.by, units: x.units, due: x.by }))
     const mine = [...fills, ...owed]

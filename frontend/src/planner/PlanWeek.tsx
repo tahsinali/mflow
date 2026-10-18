@@ -109,7 +109,7 @@ export default function PlanWeek({ data, onDone, onClose }: { data: PlannerRespo
                       <ul className="flex flex-col gap-0.5">{late.map(unc)}</ul>
                     </div>
                   )}
-                  <p className="text-xs text-ink-faint">Prep (stickering, batch-coding, grinding, mixing) shows here when nobody {from === 'last_week' ? 'did that step on or before the filling day last week' : 'has that step on or before the filling day in the rhythm'}.</p>
+                  <p className="text-xs text-ink-faint">Prep (stickering, batch-coding, grinding, mixing, making) shows here when nobody {from === 'last_week' ? 'did that step on or before the filling day last week' : 'has that step on or before the filling day in the rhythm'}.</p>
                 </div>
               ) : <p className="mt-1 text-good-ink">Everything fits.</p>}
             </section>

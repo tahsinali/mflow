@@ -4,7 +4,7 @@ import type { FamilyCfg, SettingsCfg } from './services/plannerConfig'
 
 // Wed 21 Oct 2026 = weekday 3.
 const WED = '2026-10-21', THU = '2026-10-22', FRI = '2026-10-23'
-const rates = { stickering: 500, batch_coding: 800, grinding: 200, mixing: 200, hand_filling: 120 }
+const rates = { stickering: 500, batch_coding: 800, grinding: 200, mixing: 200, making: 20, hand_filling: 120 }
 const fam = (id: string, over: Partial<FamilyCfg> = {}): FamilyCfg => ({ id, name: id, teamId: null, steps: [], filling: 'hand', rates, buyers: { raw: null, pack: null }, sort: 0, ...over })
 const settings: SettingsCfg = {
   ffs: { rates: [{ packSizeGrams: 1000, roll: 600, pouch: 250 }, { packSizeGrams: 5000, roll: 300, pouch: 120 }], changeoverHours: 0.5 },

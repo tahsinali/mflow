@@ -10,7 +10,7 @@ const RhythmSlotSchema = new mongoose.Schema({
   weekday: { type: Number, required: true, min: 0, max: 6 },
   kind: { type: String, enum: ['work', 'routine'], required: true },
   familyId: { type: String, default: null },   // or 'all': pouch prep (stickering / batch-coding) for every family
-  step: { type: String, enum: ['stickering', 'batch_coding', 'grinding', 'mixing', 'filling_casing', null], default: null },
+  step: { type: String, enum: ['stickering', 'batch_coding', 'grinding', 'mixing', 'making', 'filling_casing', null], default: null },
   how: { type: String, enum: ['hand', 'ffs', 'small'], default: 'hand' },
   task: { type: String, default: null },
   assignees: { type: [String], default: [] },

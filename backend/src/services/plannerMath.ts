@@ -2,15 +2,16 @@ import { shiftDate } from './attendanceCalendar'
 
 // Pure arithmetic for the Task Planner. No I/O — everything here is unit-tested directly.
 
-// Work order: pouch prep (stickering, batch-coding) first, then grinding / mixing, then filling, dispatch.
-export const STEPS = ['stickering', 'batch_coding', 'grinding', 'mixing', 'filling_casing', 'dispatch'] as const
+// Work order: pouch prep (stickering, batch-coding) first, then grinding / mixing / making, then filling, dispatch.
+// making: a product that is made (cooked / fried — Thekua), not mixed (Tahsin 2026-10-18); speed in kg/h like mixing.
+export const STEPS = ['stickering', 'batch_coding', 'grinding', 'mixing', 'making', 'filling_casing', 'dispatch'] as const
 export type Step = typeof STEPS[number]
-export const OPTIONAL_STEPS: readonly Step[] = ['stickering', 'batch_coding', 'grinding', 'mixing']
+export const OPTIONAL_STEPS: readonly Step[] = ['stickering', 'batch_coding', 'grinding', 'mixing', 'making']
 // Done on the empty pouch, so never for a product packed from rolls.
 export const POUCH_PREP: readonly Step[] = ['stickering', 'batch_coding']
 export const ALWAYS_STEPS: readonly Step[] = ['filling_casing', 'dispatch']
 export const STEP_LABEL: Record<Step, string> = {
-  grinding: 'Grinding', mixing: 'Mixing', batch_coding: 'Batch-coding', stickering: 'Stickering',
+  grinding: 'Grinding', mixing: 'Mixing', making: 'Making', batch_coding: 'Batch-coding', stickering: 'Stickering',
   filling_casing: 'Filling/Casing', dispatch: 'Dispatch',
 }
 

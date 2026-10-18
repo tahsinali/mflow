@@ -9,10 +9,10 @@ import { btn, btnPrimary, eyebrow, field } from './ui'
 type Run = (fn: () => Promise<unknown>) => Promise<boolean>
 type Draft = Omit<Family, 'id'> & { id?: string }
 const blank = (): Draft => ({ name: '', teamId: null, steps: [], filling: 'hand', buyers: { raw: null, pack: null }, sort: 0, fillAhead: null,
-  rates: { stickering: 500, batch_coding: 800, grinding: 200, mixing: 200, hand_filling: 120 } })
+  rates: { stickering: 500, batch_coding: 800, grinding: 200, mixing: 200, making: 20, hand_filling: 120 } })
 const AHEAD_LABEL = (n: number | null | undefined) => n == null ? 'any open order' : n === 0 ? 'due today only' : n === 1 ? 'due today + tomorrow' : `due today + ${n} days`
 const RATE_LABEL: [keyof Family['rates'], string][] = [
-  ['stickering', 'Stickering, packs/h'], ['batch_coding', 'Batch-coding, packs/h'], ['grinding', 'Grinding, kg/h'], ['mixing', 'Mixing, kg/h'], ['hand_filling', 'Filling by hand, pouches/h'],
+  ['stickering', 'Stickering, packs/h'], ['batch_coding', 'Batch-coding, packs/h'], ['grinding', 'Grinding, kg/h'], ['mixing', 'Mixing, kg/h'], ['making', 'Making, kg/h'], ['hand_filling', 'Filling by hand, pouches/h'],
 ]
 
 // Families: products planned together — one team, the same steps, filled the same way, at the same speeds —

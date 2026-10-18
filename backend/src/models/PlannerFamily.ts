@@ -11,13 +11,14 @@ const PlannerFamilySchema = new mongoose.Schema({
   orgId: { type: String, required: true },
   name: { type: String, required: true },
   teamId: { type: String, default: null },
-  steps: { type: [{ type: String, enum: ['stickering', 'batch_coding', 'grinding', 'mixing'] }], default: [] },
+  steps: { type: [{ type: String, enum: ['stickering', 'batch_coding', 'grinding', 'mixing', 'making'] }], default: [] },
   filling: { type: String, enum: ['hand', 'ffs', 'small'], default: 'hand' },
   rates: {
     stickering: { type: Number, default: 500 },
     batch_coding: { type: Number, default: 800 },
     grinding: { type: Number, default: 200 },
     mixing: { type: Number, default: 200 },
+    making: { type: Number, default: 20 },   // kg/h
     hand_filling: { type: Number, default: 120 },
   },
   buyers: { raw: { type: String, default: null }, pack: { type: String, default: null } },

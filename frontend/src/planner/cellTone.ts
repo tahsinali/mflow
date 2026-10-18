@@ -39,6 +39,7 @@ export const STEP_STRIPE: Record<Step, string> = {
   batch_coding: 'border-l-teal-500',
   grinding: 'border-l-stone-500',
   mixing: 'border-l-pink-500',
+  making: 'border-l-orange-700',
   dispatch: 'border-l-slate-600',
 }
 export const TASK_STRIPE = { routine: 'border-l-zinc-300', order: 'border-l-lime-600' } as const

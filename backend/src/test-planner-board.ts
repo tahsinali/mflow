@@ -34,7 +34,7 @@ test('builds rows with coverage, kg, people', async () => {
   expect(r1.people.map(p => p.name)).toEqual(['Ramesh', 'Sunita'])
   const p = r1.products[0]
   expect(p).toMatchObject({ ourSku: 'MS-A', displayName: 'Sharbati Atta 1kg', inCatalog: true, requiredUnits: 100, requiredKg: 100, firstTarget: '2026-10-16', lastTarget: '2026-10-16', behind: false })
-  expect(p.steps.map(s => [s.step, s.on])).toEqual([['stickering', false], ['batch_coding', false], ['grinding', false], ['mixing', false], ['filling_casing', true], ['dispatch', true]])
+  expect(p.steps.map(s => [s.step, s.on])).toEqual([['stickering', false], ['batch_coding', false], ['grinding', false], ['mixing', false], ['making', false], ['filling_casing', true], ['dispatch', true]])
   expect(p.shortSteps).toEqual(['filling_casing', 'dispatch'])
 
   await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'filling_casing', date: '2026-10-15', plannedUnits: 100, assignees: [ramesh], updatedBy: 'mgr' })
@@ -42,7 +42,7 @@ test('builds rows with coverage, kg, people', async () => {
   await PlannerProduct.updateOne({ orgId: ORG, ourSku: 'MS-A' }, { optionalSteps: ['mixing'] })
   const r2 = await buildPlanner(ORG, undefined, NOW)
   expect(r2.products[0].shortSteps).toEqual(['mixing'])
-  expect(r2.products[0].steps[4].cells).toMatchObject([{ date: '2026-10-15', plannedUnits: 100, doneUnits: null, assignees: [ramesh], fromRhythm: false }])
+  expect(r2.products[0].steps.find(s => s.step === 'filling_casing')!.cells).toMatchObject([{ date: '2026-10-15', plannedUnits: 100, doneUnits: null, assignees: [ramesh], fromRhythm: false }])
   expect(r2.lastWeekHasPlan).toBe(false)
   expect((await buildPlanner(ORG, '2026-10-22', NOW)).lastWeekHasPlan).toBe(true)   // the 15th–16th are "last week" from the 22nd
 })
