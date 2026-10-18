@@ -255,7 +255,7 @@ export default function SalesOrderDispatcherPage() {
   // Recognise a forgotten dispatch: a GRN is in but no dispatch was ever recorded, so the PO reads
   // received ₹0. Records the dispatch from the PO's order lines, books AR, re-reconciles, and closes.
   async function recordDispatch(r: OverviewRow) {
-    if (!window.confirm(`Record the dispatch for ${r.poNumber} from its GRN? This books the shipment + receivable and closes the PO. Use only when the goods shipped but the dispatch was never keyed in.`)) return
+    if (!window.confirm(`Record the dispatch for ${r.poNumber} from its GRN? This books the shipment + receivable from the PO's order lines. Use only when the goods shipped but the dispatch was never keyed in. (New GRNs now do this automatically.)`)) return
     setRecording(`${r.poNumber}|${r.clientGstin}`)
     setListErr('')
     try {

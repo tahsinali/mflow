@@ -5,6 +5,7 @@ import {
 } from './grnReconcile'
 import { refreshCloseoutReconForPo } from './poCloseout'
 import { reconcileReceivableCreditForPo } from './accountEntries'
+import type { AutoDispatch } from './grnDispatchRecognition'
 import { attributedDispatchLines } from './dispatchAttribution'
 import { attributeReceiptUploads, resolveMismatchFlags } from './invoiceAttribution'
 
@@ -106,7 +107,7 @@ export function grnContentSig(lines: { clientSku: string; receivedQty: number; d
 // allowDuplicateContent overrides the content-dedup guard (a human confirming a genuine identical reship).
 export async function commitGrn(
   orgId: string, poNumber: string, clientGstin: string, entry: GrnCommitEntry, allowDuplicateContent = false,
-): Promise<{ ok: boolean; error?: string; receiptId?: string }> {
+): Promise<{ ok: boolean; error?: string; receiptId?: string; autoDispatch?: AutoDispatch }> {
   // Org-wide dedup: reject if this exact file was already committed to ANY PO, not just this one — the
   // resolve preview flags it too, this is the authoritative server-side guard (also covers a mis-picked PO).
   const priorHash = await GrnReceipt.findOne({ orgId, 'grns.fileHash': entry.fileHash }).select('_id').lean()
@@ -137,7 +138,11 @@ export async function commitGrn(
     sourceEmailFrom: entry.sourceEmailFrom ?? null, sourceEmailId: entry.sourceEmailId ?? null,
   })
   await recomputeAndSave(doc, orgId, poNumber, clientGstin)
-  return { ok: true, receiptId: String(doc._id) }
+  // No dispatch on record for this PO → record it from the PO's order lines (see autoRecordDispatchFromGrn).
+  // Loaded lazily: grnDispatchRecognition imports this module.
+  const { autoRecordDispatchFromGrn } = await import('./grnDispatchRecognition')
+  const autoDispatch = await autoRecordDispatchFromGrn(orgId, poNumber, clientGstin)
+  return { ok: true, receiptId: String(doc._id), autoDispatch }
 }
 
 // Remove ONE ingested GRN document (by its fileHash) from a receipt — undo an accidental/duplicate commit.

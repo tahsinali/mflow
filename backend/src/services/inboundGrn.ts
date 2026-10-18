@@ -3,6 +3,7 @@ import { pdfHash } from './poDedup'
 import { parseGrnPdf, type ParsedGrn } from './grnParse'
 import { parseGrnXlsx, parseGrnXlsxPerPo, partFileHash } from './grnParseXlsx'
 import { resolveGrnToPo, parenPoRef, type GrnResolution } from './grnMatch'
+import type { AutoDispatch } from './grnDispatchRecognition'
 import { commitGrn } from './grnReceipt'
 import { podInvoicesFromNames, applyPodInvoices } from './podInvoices'
 import { fileGrnDocument } from './grnDocument'
@@ -282,6 +283,7 @@ export async function processInboundGrn(
         await notify(org.settings, `GRN auto-filed against ${po.poNumber}`, [
           `A GRN emailed by ${extractEmail(evt.from)} was parsed and filed automatically against PO ${po.poNumber} (${po.clientName ?? 'client'}).`,
           `Lines received: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.`,
+          ...autoDispatchNote(r.autoDispatch),
           'Open MFlow to review the reconciliation.',
         ])
         return { status: 'committed', reason: 'matched', poNumber: po.poNumber }
@@ -327,4 +329,11 @@ export async function processInboundGrn(
     ]).catch(e => console.error('[inbound-grn] failure-notify failed', e))
     return { status: 'error', reason: 'exception' }
   }
+}
+
+// What the GRN filing did about a missing dispatch (grnDispatchRecognition.autoRecordDispatchFromGrn).
+function autoDispatchNote(a: AutoDispatch | undefined): string[] {
+  if (a?.recorded) return [`No dispatch had been recorded for this PO, so MFlow recorded one from the PO's order lines (${a.units} units)${a.closed ? ' — that ships the whole order, so the PO is now closed' : ''}.`]
+  if (a?.reason === 'has_production_job') return ['No dispatch is recorded for this PO, but a packed production job for it was never dispatched — dispatch that job from Prepare Dispatch so its stock is deducted.']
+  return []
 }

@@ -8,6 +8,7 @@ import { upsertReceivableForChallan } from './accountEntries'
 import { reReconcilePoGrn } from './grnReceipt'
 import { attributedDispatchLines } from './dispatchAttribution'
 import { draftForMemberPo, isPoClosed } from './dispatchOps'
+import { maybeCompletePoByNumber } from './poExpiry'
 
 // "Recognise a forgotten dispatch from its GRN." When a client's GRN comes back but our team never keyed
 // in the matching dispatch, the PO's reconciliation shows received ₹0 (reconcile() has no dispatched line
@@ -129,5 +130,25 @@ export async function recognizeDispatchFromGrn(
     dispatchedValue: Number(after?.reconciliation?.totalReceivedValue) || 0,
     receivedValue: after?.reconciliation?.totalReceivedValue ?? null,
     grnStatus: after?.status,
+  }
+}
+
+// The same, unasked, every time a GRN is filed (commitGrn): a GRN back for a PO with NO dispatch on record means
+// the dispatch was never keyed in (Tahsin 2026-10-18: "save me from repetitive action" — he was clicking
+// "record dispatch from GRN" PO by PO). Every guard above still applies — a PO that already has any dispatch,
+// is closed, or has a packed-but-undispatched production job is left alone. If the recorded dispatch ships the
+// whole order, the PO then closes by the ordinary fully-shipped rule. Never throws: filing the GRN must not fail
+// because of this.
+export interface AutoDispatch { recorded: boolean; reason?: RecognizeError; units?: number; closed?: boolean }
+export async function autoRecordDispatchFromGrn(orgId: string, poNumber: string, clientGstin: string): Promise<AutoDispatch> {
+  try {
+    const r = await recognizeDispatchFromGrn(orgId, poNumber, clientGstin, 'system')
+    if (!r.ok) return { recorded: false, reason: r.error }
+    let closed = false
+    try { closed = await maybeCompletePoByNumber(orgId, poNumber, clientGstin) } catch (e) { console.error('[grn auto-dispatch close]', e) }
+    return { recorded: true, units: r.dispatchedUnits, closed }
+  } catch (e) {
+    console.error('[grn auto-dispatch]', poNumber, e)
+    return { recorded: false }
   }
 }
