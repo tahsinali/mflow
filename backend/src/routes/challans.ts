@@ -278,6 +278,8 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
       grnStatus,
       grnReceiptId: rec ? String(rec._id) : null,
       grnCount: rec ? (rec.grns as any[] ?? []).length : 0,
+      // When the latest GRN reached MFlow (emailed-in or uploaded) — to cross-check against the inbox.
+      grnReceivedAt: rec ? ((rec.grns as any[] ?? []).map(g => g.uploadedAt).filter(Boolean).sort((a: Date, b: Date) => +new Date(b) - +new Date(a))[0] ?? null) : null,
       demand: trip(dRaw), dispatched: trip({ ...shipRaw, value: h.dispatchedValue }),
       accepted: trip(acc), damaged: trip(dmg), rejected: trip(rej),
       poReceivedAt: h.poReceivedAt,

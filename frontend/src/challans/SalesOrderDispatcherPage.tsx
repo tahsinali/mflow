@@ -21,7 +21,7 @@ interface OverviewRow {
   draftId: string
   poStatus: 'open' | 'closed'; closeReason: string | null
   dispatchedValue: number; receivedValue: number | null; variance: number
-  grnStatus: GrnStatus; grnReceiptId: string | null; grnCount: number
+  grnStatus: GrnStatus; grnReceiptId: string | null; grnCount: number; grnReceivedAt: string | null
   demand: Triple; dispatched: Triple; accepted: Triple; damaged: Triple; rejected: Triple
   poReceivedAt: string
   mlotTotal: number | null; mlotProvisional: boolean
@@ -631,6 +631,7 @@ export default function SalesOrderDispatcherPage() {
                   <td className={td}>
                     <Badge tone={grnBadge[r.grnStatus].tone}>{grnBadge[r.grnStatus].label}</Badge>
                     {r.grnCount > 1 && <span className="text-[11px] text-ink-faint ml-1">×{r.grnCount}</span>}
+                    {r.grnReceivedAt && <div className="text-[11px] text-ink-faint whitespace-nowrap mt-0.5" title={r.grnCount > 1 ? 'When the latest GRN arrived' : 'When the GRN arrived'}>{fmtDateTime(r.grnReceivedAt)}</div>}
                   </td>
                   <td className={`${td} text-right text-ink-faint`}>{fmt(orderedVal)}</td>
                   <td className={`${td} text-right`}>{fmt(dispatchedVal)}</td>
