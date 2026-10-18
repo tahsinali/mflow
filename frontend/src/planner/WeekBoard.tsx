@@ -6,6 +6,7 @@ import { btn, btnPrimary, popover, withPack } from './ui'
 import { usePersisted } from './persist'
 import { CARD_TONE, STEP_STRIPE, TASK_STRIPE, cellTone, type Tone } from './cellTone'
 import AddForPerson, { type TaskAdd, type WorkAdd } from './AddForPerson'
+import WallChart from './WallChart'
 
 // The week by person: on screen, where the day sheets' counts are ticked off; printed, the wall chart.
 // Each line is one planned cell or task. A cell two people share is ONE count — it shows on both rows and a
@@ -41,6 +42,15 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   const [clip, setClip] = useState<Line | null>(null)
   // A person's day groups 2+ lines of one kind of work into one card; this is the open group's pop-up.
   const [group, setGroup] = useState<{ person: string; date: string; step: Step } | null>(null)
+  // Two printouts: the wall chart (whole team, one page) and person sheets (one page each, every product).
+  const [printing, setPrinting] = useState<'wall' | 'people'>('wall')
+  const print = (mode: 'wall' | 'people') => {
+    setPrinting(mode)
+    const title = document.title
+    document.title = `${mode === 'wall' ? 'Week plan' : 'Person sheets'} ${fmtDateMonth(data.dates[0])} - ${fmtDateMonth(data.dates[6])}`
+    window.addEventListener('afterprint', () => { document.title = title }, { once: true })
+    requestAnimationFrame(() => requestAnimationFrame(() => window.print()))
+  }
   useEffect(() => {
     if (!group) return
     // The cell editor opened from the pop-up takes Esc first (capture) and closes only itself.
@@ -245,7 +255,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
           Plan by person: <b>+ Add</b> gives someone a target or a task, click a line to change it, and <b>Needs someone</b> lists
           planned work nobody is on yet. Then tick off each day from the count sheet: <b>✓</b> done as planned, a number if partly done,
           <b>✗</b> not done. A line two people share is one target and one count, on both cards. Everything here is the plan grid’s
-          too. Printed, this is the wall chart.
+          too. Print the wall chart for the team's week on one page, or person sheets for one page each.
           <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 print:hidden">
             {([['planned', 'Planned / not counted yet'], ['met', 'Done'], ['under', 'Part done'], ['zero', 'None done'], ['nodone', 'Past, not counted']] as [Tone, string][]).map(([t, n]) => (
               <span key={t} className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-4 rounded border ${CARD_TONE[t]}`} />{n}</span>
@@ -276,10 +286,12 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
           <input type="search" aria-label="Find a person" placeholder="Find a person…" value={search}
             onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setSearch('') }}
             className="h-9 w-48 rounded-xl border border-line bg-surface-solid px-3 text-sm text-ink" />
-          <button type="button" className={btnPrimary} title="Print this week: one person per page, only people with work this week" onClick={() => window.print()}>Print wall chart</button>
+          <button type="button" className={btnPrimary} title="The whole team's week on one landscape page: totals per kind of work, hours and overtime, days off, and what to watch (orders short, work nobody is on)" onClick={() => print('wall')}>Print wall chart</button>
+          <button type="button" className={btn} title="One page per person with every product line — only people with work this week" onClick={() => print('people')}>Print person sheets</button>
         </div>
       </div>
-      <div className="overflow-x-auto rounded-2xl border border-line bg-surface-solid print:overflow-visible print:rounded-none print:border-0">
+      {printing === 'wall' && <WallChart data={data} lines={lines} who={who} groups={groups} unassigned={unassigned} capOf={capOf} hoursOf={hoursOf} />}
+      <div className={`overflow-x-auto rounded-2xl border border-line bg-surface-solid print:overflow-visible print:rounded-none print:border-0 ${printing === 'wall' ? 'print:hidden' : ''}`}>
         <div className="hidden items-baseline justify-between gap-2 border-b-2 border-black pb-1.5 print:flex">
           <h2 className="font-display text-lg font-bold">Duty roster · {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} {data.dates[6].slice(0, 4)}</h2>
           <span className="text-[11px]">Bold = place an order that day · italic = routine task · numbers are packs</span>
