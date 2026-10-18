@@ -236,46 +236,59 @@ function RhythmTab({ data, run }: { data: SetupResponse; run: Run }) {
       )}
       <p className="text-xs text-ink-faint">Click a slot to select it (Shift / Cmd-click for more) · double-click or Enter to edit · <b>Ctrl/Cmd+C</b> to copy or <b>Ctrl/Cmd+X</b> to cut, click a day, <b>Ctrl/Cmd+V</b> to paste · <b>Delete</b> removes · <b>Ctrl/Cmd+Z</b> undoes.</p>
       <div className="overflow-x-auto rounded-2xl border border-line bg-surface p-3 backdrop-blur-lg">
-        <div className="grid min-w-[1050px] grid-cols-7 gap-2">
+        {/* One band per team, then All families, Routine and each person's hours — a labelled divider across the
+            whole week, so a band's slots line up from Monday to Sunday (Tahsin 2026-10-18). Click a day's empty
+            space (or its name) to pick it for a paste. */}
+        <div className="grid min-w-[1050px] grid-cols-7 gap-x-2">
           {DAY_ORDER.map(wd => (
-            <div key={wd} onClick={e => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.day) { setTarget(wd); setSelected(new Set()) } }}
-              className={`flex min-w-0 flex-col gap-1.5 rounded-xl p-1 ${target === wd ? 'bg-accent-soft/40 outline-2 outline-dashed outline-accent' : ''}`}>
-              <h3 data-day="1" className="cursor-pointer border-b border-line pb-1 text-center font-display text-sm font-bold">{WEEKDAY[wd]}</h3>
-              {lanes.map(l => {
-                const members = data.teams.find(t => t.id === l.id)?.members ?? []
-                const allOff = l.id !== null && members.length > 0 && members.every(m => cap(m, wd) === 0)
-                // Family order (Families tab ↑ ↓), then work order (stickering … filling), then as added.
-                const famIdx = (id: string | null) => data.families.findIndex(f => f.id === id)
-                const slots = data.rhythm.filter(s => s.kind === 'work' && s.familyId !== ALL && s.weekday === wd && (fam(s.familyId)?.teamId ?? null) === l.id)
-                  .map((s, i) => ({ s, i })).sort((a, b) => famIdx(a.s.familyId) - famIdx(b.s.familyId) || STEPS.indexOf(a.s.step as Step) - STEPS.indexOf(b.s.step as Step) || a.i - b.i).map(x => x.s)
-                return (
-                  <div key={String(l.id)} data-day="1" className="flex flex-col gap-1">
-                    <span data-day="1" className={eyebrow}>{l.name}{allOff ? ' · everyone off' : ''}</span>
-                    {slots.map(slotButton)}
-                    {famsOf(l.id).length > 0 && <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink" onClick={() => startWork(wd, l.id)}>+ slot</button>}
-                  </div>
-                )
-              })}
-              <div data-day="1" className="flex flex-col gap-1">
-                <span data-day="1" className={eyebrow} title="Stickering or batch-coding for every product that needs it, in one slot. Fill from rhythm lists each product with its count.">All families · pouch prep</span>
-                {data.rhythm.filter(s => s.kind === 'work' && s.weekday === wd && s.familyId === ALL).map(slotButton)}
-                <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
-                  onClick={() => setDraft({ weekday: wd, kind: 'work', team: null, familyId: ALL, step: 'stickering', how: 'hand', task: null, assignees: [], hours: 2, packSizes: [] })}>+ prep slot</button>
-              </div>
-              <span data-day="1" className={eyebrow}>Routine</span>
+            <h3 key={wd} data-day="1" onClick={() => { setTarget(wd); setSelected(new Set()) }}
+              className={`cursor-pointer rounded-t-xl border-b border-line pb-1 pt-1 text-center font-display text-sm font-bold ${target === wd ? 'bg-accent-soft/40' : ''}`}>{WEEKDAY[wd]}</h3>
+          ))}
+          {[
+            ...lanes.map(l => ({ key: `team-${l.id}`, name: l.name, title: undefined as string | undefined, cell: (wd: number) => {
+              const members = data.teams.find(t => t.id === l.id)?.members ?? []
+              const allOff = l.id !== null && members.length > 0 && members.every(m => cap(m, wd) === 0)
+              // Family order (Families tab ↑ ↓), then work order (stickering … filling), then as added.
+              const famIdx = (id: string | null) => data.families.findIndex(f => f.id === id)
+              const slots = data.rhythm.filter(s => s.kind === 'work' && s.familyId !== ALL && s.weekday === wd && (fam(s.familyId)?.teamId ?? null) === l.id)
+                .map((s, i) => ({ s, i })).sort((a, b) => famIdx(a.s.familyId) - famIdx(b.s.familyId) || STEPS.indexOf(a.s.step as Step) - STEPS.indexOf(b.s.step as Step) || a.i - b.i).map(x => x.s)
+              return <>
+                {allOff && <span data-day="1" className="text-[11px] text-ink-faint">everyone off</span>}
+                {slots.map(slotButton)}
+                {famsOf(l.id).length > 0 && <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink" onClick={() => startWork(wd, l.id)}>+ slot</button>}
+              </>
+            } })),
+            { key: 'all', name: 'All families · pouch prep', title: 'Stickering or batch-coding for every product that needs it, in one slot. Fill from rhythm lists each product with its count.', cell: (wd: number) => <>
+              {data.rhythm.filter(s => s.kind === 'work' && s.weekday === wd && s.familyId === ALL).map(slotButton)}
+              <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
+                onClick={() => setDraft({ weekday: wd, kind: 'work', team: null, familyId: ALL, step: 'stickering', how: 'hand', task: null, assignees: [], hours: 2, packSizes: [] })}>+ prep slot</button>
+            </> },
+            { key: 'routine', name: 'Routine', title: undefined, cell: (wd: number) => <>
               {data.rhythm.filter(s => s.kind === 'routine' && s.weekday === wd).map(slotButton)}
               <button type="button" className="rounded-xl border border-dashed border-line py-1 text-[11px] text-ink-faint hover:text-ink"
                 onClick={() => setDraft({ weekday: wd, kind: 'routine', team: null, familyId: null, step: null, how: 'hand', task: '', assignees: [], hours: 1, packSizes: [] })}>+ routine task</button>
-              <div data-day="1" className="mt-1 flex flex-col gap-0.5 border-t border-line pt-1.5 text-[11px]">
-                {loadOn(wd).map(([p, h]) => (
-                  <span key={p} data-day="1" className={`flex justify-between gap-1 ${h > cap(p, wd) ? 'font-bold text-bad' : 'text-ink-soft'}`}>
-                    <span className="truncate">{personName(p, names)}</span><span className="font-mono">{fmtHours(h)} / {fmtHours(cap(p, wd))} h</span>
-                  </span>
-                ))}
-                {!loadOn(wd).length && <span data-day="1" className="text-ink-faint">Nobody planned</span>}
+            </> },
+            { key: 'hours', name: 'Hours per person', title: 'Each person\'s rhythm hours that weekday against their day (HR hours, or their team\'s)', cell: (wd: number) => <>
+              {loadOn(wd).map(([p, h]) => (
+                <span key={p} data-day="1" className={`flex justify-between gap-1 text-[11px] ${h > cap(p, wd) ? 'font-bold text-bad' : 'text-ink-soft'}`}>
+                  <span className="truncate">{personName(p, names)}</span><span className="font-mono">{fmtHours(h)} / {fmtHours(cap(p, wd))} h</span>
+                </span>
+              ))}
+              {!loadOn(wd).length && <span data-day="1" className="text-[11px] text-ink-faint">Nobody planned</span>}
+            </> },
+          ].map(b => [
+            <div key={`${b.key}-h`} className="col-span-7 mt-3 flex items-center gap-2 first:mt-1" title={b.title}>
+              <span className="whitespace-nowrap font-display text-[12px] font-bold uppercase tracking-wide text-ink-soft">{b.name}</span>
+              <span className="h-0.5 flex-1 rounded bg-line" />
+            </div>,
+            ...DAY_ORDER.map(wd => (
+              <div key={`${b.key}-${wd}`} data-day="1"
+                onClick={e => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.day) { setTarget(wd); setSelected(new Set()) } }}
+                className={`flex min-w-0 flex-col gap-1.5 rounded-xl p-1 pt-1.5 ${target === wd ? 'bg-accent-soft/40' : ''}`}>
+                {b.cell(wd)}
               </div>
-            </div>
-          ))}
+            )),
+          ])}
         </div>
       </div>
       {toast && (
