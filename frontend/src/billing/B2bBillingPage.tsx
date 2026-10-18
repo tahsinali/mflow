@@ -609,7 +609,10 @@ function PinCard({ row, pin: u, onDone }: { row: Row; pin: Pin; onDone: () => vo
 // (same parsers as /upload-grn), then attach it to THIS row's dispatch, whatever invoice number the GRN prints. If
 // the GRN names a different PO / invoice / client, the server answers needsConfirm and nothing is written until the
 // person ticks "attach anyway" (spec 2026-10-18 §1).
-interface Parsed { fileHash: string; parsedPoNumber: string | null; parsedLines: { clientSku: string; receivedQty: number }[] }
+interface Parsed { fileHash: string; parsedPoNumber: string | null; parsedLines: { clientSku: string; receivedQty: number }[]; split?: { poNumber: string; fileHash: string }[] }
+// A consolidated Excel covering several POs (Hyperpure/Blinkit): one part per PO, each attached to its own invoice row.
+interface SplitTarget { kind: 'challan' | 'imported'; ids: string[]; invoiceNo: string | null; date: string | null }
+interface SplitPart { fileHash: string; poNumber: string; units: number; lines: number; alreadyInMflow: boolean; targets: SplitTarget[]; suggested: number | null }
 interface NeedsConfirm {
   warnings: string[]; attachedTo: string[]; alreadyInMflow: boolean
   printed: { poNumber: string | null; invoiceNos: string[]; grnNumber: string | null; gstin: string | null }
@@ -639,6 +642,8 @@ function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void
   const [check, setCheck] = useState<NeedsConfirm | null>(null)
   const [confirmed, setConfirmed] = useState(false)
   const [pinMode, setPinMode] = useState<'move' | 'add' | ''>('')
+  const [split, setSplit] = useState<SplitPart[] | null>(null)
+  const [picks, setPicks] = useState<Record<string, string>>({})   // fileHash → target index ('' = no invoice row)
 
   const attach = async (p: Parsed, opts: { confirm?: boolean; pinMode?: 'move' | 'add' } = {}) => {
     const r = await apiPost<{ ok?: boolean; needsConfirm?: boolean; alreadyInMflow?: boolean; fileAdded?: boolean } & Partial<NeedsConfirm>>('/billing/attach-grn', {
@@ -651,13 +656,25 @@ function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void
 
   const onFile = async (f: File | undefined) => {
     if (!f) return
-    setBusy(true); setMsg(''); setParsed(null); setCheck(null); setConfirmed(false); setPinMode('')
+    setBusy(true); setMsg(''); setParsed(null); setCheck(null); setConfirmed(false); setPinMode(''); setSplit(null); setPicks({})
     try {
       const { results } = await apiPost<{ results: (Parsed & { error?: string })[] }>('/grn/resolve', {
         files: [{ fileName: f.name, fileUrl: await uploadGrnPdf(f, orgId), dataBase64: await toBase64(f) }],
       })
       const res = results[0]
       if (!res || res.error || !res.fileHash) { setMsg(ATTACH_ERRORS[res?.error ?? ''] ?? 'Could not read that file.'); return }
+      if (res.split && res.split.length > 1) {
+        const { parts } = await apiPost<{ parts: SplitPart[] }>('/billing/grn-split-plan', { clientGstin: row.clientGstin, fileHashes: res.split.map(s => s.fileHash) })
+        // This row is where the upload started: its PO's part goes here unless the person changes it.
+        const mine = new Set([...row.challanIds, ...row.importedInvoiceIds])
+        setPicks(Object.fromEntries(parts.map(p => {
+          const here = p.targets.findIndex(t => t.ids.some(id => mine.has(id)))
+          const i = here >= 0 ? here : p.suggested
+          return [p.fileHash, i != null ? String(i) : p.targets.length > 1 ? '?' : '']   // '?': several rows, the person picks
+        })))
+        setSplit(parts)
+        return
+      }
       setParsed(res)
       await attach(res)
     } catch (e) {
@@ -671,6 +688,23 @@ function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void
     try { await attach(parsed, { confirm: true, pinMode: pinMode || undefined }) }
     catch (e) { setMsg(ATTACH_ERRORS[errCode(e)] ?? 'Could not attach the GRN.') }
     finally { setBusy(false) }
+  }
+
+  const attachSplit = async () => {
+    if (!split) return
+    setBusy(true); setMsg('')
+    try {
+      const parts = split.map(p => {
+        const t = picks[p.fileHash] === '' || picks[p.fileHash] == null ? null : p.targets[Number(picks[p.fileHash])]
+        return { fileHash: p.fileHash, ...(t ? (t.kind === 'challan' ? { challanIds: t.ids } : { importedInvoiceIds: t.ids }) : {}) }
+      })
+      const r = await apiPost<{ ok: boolean; results: { poNumber: string | null; outcome: string; error?: string }[] }>('/billing/attach-grn-split', { clientGstin: row.clientGstin, parts })
+      const failed = r.results.filter(x => x.outcome === 'error')
+      if (failed.length) { setMsg(`Could not attach PO ${failed.map(f => f.poNumber ?? '?').join(', ')}. The others were attached.`); return }
+      onDone()
+    } catch (e) {
+      setMsg(ATTACH_ERRORS[errCode(e)] ?? 'Could not attach the GRN.')
+    } finally { setBusy(false) }
   }
 
   const needsTick = !!check && check.warnings.length > 0
@@ -687,6 +721,34 @@ function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void
         </label>
         <button type="button" onClick={onCancel} className="text-xs text-ink-faint hover:underline">Cancel</button>
       </div>
+      {split && (
+        <div className="rounded-lg border border-line bg-surface p-2.5 space-y-2 text-xs">
+          <p className="text-ink-soft">This file covers <b className="text-ink">{split.length} POs</b>. Each PO's part goes to the invoice picked for it.</p>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead><tr className="text-left text-ink-faint"><th className="pr-3 py-1 font-medium">PO</th><th className="pr-3 py-1 font-medium">Received</th><th className="py-1 font-medium">Attach to invoice</th></tr></thead>
+              <tbody>
+                {split.map(p => (
+                  <tr key={p.fileHash} className="border-t border-line">
+                    <td className="pr-3 py-1 font-mono whitespace-nowrap">{p.poNumber}{p.alreadyInMflow && <span className="block font-sans text-ink-faint">already in MFlow</span>}</td>
+                    <td className="pr-3 py-1 whitespace-nowrap">{p.units} units · {p.lines} lines</td>
+                    <td className="py-1">
+                      <select value={picks[p.fileHash] ?? ''} disabled={busy} onChange={e => setPicks(x => ({ ...x, [p.fileHash]: e.target.value }))}
+                        className={`border rounded px-1.5 py-0.5 bg-surface max-w-full ${picks[p.fileHash] === '?' ? 'border-warn' : 'border-line'}`}>
+                        {picks[p.fileHash] === '?' && <option value="?" disabled>Pick the invoice ({p.targets.length} on this PO)</option>}
+                        {p.targets.map((t, i) => <option key={i} value={String(i)}>{t.invoiceNo ?? 'Dispatch, no invoice no.'}{t.date ? ` · ${t.date}` : ''}{t.kind === 'imported' ? ' (sheet)' : ''}</option>)}
+                        <option value="">{p.targets.length ? 'None of these: keep as its own GRN row' : 'No invoice on this PO: keep as its own GRN row'}</option>
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <button type="button" onClick={attachSplit} disabled={busy || Object.values(picks).includes('?')}
+            className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt disabled:opacity-40">Attach all</button>
+        </div>
+      )}
       {parsed && (
         <p className="text-xs text-ink-faint">
           Read off the GRN: {parsed.parsedLines.map(l => `${l.clientSku} × ${l.receivedQty}`).join(' · ') || 'no lines'}

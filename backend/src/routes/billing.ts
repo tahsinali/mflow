@@ -125,17 +125,18 @@ router.post('/grn-attribution', requireAuth, async (req, res) => {
 // differences and writes nothing — the person decides (warn, allow). A GRN already in MFlow (same file or same GRN
 // number) is not refused: it gets attached, and gains the uploaded file if it had none (GRNs filed from email carry no
 // viewable copy). If it's already attached elsewhere, `pinMode` must say whether to move it here or attach it to both.
-router.post('/attach-grn', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
-  const orgId = res.locals.orgId
-  const b = req.body ?? {}
+// Attach one parsed GRN (by fileHash, from /grn/resolve's cache or already in MFlow) to an invoice row. Shared by the
+// single upload and the multi-PO split upload. Body: { fileHash, challanIds | importedInvoiceIds, confirm?, pinMode? }.
+type Reply = { status: number; body: any }
+const reply = (status: number, body: any): Reply => ({ status, body })
+async function attachGrn(orgId: string, by: { uid: string; name: string | null }, b: any): Promise<Reply> {
   const fileHash = typeof b.fileHash === 'string' && /^[a-f0-9]{16,128}$/i.test(b.fileHash) ? b.fileHash : ''
   const idList = (v: unknown) => Array.isArray(v) ? [...new Set(v as unknown[])] : []
   const challanIds = idList(b.challanIds), importIds = idList(b.importedInvoiceIds)
   const confirm = b.confirm === true
   const pinMode: 'move' | 'add' | null = b.pinMode === 'move' || b.pinMode === 'add' ? b.pinMode : null
   const targetIds = challanIds.length ? challanIds : importIds
-  if (!fileHash || (challanIds.length > 0) === (importIds.length > 0) || targetIds.length > 20 || !targetIds.every(isId)) return res.status(400).json({ error: 'bad_request' })
+  if (!fileHash || (challanIds.length > 0) === (importIds.length > 0) || targetIds.length > 20 || !targetIds.every(isId)) return reply(400, { error: 'bad_request' })
   const kind: 'challan' | 'imported' = challanIds.length ? 'challan' : 'imported'
   try {
     // The row: what the GRN is compared with and attached to.
@@ -143,16 +144,16 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
     if (kind === 'challan') {
       const chs = await Challan.find({ orgId, _id: { $in: challanIds }, status: { $in: DISPATCHED_STATUSES } })
         .select('clientGstin clientName poNumbers externalInvoiceNo').lean() as any[]
-      if (chs.length !== challanIds.length) return res.status(400).json({ error: 'challan_not_found' })
+      if (chs.length !== challanIds.length) return reply(400, { error: 'challan_not_found' })
       gstin = chs[0].clientGstin; clientName = chs[0].clientName ?? null
-      if (chs.some(c => c.clientGstin !== gstin)) return res.status(400).json({ error: 'mixed_clients' })
+      if (chs.some(c => c.clientGstin !== gstin)) return reply(400, { error: 'mixed_clients' })
       rowPos = [...new Set<string>(chs.flatMap(c => c.poNumbers ?? []))]
       rowInvoiceNos = chs.map(c => c.externalInvoiceNo).filter(Boolean)
     } else {
       const imps = await ImportedInvoice.find({ orgId, _id: { $in: importIds } }).select('clientGstin clientName poNumber invoiceNo').lean() as any[]
-      if (imps.length !== importIds.length) return res.status(400).json({ error: 'invoice_not_found' })
+      if (imps.length !== importIds.length) return reply(400, { error: 'invoice_not_found' })
       gstin = imps[0].clientGstin; clientName = imps[0].clientName ?? null
-      if (imps.some(i => i.clientGstin !== gstin)) return res.status(400).json({ error: 'mixed_clients' })
+      if (imps.some(i => i.clientGstin !== gstin)) return reply(400, { error: 'mixed_clients' })
       rowPos = [...new Set<string>(imps.map(i => i.poNumber).filter(Boolean))]
       rowInvoiceNos = imps.map(i => i.invoiceNo)
     }
@@ -166,7 +167,7 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
       const gstins = [...new Set([gstin, normGstin(parsed!.client?.gstin)].filter(Boolean))]
       existing = await GrnDocument.findOne({ orgId, clientGstin: { $in: gstins }, grnNumber }).select(docSel).lean() as any
     }
-    if (!existing && !parsed) return res.status(410).json({ error: 'parse_expired' })
+    if (!existing && !parsed) return reply(410, { error: 'parse_expired' })
 
     // What the GRN prints vs the row. Invoice numbers compare loosely (MS1233 ≡ MS001233 ≡ MS1233_F) — same client.
     const printedPo: string | null = parsed?.poNumber ?? existing?.parsedPoNumber ?? null
@@ -196,7 +197,7 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
     }
     const elsewhere = elsewhereC.length + elsewhereI.length > 0
     if ((warnings.length && !confirm) || (elsewhere && !pinMode)) {
-      return res.json({
+      return reply(200, {
         needsConfirm: true, warnings, attachedTo,
         printed: { poNumber: printedPo, invoiceNos: printedInv, grnNumber: grnNumber ?? existing?.grnNumber ?? null, gstin: printedGstin },
         row: { poNumbers: rowPos, invoiceNos: rowInvoiceNos, gstin },
@@ -214,15 +215,15 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
     else {
       const r = await fileGrnDocument({
         orgId, parsed: parsed!, fileHash, fileUrl: cached.fileUrl ?? null, source: 'upload',
-        uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
+        uploadedBy: by.uid, uploadedByName: by.name,
         poNumber: po, fallbackGstin: gstin, fallbackClientName: clientName,
       })
       if (r.ok) docId = r.id
       else if (r.error === 'duplicate') {
         const d = await GrnDocument.findOne({ orgId, fileHash }).select('_id').lean() as any   // lost a race
-        if (!d) return res.status(409).json({ error: 'stale' })
+        if (!d) return reply(409, { error: 'stale' })
         docId = String(d._id)
-      } else return res.status(400).json({ error: r.error })
+      } else return reply(400, { error: r.error })
     }
     const oid = (xs: string[]) => xs.map(id => new mongoose.Types.ObjectId(id))
     const set: Record<string, unknown> = pinMode === 'add'
@@ -243,7 +244,7 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
       let receipt = await GrnReceipt.findOne({ orgId, 'grns.fileHash': fileHash })
       if (!receipt && po && cached) {
         const r = await commitGrn(orgId, po, gstin, {
-          uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
+          uploadedBy: by.uid, uploadedByName: by.name,
           fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null,
           parsedInvoiceNos: cached.parsedInvoiceNos ?? [], parsedLines: cached.parsedLines ?? [],
         })
@@ -263,13 +264,119 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
         }
       }
     } catch (e) { console.error('[billing attach-grn receipt]', e) }
-    await resolveMismatchFlags(orgId, fileHash, res.locals.uid)
+    await resolveMismatchFlags(orgId, fileHash, by.uid)
     if (cached) await GrnParseCache.deleteOne({ orgId, fileHash })
-    res.json({ ok: true, alreadyInMflow: !!existing, fileAdded, restored, reconciled })
+    return reply(200, { ok: true, alreadyInMflow: !!existing, fileAdded, restored, reconciled })
   } catch (err) {
     console.error('[billing attach-grn]', err)
-    res.status(500).json({ error: 'attach_failed' })
+    return reply(500, { error: 'attach_failed' })
   }
+}
+
+router.post('/attach-grn', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const r = await attachGrn(res.locals.orgId, { uid: res.locals.uid, name: res.locals.displayName ?? null }, req.body ?? {})
+  res.status(r.status).json(r.body)
+})
+
+// A consolidated Excel GRN report covering several POs (Hyperpure/Blinkit), uploaded once from any row: /grn/resolve
+// returns one cached part per PO (`split`). The plan proposes, for each part, the invoice row it belongs to — the
+// client's dispatches and sheet invoices on that PO (the Excel carries no GSTIN, so the uploading row's client) — and
+// the commit attaches each part through the same attachGrn as a single upload. Body: { clientGstin, fileHashes }.
+const isHash = (h: unknown): h is string => typeof h === 'string' && /^[a-f0-9]{16,128}$/i.test(h)
+const samePoNo = (a: string, b: string) => poNumbersMatch(a, b) || poNumbersMatch(a.replace(/^PO-?/i, ''), b.replace(/^PO-?/i, ''))
+type SplitTarget = { kind: 'challan' | 'imported'; ids: string[]; invoiceNo: string | null; date: string | null }
+async function splitTargets(orgId: string, clientGstin: string, po: string): Promise<SplitTarget[]> {
+  const day = (d: unknown) => d ? new Date(new Date(d as any).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10) : null
+  const chs = (await Challan.find({ orgId, clientGstin, status: { $in: DISPATCHED_STATUSES } })
+    .select('poNumbers externalInvoiceNo dispatchedAt').sort({ dispatchedAt: 1 }).lean() as any[])
+    .filter(c => (c.poNumbers ?? []).some((p: string) => samePoNo(p, po)))
+  // One row per invoice: a multi-challan invoice is one target (the register merges them the same way).
+  const byInv = new Map<string, SplitTarget>()
+  for (const c of chs) {
+    const key = c.externalInvoiceNo ? `i:${looseInvoiceKey(c.externalInvoiceNo)}` : `c:${c._id}`
+    const t = byInv.get(key)
+    if (t) t.ids.push(String(c._id))
+    else byInv.set(key, { kind: 'challan', ids: [String(c._id)], invoiceNo: c.externalInvoiceNo ?? null, date: day(c.dispatchedAt) })
+  }
+  const imps = (await ImportedInvoice.find({ orgId, clientGstin, removedAt: null }).select('poNumber invoiceNo invoiceDate dispatchDate').lean() as any[])
+    .filter(i => i.poNumber && samePoNo(i.poNumber, po))
+  return [...byInv.values(), ...imps.map(i => ({ kind: 'imported' as const, ids: [String(i._id)], invoiceNo: i.invoiceNo, date: i.dispatchDate ?? i.invoiceDate ?? null }))]
+}
+
+router.post('/grn-split-plan', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const clientGstin = normGstin(req.body?.clientGstin)
+  const hashes = Array.isArray(req.body?.fileHashes) ? [...new Set(req.body.fileHashes as unknown[])] : []
+  if (!clientGstin || !hashes.length || hashes.length > 20 || !hashes.every(isHash)) return res.status(400).json({ error: 'bad_request' })
+  try {
+    const parts = []
+    for (const fileHash of hashes) {
+      const cached = await GrnParseCache.findOne({ orgId, fileHash }).select('parsedPoNumber parsedLines').lean() as any
+      if (!cached?.parsedPoNumber) return res.status(410).json({ error: 'parse_expired' })
+      const po: string = cached.parsedPoNumber
+      const targets = await splitTargets(orgId, clientGstin, po)
+      // Already attached (by a person, or the email's receipt pinned it to a dispatch)? Propose the same row.
+      const doc = await GrnDocument.findOne({ orgId, fileHash }).select('challanIds importedInvoiceIds').lean() as any
+      const receipt = doc ? null : await GrnReceipt.findOne({ orgId, 'grns.fileHash': fileHash }).select('grns.fileHash grns.challanIds').lean() as any
+      const pinned = [
+        ...((doc?.challanIds ?? []) as any[]), ...((doc?.importedInvoiceIds ?? []) as any[]),
+        ...(((receipt?.grns ?? []) as any[]).find(g => g.fileHash === fileHash)?.challanIds ?? []),
+      ].map(String)
+      const pick = targets.find(t => t.ids.some(id => pinned.includes(id))) ?? (targets.length === 1 ? targets[0] : null)
+      parts.push({
+        fileHash, poNumber: po, units: (cached.parsedLines ?? []).reduce((n: number, l: any) => n + (Number(l.receivedQty) || 0), 0),
+        lines: (cached.parsedLines ?? []).length, alreadyInMflow: !!doc, targets, suggested: pick ? targets.indexOf(pick) : null,
+      })
+    }
+    res.json({ parts })
+  } catch (err) {
+    console.error('[billing grn-split-plan]', err)
+    res.status(500).json({ error: 'plan_failed' })
+  }
+})
+
+// Body: { clientGstin, parts: [{ fileHash, challanIds | importedInvoiceIds }] } — a part with neither is kept as a GRN
+// on its own row (no invoice row for that PO yet; attach it later from the invoice's Upload GRN).
+router.post('/attach-grn-split', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const by = { uid: res.locals.uid, name: res.locals.displayName ?? null }
+  const clientGstin = normGstin(req.body?.clientGstin)
+  const parts = Array.isArray(req.body?.parts) ? req.body.parts as any[] : []
+  if (!clientGstin || !parts.length || parts.length > 20 || !parts.every(p => isHash(p?.fileHash))) return res.status(400).json({ error: 'bad_request' })
+  const results: { fileHash: string; poNumber: string | null; outcome: 'attached' | 'kept' | 'filed' | 'error'; error?: string }[] = []
+  for (const p of parts) {
+    const fileHash: string = p.fileHash
+    const cached = await GrnParseCache.findOne({ orgId, fileHash }).lean() as any
+    const poNumber = cached?.parsedPoNumber ?? null
+    const hasTarget = (Array.isArray(p.challanIds) && p.challanIds.length) || (Array.isArray(p.importedInvoiceIds) && p.importedInvoiceIds.length)
+    try {
+      if (hasTarget) {
+        // The person picked this row for this PO in the plan — that is the confirmation; move it off any other row.
+        const r = await attachGrn(orgId, by, { fileHash, challanIds: p.challanIds, importedInvoiceIds: p.importedInvoiceIds, confirm: true, pinMode: 'move' })
+        results.push(r.status === 200 && r.body.ok ? { fileHash, poNumber, outcome: 'attached' } : { fileHash, poNumber, outcome: 'error', error: r.body.error ?? 'attach_failed' })
+      } else if (await GrnDocument.exists({ orgId, fileHash })) {
+        results.push({ fileHash, poNumber, outcome: 'kept' })
+      } else if (!cached) {
+        results.push({ fileHash, poNumber, outcome: 'error', error: 'parse_expired' })
+      } else {
+        const po = poNumber ? await resolvePoForClient(orgId, clientGstin, poNumber) : null
+        // The report carries no dates: date it the day it was uploaded (as the email path does), so it shows as a row.
+        const parsed = parsedFromCache(cached)
+        if (!parsed.grnDate && !parsed.lines.some(l => l.invoiceDate)) parsed.grnDate = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)
+        const r = await fileGrnDocument({ orgId, parsed, fileHash, fileUrl: cached.fileUrl ?? null, source: 'upload',
+          uploadedBy: by.uid, uploadedByName: by.name, poNumber: po, fallbackGstin: clientGstin })
+        if (r.ok) await GrnParseCache.deleteOne({ orgId, fileHash })
+        results.push(r.ok || r.error === 'duplicate' ? { fileHash, poNumber, outcome: r.ok ? 'filed' : 'kept' } : { fileHash, poNumber, outcome: 'error', error: r.error })
+      }
+    } catch (err) {
+      console.error('[billing attach-grn-split]', err)
+      results.push({ fileHash, poNumber, outcome: 'error', error: 'attach_failed' })
+    }
+  }
+  res.json({ ok: results.every(r => r.outcome !== 'error'), results })
 })
 
 // Remove a duplicate from B2B Billing — a GRN (GrnDocument) or an imported sheet invoice. Plant manager only. Soft: the

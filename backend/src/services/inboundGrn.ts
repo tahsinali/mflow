@@ -1,7 +1,7 @@
 import Organization from '../models/Organization'
 import { pdfHash } from './poDedup'
 import { parseGrnPdf, type ParsedGrn } from './grnParse'
-import { parseGrnXlsx, parseGrnXlsxPerPo } from './grnParseXlsx'
+import { parseGrnXlsx, parseGrnXlsxPerPo, partFileHash } from './grnParseXlsx'
 import { resolveGrnToPo, parenPoRef, type GrnResolution } from './grnMatch'
 import { commitGrn } from './grnReceipt'
 import { podInvoicesFromNames, applyPodInvoices } from './podInvoices'
@@ -310,7 +310,7 @@ export async function processInboundGrn(
     const outcomes: InboundGrnOutcome[] = []
     for (const parsed of parsedList) {
       if (usedXlsx) await applyPodInvoices(org.orgId, parsed, pods, today)
-      const fileHash = parsedList.length > 1 ? pdfHash(`${pdfHash(file.base64)}:${parsed.poNumber ?? ''}`) : pdfHash(file.base64)
+      const fileHash = parsedList.length > 1 ? partFileHash(pdfHash(file.base64), parsed.poNumber) : pdfHash(file.base64)
       outcomes.push(await fileOne(parsed, fileHash))
     }
     if (outcomes.length === 1) return outcomes[0]

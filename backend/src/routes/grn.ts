@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { pdfHash } from '../services/poDedup'
 import { parseGrnPdf, type ParsedGrn } from '../services/grnParse'
-import { parseGrnXlsx, parseGrnCsv } from '../services/grnParseXlsx'
+import { parseGrnXlsx, parseGrnXlsxPerPo, parseGrnCsv, partFileHash } from '../services/grnParseXlsx'
 import { resolveGrnToPo, resolvePoForClient } from '../services/grnMatch'
 import { commitGrn, poDispatchedLines } from '../services/grnReceipt'
 import { checkGrnSkus } from '../services/grnSkuValidate'
@@ -46,11 +46,27 @@ router.post('/resolve', requireAuth, async (req, res) => {
       if (parsed.documentKind === 'debit_note') {
         results.push({ fileName, resolution: 'no_po', parsedPoNumber: parsed.poNumber ?? null, parsedClient: parsed.client, fileHash, error: 'debit_note_not_grn' }); continue
       }
-      await GrnParseCache.updateOne(
-        { orgId, fileHash },
-        { $set: { fileUrl: fileUrl ?? null, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedClient: parsed.client, parsedLines: parsed.lines, grnNumber: parsed.grnNumber ?? null, grnDate: parsed.grnDate ?? null, createdAt: new Date() } },
+      const cache = (hash: string, p: ParsedGrn) => GrnParseCache.updateOne(
+        { orgId, fileHash: hash },
+        { $set: { fileUrl: fileUrl ?? null, parsedPoNumber: p.poNumber ?? null, parsedInvoiceNos: p.invoiceNos ?? [], parsedClient: p.client, parsedLines: p.lines, grnNumber: p.grnNumber ?? null, grnDate: p.grnDate ?? null, createdAt: new Date() } },
         { upsert: true },
       )
+      await cache(fileHash, parsed)
+      // A consolidated Excel report covering several POs (Hyperpure/Blinkit): also read it one part per PO, each cached
+      // under its own key (the same key the email path files it under), so B2B Billing can attach each part to its
+      // own invoice row. The whole-file result below is unchanged for the Dispatcher's upload screen.
+      let split: { poNumber: string; fileHash: string; parsedLines: ParsedGrn['lines'] }[] | undefined
+      if ((ext === 'xlsx' || ext === 'xls') && !parsed.poNumber) {
+        const parts = (await parseGrnXlsxPerPo(dataBase64)).filter(p => p.poNumber)
+        if (parts.length > 1) {
+          split = []
+          for (const p of parts) {
+            const h = partFileHash(fileHash, p.poNumber)
+            await cache(h, p)
+            split.push({ poNumber: p.poNumber!, fileHash: h, parsedLines: p.lines })
+          }
+        }
+      }
       const r = await resolveGrnToPo(orgId, parsed, fileHash, fileUrl)
       // Give the reviewer something to JUDGE with (not a blind OK): the exact parsed lines, and — when
       // the PO matched — the units we actually DISPATCHED per SKU, so the UI can flag zero-qty lines,
@@ -75,7 +91,7 @@ router.post('/resolve', requireAuth, async (req, res) => {
       }
       results.push({
         fileName, ...r, matchedPo: withShort(r.matchedPo), candidatePos: r.candidatePos?.map(withShort),
-        parsedLines: parsed.lines, parsedClient: parsed.client, dispatched, skuValidation,
+        parsedLines: parsed.lines, parsedClient: parsed.client, dispatched, skuValidation, split,
       })
     } catch (err) {
       console.error('[grn resolve]', err)

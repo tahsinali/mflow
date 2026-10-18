@@ -1,5 +1,6 @@
 import { Readable } from 'stream'
 import ExcelJS from 'exceljs'
+import { createHash } from 'crypto'
 import { normalizeParsedGrn, normInvoiceNo, type ParsedGrn } from './grnParse'
 
 // One client sends its GRN as an Excel "Combined GRN" sheet instead of a PDF. We parse it by MAPPED
@@ -171,6 +172,11 @@ function parseGrnFromWorkbook(wb: ExcelJS.Workbook): ParsedGrn {
 // A consolidated report can cover several POs (Hyperpure's "Combined GRN"). The single-GRN parse above refuses to
 // pick one; this splits the sheet by its po_number column into one ParsedGrn per PO, each parsed exactly like a
 // one-PO sheet. A sheet with no po column, or a single PO, gives one ParsedGrn — identical to parseGrnXlsx.
+// The file key for one PO's part of a multi-PO GRN report — the email path and a manual upload of the same Excel
+// derive the same key, so a part filed from email is recognised (not duplicated) when someone uploads the file.
+export const partFileHash = (wholeFileHash: string, poNumber: string | null | undefined) =>
+  createHash('sha256').update(`${wholeFileHash}:${poNumber ?? ''}`).digest('hex')
+
 export async function parseGrnXlsxPerPo(base64Xlsx: string): Promise<ParsedGrn[]> {
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load(Buffer.from(base64Xlsx, 'base64') as any)
