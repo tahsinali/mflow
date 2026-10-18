@@ -419,8 +419,8 @@ export default function SalesOrderDispatcherPage() {
     { key: 'tomorrow', label: 'Tomorrow' }, { key: 'custom', label: 'Custom range…' },
   ]
   const sortArrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
-  const th = 'text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5'
-  const thNum = 'text-right text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5 cursor-pointer select-none hover:text-ink'
+  const th = 'sticky top-0 z-10 bg-canvas text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5'
+  const thNum = 'sticky top-0 z-10 bg-canvas text-right text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5 cursor-pointer select-none hover:text-ink'
   const td = 'px-3 py-2.5 text-sm bg-surface backdrop-blur-lg border-t border-b border-line first:rounded-l-2xl first:border-l last:rounded-r-2xl last:border-r'
 
   return (
@@ -560,7 +560,8 @@ export default function SalesOrderDispatcherPage() {
         </div>
       )}
 
-      <div className="overflow-x-auto">
+      {/* The table scrolls inside its own box (needed for sideways scroll on a phone) so its heading row can stay pinned. */}
+      <div className="overflow-auto max-h-[calc(100dvh-7rem)]">
         <table className="w-full border-separate border-spacing-y-2">
           <thead><tr>
             <th className={th}></th>
@@ -651,7 +652,10 @@ export default function SalesOrderDispatcherPage() {
                     {r.grnReceivedAt && <div className="text-[11px] text-ink-faint whitespace-nowrap mt-0.5" title={r.grnCount > 1 ? 'When the latest GRN arrived' : 'When the GRN arrived'}>{fmtDateTime(r.grnReceivedAt)}</div>}
                   </td>
                   <td className={`${td} text-right text-ink-faint`}>{fmt(orderedVal)}</td>
-                  <td className={`${td} text-right`}>{fmt(dispatchedVal)}</td>
+                  <td className={`${td} text-right`}>
+                    {fmt(dispatchedVal)}
+                    {r.dispatchedAt && <div className="text-[11px] text-ink-faint whitespace-nowrap mt-0.5" title="When it was dispatched (the latest dispatch, if it shipped more than once)">{fmtDateTime(r.dispatchedAt)}</div>}
+                  </td>
                   <td className={`${td} text-right`}>{receivedVal == null ? '—' : fmt(receivedVal)}</td>
                   <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'awaiting_grn' || r.grnStatus === 'awaiting_dispatch' ? 'text-warn' : 'text-bad') : 'text-ink-faint'}`}>{fmt(varianceVal)}</td>
                   <td className={`${td} text-right`}><FillRing pct={fillFrac == null ? null : fillFrac * 100} label={pct(fillFrac)} /></td>

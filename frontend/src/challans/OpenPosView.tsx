@@ -103,7 +103,8 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
   }
 
   const needsCount = (rows ?? []).filter(needs).length
-  const th = 'text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-2.5 py-2'
+  // Pinned to the top of the table's scroll box, so the headings stay visible while scrolling.
+  const th = 'sticky top-0 z-10 bg-surface-solid text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-2.5 py-2'
   const td = 'px-2.5 py-2 text-sm border-t border-line-soft align-top'
 
   return (
@@ -154,7 +155,7 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
       )}
 
       {tab !== 'closed' && (
-        <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
+        <div className="overflow-auto max-h-[calc(100dvh-7rem)] rounded-2xl border border-line bg-surface">
           <table className="w-full tabular-nums">
             <thead><tr>
               <th className={th}><input type="checkbox" aria-label="Select all shown" checked={allPicked} onChange={() => pick(allPicked ? [] : shown.map(keyOf))} /></th>
@@ -227,7 +228,7 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
       )}
 
       {tab === 'closed' && (
-        <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
+        <div className="overflow-auto max-h-[calc(100dvh-7rem)] rounded-2xl border border-line bg-surface">
           <table className="w-full tabular-nums">
             <thead><tr>
               <th className={th}>PO</th><th className={th}>Client</th><th className={th}>Closed</th><th className={th}>By</th>
