@@ -2,10 +2,15 @@ import { useEffect, useState } from 'react'
 import { apiGet } from '../api/client'
 import { fmtDateMonth, fmtDayMonth } from './dates'
 
-// Incoming demand, the last 8 windows: units and kg ordered, two line charts side by side (Tahsin 2026-10-18). The
-// numbers are stored per window on the server (DemandWeek) and only recounted when stale. One series per chart: the
-// title names it (no legend); the window still open is a hollow point on a dashed segment — it can still grow.
-interface Week { start: string; end: string; units: number; kg: number; unsizedUnits: number; partial: boolean }
+// Incoming demand, the last 8 windows: units and kg ordered, two line charts side by side (Tahsin 2026-10-18) — the
+// total and one line per channel (a company: FirstClub Bangalore + Hyderabad = FirstClub). Stored per window on the
+// server (DemandWeek), recounted only when stale. Colour follows the channel (alphabetical, dataviz slots 1–4 in
+// planner.css), never its rank; Total is ink. The open window is hollow on a dashed segment — it can still grow.
+interface Channel { key: string; label: string; units: number; kg: number }
+interface Week { start: string; end: string; units: number; kg: number; unsizedUnits: number; partial: boolean; byChannel: Channel[] }
+interface Series { key: string; label: string; color: string; width: number; at: (w: Week) => number }
+
+const SLOTS = 4   // validated categorical slots; more channels fold into "Other"
 
 export default function DemandTrend({ start }: { start: string }) {
   const [weeks, setWeeks] = useState<{ start: string; data: Week[] } | null>(null)
@@ -17,17 +22,27 @@ export default function DemandTrend({ start }: { start: string }) {
   }, [start])
   const data = weeks?.start === start ? weeks.data : null
   if (err) return <p className="text-xs text-bad">Could not load the 8-week trend.</p>
+  // Channels across the 8 weeks, alphabetical: a fixed colour each, whatever the week.
+  const labels = new Map<string, string>()
+  for (const w of data ?? []) for (const c of w.byChannel ?? []) labels.set(c.key, c.label)
+  const keys = [...labels].sort((a, b) => a[1].localeCompare(b[1])).map(([k]) => k)
+  const shown = keys.slice(0, keys.length > SLOTS ? SLOTS - 1 : SLOTS), rest = keys.slice(shown.length)
+  const series = (m: 'units' | 'kg'): Series[] => [
+    { key: 'total', label: 'Total', color: 'var(--color-ink)', width: 2.5, at: w => w[m] },
+    ...shown.map((k, i) => ({ key: k, label: labels.get(k)!, color: `var(--series-${i + 1})`, width: 2, at: (w: Week) => w.byChannel?.find(c => c.key === k)?.[m] ?? 0 })),
+    ...(rest.length ? [{ key: 'other', label: 'Other', color: `var(--series-${SLOTS})`, width: 2, at: (w: Week) => (w.byChannel ?? []).filter(c => rest.includes(c.key)).reduce((a, c) => a + c[m], 0) }] : []),
+  ]
   const unsized = data?.reduce((a, w) => a + w.unsizedUnits, 0) ?? 0
   return (
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-      <Line title="Units ordered · last 8 weeks" weeks={data} value={w => w.units} fmt={n => Math.round(n).toLocaleString('en-IN')} unit="units" />
-      <Line title="Weight ordered · last 8 weeks" weeks={data} value={w => w.kg} fmt={n => `${Math.round(n).toLocaleString('en-IN')} kg`} unit="kg"
-        note={unsized ? `${unsized.toLocaleString('en-IN')} units with no pack size are left out of kg` : undefined} />
+    <div className="planner-viz grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <Line title="Units ordered · last 8 weeks" weeks={data} series={series('units')} fmt={n => Math.round(n).toLocaleString('en-IN')} unit="units" />
+      <Line title="Weight ordered · last 8 weeks" weeks={data} series={series('kg')} fmt={n => `${Math.round(n).toLocaleString('en-IN')} kg`} unit="kg"
+        note={unsized ? `${unsized.toLocaleString('en-IN')} units with no pack size are left out of kg.` : undefined} />
     </div>
   )
 }
 
-const W = 480, H = 190, L = 46, R = 16, T = 18, B = 30
+const W = 480, H = 200, L = 46, R = 16, T = 14, B = 30
 
 // Round gridlines: a 1 / 2 / 5 step with up to 4 steps above 0 (10k, 20k, 30k — not 12.5k, 25k, 37.5k).
 function ticks(v: number) {
@@ -38,35 +53,40 @@ function ticks(v: number) {
 }
 const short = (n: number) => (n >= 1e5 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : `${Math.round(n)}`)
 
-function Line({ title, weeks, value, fmt, unit, note }: {
-  title: string; weeks: Week[] | null; value: (w: Week) => number; fmt: (n: number) => string; unit: string; note?: string
+function Line({ title, weeks, series, fmt, unit, note }: {
+  title: string; weeks: Week[] | null; series: Series[]; fmt: (n: number) => string; unit: string; note?: string
 }) {
   const [hover, setHover] = useState<number | null>(null)
   const card = 'rounded-2xl border border-line bg-surface-solid p-3.5'
-  if (!weeks) return <div className={`${card} h-[236px] text-sm text-ink-faint`}>{title}<p className="mt-2">Loading…</p></div>
-  const vals = weeks.map(value)
-  const grid = ticks(Math.max(...vals))
+  if (!weeks) return <div className={`${card} h-[262px] text-sm text-ink-faint`}>{title}<p className="mt-2">Loading…</p></div>
+  const vals = series.map(s => weeks.map(s.at))
+  const grid = ticks(Math.max(...vals.flat()))
   const max = grid[grid.length - 1]
   const x = (i: number) => L + (i * (W - L - R)) / Math.max(1, weeks.length - 1)
   const y = (v: number) => T + (H - T - B) * (1 - v / max)
-  const firm = weeks.map((w, i) => ({ w, i })).filter(p => !p.w.partial)
-  const path = (pts: { i: number }[]) => pts.map((p, k) => `${k ? 'L' : 'M'}${x(p.i)},${y(vals[p.i])}`).join(' ')
-  const lastFirm = firm[firm.length - 1]
-  const open = weeks.map((w, i) => ({ w, i })).filter(p => p.w.partial)
+  const firmIdx = weeks.map((w, i) => (w.partial ? -1 : i)).filter(i => i >= 0)
+  const openIdx = weeks.map((w, i) => (w.partial ? i : -1)).filter(i => i >= 0)
+  const path = (v: number[], idx: number[]) => idx.map((i, k) => `${k ? 'L' : 'M'}${x(i)},${y(v[i])}`).join(' ')
+  const lastFirm = firmIdx[firmIdx.length - 1]
   const h = hover ?? weeks.length - 1
   const hw = weeks[h]
+  const col = (W - L - R) / Math.max(1, weeks.length - 1)
   return (
     <figure className={card}>
-      <figcaption className="flex items-baseline justify-between gap-2">
-        <span className="font-display text-sm font-bold">{title}</span>
-        <span className="text-xs text-ink-soft">
-          {fmtDayMonth(hw.start)} – {fmtDayMonth(hw.end)}: <b className="font-mono text-ink">{fmt(vals[h])}</b>{hw.partial ? ' · in progress' : ''}
-        </span>
-      </figcaption>
+      <figcaption className="font-display text-sm font-bold">{title}</figcaption>
+      {/* legend (always, with ≥ 2 series) + the hovered week's value per series: identity never by colour alone */}
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-soft">
+        <span className="text-ink-faint">{fmtDayMonth(hw.start)} – {fmtDayMonth(hw.end)}{hw.partial ? ' (open)' : ''}:</span>
+        {series.map((s, si) => (
+          <span key={s.key} className="inline-flex items-center gap-1">
+            <span className="inline-block h-0.5 w-3.5 rounded" style={{ background: s.color, height: s.width }} />
+            {s.label} <b className="font-mono text-ink">{fmt(vals[si][h])}</b>
+          </span>
+        ))}
+      </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-1 block h-auto w-full overflow-visible" role="img"
-        aria-label={`${title}: ${weeks.map((w, i) => `${fmtDateMonth(w.start)} ${fmt(vals[i])}`).join(', ')}`}
+        aria-label={`${title}. ${series.map((s, si) => `${s.label}: ${weeks.map((w, i) => `${fmtDateMonth(w.start)} ${fmt(vals[si][i])}`).join(', ')}`).join('. ')}`}
         onMouseLeave={() => setHover(null)}>
-        {/* recessive grid + y labels, 0 at the bottom */}
         {grid.map(v => (
           <g key={v}>
             <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="var(--color-line)" strokeWidth={1} />
@@ -76,29 +96,33 @@ function Line({ title, weeks, value, fmt, unit, note }: {
         {weeks.map((w, i) => (
           <text key={w.start} x={x(i)} y={H - 10} textAnchor="middle" fontSize={10} fill={i === h ? 'var(--color-ink)' : 'var(--color-ink-faint)'}>{fmtDateMonth(w.start)}</text>
         ))}
-        {/* crosshair */}
         <line x1={x(h)} x2={x(h)} y1={T} y2={H - B} stroke="var(--color-ink-faint)" strokeWidth={1} strokeDasharray="3 3" opacity={hover == null ? 0 : 0.7} />
-        <path d={path(firm)} fill="none" stroke="var(--color-accent)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-        {lastFirm && open.length > 0 && (
-          <path d={path([lastFirm, ...open])} fill="none" stroke="var(--color-accent)" strokeWidth={2} strokeDasharray="4 4" strokeLinecap="round" />
-        )}
+        {/* channels first, Total last (on top) */}
+        {[...series.keys()].reverse().map(si => {
+          const s = series[si], v = vals[si]
+          return (
+            <g key={s.key}>
+              <path d={path(v, firmIdx)} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinejoin="round" strokeLinecap="round" />
+              {lastFirm != null && openIdx.length > 0 && <path d={path(v, [lastFirm, ...openIdx])} fill="none" stroke={s.color} strokeWidth={s.width} strokeDasharray="4 4" strokeLinecap="round" />}
+              {weeks.map((w, i) => (
+                <circle key={w.start} cx={x(i)} cy={y(v[i])} r={i === h ? 4.5 : 3.5} strokeWidth={2}
+                  fill={w.partial ? 'var(--color-surface-solid)' : s.color} stroke={w.partial ? s.color : 'var(--color-surface-solid)'} />
+              ))}
+            </g>
+          )
+        })}
+        {/* the total's latest value, labelled at its point */}
+        <text x={x(weeks.length - 1) - 8} y={y(vals[0][weeks.length - 1]) - 8} textAnchor="end" fontSize={11} fontWeight={700} fill="var(--color-ink)">{short(vals[0][weeks.length - 1])}</text>
         {weeks.map((w, i) => (
-          <circle key={w.start} cx={x(i)} cy={y(vals[i])} r={i === h ? 5 : 4} strokeWidth={2}
-            fill={w.partial ? 'var(--color-surface-solid)' : 'var(--color-accent)'} stroke={w.partial ? 'var(--color-accent)' : 'var(--color-surface-solid)'} />
-        ))}
-        {/* the latest value, labelled at its point */}
-        <text x={x(weeks.length - 1)} y={y(vals[weeks.length - 1]) - 9} textAnchor="end" fontSize={11} fontWeight={700} fill="var(--color-ink)">{short(vals[weeks.length - 1])}</text>
-        {/* hit areas: one column per week, bigger than the point */}
-        {weeks.map((w, i) => (
-          <rect key={w.start} x={x(i) - (W - L - R) / (weeks.length - 1) / 2} y={T} width={(W - L - R) / (weeks.length - 1)} height={H - T - B}
-            fill="transparent" onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} aria-label={`${fmtDayMonth(w.start)}: ${fmt(vals[i])}`} />
+          <rect key={w.start} x={x(i) - col / 2} y={T} width={col} height={H - T - B} fill="transparent"
+            onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} aria-label={`${fmtDayMonth(w.start)}: ${series.map((s, si) => `${s.label} ${fmt(vals[si][i])}`).join(', ')}`} />
         ))}
       </svg>
-      <p className="text-[11px] text-ink-faint">Each point is a 7-day window by its first day. Hollow = still open. {note ?? ''}</p>
+      <p className="text-[11px] text-ink-faint">Each point is a 7-day window by its first day; hover a week for its numbers. Hollow = still open. {note ?? ''}</p>
       <table className="sr-only">
         <caption>{title}</caption>
-        <thead><tr><th>Window</th><th>{unit}</th></tr></thead>
-        <tbody>{weeks.map((w, i) => <tr key={w.start}><td>{fmtDayMonth(w.start)} – {fmtDayMonth(w.end)}</td><td>{fmt(vals[i])}</td></tr>)}</tbody>
+        <thead><tr><th>Window</th>{series.map(s => <th key={s.key}>{s.label} ({unit})</th>)}</tr></thead>
+        <tbody>{weeks.map((w, i) => <tr key={w.start}><td>{fmtDayMonth(w.start)} – {fmtDayMonth(w.end)}</td>{series.map((s, si) => <td key={s.key}>{fmt(vals[si][i])}</td>)}</tr>)}</tbody>
       </table>
     </figure>
   )

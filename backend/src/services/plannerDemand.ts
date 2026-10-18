@@ -25,6 +25,7 @@ export const OPEN_SO_STATUSES = ['review', 'created'] as const
 export interface SoDemand {
   key: string            // PoDraft _id — one chip per Sales Order (run), however many member POs it has
   brand: string
+  clientGstin: string   // the run's client GSTIN (its PAN, chars 3–12, is the company across cities)
   soCode: string
   poNumbers: string[]    // the client PO numbers behind this line (a run can hold several)
   target: string | null  // local YYYY-MM-DD of dispatchTargetDate; null = undated
@@ -129,6 +130,7 @@ async function demandOf(orgId: string, tz: string, drafts: any[]): Promise<Produ
         so = {
           key: draftId,
           brand: shortNames.get(runGstin) || tidyClientName(clientName) || runGstin,
+          clientGstin: runGstin,
           soCode: due ? soCode(clientName, new Date(due)) : '—',
           poNumbers: [],
           target: due ? localDateKey(new Date(due), tz) : null,

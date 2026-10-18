@@ -11,6 +11,9 @@ const DemandWeekSchema = new mongoose.Schema({
   units: { type: Number, default: 0 },
   kg: { type: Number, default: 0 },
   unsizedUnits: { type: Number, default: 0 },
+  // Per channel = per company (the PAN inside the GSTIN: FirstClub Bangalore + Hyderabad = FirstClub). null = not
+  // counted yet (a window stored before channels existed), so it is counted again.
+  byChannel: { type: [{ _id: false, key: String, label: String, units: Number, kg: Number }], default: undefined },
   computedAt: { type: Date, required: true },
 }, { timestamps: true })
 

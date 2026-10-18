@@ -19,7 +19,7 @@ test('demand trend: 8 windows of units + kg ordered, stored; a past window is no
   const r = await demandTrend(ORG, '2026-10-14', NOW)
   expect(r).toHaveLength(8)
   expect(r[0].start).toBe('2026-08-26')
-  expect(r[6]).toEqual({ start: '2026-10-07', end: '2026-10-13', units: 100, kg: 50, unsizedUnits: 0, partial: false })
+  expect(r[6]).toEqual({ start: '2026-10-07', end: '2026-10-13', units: 100, kg: 50, unsizedUnits: 0, partial: false, byChannel: [{ key: 'C', label: 'C', units: 100, kg: 50 }] })
   expect(r[7]).toMatchObject({ start: '2026-10-14', units: 50, kg: 20, unsizedUnits: 10, partial: true })
   expect(await DemandWeek.countDocuments({ orgId: ORG })).toBe(8)
 
