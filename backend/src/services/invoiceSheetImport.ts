@@ -275,8 +275,10 @@ export async function buildPlan(orgId: string, sheet: SheetRow[], decisions: Dec
 
 // ---- commit -------------------------------------------------------------------------------------------------
 
-export async function commitPlan(orgId: string, plan: Plan, dataBase64: string, by: { uid: string; name: string | null }) {
-  const fileHash = crypto.createHash('sha256').update(Buffer.from(dataBase64, 'base64')).digest('hex')
+// `pdfs` (the PDF import): sheetRow → that row's own PDF. Without it, every row came from the one sheet file.
+export async function commitPlan(orgId: string, plan: Plan, dataBase64: string | null, by: { uid: string; name: string | null }, pdfs?: Map<number, { fileHash: string; fileUrl: string | null }>) {
+  const sheetHash = dataBase64 ? crypto.createHash('sha256').update(Buffer.from(dataBase64, 'base64')).digest('hex') : null
+  const from = pdfs ? 'the invoice PDF' : 'the invoice sheet'
   const org = await Organization.findOne({ slug: orgId }).select('settings').lean() as any
   const defaults = { receivable: org?.settings?.defaultReceivableTermsDays ?? 0, payable: org?.settings?.defaultPayableTermsDays ?? 0 }
   const termsBy = new Map(((await ClientTerms.find({ orgId }).select('clientGstin clientName paymentTermsDays').lean()) as any[]).map(t => [String(t.clientGstin), t]))
@@ -293,16 +295,19 @@ export async function commitPlan(orgId: string, plan: Plan, dataBase64: string, 
     const ct = termsBy.get(r.clientGstin!)
     const clientName = ct?.clientName ?? r.clientName
     const looseKey = looseInvoiceKey(r.invoiceNo)
+    const pdf = pdfs?.get(r.sheetRow)
+    if (pdfs && !pdf) continue
     const prior = await ImportedInvoice.findOne({ orgId, clientGstin: r.clientGstin, looseKey }).select('_id').lean()
     const doc = await ImportedInvoice.findOneAndUpdate(
       { orgId, clientGstin: r.clientGstin, looseKey },
       { $set: {
           invoiceNo: r.invoiceNo, sheetInvoiceNo: r.sheetInvoiceNo, clientName, invoiceDate: r.invoiceDate, poNumber: r.poNumber,
           dispatchDate: r.dispatchDate, dispatchDateSource: r.dispatchDateSource,
-          total: r.total, sheetGrnValue: r.raw.grnValue, outstanding: r.outstanding, sheetRow: r.sheetRow, fileHash,
+          total: r.total, sheetGrnValue: r.raw.grnValue, outstanding: r.outstanding,
+          ...(pdf ? { sheetRow: null, fileHash: pdf.fileHash, fileUrl: pdf.fileUrl, source: 'pdf' } : { sheetRow: r.sheetRow, fileHash: sheetHash }),
           payment: { receivedOn: r.raw.receivedOn, receivedAmount: r.raw.receivedAmount, pending: r.raw.pending, utr: r.raw.utr, txnId: r.raw.txnId, flag: r.raw.flag },
         },
-        $setOnInsert: { orgId, source: 'sheet', importedBy: by.uid, importedByName: by.name, isTest: false } },
+        $setOnInsert: { orgId, ...(pdf ? {} : { source: 'sheet' }), importedBy: by.uid, importedByName: by.name, isTest: false } },
       { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
     )
     if (prior) out.updated++; else out.imported++
@@ -314,9 +319,9 @@ export async function commitPlan(orgId: string, plan: Plan, dataBase64: string, 
     const termsDays = resolveTermsDays('receivable', ct?.paymentTermsDays, defaults)
     const settled = r.arStatus === 'settled'
     const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
-    const note = !r.paid ? 'From the invoice sheet: no payment recorded.'
-      : settled ? `From the invoice sheet: ${inr(r.receivedAmount ?? 0)} received${r.receivedOn ? ` ${r.receivedOn}` : ''}${r.outstanding > 0 ? `; short ${inr(r.outstanding)} (≈${(r.outstanding / r.total * 100).toFixed(2)}%, likely TDS)` : ''}.`
-      : `From the invoice sheet: ${inr(r.receivedAmount ?? 0)} received${r.receivedOn ? ` ${r.receivedOn}` : ''}; ${inr(r.outstanding)} still owed.`
+    const note = !r.paid ? `From ${from}: no payment recorded.`
+      : settled ? `From ${from}: ${inr(r.receivedAmount ?? 0)} received${r.receivedOn ? ` ${r.receivedOn}` : ''}${r.outstanding > 0 ? `; short ${inr(r.outstanding)} (≈${(r.outstanding / r.total * 100).toFixed(2)}%, likely TDS)` : ''}.`
+      : `From ${from}: ${inr(r.receivedAmount ?? 0)} received${r.receivedOn ? ` ${r.receivedOn}` : ''}; ${inr(r.outstanding)} still owed.`
     await AccountEntry.findOneAndUpdate(
       { orgId, 'source.kind': 'imported_invoice', 'source.id': doc!._id },
       { $set: {

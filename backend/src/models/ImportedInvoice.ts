@@ -27,7 +27,10 @@ const ImportedInvoiceSchema = new Schema({
     flag: { type: String, default: null },
   },
   outstanding: { type: Number, required: true },     // what the receivable carries
-  source: { type: String, enum: ['sheet'], default: 'sheet' },
+  // 'pdf' ⇒ the invoice's own PDF, uploaded on B2B Billing and read by Claude (no payment info: imports unpaid).
+  // dispatchDateSource 'sheet' then means the PDF printed a dispatch date.
+  source: { type: String, enum: ['sheet', 'pdf'], default: 'sheet' },
+  fileUrl: { type: String, default: null },          // the uploaded PDF (source 'pdf')
   sheetRow: { type: Number, default: null },
   fileHash: { type: String, default: null },
   importedBy: { type: String, required: true },

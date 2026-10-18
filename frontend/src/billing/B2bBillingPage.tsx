@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost, apiPostLong, apiGetBlob } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import { uploadGrnPdf } from '../photos/uploadPhoto'
+import { uploadGrnPdf, uploadPhoto } from '../photos/uploadPhoto'
 import { toBase64 } from '../lib/fileBase64'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
@@ -32,7 +32,7 @@ interface Row {
   importedInvoiceIds: string[]; dispatchInMflow: boolean; dispatchDate: string | null; dispatchDateAssumed: boolean
   // grnDocs[].value: that GRN's lines on THIS row. importedInvoices: the sheet invoice(s) behind it.
   challanIds: string[]; invoiceIds: string[]; grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null; value: number; source: string | null; uploadedAt: string | null }[]
-  importedInvoices: { id: string; invoiceNo: string; total: number }[]
+  importedInvoices: { id: string; invoiceNo: string; total: number; source: 'sheet' | 'pdf'; fileUrl: string | null }[]
   matchedByQty: boolean; pin: Pin | null
 }
 // Per PO, lifetime. receivedUnits null = no GRN yet, so no fill rate (not 0%). dispatches: every dispatch, any period, oldest first.
@@ -298,7 +298,7 @@ export default function B2bBillingPage() {
           )}
           <span className="ml-auto flex items-center gap-2">
             <button type="button" onClick={() => setShowImport(v => !v)} className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt"
-              title="Bring in invoices made in the old Google Sheet (before MFlow invoicing), so their GRNs and money owed line up">Import invoices</button>
+              title="Bring in invoices made outside MFlow — the old Google Sheet (.xlsx) or individual invoice PDFs — so their GRNs and money owed line up">Import invoices</button>
             <CsvButton onClick={exportCsv} label="Export CSV" disabled={!filtered.length} />
           </span>
         </div>
@@ -400,7 +400,12 @@ export default function B2bBillingPage() {
                     : <span className="text-ink-faint italic">pending</span>}
                   {r.invoiceNoSource === 'grn' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice number read off the client's GRN copy">from GRN</span>}
                   {r.invoiceNoSource === 'credit_note' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice number entered on the Credit Notes screen">from credit note</span>}
-                  {r.invoiceNoSource === 'sheet' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice made in the old Google Sheet, before MFlow invoicing — imported">from sheet</span>}
+                  {r.invoiceNoSource === 'sheet' && (r.importedInvoices.some(i => i.source === 'pdf')
+                    ? <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice made outside MFlow — imported from its PDF">from PDF</span>
+                    : <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice made in the old Google Sheet, before MFlow invoicing — imported">from sheet</span>)}
+                  {r.importedInvoices.filter(i => i.fileUrl).map(i => (
+                    <a key={i.id} href={i.fileUrl!} target="_blank" rel="noreferrer" className="ml-1.5 text-[10px] text-accent hover:underline" title={`Open the PDF of ${i.invoiceNo}`}>PDF</a>
+                  ))}
                   {seq && <span className="block text-[10px] text-ink-faint">{seq}</span>}
                 </td>
                 <td className={`${td} whitespace-nowrap`}>
@@ -816,7 +821,8 @@ function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void
   )
 }
 
-// Import invoices made in the old Google Sheet ("B2B Summary" tab, downloaded as .xlsx) — spec
+// Import invoices made outside MFlow: the old Google Sheet ("B2B Summary" tab, downloaded as .xlsx), or individual
+// invoice PDFs (each read by the server into one row of the same plan; imported unpaid, the PDF linked) — spec
 // 2026-10-18-imported-invoices-from-sheet.md. Preview first: every invoice from 1 Sep 2026, its client (from MFlow, or
 // suggested from the PO's shape), payment, dispatch date and issues. Changing a client or skipping re-runs the preview
 // with the same decisions commit will use, so what's shown is what gets written.
@@ -835,17 +841,35 @@ type ImportDecisions = Record<string, { skip?: boolean; clientGstin?: string }>
 const IMPORT_ERRORS: Record<string, string> = {
   no_summary_tab: 'No tab with an "Invoice Number" header was found. Download the Google Sheet as Excel (.xlsx) and pick that file.',
   sheet_unreadable: 'Could not read that file. Download the Google Sheet as Excel (.xlsx) and try again.',
-  bad_request: 'Pick an .xlsx file.',
+  bad_request: 'Pick an .xlsx file or invoice PDFs.',
 }
+// Why an invoice PDF didn't become a row.
+const PDF_ISSUES: Record<string, string> = {
+  not_an_invoice: "isn't a tax invoice (a GRN, PO or note?)",
+  not_our_invoice: "isn't one of our invoices — the seller GSTIN is someone else's",
+  unreadable: "couldn't read the invoice number, date or total",
+  before_cutoff: 'is dated before 1 Sep 2026 — too old to import',
+  expired: 'was read too long ago — pick it again',
+  pdf_unreadable: "couldn't be read",
+  upload_failed: "couldn't be uploaded",
+}
+interface PdfFile { fileHash: string; sheetRow: number; fileName: string | null; fileUrl: string | null; invoiceNo: string | null; buyer: string | null; issue: string | null }
 
 function ImportInvoicesCard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const { user } = useAuth()
+  const orgId = user?.orgId ?? ''
   const [data, setData] = useState<string | null>(null)
+  // Invoice PDFs instead of the sheet: each read once by the server; preview/commit send only their hashes.
+  const [pdfHashes, setPdfHashes] = useState<string[] | null>(null)
+  const [pdfFiles, setPdfFiles] = useState<PdfFile[]>([])
+  const [failed, setFailed] = useState<{ name: string; issue: string }[]>([])
+  const [progress, setProgress] = useState('')
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [decisions, setDecisions] = useState<ImportDecisions>({})
   const [showAll, setShowAll] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
-  const [result, setResult] = useState<{ imported: number; updated: number; renamed: string[]; renameStale: string[]; receivablesOpen: number; receivablesSettled: number; receivablesKept: number } | null>(null)
+  const [result, setResult] = useState<{ imported: number; updated: number; renamed: string[]; renameStale: string[]; receivablesOpen: number; receivablesSettled: number; receivablesKept: number; linked?: number } | null>(null)
 
   const preview = async (d: string, dec: ImportDecisions) => {
     setBusy(true); setMsg('')
@@ -853,47 +877,100 @@ function ImportInvoicesCard({ onDone, onCancel }: { onDone: () => void; onCancel
     catch (e) { setMsg(IMPORT_ERRORS[errCode(e)] ?? 'Could not read the sheet.') }
     finally { setBusy(false) }
   }
-  const onFile = async (f: File | undefined) => {
-    if (!f) return
-    const d = await toBase64(f)
+  const previewPdfs = async (hashes: string[], dec: ImportDecisions) => {
+    setBusy(true); setMsg('')
+    try {
+      const p = await apiPost<ImportPlan & { files: PdfFile[] }>('/billing/invoice-pdf/preview', { fileHashes: hashes, decisions: dec })
+      setPlan(p); setPdfFiles(p.files)
+    } catch { setMsg('Could not check those invoices. Try again.') }
+    finally { setBusy(false) }
+  }
+  // Upload + read each PDF (3 at a time — Claude takes ~10 s a PDF), then preview them together.
+  const onPdfs = async (fs: File[]) => {
+    setData(null); setPlan(null); setPdfFiles([]); setFailed([]); setDecisions({}); setResult(null); setMsg(''); setBusy(true)
+    const hashes: (string | null)[] = fs.map(() => null)
+    const bad: { name: string; issue: string }[] = []
+    let done = 0, next = 0
+    setProgress(`Reading ${fs.length} PDF${fs.length > 1 ? 's' : ''}…`)
+    const worker = async () => {
+      while (next < fs.length) {
+        const i = next++, f = fs[i]
+        try {
+          let fileUrl: string
+          try { fileUrl = await uploadPhoto(f, orgId, 'invoices') } catch { bad.push({ name: f.name, issue: 'upload_failed' }); continue }
+          const r = await apiPostLong<{ fileHash: string }>('/billing/invoice-pdf/read', { fileName: f.name, fileUrl, dataBase64: await toBase64(f) })
+          hashes[i] = r.fileHash
+        } catch { bad.push({ name: f.name, issue: 'pdf_unreadable' }) }
+        finally { done++; setProgress(`Read ${done} of ${fs.length}…`) }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, fs.length) }, worker))
+    setProgress(''); setFailed(bad); setBusy(false)
+    const ok = [...new Set(hashes.filter((h): h is string => !!h))]
+    setPdfHashes(ok)
+    if (ok.length) await previewPdfs(ok, {})
+  }
+  const onPick = async (list: FileList | null) => {
+    const fs = Array.from(list ?? [])
+    if (!fs.length) return
+    const pdfs = fs.filter(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
+    if (pdfs.length) {
+      if (pdfs.length !== fs.length) { setMsg('Pick either the .xlsx sheet or invoice PDFs, not both.'); return }
+      if (pdfs.length > 50) { setMsg('Up to 50 PDFs at a time.'); return }
+      return onPdfs(pdfs)
+    }
+    if (fs.length > 1) { setMsg('Pick one .xlsx file.'); return }
+    const d = await toBase64(fs[0])
+    setPdfHashes(null); setPdfFiles([]); setFailed([])
     setData(d); setDecisions({}); setResult(null)
     await preview(d, {})
   }
   const decide = (row: number, patch: { skip?: boolean; clientGstin?: string }) => {
     const next = { ...decisions, [row]: { ...decisions[row], ...patch } }
     setDecisions(next)
-    if (data) preview(data, next)
+    if (pdfHashes) previewPdfs(pdfHashes, next)
+    else if (data) preview(data, next)
   }
   const commit = async () => {
-    if (!data || !plan) return
+    if ((!data && !pdfHashes) || !plan) return
     if (!window.confirm(`Import ${plan.summary.toImport} invoices into B2B Billing and receivables?${plan.rows.some(r => r.renames.length) ? ' MFlow invoices with a clashing number will be renamed as shown.' : ''}`)) return
     setBusy(true); setMsg('')
-    try { setResult(await apiPost('/billing/invoice-import/commit', { dataBase64: data, decisions })) }
+    try {
+      setResult(pdfHashes
+        ? await apiPost('/billing/invoice-pdf/commit', { fileHashes: pdfHashes, decisions })
+        : await apiPost('/billing/invoice-import/commit', { dataBase64: data, decisions }))
+    }
     catch (e) { setMsg(IMPORT_ERRORS[errCode(e)] ?? 'The import failed. Nothing may have been written; try again.') }
     finally { setBusy(false) }
   }
+  const isPdf = !!pdfHashes
+  const pdfProblems = [...failed, ...pdfFiles.filter(f => f.issue).map(f => ({ name: f.invoiceNo ? `${f.invoiceNo} (${f.fileName ?? 'PDF'})` : f.fileName ?? 'PDF', issue: f.issue! }))]
 
   const lakh = (n: number) => `₹${(n / 100000).toFixed(1)}L`
-  const rows = plan ? (showAll ? plan.rows : plan.rows.filter(r => r.issues.length || r.decision === 'skip')) : []
+  // A handful of PDFs: show every row — the person wants to see each invoice they picked.
+  const rows = plan ? (showAll || pdfHashes ? plan.rows : plan.rows.filter(r => r.issues.length || r.decision === 'skip')) : []
   const renames = plan ? plan.rows.flatMap(r => r.renames) : []
   return (
     <Card className="p-3 mb-3 text-sm space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <b>Import invoices from the old sheet</b>
-        <span className="text-xs text-ink-faint">Download the Google Sheet as Excel (.xlsx). Invoices dated from 1 Sep 2026 are imported; older ones are ignored.</span>
+        <b>Import invoices made outside MFlow</b>
+        <span className="text-xs text-ink-faint">The old Google Sheet downloaded as Excel (.xlsx), or one or more invoice PDFs. Invoices dated from 1 Sep 2026 are imported; older ones are ignored. A PDF imports as unpaid.</span>
         <span className="ml-auto flex items-center gap-2">
           <label className={`text-xs font-semibold border border-line rounded-lg px-2.5 py-1 ${busy ? 'opacity-40' : 'cursor-pointer hover:bg-surface-alt'}`}>
-            {busy ? 'Working…' : data ? 'Pick another file' : 'Choose .xlsx'}
-            <input type="file" className="hidden" disabled={busy} accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              onChange={e => { onFile(e.target.files?.[0]); e.target.value = '' }} />
+            {busy ? (progress || 'Working…') : data || pdfHashes ? 'Pick other files' : 'Choose .xlsx or PDFs'}
+            <input type="file" className="hidden" disabled={busy} multiple accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.pdf,application/pdf"
+              onChange={e => { onPick(e.target.files); e.target.value = '' }} />
           </label>
           <button type="button" onClick={onCancel} className="text-xs text-ink-faint hover:underline">Close</button>
         </span>
       </div>
       {msg && <p className="text-xs text-bad">{msg}</p>}
+      {isPdf && pdfProblems.length > 0 && !result && (
+        <div className="text-xs text-warn">{pdfProblems.map((p, i) => <span key={i} className="block">Not imported: {p.name} {PDF_ISSUES[p.issue] ?? p.issue}.</span>)}</div>
+      )}
       {result ? (
         <div className="text-xs space-y-1">
-          <p className="text-good font-semibold">Imported {result.imported} new, updated {result.updated}. Receivables: {result.receivablesOpen} open, {result.receivablesSettled} settled{result.receivablesKept ? `, ${result.receivablesKept} left as you settled them` : ''}.</p>
+          <p className="text-good font-semibold">Imported {result.imported} new{isPdf ? '' : `, updated ${result.updated}`}. Receivables: {result.receivablesOpen} open, {result.receivablesSettled} settled{result.receivablesKept ? `, ${result.receivablesKept} left as you settled them` : ''}.{result.linked ? ` PDF linked to ${result.linked} invoice${result.linked > 1 ? 's' : ''} already in MFlow.` : ''}</p>
           {result.renamed.length > 0 && <p>Renamed in MFlow: {result.renamed.join(', ')}</p>}
           {result.renameStale.length > 0 && <p className="text-warn">Not renamed (changed since the preview): {result.renameStale.join(', ')}</p>}
           <button type="button" onClick={onDone} className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt">Done</button>
@@ -901,7 +978,9 @@ function ImportInvoicesCard({ onDone, onCancel }: { onDone: () => void; onCancel
       ) : plan && (
         <>
           <p className="text-xs text-ink-soft tabular-nums">
-            <b className="text-ink">{plan.summary.inScope}</b> invoices from 1 Sep 2026 ({plan.summary.beforeCutoff} older ignored{plan.summary.notAnInvoice ? `, ${plan.summary.notAnInvoice} rows that aren't invoices` : ''}).
+            {isPdf
+              ? <><b className="text-ink">{plan.summary.inScope}</b> invoice PDF{plan.summary.inScope === 1 ? '' : 's'} read.</>
+              : <><b className="text-ink">{plan.summary.inScope}</b> invoices from 1 Sep 2026 ({plan.summary.beforeCutoff} older ignored{plan.summary.notAnInvoice ? `, ${plan.summary.notAnInvoice} rows that aren't invoices` : ''}).</>}
             {' '}Import <b className="text-ink">{plan.summary.toImport}</b> · {lakh(plan.summary.invoiced)} invoiced · {lakh(plan.summary.outstanding)} still owed
             {plan.summary.toSkip ? <> · skip <b className="text-ink">{plan.summary.toSkip}</b></> : null}
           </p>
@@ -918,9 +997,10 @@ function ImportInvoicesCard({ onDone, onCancel }: { onDone: () => void; onCancel
                 {rows.map(r => (
                   <tr key={r.sheetRow} className={`border-t border-line ${r.decision === 'skip' ? 'opacity-60' : ''}`}>
                     <td className="px-2 py-1"><input type="checkbox" checked={r.decision === 'import'} disabled={busy || !r.clientGstin} onChange={e => decide(r.sheetRow, { skip: !e.target.checked })} /></td>
-                    <td className="px-2 py-1 whitespace-nowrap font-medium">{r.invoiceNo}{r.invoiceNo !== r.sheetInvoiceNo && <span className="text-ink-faint font-normal"> (sheet: {r.sheetInvoiceNo})</span>}</td>
+                    <td className="px-2 py-1 whitespace-nowrap font-medium">{r.invoiceNo}{r.invoiceNo !== r.sheetInvoiceNo && <span className="text-ink-faint font-normal"> ({isPdf ? 'PDF' : 'sheet'}: {r.sheetInvoiceNo})</span>}
+                      {isPdf && (() => { const f = pdfFiles.find(x => x.sheetRow === r.sheetRow); return f?.fileUrl ? <a href={f.fileUrl} target="_blank" rel="noreferrer" className="ml-1 text-[10px] font-normal text-accent hover:underline">PDF</a> : null })()}</td>
                     <td className="px-2 py-1 whitespace-nowrap">{fmtDay(r.invoiceDate)}</td>
-                    <td className={`px-2 py-1 whitespace-nowrap ${r.dispatchDateSource === 'sheet' ? '' : 'text-warn'}`} title={r.dispatchDateSource === 'sheet' ? 'From the sheet' : 'No dispatch date in the sheet — using the invoice date'}>
+                    <td className={`px-2 py-1 whitespace-nowrap ${r.dispatchDateSource === 'sheet' ? '' : 'text-warn'}`} title={r.dispatchDateSource === 'sheet' ? `From the ${isPdf ? 'PDF' : 'sheet'}` : `No dispatch date in the ${isPdf ? 'PDF' : 'sheet'} — using the invoice date`}>
                       {fmtDay(r.dispatchDate)}{r.dispatchDateSource === 'sheet' ? '' : '?'}
                     </td>
                     <td className="px-2 py-1 whitespace-nowrap">{r.poNumber ?? '—'}</td>
@@ -937,14 +1017,14 @@ function ImportInvoicesCard({ onDone, onCancel }: { onDone: () => void; onCancel
                     <td className="px-2 py-1 text-ink-soft">{r.issues.map(i => <span key={i.code} className="block">{i.detail}</span>)}</td>
                   </tr>
                 ))}
-                {!rows.length && <tr><td colSpan={9} className="px-2 py-3 text-ink-faint">Nothing to check — every invoice matched a client in MFlow.</td></tr>}
+                {!rows.length && <tr><td colSpan={9} className="px-2 py-3 text-ink-faint">{isPdf ? 'No invoice to import.' : 'Nothing to check — every invoice matched a client in MFlow.'}</td></tr>}
               </tbody>
             </table>
           </div>
           <div className="flex items-center gap-3">
             <button type="button" onClick={commit} disabled={busy || !plan.summary.toImport}
               className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt disabled:opacity-40">Import {plan.summary.toImport} invoices</button>
-            <button type="button" onClick={() => setShowAll(v => !v)} className="text-xs text-accent hover:underline">{showAll ? 'Show only rows to check' : `Show all ${plan.rows.length} rows`}</button>
+            {!isPdf && <button type="button" onClick={() => setShowAll(v => !v)} className="text-xs text-accent hover:underline">{showAll ? 'Show only rows to check' : `Show all ${plan.rows.length} rows`}</button>}
           </div>
         </>
       )}
@@ -989,10 +1069,10 @@ function RemoveCard({ row, onDone, onCancel }: { row: Row; onDone: () => void; o
         ))}
         {row.importedInvoices.map(i => (
           <div key={i.id} className="flex flex-wrap items-center gap-x-3 text-xs">
-            <span className="w-48">Sheet invoice <b>{i.invoiceNo}</b></span>
+            <span className="w-48">Imported invoice <b>{i.invoiceNo}</b></span>
             <span className="w-24 tabular-nums">{inr(i.total)}</span>
-            <span className="text-ink-faint w-56">imported from the invoice sheet</span>
-            <button type="button" disabled={busy} onClick={() => remove('invoice', i.id, `sheet invoice ${i.invoiceNo} (${inr(i.total)})`)}
+            <span className="text-ink-faint w-56">imported from {i.source === 'pdf' ? 'its PDF' : 'the invoice sheet'}{i.fileUrl && <> · <a href={i.fileUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">open</a></>}</span>
+            <button type="button" disabled={busy} onClick={() => remove('invoice', i.id, `imported invoice ${i.invoiceNo} (${inr(i.total)})`)}
               className="text-bad hover:underline disabled:opacity-40">Remove invoice</button>
           </div>
         ))}

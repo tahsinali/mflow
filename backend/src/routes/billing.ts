@@ -12,6 +12,10 @@ import { commitGrn } from '../services/grnReceipt'
 import { resolvePoForClient, poNumbersMatch } from '../services/grnMatch'
 import { parseInvoiceSheet, buildPlan, commitPlan, settledTolerance, IMPORT_UID, type Decisions } from '../services/invoiceSheetImport'
 import AccountEntry from '../models/AccountEntry'
+import InvoicePdfParseCache from '../models/InvoicePdfParseCache'
+import Organization from '../models/Organization'
+import { parseOurInvoicePdf, pdfIssue, toSheetRow, type ParsedOurInvoice } from '../services/invoicePdfImport'
+import { pdfHash } from '../services/poDedup'
 import { buildBillingRegister } from '../services/billingRegister'
 import { candidateChallans, resolveMismatchFlags, isPlaceholderInvoiceNo } from '../services/invoiceAttribution'
 
@@ -540,6 +544,102 @@ router.post('/invoice-import/commit', requireAuth, async (req, res) => {
     res.json({ ok: true, ...result })
   } catch (err) {
     console.error('[billing invoice-import commit]', err)
+    res.status(500).json({ error: 'import_failed' })
+  }
+})
+
+// ---- Invoice PDFs ----------------------------------------------------------------------------------------------
+// One of our invoices raised outside MFlow, uploaded as its PDF. /read reads one PDF (Claude, ~10 s) into a cache;
+// /preview and /commit take only file hashes and build the same plan the sheet import does, so the person approves
+// exactly what gets written and amounts never come from the request body.
+
+const hashList = (raw: unknown): string[] =>
+  Array.isArray(raw) ? [...new Set(raw.filter((h): h is string => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)))].slice(0, 50) : []
+const orgGstin = async (orgId: string) => ((await Organization.findOne({ slug: orgId }).select('company.gstin').lean()) as any)?.company?.gstin ?? null
+
+router.post('/invoice-pdf/read', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const data = sheetFile(req.body)
+  if (!data) return res.status(400).json({ error: 'bad_request' })
+  const fileUrl = typeof req.body?.fileUrl === 'string' ? req.body.fileUrl : null
+  if (fileUrl && !fileUrl.includes(`/invoices%2F${orgId}%2F`) && !fileUrl.includes(`/invoices/${orgId}/`)) return res.status(400).json({ error: 'bad_file_url' })
+  const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName.slice(0, 200) : null
+  const fileHash = pdfHash(data)
+  try {
+    const hit = await InvoicePdfParseCache.findOne({ orgId, fileHash }).select('parsed').lean() as any
+    const parsed: ParsedOurInvoice = hit?.parsed ?? await parseOurInvoicePdf(data)
+    await InvoicePdfParseCache.updateOne({ orgId, fileHash }, { $set: { parsed, fileName, ...(fileUrl ? { fileUrl } : {}), createdAt: new Date() } }, { upsert: true })
+    res.json({ fileHash, invoiceNo: parsed.invoiceNo, issue: pdfIssue(parsed, await orgGstin(orgId)) })
+  } catch (err) {
+    console.error('[billing invoice-pdf read]', err)
+    res.status(400).json({ error: 'pdf_unreadable' })
+  }
+})
+
+// The plan for these PDFs: one row each (sheetRow = position in the list, 1-based). The buyer GSTIN printed on the
+// invoice picks the client unless the person chose one. Already in B2B Billing ⇒ never re-imported (that would wipe
+// the sheet's payment record); commit only links the PDF to it.
+async function pdfPlan(orgId: string, hashes: string[], decisions: Decisions) {
+  const docs = await InvoicePdfParseCache.find({ orgId, fileHash: { $in: hashes } }).select('fileHash fileName fileUrl parsed').lean() as any[]
+  const byHash = new Map(docs.map(d => [d.fileHash, d]))
+  const gst = await orgGstin(orgId)
+  const files = hashes.map((h, i) => {
+    const d = byHash.get(h)
+    const issue = !d ? 'expired' : pdfIssue(d.parsed, gst)
+    return { fileHash: h, sheetRow: i + 1, fileName: d?.fileName ?? null, fileUrl: d?.fileUrl ?? null, parsed: d?.parsed as ParsedOurInvoice | undefined, issue: issue as string | null }
+  })
+  const ok = files.filter(f => !f.issue)
+  const dec: Decisions = { ...decisions }
+  for (const f of ok) if (f.parsed!.buyer.gstin && !dec[f.sheetRow]?.clientGstin) dec[f.sheetRow] = { ...dec[f.sheetRow], clientGstin: f.parsed!.buyer.gstin }
+  const plan = await buildPlan(orgId, ok.map(f => toSheetRow(f.parsed!, f.sheetRow)), dec)
+  const inPlan = new Set(plan.rows.map(r => r.sheetRow))
+  for (const f of ok) if (!inPlan.has(f.sheetRow)) f.issue = 'before_cutoff'
+  for (const r of plan.rows) {
+    const ai = r.issues.find(i => i.code === 'already_imported')
+    if (ai) { ai.detail = 'Already in B2B Billing — not imported again; this PDF is linked to it'; r.decision = 'skip' }
+  }
+  plan.summary.toImport = plan.rows.filter(r => r.decision === 'import').length
+  plan.summary.toSkip = plan.rows.length - plan.summary.toImport
+  const imp = plan.rows.filter(r => r.decision === 'import')
+  plan.summary.invoiced = Math.round(imp.reduce((s, r) => s + r.total, 0))
+  plan.summary.outstanding = Math.round(imp.filter(r => r.arStatus === 'open').reduce((s, r) => s + r.outstanding, 0))
+  return { plan, files }
+}
+
+router.post('/invoice-pdf/preview', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const hashes = hashList(req.body?.fileHashes)
+  if (!hashes.length) return res.status(400).json({ error: 'bad_request' })
+  try {
+    const { plan, files } = await pdfPlan(res.locals.orgId, hashes, cleanDecisions(req.body?.decisions))
+    res.json({ ...planForClient(plan), files: files.map(({ parsed, ...f }) => ({ ...f, invoiceNo: parsed?.invoiceNo ?? null, buyer: parsed?.buyer.name ?? null })) })
+  } catch (err) {
+    console.error('[billing invoice-pdf preview]', err)
+    res.status(500).json({ error: 'preview_failed' })
+  }
+})
+
+router.post('/invoice-pdf/commit', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const hashes = hashList(req.body?.fileHashes)
+  if (!hashes.length) return res.status(400).json({ error: 'bad_request' })
+  try {
+    const { plan, files } = await pdfPlan(orgId, hashes, cleanDecisions(req.body?.decisions))
+    const pdfs = new Map(files.filter(f => !f.issue).map(f => [f.sheetRow, { fileHash: f.fileHash, fileUrl: f.fileUrl }]))
+    const result = await commitPlan(orgId, plan, null, { uid: res.locals.uid, name: res.locals.displayName ?? null }, pdfs)
+    // Already imported (from the sheet, usually): give it its PDF when it has none.
+    let linked = 0
+    for (const r of plan.rows.filter(x => x.clientGstin && x.issues.some(i => i.code === 'already_imported'))) {
+      const url = pdfs.get(r.sheetRow)?.fileUrl
+      if (!url) continue
+      const u = await ImportedInvoice.updateOne({ orgId, clientGstin: r.clientGstin, looseKey: looseInvoiceKey(r.invoiceNo), fileUrl: null }, { $set: { fileUrl: url } })
+      linked += u.modifiedCount
+    }
+    res.json({ ok: true, ...result, linked })
+  } catch (err) {
+    console.error('[billing invoice-pdf commit]', err)
     res.status(500).json({ error: 'import_failed' })
   }
 })
