@@ -85,8 +85,8 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   const delta = (now: number, was: number) => {
     const d = now - was
     const pct = was ? Math.round((d / was) * 100) : null
-    // More load = amber (needs more effort), less = green; flat or nothing to compare = plain.
-    const cls = !d ? 'text-ink-soft' : d > 0 ? 'text-warn' : 'text-good-ink'
+    // Change = this week − last week (+ = up). Up = green, down = amber (Tahsin 2026-10-18); flat = plain.
+    const cls = !d ? 'text-ink-soft' : d > 0 ? 'text-good-ink' : 'text-warn'
     return <>
       <td className={`text-right font-mono font-bold ${cls}`}>{d > 0 ? '+' : ''}{n(d)}</td>
       <td className={`text-right font-mono ${cls}`}>{pct == null ? (now ? 'new' : '—') : `${pct > 0 ? '+' : ''}${pct}%`}</td>
@@ -106,19 +106,19 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
       </div>
       <p className="text-xs text-ink-faint">
         {fmtDayMonth(start)} – {fmtDayMonth(addDays(start, 6))} against {fmtDayMonth(prevStart)} – {fmtDayMonth(addDays(prevStart, 6))}. {MEASURES.find(x => x[0] === m)![2]}, in packs
-        (kg below where pack sizes are known). <span className="text-warn">Amber</span> = more than last week, <span className="text-good-ink">green</span> = less.
+        (kg below where pack sizes are known). Change = this week − last week: <span className="text-good-ink">green</span> = up, <span className="text-warn">amber</span> = down.
       </p>
       {!last ? <p className="mt-2 text-sm text-ink-faint">Loading last week…</p> : (
         <div className="mt-2 overflow-x-auto">
           <table className="w-full min-w-[640px] text-[13px] tabular-nums">
-            <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right">This week</th><th className="text-right">Last week</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
+            <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right">Last week</th><th className="text-right">This week</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
             <tbody>
               {rows.map(r => (
                 <tr key={r.id || 'none'} className="border-t border-line-soft">
                   <td className="py-1.5 pr-2 font-bold">{r.label}{ongoing && daily(r.label) && (
                     <span className="ml-1 cursor-help font-normal text-ink-faint" title="All orders for the week may not have arrived. Please check yourself.">ⓘ</span>)}</td>
-                  <td className="text-right font-mono">{n(r.now.packs)}{r.now.kg ? <span className="block text-[10px] text-ink-faint">{r.now.sized ? '' : '~'}{n(r.now.kg)} kg</span> : null}</td>
                   <td className="text-right font-mono text-ink-soft">{n(r.was.packs)}{r.was.kg ? <span className="block text-[10px] text-ink-faint">{r.was.sized ? '' : '~'}{n(r.was.kg)} kg</span> : null}</td>
+                  <td className="text-right font-mono">{n(r.now.packs)}{r.now.kg ? <span className="block text-[10px] text-ink-faint">{r.now.sized ? '' : '~'}{n(r.now.kg)} kg</span> : null}</td>
                   {delta(r.now.packs, r.was.packs)}
                 </tr>
               ))}
@@ -126,8 +126,8 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
               {rows.length > 0 && (
                 <tr className="border-t-2 border-line font-bold">
                   <td className="py-1.5">All categories</td>
-                  <td className="text-right font-mono">{n(total.now)}<span className="block text-[10px] font-normal text-ink-faint">{n(total.nowKg)} kg</span></td>
                   <td className="text-right font-mono text-ink-soft">{n(total.was)}<span className="block text-[10px] font-normal text-ink-faint">{n(total.wasKg)} kg</span></td>
+                  <td className="text-right font-mono">{n(total.now)}<span className="block text-[10px] font-normal text-ink-faint">{n(total.nowKg)} kg</span></td>
                   {delta(total.now, total.was)}
                 </tr>
               )}
@@ -135,15 +135,15 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
           </table>
           <h4 className="mt-5 font-display text-sm font-bold">By product</h4>
           <table className="mt-1 w-full min-w-[720px] text-[13px] tabular-nums">
-            <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right">This week</th><th className="text-right">Last week</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
+            <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right">Last week</th><th className="text-right">This week</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
             <tbody>
               {prodRows.map((x, i) => (
                 <tr key={x.sku} className={`border-t ${i > 0 && prodRows[i - 1].cat !== x.cat ? 'border-line' : 'border-line-soft'}`}>
                   <td className="py-1.5 pr-2 font-bold">{x.name}</td>
                   <td className="pr-2 text-xs text-ink-soft">{x.cat}{ongoing && daily(x.cat) && (
                     <span className="ml-1 cursor-help text-ink-faint" title="All orders for the week may not have arrived. Please check yourself.">ⓘ</span>)}</td>
-                  <td className="text-right font-mono">{n(x.now)}{x.g && x.now ? <span className="block text-[10px] text-ink-faint">{n((x.now * x.g) / 1000)} kg</span> : null}</td>
                   <td className="text-right font-mono text-ink-soft">{n(x.was)}{x.g && x.was ? <span className="block text-[10px] text-ink-faint">{n((x.was * x.g) / 1000)} kg</span> : null}</td>
+                  <td className="text-right font-mono">{n(x.now)}{x.g && x.now ? <span className="block text-[10px] text-ink-faint">{n((x.now * x.g) / 1000)} kg</span> : null}</td>
                   {delta(x.now, x.was)}
                 </tr>
               ))}
