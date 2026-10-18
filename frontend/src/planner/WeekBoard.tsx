@@ -298,10 +298,33 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                                 </div>
                               )
                             })}
-                            {(['stickering', 'batch_coding'] as const).map(st => {
-                              const w = ls.filter((l): l is Extract<Line, { kind: 'work' }> => l.kind === 'work' && l.step === st)
-                              return w.length > 1 ? <span key={st} className="text-[10.5px] font-bold">Total {STEP_LABEL[st].toLowerCase()}: <span className="font-mono">{w.reduce((a, l) => a + l.planned, 0).toLocaleString('en-IN')}</span></span> : null
-                            })}
+                            {/* The day's total per kind of work (Tahsin 2026-10-18) — the name cell sums the week. Today and
+                                earlier: done / target over counted lines; later days: the target. */}
+                            {(() => {
+                              const work = ls.filter((l): l is Extract<Line, { kind: 'work' }> => l.kind === 'work')
+                              const rows = STEPS.map(st => {
+                                const w = work.filter(l => l.step === st)
+                                const c = w.filter(l => l.done != null)
+                                return { st, n: w.length, plan: w.reduce((a, l) => a + l.planned, 0), target: c.reduce((a, l) => a + l.planned, 0), done: c.reduce((a, l) => a + (l.done ?? 0), 0), counted: c.length }
+                              }).filter(x => x.n)
+                              if (!rows.length) return null
+                              return (
+                                <div className="mt-0.5 flex flex-col gap-0.5 border-t border-line pt-1 text-[10px] leading-tight print:border-neutral-400">
+                                  {rows.map(x => {
+                                    const pct = d <= data.today && x.target ? Math.round(x.done / x.target * 100) : null
+                                    return (
+                                      <div key={x.st} className={`border-l-2 pl-1 ${STEP_STRIPE[x.st]}`}>
+                                        <span className="text-ink-soft print:text-black">{STEP_LABEL[x.st]}</span>{' '}
+                                        {d <= data.today && x.counted
+                                          ? <span className="font-mono font-bold">{x.done.toLocaleString('en-IN')} / {x.target.toLocaleString('en-IN')}
+                                              {pct != null && <span className={pct >= 100 ? 'text-good-ink' : pct > 0 ? 'text-warn' : 'text-bad'}> · {pct}%</span>}</span>
+                                          : <span className="font-mono font-bold">{x.plan.toLocaleString('en-IN')}</span>}
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                              )
+                            })()}
                             {bufferOf(g.id, d) && <span className="rounded-md border border-dashed border-line px-1 text-[10px] text-ink-soft print:border-neutral-500 print:text-black">+ {fmtHours(bufferOf(g.id, d)!.hours)} h buffer: ask the supervisor</span>}
                             {ls.length > 0 && (
                               <div className="flex items-center justify-between gap-1 text-[10px] text-ink-faint print:text-neutral-600">
