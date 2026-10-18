@@ -82,6 +82,9 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   // not over yet — a tooltip on its row says so (Tahsin 2026-10-18).
   const ongoing = cur.today >= start && cur.today < addDays(start, 6)
   const daily = (label: string) => /noice/i.test(label)
+  // Named by their dates, not "this / last week" — the window can be any 7 days (Tahsin 2026-10-18).
+  const range = (from: string) => `${fmtDayMonth(from)} – ${fmtDayMonth(addDays(from, 6))}`
+  const curName = range(start), prevName = range(prevStart)
   const n = (x: number) => Math.round(x).toLocaleString('en-IN')
   const delta = (now: number, was: number) => {
     const d = now - was
@@ -97,7 +100,7 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   return (
     <div className="rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-display text-base font-bold">{measures.length === 1 ? `${MEASURES.find(x => x[0] === m)![1]}: this week vs last week, by category` : 'This week vs last week, by category'}</h3>
+        <h3 className="font-display text-base font-bold">{`${measures.length === 1 ? `${MEASURES.find(x => x[0] === m)![1]}: ` : ''}${curName} vs ${prevName}, by category`}</h3>
         {measures.length > 1 && <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Measure">
           {MEASURES.filter(x => measures.includes(x[0])).map(([k, label, title]) => (
             <button key={k} type="button" role="radio" aria-checked={m === k} title={title} onClick={() => setM(k)}
@@ -107,12 +110,12 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
       </div>
       <p className="text-xs text-ink-faint">
         {fmtDayMonth(start)} – {fmtDayMonth(addDays(start, 6))} against {fmtDayMonth(prevStart)} – {fmtDayMonth(addDays(prevStart, 6))}. {MEASURES.find(x => x[0] === m)![2]}, in packs
-        (kg below where pack sizes are known). Change = this week − last week: <span className="text-good-ink">green</span> = up, <span className="text-warn">amber</span> = down.
+        (kg below where pack sizes are known). Change = {curName} − {prevName}: <span className="text-good-ink">green</span> = up, <span className="text-warn">amber</span> = down.
       </p>
-      {!last ? <p className="mt-2 text-sm text-ink-faint">Loading last week…</p> : (
+      {!last ? <p className="mt-2 text-sm text-ink-faint">Loading {prevName}…</p> : (
         <div className="mt-2 overflow-x-auto">
           <table className="w-full min-w-[640px] text-[13px] tabular-nums">
-            <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right">Last week</th><th className="text-right">This week</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
+            <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right">{prevName}</th><th className="text-right">{curName}</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
             <tbody>
               {rows.map(r => (
                 <tr key={r.id || 'none'} className="border-t border-line-soft">
@@ -136,7 +139,7 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
           </table>
           <h4 className="mt-5 font-display text-sm font-bold">By product</h4>
           <table className="mt-1 w-full min-w-[720px] text-[13px] tabular-nums">
-            <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right">Last week</th><th className="text-right">This week</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
+            <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right">{prevName}</th><th className="text-right">{curName}</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
             <tbody>
               {prodRows.map(x => (
                 <tr key={x.sku} className="border-t border-line-soft">
