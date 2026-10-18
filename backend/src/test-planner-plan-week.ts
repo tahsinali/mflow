@@ -10,9 +10,10 @@ import PlanTask from './models/PlanTask'
 import WorkerWage from './models/WorkerWage'
 import { makeUser, as } from './test/http'
 import { buildPlanner } from './services/plannerBoard'
-import { planLikeLastWeek, OT_MAX } from './services/plannerLikeLastWeek'
+import { planWeek, OT_MAX } from './services/plannerLikeLastWeek'
+import RhythmSlot from './models/RhythmSlot'
 
-const ORG = 'planner-like'
+const ORG = 'planner-plan-week'
 const NOW = new Date('2026-10-15T06:00:00Z')   // Thu 15 Oct, 11:30 IST
 const THU = '2026-10-15', FRI = '2026-10-16', LAST_THU = '2026-10-08', LAST_FRI = '2026-10-09'
 
@@ -46,14 +47,14 @@ test('plan like last week: same crews, order quantities, overtime then uncovered
   const { ramesh, bharat } = await seed()
   // Thu: Ramesh's whole day was FFS → a 6 h FFS slot = 1,500 of MS-A at 250/h; the other 500 needs 2 h overtime;
   // the 300 on rolls finds no room even then (Fri he is off and did not work last Friday).
-  const preview = await planLikeLastWeek(ORG, 'sup', THU, NOW, true)
+  const preview = await planWeek(ORG, 'sup', THU, NOW, true)
   expect(await PlanCell.countDocuments({ orgId: ORG, date: { $gte: THU } })).toBe(0)
   expect(preview).toMatchObject({ from: LAST_THU, crews: 2, tasks: 1 })
   expect(preview.ot).toEqual([{ person: ramesh, date: THU, hours: OT_MAX, cap: 6 }])
   expect(preview.uncovered).toEqual([expect.objectContaining({ ourSku: 'MS-A~roll', step: 'filling_casing', units: 300, brand: 'Noice' })])
   expect(preview.offDay).toEqual([])
 
-  const done = await planLikeLastWeek(ORG, 'sup', THU, NOW, false)
+  const done = await planWeek(ORG, 'sup', THU, NOW, false)
   expect(done.cells).toBe(preview.cells)
   const fill = await PlanCell.find({ orgId: ORG, date: THU, step: 'filling_casing' }).lean() as any[]
   expect(fill.map(c => [c.ourSku, c.plannedUnits, c.assignees, c.source])).toEqual([['MS-A', 2000, [ramesh], 'auto']])
@@ -63,15 +64,31 @@ test('plan like last week: same crews, order quantities, overtime then uncovered
 
   // Again: its own output is replaced, the copied task is not doubled, a hand edit is kept.
   await PlanCell.updateOne({ orgId: ORG, date: THU, step: 'stickering' }, { $set: { plannedUnits: 100 }, $unset: { source: 1 } })
-  await planLikeLastWeek(ORG, 'sup', THU, NOW, false)
+  await planWeek(ORG, 'sup', THU, NOW, false)
   expect(await PlanTask.countDocuments({ orgId: ORG, date: FRI })).toBe(1)
   expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'stickering' }).lean()).toMatchObject({ plannedUnits: 100 })
 })
 
-test('route: planner editors only; apply must be a boolean', async () => {
+test('plan the week from the rhythm: its slots and routine tasks, then up to 2 h more per slot', async () => {
+  const { ramesh, bharat } = await seed()
+  const famId = String((await PlannerProduct.findOne({ orgId: ORG, ourSku: 'MS-A' }).lean() as any).familyId)
+  await RhythmSlot.create({ orgId: ORG, weekday: 4, kind: 'work', familyId: famId, step: 'filling_casing', how: 'ffs', assignees: [ramesh], hours: 2, updatedBy: 'seed' })
+  await RhythmSlot.create({ orgId: ORG, weekday: 5, kind: 'routine', task: 'Clean the FFS', assignees: [bharat], hours: 1, updatedBy: 'seed' })
+  // 2 h FFS = 500; 2 h more = 500 more; still within Ramesh's 6 h, so no overtime. The rest does not fit.
+  const r = await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
+  expect(r.fromRhythm.length).toBe(r.days)
+  expect(r.ot).toEqual([])
+  expect(r.uncovered).toEqual(expect.arrayContaining([expect.objectContaining({ ourSku: 'MS-A', step: 'filling_casing', units: 1000 })]))
+  expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 1000, assignees: [ramesh], source: 'rhythm' })
+  // The rhythm's routine task, not last week's stock count.
+  expect((await PlanTask.find({ orgId: ORG, date: FRI }).lean() as any[]).map(t => [t.task, t.source])).toEqual([['Clean the FFS', 'rhythm']])
+})
+
+test('route: planner editors only; apply and from are checked', async () => {
   await connectDB()
-  const r = await as({ roles: ['miller'], orgId: ORG, uid: 'm' }).post('/api/planner/like-last-week').send({ start: THU, apply: false })
+  const r = await as({ roles: ['miller'], orgId: ORG, uid: 'm' }).post('/api/planner/plan-week').send({ start: THU, apply: false, from: 'last_week' })
   expect(r.status).toBe(403)
-  const bad = await as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' }).post('/api/planner/like-last-week').send({ start: THU })
-  expect(bad.status).toBe(400)
+  const pm = as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' })
+  expect((await pm.post('/api/planner/plan-week').send({ start: THU, from: 'last_week' })).status).toBe(400)
+  expect((await pm.post('/api/planner/plan-week').send({ start: THU, apply: false, from: 'copy' })).status).toBe(400)
 })

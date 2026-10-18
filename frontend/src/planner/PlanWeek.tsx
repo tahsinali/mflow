@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { apiPost } from '../api/client'
 import { STEP_LABEL, type PlannerResponse, type Step } from './types'
 import { fmtDayMonth } from './dates'
 import { errorText, fmtHours, personName } from './view'
 import { btn, btnPrimary, popover, withPack } from './ui'
 
-// Plan like last week (Tahsin 2026-10-18): the same people on the same kinds of work on the same weekdays as the
-// 7 days before, with the open orders' quantities. Opens on a preview — overtime, people on a day off, work that
-// does not fit — and writes only on "Plan it". Hand-edited lines and lines with a count are kept.
+// Plan the week (Tahsin 2026-10-18): the open orders' quantities, done by the crews of the week before (who did
+// which kind of work on which weekday) or of the weekly rhythm. Opens on a preview — overtime, people on a day
+// off, work that does not fit — and writes only on "Plan it". Hand-edited lines and lines with a count are kept.
+// Replaces Fill from rhythm and Copy last week.
 interface Result {
   from: string; to: string; days: number; cells: number; tasks: number; kept: number; crews: number; fromRhythm: string[]
   ot: { person: string; date: string; hours: number; cap: number }[]
@@ -15,17 +17,20 @@ interface Result {
   uncovered: { ourSku: string; displayName: string; packSizeGrams: number | null; step: Step; units: number; by: string; brand: string | null }[]
 }
 
-export default function LikeLastWeek({ data, onDone, onClose }: { data: PlannerResponse; onDone: (r: Result) => void; onClose: () => void }) {
+export type PlanFrom = 'last_week' | 'rhythm'
+export default function PlanWeek({ data, onDone, onClose }: { data: PlannerResponse; onDone: (r: Result) => void; onClose: () => void }) {
+  const [from, setFrom] = useState<PlanFrom>(data.lastWeekHasPlan || !data.hasRhythm ? 'last_week' : 'rhythm')
   const [r, setR] = useState<Result | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const pick = (f: PlanFrom) => { if (f === from) return; setFrom(f); setR(null); setErr(null) }
   const names = new Map(data.people.map(p => [p.userId, p.name]))
   const who = (u: string) => personName(u, names)
   useEffect(() => {
     let live = true
-    apiPost<Result>('/planner/like-last-week', { start: data.start, apply: false }).then(x => { if (live) setR(x) }, e => { if (live) setErr(errorText(e)) })
+    apiPost<Result>('/planner/plan-week', { start: data.start, apply: false, from }).then(x => { if (live) setR(x) }, e => { if (live) setErr(errorText(e)) })
     return () => { live = false }
-  }, [data.start])
+  }, [data.start, from])
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('keydown', k)
@@ -34,7 +39,7 @@ export default function LikeLastWeek({ data, onDone, onClose }: { data: PlannerR
 
   const apply = async () => {
     setBusy(true)
-    try { onDone(await apiPost<Result>('/planner/like-last-week', { start: data.start, apply: true })) } catch (e) { setErr(errorText(e)); setBusy(false) }
+    try { onDone(await apiPost<Result>('/planner/plan-week', { start: data.start, apply: true, from })) } catch (e) { setErr(errorText(e)); setBusy(false) }
   }
   const days = [...new Set([...(r?.ot ?? []).map(o => o.date), ...(r?.offDay ?? []).map(o => o.date)])].sort()
   const late = (r?.uncovered ?? []).filter(u => u.by < data.dates[0] || u.by < data.today)
@@ -47,13 +52,24 @@ export default function LikeLastWeek({ data, onDone, onClose }: { data: PlannerR
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 p-4 print:hidden" onClick={onClose}>
-      <div role="dialog" aria-label="Plan like last week" className={`${popover} flex max-h-[88vh] w-full max-w-3xl flex-col gap-3 p-4`} onClick={e => e.stopPropagation()}>
+      <div role="dialog" aria-label="Plan the week" className={`${popover} flex max-h-[88vh] w-full max-w-3xl flex-col gap-3 p-4`} onClick={e => e.stopPropagation()}>
         <div>
-          <h2 className="font-display text-base font-bold">Plan {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])} like the week before</h2>
-          <p className="text-xs text-ink-soft">
-            The same people on the same kinds of work on the same weekdays as {r ? `${fmtDayMonth(r.from)} – ${fmtDayMonth(r.to)}` : 'the 7 days before'}, with
-            the quantities the open orders need. Each crew gets its share of the people's day; what does not fit gets up to 2 h overtime
-            each. Lines edited by hand or already counted stay as they are; days before today are not touched.
+          <h2 className="font-display text-base font-bold">Plan the week · {fmtDayMonth(data.dates[0])} – {fmtDayMonth(data.dates[6])}</h2>
+          <p className="text-xs text-ink-soft">Quantities come from the open orders. Choose who does the work:</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Who does the work">
+            <button type="button" role="radio" aria-checked={from === 'last_week'} className={from === 'last_week' ? btnPrimary : btn}
+              title="The same people on the same kinds of work on the same weekdays as the 7 days before" onClick={() => pick('last_week')}>
+              People from last week</button>
+            <button type="button" role="radio" aria-checked={from === 'rhythm'} className={from === 'rhythm' ? btnPrimary : btn} disabled={!data.hasRhythm}
+              title={data.hasRhythm ? 'The weekly rhythm: its slots, people, hours and routine tasks' : 'No weekly rhythm set up yet'} onClick={() => pick('rhythm')}>
+              People from the weekly rhythm</button>
+            {!data.hasRhythm && <Link to="/task-planner/rhythm" className="self-center text-xs font-bold text-accent-ink underline">Set up the rhythm</Link>}
+          </div>
+          <p className="mt-1.5 text-xs text-ink-faint">
+            {from === 'last_week'
+              ? <>Each crew of {r ? `${fmtDayMonth(r.from)} – ${fmtDayMonth(r.to)}` : 'the 7 days before'} gets its share of the people's day; what does not fit gets up to 2 h more each.</>
+              : <>The rhythm's slots and hours; what does not fit gets up to 2 h more per slot.</>}
+            {' '}Lines edited by hand or already counted stay as they are; days before today are not touched.
           </p>
         </div>
         {err && <p role="alert" className="text-xs text-bad">{err}</p>}
@@ -61,9 +77,9 @@ export default function LikeLastWeek({ data, onDone, onClose }: { data: PlannerR
         {r && (r.days === 0 ? <p className="text-sm text-ink-soft">These days are all in the past — nothing to plan.</p> : (
           <div className="flex flex-col gap-3 overflow-y-auto text-sm">
             <p>
-              <b>{r.cells}</b> lines and <b>{r.tasks}</b> task{r.tasks === 1 ? '' : 's'} to plan from <b>{r.crews}</b> crews
+              <b>{r.cells}</b> lines and <b>{r.tasks}</b> task{r.tasks === 1 ? '' : 's'} to plan{from === 'last_week' ? <> from <b>{r.crews}</b> crews</> : ' from the rhythm'}
               {r.kept ? <> · <b>{r.kept}</b> kept as edited by hand</> : ''}.
-              {r.fromRhythm.length > 0 && <span className="block text-xs text-warn">Nothing was planned on {r.fromRhythm.map(d => fmtDayMonth(d).split(' ')[0]).join(', ')} last week — {r.fromRhythm.length > 1 ? 'those days are' : 'that day is'} planned from the weekly rhythm.</span>}
+              {from === 'last_week' && r.fromRhythm.length > 0 && <span className="block text-xs text-warn">Nothing was planned on {r.fromRhythm.map(d => fmtDayMonth(d).split(' ')[0]).join(', ')} last week — {r.fromRhythm.length > 1 ? 'those days are' : 'that day is'} planned from the weekly rhythm.</span>}
             </p>
             <section>
               <h3 className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">Overtime and days off</h3>
@@ -93,7 +109,7 @@ export default function LikeLastWeek({ data, onDone, onClose }: { data: PlannerR
                       <ul className="flex flex-col gap-0.5">{late.map(unc)}</ul>
                     </div>
                   )}
-                  <p className="text-xs text-ink-faint">Prep (stickering, batch-coding, grinding, mixing) shows here when nobody did that step on or before the filling day last week.</p>
+                  <p className="text-xs text-ink-faint">Prep (stickering, batch-coding, grinding, mixing) shows here when nobody {from === 'last_week' ? 'did that step on or before the filling day last week' : 'has that step on or before the filling day in the rhythm'}.</p>
                 </div>
               ) : <p className="mt-1 text-good-ink">Everything fits.</p>}
             </section>

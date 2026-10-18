@@ -284,7 +284,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
             <span className="px-1 font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
             <button type="button" className={btn} aria-label="Next 7 days" title="Show the next 7 days" onClick={() => onStart(addDays(data.start, 7))}>›</button>
           </div>
-          <button type="button" className={btn} title="Plan these 7 days with the people of the 7 days before and the open orders — preview first (overtime, days off, what does not fit)" onClick={onLikeLastWeek}>Plan like last week</button>
+          <button type="button" className={btn} title="Plan these 7 days from the open orders, with the people of last week or of the weekly rhythm — preview first (overtime, days off, what does not fit)" onClick={onLikeLastWeek}>Plan the week</button>
           <input type="search" aria-label="Find a person" placeholder="Find a person…" value={search}
             onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setSearch('') }}
             className="h-9 w-48 rounded-xl border border-line bg-surface-solid px-3 text-sm text-ink" />

@@ -37,7 +37,10 @@ export interface LikeResult {
 
 type Prod = EngineProduct & { displayName: string }
 
-export async function planLikeLastWeek(orgId: string, uid: string, start: string, now: Date = new Date(), dryRun = true): Promise<LikeResult> {
+// from: whose crews — 'last_week' (as above), or 'rhythm': the weekly rhythm's slots and routine tasks for every day
+// (Fill from rhythm, with the same overtime pass and preview). Plan the week's one button (Tahsin 2026-10-18).
+export type PlanFrom = 'last_week' | 'rhythm'
+export async function planWeek(orgId: string, uid: string, start: string, now: Date = new Date(), dryRun = true, from: PlanFrom = 'last_week'): Promise<LikeResult> {
   const ctx = await fillContext(orgId, start, now, ['rhythm', 'auto'])
   const { dates, cfg, prodOf, rows, heldKeys, held, need, here } = ctx
   const last = Array.from({ length: 7 }, (_, i) => shiftDate(start, i - 7))
@@ -110,11 +113,13 @@ export async function planLikeLastWeek(orgId: string, uid: string, start: string
     }
     return out
   }
-  // A weekday with no crews last week (nothing planned that day) falls back to the weekly rhythm's slots for it.
-  const fromRhythm = dates.filter(d => ![...crews.values()].some(c => c.weekday === weekdayOf(d)))
+  if (from === 'rhythm') { crews.clear(); dispatchCrew.clear() }
+  // A weekday with nothing at all last week — no crews and no tasks — falls back to the rhythm (every day, from 'rhythm').
+  const fromRhythm = from === 'rhythm' ? [...dates]
+    : dates.filter(d => ![...crews.values()].some(c => c.weekday === weekdayOf(d)) && !lastTasks.some(t => weekdayOf(t.date) === weekdayOf(d)))
   const rhythmSlots = (extra: boolean): EngineSlot[] => (ctx.slots as any[])
-    .filter(x => x.kind === 'work' && fromRhythm.some(d => weekdayOf(d) === x.weekday))
-    .map(x => ({ id: `r${extra ? 'ot' : ''}|${x._id}`, weekday: x.weekday, kind: 'work', familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', task: null,
+    .filter(x => (x.kind === 'work' || (!extra && x.kind === 'routine')) && fromRhythm.some(d => weekdayOf(d) === x.weekday))
+    .map(x => ({ id: `r${extra ? 'ot' : ''}|${x._id}`, weekday: x.weekday, kind: x.kind, familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', task: x.task ?? null,
       assignees: (x.assignees ?? []) as string[], hours: extra ? OT_MAX : x.hours, packSizes: x.packSizes ?? [] }))
   const engine = (slots: EngineSlot[], demand: typeof need, prepNeeds: { ourSku: string; step: Step; by: string; units: number }[] = []) =>
     fillFromRhythm({ dates, products: [...engineProducts.values()], families: cfg.families, settings: cfg.settings, slots, demand, prepNeeds })
@@ -140,16 +145,22 @@ export async function planLikeLastWeek(orgId: string, uid: string, start: string
 
   // ---- 4. routine tasks ----------------------------------------------------------------------------
   const inWin = new Set(dates)
-  const have = await PlanTask.find({ orgId, date: { $in: dates } }).select('date task').lean() as any[]
-  const haveKey = new Set(have.map(t => `${t.date}|${t.task}`))
-  const tasks = lastTasks.map(t => ({ date: shiftDate(t.date, 7), task: t.task as string, assignees: ((t.assignees ?? []) as string[]), hours: t.hours ?? 0 }))
-    .filter(t => inWin.has(t.date) && !haveKey.has(`${t.date}|${t.task}`))
+  // Last week's for days planned from its crews, the rhythm's for the rest. The app's own earlier ones in these days
+  // are replaced; one added or edited by hand stays (and is not doubled).
+  const mine = (t: any) => t.kind === 'routine' && (t.source === 'rhythm' || t.source === 'auto')
+  const have = await PlanTask.find({ orgId, date: { $in: dates } }).select('date task kind source assignees hours').lean() as any[]
+  const haveKey = new Set(have.filter(t => !mine(t)).map(t => `${t.date}|${t.task}`))
+  const tasks = [
+    ...lastTasks.map(t => ({ date: shiftDate(t.date, 7), task: t.task as string, assignees: ((t.assignees ?? []) as string[]), hours: t.hours ?? 0 }))
+      .filter(t => !fromRhythm.includes(t.date)),
+    ...first.tasks,
+  ].filter(t => inWin.has(t.date) && !haveKey.has(`${t.date}|${t.task}`))
     .map(t => ({ ...t, assignees: t.assignees.filter(here(t.date)) }))
 
   // ---- what it costs: hours against each person's day ---------------------------------------------
   const keptCells = held.map((c: any) => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [] }))
   const after = planHours(dates, [...keptCells, ...write].filter(c => c.step !== 'dispatch'), engineProducts, cfg.families, cfg.settings, rhythm)
-  const keptTasks = await PlanTask.find({ orgId, date: { $in: dates } }).select('date assignees hours').lean() as any[]
+  const keptTasks = have.filter(t => !mine(t))
   for (const t of [...keptTasks, ...tasks]) {
     const i = dates.indexOf(t.date)
     if (i < 0 || !t.hours) continue
@@ -181,11 +192,12 @@ export async function planLikeLastWeek(orgId: string, uid: string, start: string
   if (write.length) await PlanCell.bulkWrite(write.map(c => ({
     updateOne: {
       filter: { orgId, ourSku: c.ourSku, step: c.step, date: c.date },
-      update: { $set: { plannedUnits: c.plannedUnits, assignees: c.assignees, doneUnits: null, source: 'auto', updatedBy: uid } },
+      update: { $set: { plannedUnits: c.plannedUnits, assignees: c.assignees, doneUnits: null, source: from === 'rhythm' ? 'rhythm' : 'auto', updatedBy: uid } },
       upsert: true,
     },
   })), { ordered: false })
-  if (tasks.length) await PlanTask.insertMany(tasks.map(t => ({ orgId, date: t.date, kind: 'routine', task: t.task, assignees: t.assignees, hours: t.hours, source: 'auto', updatedBy: uid })))
+  await PlanTask.deleteMany({ orgId, date: { $in: dates }, kind: 'routine', source: { $in: ['rhythm', 'auto'] } })
+  if (tasks.length) await PlanTask.insertMany(tasks.map(t => ({ orgId, date: t.date, kind: 'routine', task: t.task, assignees: t.assignees, hours: t.hours, source: from === 'rhythm' ? 'rhythm' : 'auto', updatedBy: uid })))
   return result
 }
 

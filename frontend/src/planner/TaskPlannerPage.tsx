@@ -5,15 +5,14 @@ import SegmentedControl from '../ui/SegmentedControl'
 import PlanGrid from './PlanGrid'
 import CellEditor from './CellEditor'
 import SelectionBar from './SelectionBar'
-import CopyWeek from './CopyWeek'
 import DaySheet from './DaySheet'
 import WeekBoard, { type DoneEntry, type Line } from './WeekBoard'
 import type { TaskAdd, WorkAdd } from './AddForPerson'
 import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
-import LikeLastWeek from './LikeLastWeek'
-import { STEPS, STEP_LABEL, WEEKDAY, type CopyWeekResult, type FillResult, type PlannerResponse, type PlanTask, type Step } from './types'
+import PlanWeek from './PlanWeek'
+import { STEPS, STEP_LABEL, WEEKDAY, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
 import { byFamily, cellKey, cellOf, errorText, gridRows, hasWork, narrowToStep, parseCellKey, stepTotals, visibleProducts, withPatches, type Filter, type LocalPatch, type StepFilter } from './view'
@@ -53,7 +52,6 @@ export default function TaskPlannerPage() {
   const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
   const [params, setParams] = useSearchParams()
   const tab: Tab = tabOfView(params.get('view')) ?? readPersisted<Tab>('tab', 'grid')
-  const [filling, setFilling] = useState(false)
   const [likeOpen, setLikeOpen] = useState(false)
   const [taskEdit, setTaskEdit] = useState<{ date: string; task: PlanTask | null } | null>(null)
   const [savedDate, setSavedDate] = usePersisted<string | null>('sheetDate', null)
@@ -276,24 +274,6 @@ export default function TaskPlannerPage() {
     const { patches, kept } = clearPatches(data.products, selected)
     void runBatch(patches, `Cut ${plural(patches.length)} — select where they go and press Ctrl/Cmd+V${kept ? ` · kept the actual count on ${kept}` : ''}`, 'the cut')
   }
-  // Last week's plan → this window (Decision 7). The server builds and checks the patches; the toast
-  // says what it left alone, so a partial copy never looks like a complete one.
-  const copyWeek = async (withCounts: boolean, replace: boolean) => {
-    if (!data) return
-    const before = data
-    try {
-      const r = await apiPost<CopyWeekResult>('/planner/copy-week', { from: addDays(data.start, -7), to: data.start, withCounts, replace })
-      const undoable = rememberDiff('the copy from last week', before, await reload())
-      const notes = [
-        r.kept ? `${r.kept} already planned, left as is` : '',
-        r.past ? `${r.past} on past days skipped` : '',
-        r.notInPlan ? `${r.notInPlan} for products with no open orders skipped` : '',
-        r.skipped.length ? `${r.skipped.length} refused (person left or step unticked)` : '',
-      ].filter(Boolean)
-      say(`Copied ${plural(r.applied)} from last week${notes.length ? ` · ${notes.join(' · ')}` : ''}`, undoable)
-    } catch (e) { setErr(errorText(e)) }
-  }
-
   // Keyboard + clipboard. The page cannot read the clipboard on its own, so paste arrives as an event:
   // text that is exactly what MFlow copied pastes with people; anything else is a spreadsheet block,
   // counts only. Re-binds each render so the handlers see current state.
@@ -359,21 +339,6 @@ export default function TaskPlannerPage() {
     } catch (e) { setErr(errorText(e)); void reload() }
   }
 
-  // Fill from rhythm (rhythm plan, decision 5): the server rebuilds the rhythm's part of these 7 days; hand
-  // edits stay. Undo puts the grid back as it was, through the same batch path as any bulk change.
-  const fillFromRhythm = async () => {
-    if (!data) return
-    const before = data
-    setFilling(true)
-    try {
-      await saves.current.catch(() => undefined)
-      const r = await apiPost<FillResult>('/planner/fill', { start: data.start })
-      const undoable = rememberDiff('the fill from rhythm', before, await reload())
-      const short = r.overflow.filter(o => o.step === 'filling_casing').reduce((a, o) => a + o.units, 0)
-      say(r.days ? `Filled ${r.days} day${r.days > 1 ? 's' : ''} from the rhythm · ${r.cells} cells${r.kept ? ` · ${r.kept} edited by hand kept` : ''}${short ? ` · ${short.toLocaleString('en-IN')} units don't fit` : ''}` : 'These days are all in the past. Nothing to fill.', undoable)
-    } catch (e) { setErr(errorText(e)) }
-    finally { setFilling(false) }
-  }
   // The box ticks at once (a stand-in order task), the save and reload follow behind; a refused save reloads,
   // which puts the box back as the server has it.
   const material = async (familyId: string, m: 'raw' | 'pack', on: boolean) => {
@@ -512,7 +477,6 @@ export default function TaskPlannerPage() {
 
   if (!data) return <div className="p-4 text-sm text-ink-soft">{err ?? 'Loading the plan…'}</div>
   const shortCount = data.products.filter(r => r.shortSteps.length).length
-  const windowEmpty = !data.products.some(r => r.steps.some(s => s.on && s.cells.some(hasWork)))
 
   return (
     <div className="mx-auto flex min-h-screen max-w-[1600px] flex-col gap-4 p-4 text-ink">
@@ -562,13 +526,8 @@ export default function TaskPlannerPage() {
             on the page — without this the Copy last week options open BEHIND the grid and the button looks dead. */}
         <div className="relative z-40 flex flex-wrap items-center gap-2 rounded-t-2xl border border-b-0 border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Dates shown">
             <span className={`mr-auto ${eyebrow}`}>Showing 7 days</span>
-            {data.hasRhythm
-              ? <button type="button" className={btnPrimary} disabled={filling} onClick={() => void fillFromRhythm()}
-                  title="Plan these days from the weekly rhythm and the open orders. Cells you edited by hand are kept.">{filling ? 'Filling…' : '↻ Fill from rhythm'}</button>
-              : <Link to="/task-planner/rhythm" className={btn}>Set up the weekly rhythm</Link>}
-            {/* The one place to copy last week's plan. Highlighted while this week is still empty and last week has a plan. */}
-          <button type="button" className={btn} title="Plan these 7 days with the people of the 7 days before and the open orders — preview first (overtime, days off, what does not fit)" onClick={() => setLikeOpen(true)}>Plan like last week</button>
-          <CopyWeek key={data.start} primary={windowEmpty && data.lastWeekHasPlan && !data.hasRhythm} start={data.start} dates={data.dates} onCopy={(c, r) => void copyWeek(c, r)} />
+            {/* One way to plan a week (Tahsin 2026-10-18): open orders' quantities, people from last week or the rhythm. */}
+            <button type="button" className={btnPrimary} title="Plan these 7 days from the open orders, with the people of last week or of the weekly rhythm — preview first (overtime, days off, what does not fit)" onClick={() => setLikeOpen(true)}>Plan the week</button>
             <button type="button" className={btn} aria-label="Previous 7 days" onClick={() => load(addDays(data.start, -7))}>‹</button>
             <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>
               Start <input type="date" className={field} aria-label="Plan start date" value={data.start} onChange={e => e.target.value && load(e.target.value)} />
@@ -597,8 +556,13 @@ export default function TaskPlannerPage() {
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} />}
 
       {likeOpen && (
-        <LikeLastWeek data={data} onClose={() => setLikeOpen(false)}
-          onDone={r => { setLikeOpen(false); say(`Planned ${r.cells} lines${r.tasks ? ` and ${r.tasks} tasks` : ''} like last week`); void reload() }} />
+        <PlanWeek data={data} onClose={() => setLikeOpen(false)}
+          onDone={r => {
+            setLikeOpen(false)
+            const before = data
+            // Undo puts the plan's lines back as they were (tasks are not part of undo).
+            void reload().then(after => say(`Planned ${r.cells} lines${r.tasks ? ` and ${r.tasks} tasks` : ''} for the week`, rememberDiff('planning the week', before, after)))
+          }} />
       )}
       {taskEdit && (
         <TaskEditor key={taskEdit.task?.id ?? `new-${taskEdit.date}`} date={taskEdit.date} today={data.today} task={taskEdit.task} people={data.people} guests={data.guests}
