@@ -43,7 +43,8 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     document.addEventListener('keydown', k)
     return () => document.removeEventListener('keydown', k)
   }, [clip])
-  const pasteHere = (id: string, d: string) => !!clip && d >= data.today && !(clip.date === d && clip.people.includes(id))
+  // Today on, and the copied card's own day (copy once, paste on each person that day — Tahsin 2026-10-18).
+  const pasteHere = (id: string, d: string) => !!clip && (d >= data.today || d === clip.date) && !(clip.date === d && clip.people.includes(id))
   const pasteBtn = (id: string, d: string) => pasteHere(id, d) && (
     <button type="button" className="self-start rounded-md border border-dashed border-accent px-1.5 py-0.5 text-[10px] font-bold text-accent-ink hover:bg-accent-soft print:hidden"
       title={`Paste ${clip!.label} for ${who(id)} on ${fmtDayMonth(d)}`} onClick={() => onPaste(clip!, id, d)}>Paste</button>
@@ -191,6 +192,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                           </div>
                         ) : (
                           <div className="flex flex-col gap-1">
+                            {pasteBtn(id, d)}
                             {ls.map(l => {
                               const others = l.people.filter(p => p !== id)
                               const past = l.date <= data.today
@@ -251,7 +253,6 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                                 )}
                               </div>
                             )}
-                            {pasteBtn(id, d)}
                             {!ls.length && data.hours.people.some(p => p.id === id) && <span className="text-[10px] text-ink-faint print:hidden">{fmtHours(capOf(id, d))} h free</span>}
                             <button type="button" className="self-start text-[10px] font-bold text-accent-ink hover:underline print:hidden" onClick={() => setAdding({ person: id, date: d })}>+ Add</button>
                           </div>
