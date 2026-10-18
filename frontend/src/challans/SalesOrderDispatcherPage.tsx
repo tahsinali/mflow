@@ -396,9 +396,9 @@ export default function SalesOrderDispatcherPage() {
     { key: 'tomorrow', label: 'Tomorrow' }, { key: 'custom', label: 'Custom range…' },
   ]
   const sortArrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
-  const th = 'sticky top-0 z-10 bg-canvas text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5'
-  const thNum = 'sticky top-0 z-10 bg-canvas text-right text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5 cursor-pointer select-none hover:text-ink'
-  const td = 'px-3 py-2.5 text-sm bg-surface backdrop-blur-lg border-t border-b border-line first:rounded-l-2xl first:border-l last:rounded-r-2xl last:border-r'
+  const th = 'sticky top-0 z-10 bg-canvas text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-2 py-2.5'
+  const thNum = 'sticky top-0 z-10 bg-canvas text-right text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-2 py-2.5 cursor-pointer select-none hover:text-ink'
+  const td = 'px-2 py-2.5 text-sm bg-surface backdrop-blur-lg border-t border-b border-line first:rounded-l-2xl first:border-l last:rounded-r-2xl last:border-r'
 
   return (
     <div className="min-h-screen max-w-[1600px] mx-auto p-4 text-ink">
