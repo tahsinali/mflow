@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import Challan from '../models/Challan'
 import GrnReceipt from '../models/GrnReceipt'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -41,12 +42,12 @@ export async function recognizeDispatchFromGrn(
   // One recognition per PO at a time. Two GRNs for the same PO filed together would otherwise each read
   // "dispatched" before the other's write and both book the same units. A waiter retries rather than giving up,
   // because its GRN may hold quantities the holder didn't see.
-  const now = () => new Date()
+  const token = crypto.randomUUID()
   let gr: any = null
   for (let i = 0; i < 20 && !gr; i++) {
     gr = await GrnReceipt.findOneAndUpdate(
       { orgId, poNumber, clientGstin, $or: [{ dispatchLockAt: null }, { dispatchLockAt: { $lt: new Date(Date.now() - LOCK_MS) } }] },
-      { $set: { dispatchLockAt: now() } }, { new: true },
+      { $set: { dispatchLockAt: new Date(), dispatchLockBy: token } }, { new: true },
     ).lean()
     if (!gr) {
       if (!(await GrnReceipt.exists({ orgId, poNumber, clientGstin }))) return { ok: false, error: 'no_grn' }
@@ -57,7 +58,8 @@ export async function recognizeDispatchFromGrn(
   try {
     return await recordShortfall(orgId, poNumber, clientGstin, uid, gr, opts)
   } finally {
-    await GrnReceipt.updateOne({ _id: gr._id }, { $set: { dispatchLockAt: null } })
+    // Only if still ours: a run that outlived LOCK_MS may have been taken over, and must not free the new holder.
+    await GrnReceipt.updateOne({ _id: gr._id, dispatchLockBy: token }, { $set: { dispatchLockAt: null, dispatchLockBy: null } })
   }
 }
 

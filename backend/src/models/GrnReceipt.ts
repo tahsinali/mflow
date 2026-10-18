@@ -55,6 +55,7 @@ const GrnReceiptSchema = new Schema({
   status: { type: String, enum: ['awaiting', 'reconciled', 'discrepancy'], default: 'awaiting' },
   isTest: { type: Boolean, default: false },   // ALWAYS set explicitly from the PO's challans on create
   dispatchLockAt: { type: Date, default: null },   // held while a dispatch is being recorded from this PO's GRNs (grnDispatchRecognition)
+  dispatchLockBy: { type: String, default: null },  // the holder's token — only the holder releases the lock
 }, { timestamps: true })
 
 GrnReceiptSchema.index({ orgId: 1, poNumber: 1, clientGstin: 1 }, { unique: true })
