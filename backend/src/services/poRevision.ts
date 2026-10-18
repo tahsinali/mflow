@@ -274,6 +274,37 @@ export function findMember(draft: any, poNumber: string): { idx: number; legacy:
 }
 
 /**
+ * A client extending an unfilled PO's validity (same lines, same delivery date, later expiry). Writes ONLY
+ * that member's expiry + an audit row — never the lines, addresses, or the run's dispatch target, because
+ * this path runs without a human seeing it. Anything else in the re-sent document is ignored, exactly as
+ * an identical re-forward is.
+ */
+export async function recordExpiryExtension(draft: any, poNumber: string, newExpiry: Date, actor: string): Promise<boolean> {
+  const status = draft.get('status') as string
+  if (!['buffering', 'review', 'created'].includes(status)) return false
+  const { idx, legacy, lines, dispatchDate, expiryDate } = findMember(draft, poNumber)
+  if (idx < 0 && !legacy) return false
+  const revisions = ((draft.get('revisions') as any[]) ?? []).map(plain)
+  revisions.push({
+    poNumber, revisedAt: new Date(), appliedBy: actor, draftStatus: status,
+    summary: `expiry extended ${dayOf(expiryDate) ?? 'unset'} → ${dayOf(newExpiry)}`,
+    priorDispatchDate: dispatchDate ?? undefined, priorExpiryDate: expiryDate ?? undefined,
+    priorLines: lines,
+  })
+  if (idx >= 0) {
+    const members: any[] = ((draft.get('sourcePos') as any[]) ?? []).map(plain)
+    members[idx] = { ...members[idx], parsedExpiryDate: newExpiry }
+    draft.set({ sourcePos: members }); draft.markModified('sourcePos')
+    if (members.length === 1) draft.set({ parsedExpiryDate: newExpiry })
+  } else {
+    draft.set({ parsedExpiryDate: newExpiry })
+  }
+  draft.set({ revisions }); draft.markModified('revisions')
+  await draft.save()
+  return true
+}
+
+/**
  * Apply one revised member PO to the run that already holds it. Caller owns loading the draft (and the
  * decision that this IS a revision); this does the work and reports exactly what it did.
  */

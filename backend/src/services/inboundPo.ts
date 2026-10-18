@@ -8,7 +8,7 @@ import { aggregatePoLines, rawLine, runPoNumber, determineLines } from './poRun'
 import { parseDispatchTarget, isRush, dispatchDayKey, dueDateFromParsed } from './poDates'
 import { fixedPoDate } from './clientPoDates'
 import {
-  applyPoRevision, diffPoDates, diffPoLines, findMember, hasLineChanges, mentionsRevision,
+  applyPoRevision, diffPoDates, diffPoLines, findMember, hasLineChanges, mentionsRevision, recordExpiryExtension,
   summarizeLineDiff, type RevisedPo,
 } from './poRevision'
 import { emitFlag } from './flags'
@@ -336,14 +336,18 @@ async function handleRepeatPoNumber(
     return { status: 'skipped', reason: 'duplicate', poNumber, draftId: String(draft._id) }
   }
 
-  // Expiry-only re-send (same lines, same delivery date): the client extending a PO we haven't filled yet —
-  // Hyperpure re-sends the whole PO every time it does. Nothing on the order or the floor moves, so it is
-  // recorded (member expiry + revision history) without asking for intent and without an email.
-  if (!hasLineChanges(lineDiff) && !dateDiff.dispatchMoved) {
-    const applied = await applyPoRevision(org.orgId, draft, revised, 'inbound-email')
-    return applied.ok
-      ? { status: 'revised', reason: 'expiry_extended', poNumber, draftId: String(draft._id) }
-      : { status: 'skipped', reason: 'duplicate', poNumber, draftId: String(draft._id) }
+  // Expiry-only re-send (same lines, same delivery date): the client moving the validity of a PO we haven't
+  // filled yet — Hyperpure re-sends the whole PO every time it does. Recorded without asking for intent
+  // (member expiry + revision history only; nothing else in the document is written), and reported.
+  if (!hasLineChanges(lineDiff) && !dateDiff.dispatchMoved && revised.expiryDate) {
+    const ok = await recordExpiryExtension(draft, poNumber, revised.expiryDate, 'inbound-email')
+    if (!ok) return { status: 'skipped', reason: 'duplicate', poNumber, draftId: String(draft._id) }
+    await notify(org.settings, `PO expiry changed — ${clientName} (${poNumber})`, [
+      `${who} re-sent PO ${poNumber} (${clientName}, run "${runLabel}") with a new expiry date. MFlow has recorded it.`,
+      'What changed:', ...delta,
+      `Nothing else changed — same items, quantities, prices and delivery date (${fmtDate(dateDiff.oldDispatch)}).`,
+    ], link)
+    return { status: 'revised', reason: 'expiry_changed', poNumber, draftId: String(draft._id) }
   }
 
   // INTENT. Subject first; only pull the body when the subject is silent.
