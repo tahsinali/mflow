@@ -438,7 +438,7 @@ describe('processInboundPo — a PO number we already hold', () => {
     spy.mockRestore()
   })
 
-  it('records an expiry-only re-send (client extending the PO) silently — no email, no flag', async () => {
+  it('records an expiry-only re-send (client extending the PO) and emails exactly what moved', async () => {
     await seedInboundOrg()
     const draft = await seedRun('review')
     const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
@@ -448,13 +448,32 @@ describe('processInboundPo — a PO number we already hold', () => {
       deps({ ...parsedPo([{ clientSku: 'ATTA-1KG', qty: 216 }]), expiryDate: '2026-08-30' }),
     )
 
-    expect(out).toMatchObject({ status: 'revised', reason: 'expiry_extended' })
+    expect(out).toMatchObject({ status: 'revised', reason: 'expiry_changed' })
     const after = await PoDraft.findById(draft._id).lean() as any
     expect(after.lines[0].qty).toBe(216)
-    expect(after.revisions).toHaveLength(1)                       // still on the order's history
-    expect(spy).not.toHaveBeenCalled()
+    expect(after.revisions).toHaveLength(1)                       // on the order's history
+    expect(spy.mock.calls[0][1]).toMatch(/PO expiry changed/)
+    expect(spy.mock.calls[0][3]).toMatch(/PO expiry: an unspecified date → 30 Aug 2026/)
+    expect(spy.mock.calls[0][3]).not.toMatch(/NOT moved the delivery date/)
     expect(await SystemFlag.countDocuments({ orgId: ORG, type: 'po_revision_unannounced' })).toBe(0)
     spy.mockRestore()
+  })
+
+  it('an expiry-only re-send writes ONLY the expiry — never the address or a buffering run\'s dispatch target', async () => {
+    await seedInboundOrg()
+    const draft = await seedRun('buffering')
+    await PoDraft.updateOne({ _id: draft._id }, { $set: { 'sourcePos.0.deliveryAddress': 'Old warehouse' } })
+
+    await processInboundPo(
+      { emailId: 'e-rev8', from, to, subject: 'PO-REV-1' },
+      deps({ ...parsedPo([{ clientSku: 'ATTA-1KG', qty: 216 }]), expiryDate: '2026-08-30', deliveryAddress: 'Somewhere else' }),
+    )
+
+    const after = await PoDraft.findById(draft._id).lean() as any
+    expect(new Date(after.sourcePos[0].parsedExpiryDate).toISOString().slice(0, 10)).toBe('2026-08-30')
+    expect(after.sourcePos[0].deliveryAddress).toBe('Old warehouse')
+    expect(new Date(after.dispatchTargetDate).toISOString().slice(0, 10)).toBe('2026-08-20')
+    expect(after.revisions[0].summary).toMatch(/expiry extended/)
   })
 
   it('names a moved date in "What changed" and stays quiet about a date that did not move', async () => {
