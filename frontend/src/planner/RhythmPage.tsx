@@ -229,8 +229,12 @@ function RhythmTab({ data, run, showNow }: { data: SetupResponse; run: Run; show
     // Hand slots: the hours are each person's (two people for 4 h = 4 h each, double the output).
     // Machine slots: each person on the machine is busy for all of its hours (5 h with 4 people = 5 h each).
     for (const s of data.rhythm) if (s.weekday === weekday) for (const a of s.assignees) by.set(a, (by.get(a) ?? 0) + s.hours)
-    return [...by].sort((a, b) => personName(a[0], names).localeCompare(personName(b[0], names)))
+    // Everyone on the roster (and anyone named in the rhythm), the same order every day, so a name lines up across
+    // the week and an idle person shows as free time (Tahsin 2026-10-18).
+    return everyone.map(p => [p, by.get(p) ?? 0] as [string, number])
   }
+  const everyone = useMemo(() => [...new Set([...data.people.map(p => p.userId), ...data.rhythm.flatMap(s => s.assignees)])]
+    .sort((a, b) => personName(a, names).localeCompare(personName(b, names))), [data.people, data.rhythm, names])
   // A render function, not a component: a component defined in here would be a new type every render, so the
   // first click (which selects) would replace the element and the second click could never make a double-click.
   const slotButton = (s: RhythmSlot) => {
@@ -335,11 +339,12 @@ function RhythmTab({ data, run, showNow }: { data: SetupResponse; run: Run; show
               </> }] },
               { key: 'hours', name: 'Hours per person', title: "Each person's rhythm hours that weekday against their day (HR hours, or their team's)", rows: [{ key: 'hours-1', cell: (wd: number) => <>
                 {loadOn(wd).map(([p, h]) => (
-                  <span key={p} data-day="1" className={`flex justify-between gap-1 text-[11px] ${h > cap(p, wd) ? 'font-bold text-bad' : 'text-ink-soft'}`}>
-                    <span className="truncate">{personName(p, names)}</span><span className="font-mono">{fmtHours(h)} / {fmtHours(cap(p, wd))} h</span>
+                  <span key={p} data-day="1" className={`flex justify-between gap-1 text-[11px] ${h > cap(p, wd) ? 'font-bold text-bad' : h ? 'text-ink-soft' : 'text-ink-faint'}`}>
+                    <span className="truncate">{personName(p, names)}</span>
+                    <span className="font-mono">{!cap(p, wd) && !h ? 'off' : `${fmtHours(h)} / ${fmtHours(cap(p, wd))} h`}</span>
                   </span>
                 ))}
-                {!loadOn(wd).length && <span data-day="1" className="text-[11px] text-ink-faint">Nobody planned</span>}
+                {!loadOn(wd).length && <span data-day="1" className="text-[11px] text-ink-faint">Nobody on the roster</span>}
               </> }] },
             ]
             return bands.map(b => [
