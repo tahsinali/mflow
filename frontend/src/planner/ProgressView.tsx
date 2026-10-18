@@ -4,6 +4,7 @@ import { apiGet } from '../api/client'
 import type { OrderStatus, ProgressResponse, ProgressRun, RunState } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { btn, eyebrow, field } from './ui'
+import WeekCompare from './WeekCompare'
 
 // What got done over the planner's 7-day window, and how each order due in it is doing. Same window as the grid
 // (one start date for both tabs). Packed = filling counts from the week board; dispatched = challans. A day with
@@ -31,9 +32,9 @@ const pct = (a: number, b: number) => (b ? `${Math.round((Math.min(a, b) / b) * 
 
 // families: the planner's product families — the categories (Spice in jars, NOICE Flour, …), in their order.
 // sizeOf: a product's pack size in grams, for kg totals (a category mixes 400 g and 5 kg packs).
-export default function ProgressView({ start, today, onStart, families = [], sizeOf = () => null }: {
+export default function ProgressView({ start, today, onStart, families = [], sizeOf = () => null, familyOf = () => null }: {
   start: string; today: string; onStart: (start: string) => void
-  families?: { id: string; name: string }[]; sizeOf?: (ourSku: string) => number | null
+  families?: { id: string; name: string }[]; sizeOf?: (ourSku: string) => number | null; familyOf?: (ourSku: string) => string | null
 }) {
   const [data, setData] = useState<ProgressResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -155,6 +156,8 @@ export default function ProgressView({ start, today, onStart, families = [], siz
                 </table>
               </div>
             </div>
+
+            <WeekCompare start={start} cur={data} families={families} sizeOf={sizeOf} familyOf={familyOf} />
 
             {/* By category (the planner's families), the same columns summed — packs, plus kg where the pack size is
                 known, since a category mixes sizes (Tahsin 2026-10-18). */}

@@ -652,7 +652,7 @@ export default function TaskPlannerPage() {
         onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d, cut) => void pasteLine(l, p, d, cut)} onStart={s => void load(s)} onLikeLastWeek={() => setLikeOpen(true)} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} families={data.families}
-        sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />}
+        sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} familyOf={sku => data.products.find(r => r.ourSku === sku)?.familyId ?? null} />}
 
       {likeOpen && (
         <PlanWeek data={data} onClose={() => setLikeOpen(false)}
