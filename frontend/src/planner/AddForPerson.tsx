@@ -43,7 +43,10 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
 
   // 0 is a real answer: planned but did none (Tahsin 2026-10-17) — it counts the line as not done.
   const newTarget = tgt != null && tgt !== (cell?.plannedUnits ?? 0)
-  const okWork = !!row && !!st && ((canCount && units != null && units >= 0) || newTarget)
+  // Putting someone on a line that already has the target you want is a goal too: the target box starts at the
+  // line's plan, so 350 on a line planned 350 changes nothing but still puts this person on it (Tahsin 2026-10-18).
+  const joins = !!row && !!st && !cell?.assignees.includes(person)
+  const okWork = !!row && !!st && ((canCount && units != null && units >= 0) || newTarget || (joins && tgt != null && tgt > 0))
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 p-4 print:hidden" onClick={onClose}>
       <form className={`${popover} flex w-full max-w-md flex-col gap-3 p-4`} onClick={e => e.stopPropagation()}
@@ -97,8 +100,9 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
           {row && st && (
             <span className="-mt-1 text-xs text-ink-soft">
               {cell ? <>Planned {cell.plannedUnits.toLocaleString('en-IN')}{cell.doneUnits != null ? <>, {cell.doneUnits.toLocaleString('en-IN')} counted so far</> : ''}. </> : 'Not planned that day. '}
-              {newTarget ? <>Target becomes <b>{tgt.toLocaleString('en-IN')}</b>. </> : ''}
-              {units != null ? <>Count becomes <b>{((cell?.doneUnits ?? 0) + units).toLocaleString('en-IN')}</b>{!(cell?.doneUnits) && units === 0 ? ' (not done)' : ''}{cell?.assignees.includes(person) ? '' : `, and ${name} joins it`}.</> : canCount ? 'Set a target, or add what they did — what you type in Packs done is added to the count.' : `Set ${name}'s target for the day.`}
+              {newTarget ? <>Target becomes <b>{tgt!.toLocaleString('en-IN')}</b>. </> : ''}
+              {units == null && joins && tgt != null && tgt > 0 ? <>{name} joins it{cell?.assignees.length ? <> — the {tgt.toLocaleString('en-IN')} is one target shared with the {cell.assignees.length} already on it</> : ''}. </> : ''}
+              {units != null ? <>Count becomes <b>{((cell?.doneUnits ?? 0) + units).toLocaleString('en-IN')}</b>{!(cell?.doneUnits) && units === 0 ? ' (not done)' : ''}{cell?.assignees.includes(person) ? '' : `, and ${name} joins it`}.</> : joins && tgt != null && tgt > 0 ? '' : canCount ? 'Set a target, or add what they did — what you type in Packs done is added to the count.' : `Set ${name}'s target for the day.`}
             </span>
           )}
         </>) : (<>

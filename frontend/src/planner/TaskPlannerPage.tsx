@@ -424,7 +424,7 @@ export default function TaskPlannerPage() {
     try {
       if (cell?.assignees.includes(w.person) && w.target == null && doneUnits != null) await queueSave(() => apiPost('/planner/cells/done', { cells: [{ ourSku: w.ourSku, step: w.step, date: w.date, doneUnits }] }))
       else await queueSave(() => apiPut('/planner/cells', { ourSku: w.ourSku, step: w.step, date: w.date, plannedUnits: w.target ?? cell?.plannedUnits ?? 0, doneUnits, assignees: [...new Set([...(cell?.assignees ?? []), w.person])] }))
-      say(w.units == null ? `${STEP_LABEL[w.step]} target set: ${(w.target ?? 0).toLocaleString('en-IN')}`
+      say(w.units == null ? `${STEP_LABEL[w.step]} target set: ${(w.target ?? cell?.plannedUnits ?? 0).toLocaleString('en-IN')}`
         : w.units ? `${w.units.toLocaleString('en-IN')} ${STEP_LABEL[w.step].toLowerCase()} added` : `${STEP_LABEL[w.step]} counted: ${(doneUnits ?? 0).toLocaleString('en-IN')}`)
       await reload()
     } catch (e) { setErr(errorText(e)); void reload() }
