@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { STEP_LABEL, type PlannerResponse, type Step } from './types'
+import { STEP_LABEL, type PlannerResponse, type PlanTask, type Step } from './types'
 import { fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
 import { fmtHours, personName } from './view'
 import { btn, btnPrimary } from './ui'
@@ -16,12 +16,15 @@ type Line =
   | { kind: 'work'; key: string; ourSku: string; step: Step; date: string; label: string; planned: number; done: number | null; people: string[]; hours: number }
   | { kind: 'routine' | 'order'; key: string; id: string; date: string; label: string; done: boolean; people: string[]; hours: number }
 
-export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask }: {
+export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask }: {
   data: PlannerResponse
   onDone: (entries: DoneEntry[]) => Promise<void>
   onTaskDone: (id: string, done: boolean) => Promise<void>
   onAddWork: (w: WorkAdd) => Promise<void>
   onAddTask: (t: TaskAdd) => Promise<void>
+  // A card opens the same editor as the plan grid: target, count, people (Tahsin 2026-10-18).
+  onOpenCell: (key: string, rect: DOMRect) => void
+  onOpenTask: (date: string, task: PlanTask) => void
 }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const who = (u: string) => personName(u, names)
@@ -127,7 +130,11 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                               return (
                                 <div key={l.key} className={`rounded-lg border px-1.5 py-1 ${tone(l)} print:border-0 print:bg-transparent print:p-0`}>
                                   <div className={`${l.kind === 'order' ? 'font-bold' : l.kind === 'routine' ? 'italic' : ''}`}>
-                                    {l.label}
+                                    <button type="button" title="Edit" className="text-left hover:underline print:no-underline"
+                                      onClick={e => {
+                                        if (l.kind === 'work') onOpenCell(l.key, e.currentTarget.getBoundingClientRect())
+                                        else { const t = data.tasks.find(x => x.id === l.id); if (t) onOpenTask(t.date, t) }
+                                      }}>{l.label}</button>
                                     {l.kind === 'work' && (l.planned > 0
                                       ? <b className="font-mono"> {l.done != null && past ? `${l.done.toLocaleString('en-IN')} / ` : ''}{l.planned.toLocaleString('en-IN')}</b>
                                       : <><b className="font-mono"> {(l.done ?? 0).toLocaleString('en-IN')}</b> <span className="text-[10px] text-ink-faint">not planned</span></>)}

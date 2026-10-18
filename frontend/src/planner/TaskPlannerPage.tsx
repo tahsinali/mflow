@@ -527,7 +527,8 @@ export default function TaskPlannerPage() {
         </section>
       )}
 
-      {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onAddWork={addWork} onAddTask={addTask} />}
+      {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onAddWork={addWork} onAddTask={addTask}
+        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} />}
 
