@@ -5,10 +5,11 @@ import ClientTerms from '../models/ClientTerms'
 import ProductionJob from '../models/ProductionJob'
 import PoDraft from '../models/PoDraft'
 import { lineValue } from './grnReconcile'
-import { invoiceNoKeys } from './grnParse'
+import { invoiceNoKeys, normInvoiceNo, looseInvoiceKey } from './grnParse'
 import { poNumbersMatch } from './grnMatch'
 import { candidateChallans, isPlaceholderInvoiceNo } from './invoiceAttribution'
 import Invoice from '../models/Invoice'
+import ImportedInvoice from '../models/ImportedInvoice'
 
 // B2B Billing register — the GRN is the source of truth (spec 2026-10-08-b2b-billing-grn-source-of-truth.md,
 // superseding the challan-first rows of 2026-09-15).
@@ -19,6 +20,9 @@ import Invoice from '../models/Invoice'
 //   - Dispatched challans — the invoice value, and the "awaiting GRN" chasing list when no GRN has arrived.
 // A challan joins a GRN group when its invoice number field answers to the group's invoice key, or when the
 // GRN's GrnReceipt upload was pinned to it (qty-fit / manual pin — how placeholder-numbered dispatches join).
+// Invoices made outside MFlow (ImportedInvoice, the old Google Sheet) join the same way as a dispatch, on the invoice
+// number — compared loosely (MS001233 ≡ MS1233 ≡ MS1233_F) and only within one client (spec 2026-10-18-imported-
+// invoices-from-sheet.md). They carry an invoice value but no dispatch.
 // Periods are IST calendar days, half-open [from, to). Everything is GST-inclusive.
 
 export type RowStatus = 'received' | 'short' | 'excess' | 'awaiting' | 'no_dispatch' | 'no_po'
@@ -28,7 +32,7 @@ export interface RegisterRow {
   date: string | null                 // YYYY-MM-DD — the period this row belongs to
   dateSource: 'invoice' | 'grn' | 'dispatch'   // which date put this row in the period
   invoiceNo: string | null            // null ⇒ placeholder dispatch with no number yet, or a GRN line naming none
-  invoiceNoSource: 'dispatch' | 'grn' | 'credit_note'
+  invoiceNoSource: 'dispatch' | 'grn' | 'credit_note' | 'sheet'   // 'sheet' ⇒ an invoice made outside MFlow (ImportedInvoice)
   poNumbers: string[]
   clientGstin: string
   clientName: string | null
@@ -48,6 +52,10 @@ export interface RegisterRow {
   amountMismatch: boolean             // a line's computed value disagrees with its printed total (parser misread)
   challanIds: string[]
   invoiceIds: string[]                // MS tax invoices issued for those challans — what the Invoice ₹ link opens
+  importedInvoiceIds: string[]        // invoices made outside MFlow (the old sheet) on this row
+  dispatchDate: string | null         // YYYY-MM-DD — the MFlow dispatch, else the sheet invoice's dispatch date
+  dispatchDateAssumed: boolean        // true ⇒ the sheet gave no dispatch date, so it's the invoice date
+  dispatchInMflow: boolean            // false ⇒ goods shipped (GRN / sheet invoice) but MFlow has no dispatch record
   grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null }[]
   matchedByQty: boolean
   // Present on GRN-only rows whose GRN is filed against an MFlow PO: lets a human pin it to a dispatch.
@@ -109,7 +117,23 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   const challans = new Map<string, any>(windowChallans.map(c => [String(c._id), c]))
   const keysOf = (c: any): Set<string> => isPlaceholderInvoiceNo(c.externalInvoiceNo) ? new Set() : invoiceNoKeys(c.externalInvoiceNo)
 
-  const windowKeys = [...new Set(windowChallans.flatMap(c => [...keysOf(c)]))]
+  // Loose join keys of a dispatch's invoice-number field, from each raw token (so a client suffix like _M is still
+  // there to strip). Compared only within one client.
+  const looseKeysOf = (field: string | null | undefined): Set<string> => {
+    const out = new Set<string>()
+    if (isPlaceholderInvoiceNo(field)) return out
+    for (const t of [String(field ?? ''), ...String(field ?? '').split(/[\s,;|&]+|\.(?=\s|$)/)]) { const k = looseInvoiceKey(t); if (k && /\d/.test(k)) out.add(k) }
+    return out
+  }
+  // Invoices made outside MFlow, dated in the window (more join below by invoice number).
+  const importSel = 'invoiceNo looseKey clientGstin clientName invoiceDate dispatchDate dispatchDateSource poNumber total'
+  const imports = new Map<string, any>(((await ImportedInvoice.find({ orgId, ...notTest, invoiceDate: { $gte: fromDay, $lt: toDay } }).select(importSel).lean()) as any[]).map(i => [String(i._id), i]))
+  const unsuffixed = (n: string) => String(n).replace(/_[A-Za-z]{1,3}$/, '')
+
+  const windowKeys = [...new Set([
+    ...windowChallans.flatMap(c => [...keysOf(c)]),
+    ...[...imports.values()].flatMap(i => [normInvoiceNo(i.invoiceNo), normInvoiceNo(unsuffixed(i.invoiceNo))]),
+  ])]
   const windowIds = windowChallans.map(c => c._id)
   const pinnedToWindow = windowIds.length
     ? await GrnReceipt.find({ orgId, 'grns.challanIds': { $in: windowIds } }).select('grns.fileHash grns.challanIds').lean() as any[]
@@ -169,29 +193,31 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     })
   }
 
-  // ---- 4. Challans that can join a group by invoice key (any date near the window) -----------------------
+  // ---- 4. Challans + imported invoices that can join a group by invoice key (any date near the window) ------
+  const groupLoose = (g: Group): string | null => g.invoiceKey ? `${g.gstin}|${looseInvoiceKey(g.invoiceNo ?? g.invoiceKey)}` : null
   const groupGstins = [...new Set([...groups.values()].map(g => g.gstin))]
   if (groupGstins.length) {
     const near = await Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, clientGstin: { $in: groupGstins },
       dispatchedAt: { $gte: new Date(from.getTime() - 120 * DAY), $lt: new Date(to.getTime() + 120 * DAY) } }).select(challanSel).lean() as any[]
-    const wanted = new Set([...groups.values()].filter(g => g.invoiceKey).map(g => `${g.gstin}|${g.invoiceKey}`))
-    for (const c of near) if ([...keysOf(c)].some(k => wanted.has(`${c.clientGstin}|${k}`))) challans.set(String(c._id), c)
+    const wanted = new Set([...groups.values()].map(groupLoose).filter(Boolean))
+    for (const c of near) if ([...looseKeysOf(c.externalInvoiceNo)].some(k => wanted.has(`${c.clientGstin}|${k}`))) challans.set(String(c._id), c)
+    for (const i of await ImportedInvoice.find({ orgId, ...notTest, clientGstin: { $in: groupGstins } }).select(importSel).lean() as any[]) {
+      if (wanted.has(`${i.clientGstin}|${i.looseKey}`)) imports.set(String(i._id), i)
+    }
   }
   // ---- 5. Merge ----------------------------------------------------------------------------------------
   const uf = unionFind()
-  const challansByKey = new Map<string, string[]>()
-  for (const [id, c] of challans) {
-    uf.find(`c:${id}`)
-    for (const k of keysOf(c)) {
-      const kk = `${c.clientGstin}|${k}`
-      challansByKey.set(kk, [...(challansByKey.get(kk) ?? []), id])
-    }
-  }
+  // (client | loose invoice key) → the dispatches ('c:') and imported invoices ('m:') answering to it.
+  const byLoose = new Map<string, string[]>()
+  const addLoose = (gstin: string, k: string, node: string) => { const kk = `${gstin}|${k}`; byLoose.set(kk, [...(byLoose.get(kk) ?? []), node]) }
+  for (const [id, c] of challans) { uf.find(`c:${id}`); for (const k of looseKeysOf(c.externalInvoiceNo)) addLoose(c.clientGstin, k, `c:${id}`) }
+  for (const [id, i] of imports) { uf.find(`m:${id}`); addLoose(i.clientGstin, i.looseKey, `m:${id}`) }
   for (const g of groups.values()) {
     const node = `g:${g.key}`
     uf.find(node)
-    const byKey = g.invoiceKey ? challansByKey.get(`${g.gstin}|${g.invoiceKey}`) ?? [] : []
-    for (const id of byKey) uf.union(node, `c:${id}`)
+    const gk = groupLoose(g)
+    const byKey = gk ? byLoose.get(gk) ?? [] : []
+    for (const n of byKey) uf.union(node, n)
     const manual = [...g.docs.values()].flatMap(docPins).filter(id => challans.has(id))
     for (const id of manual) uf.union(node, `c:${id}`)
     if (byKey.length || manual.length) continue
@@ -203,13 +229,11 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       for (const id of placeholders.length ? placeholders : pins.length === 1 ? pins : []) uf.union(node, `c:${id}`)
     }
   }
-  const comps = new Map<string, { groups: Group[]; challans: any[] }>()
-  for (const g of groups.values()) {
-    const r = uf.find(`g:${g.key}`); const e = comps.get(r) ?? { groups: [], challans: [] }; e.groups.push(g); comps.set(r, e)
-  }
-  for (const [id, c] of challans) {
-    const r = uf.find(`c:${id}`); const e = comps.get(r) ?? { groups: [], challans: [] }; e.challans.push(c); comps.set(r, e)
-  }
+  const comps = new Map<string, { groups: Group[]; challans: any[]; imports: any[] }>()
+  const compOf = (node: string) => { const r = uf.find(node); const e = comps.get(r) ?? { groups: [], challans: [], imports: [] }; comps.set(r, e); return e }
+  for (const g of groups.values()) compOf(`g:${g.key}`).groups.push(g)
+  for (const [id, c] of challans) compOf(`c:${id}`).challans.push(c)
+  for (const [id, i] of imports) compOf(`m:${id}`).imports.push(i)
 
   // "PO in system": the GRN was filed against an MFlow PO, or its printed PO matches one ingested since.
   const knownPos = (await PoDraft.distinct('sourcePos.poNumber', { orgId })).filter(Boolean).map(String)
@@ -231,18 +255,23 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   for (const [root, comp] of comps) {
     const gLines = comp.groups.flatMap(g => g.lines)
     const chs = [...comp.challans].sort((a, b) => new Date(a.dispatchedAt ?? 0).getTime() - new Date(b.dispatchedAt ?? 0).getTime())
+    const imps = [...comp.imports].sort((a, b) => String(a.invoiceDate).localeCompare(String(b.invoiceDate)))
     let date: string | null, dateSource: RegisterRow['dateSource']
     if (gLines.length) {
       const first = gLines.reduce((m, l) => (l.date < m.date ? l : m))
       date = first.date; dateSource = first.dateSource
-    } else {
+    } else if (chs.length) {
       date = chs[0]?.dispatchedAt ? istDay(chs[0].dispatchedAt) : null; dateSource = 'dispatch'
+    } else {
+      date = imps[0]?.invoiceDate ?? null; dateSource = 'invoice'
     }
     if (!inWindow(date)) continue
 
-    const gstin = comp.groups[0]?.gstin ?? chs[0].clientGstin
+    const gstin = comp.groups[0]?.gstin ?? chs[0]?.clientGstin ?? imps[0].clientGstin
     const groupDocs = [...new Map(comp.groups.flatMap(g => [...g.docs])).values()]
-    const invoiceValue = chs.length ? r2(chs.reduce((s, c) => s + invoiceValueOf(c.lines, c.gstMode ?? 'inter'), 0)) : null
+    const invoiceValue = chs.length || imps.length
+      ? r2(chs.reduce((s, c) => s + invoiceValueOf(c.lines, c.gstMode ?? 'inter'), 0) + imps.reduce((s, i) => s + (Number(i.total) || 0), 0))
+      : null
     const grnValue = gLines.length ? r2(gLines.reduce((s, l) => s + (l.value ?? 0), 0)) : null
 
     let status: RowStatus
@@ -252,7 +281,11 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       for (const l of gLines) diff.set(l.clientSku, (diff.get(l.clientSku) ?? 0) + l.qty)
       const ds = [...diff.values()]
       status = ds.some(d => d < 0) ? 'short' : ds.some(d => d > 0) ? 'excess' : 'received'
-    } else if (chs.length) {
+    } else if (gLines.length && imps.length) {
+      // A sheet invoice has no item lines: compare the money (±₹1).
+      const d = r2((grnValue ?? 0) - (invoiceValue ?? 0))
+      status = Math.abs(d) <= 1 ? 'received' : d < 0 ? 'short' : 'excess'
+    } else if (chs.length || imps.length) {
       status = 'awaiting'
     } else {
       status = groupDocs.some(d => d.poNumber || poKnown(d.parsedPoNumber)) ? 'no_dispatch' : 'no_po'
@@ -263,17 +296,18 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     const challanNo = chs.map(c => c.externalInvoiceNo).find(n => !isPlaceholderInvoiceNo(n)) ?? null
     const pos = new Set<string>(chs.flatMap(posOf))
     for (const d of groupDocs) { const p = d.poNumber ?? d.parsedPoNumber; if (p) pos.add(p) }
+    for (const i of imps) if (i.poNumber) pos.add(i.poNumber)
     const uploads = groupDocs.map(d => uploadByHash.get(d.fileHash)).filter(Boolean) as { receiptId: string; poNumber: string; clientGstin: string; upload: any }[]
 
     const row: RegisterRow = {
       rowId: root,
       date, dateSource,
-      invoiceNo: challanNo ? String(challanNo).trim() : printedNo,
-      invoiceNoSource: ch0 && (ch0.invoiceNoSource === 'grn' || ch0.invoiceNoSource === 'credit_note') ? ch0.invoiceNoSource : 'dispatch',
+      invoiceNo: challanNo ? String(challanNo).trim() : imps[0]?.invoiceNo ?? printedNo,
+      invoiceNoSource: ch0 && (ch0.invoiceNoSource === 'grn' || ch0.invoiceNoSource === 'credit_note') ? ch0.invoiceNoSource : !ch0 && imps.length ? 'sheet' : 'dispatch',
       poNumbers: [...pos],
       clientGstin: gstin,
-      clientName: ch0?.clientName ?? groupDocs[0]?.clientName ?? null,
-      customer: customerOf(gstin, ch0?.clientName ?? groupDocs[0]?.clientName),
+      clientName: ch0?.clientName ?? imps[0]?.clientName ?? groupDocs[0]?.clientName ?? null,
+      customer: customerOf(gstin, ch0?.clientName ?? imps[0]?.clientName ?? groupDocs[0]?.clientName),
       channel: channelOf(gstin),
       orderedValue: null, orderedPos: [],
       invoiceValue, grnValue,
@@ -283,13 +317,16 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       unpricedLines: gLines.filter(l => l.value == null).length,
       amountMismatch: gLines.some(l => l.amountMismatch),
       challanIds: chs.map(c => String(c._id)), invoiceIds: [],
+      importedInvoiceIds: imps.map(i => String(i._id)), dispatchInMflow: chs.length > 0,
+      dispatchDate: chs[0]?.dispatchedAt ? istDay(chs[0].dispatchedAt) : imps[0]?.dispatchDate ?? null,
+      dispatchDateAssumed: !chs.length && !!imps.length && imps[0].dispatchDateSource !== 'sheet',
       grnDocs: groupDocs.map(d => ({ id: String(d._id), fileUrl: d.fileUrl ?? null, grnNumber: d.grnNumber ?? null })),
       matchedByQty: uploads.some(u => u.upload.matchedBy === 'qty_fit'),
       pin: null,
     }
     rows.push(row)
     // A GRN-only row whose single GRN is filed against an MFlow PO can be pinned to one of that PO's dispatches.
-    if (!chs.length && groupDocs.length === 1 && uploads.length === 1) pinRows.push({ row, up: uploads[0] })
+    if (!chs.length && !imps.length && groupDocs.length === 1 && uploads.length === 1) pinRows.push({ row, up: uploads[0] })
   }
 
   for (const { row, up } of pinRows) {

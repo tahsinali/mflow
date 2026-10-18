@@ -9,6 +9,7 @@ import { normGrnDate, invoiceNoKeys } from '../services/grnParse'
 import { fileGrnDocument, normGstin, parsedFromCache } from '../services/grnDocument'
 import { commitGrn } from '../services/grnReceipt'
 import { resolvePoForClient, poNumbersMatch } from '../services/grnMatch'
+import { parseInvoiceSheet, buildPlan, commitPlan, type Decisions } from '../services/invoiceSheetImport'
 import { buildBillingRegister } from '../services/billingRegister'
 import { candidateChallans, resolveMismatchFlags, isPlaceholderInvoiceNo } from '../services/invoiceAttribution'
 
@@ -231,6 +232,62 @@ router.post('/attach-grn', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[billing attach-grn]', err)
     res.status(500).json({ error: 'attach_failed' })
+  }
+})
+
+// Import pre-MFlow invoices from the Google Sheet's "B2B Summary" tab (spec 2026-10-18-imported-invoices-from-sheet.md).
+// preview: { fileName, dataBase64, decisions? } → the plan (every in-scope row, its client, payment, issues, default decision).
+// commit:  { dataBase64, decisions: { [sheetRow]: { skip?, clientGstin? } } } — re-parses server-side and re-plans, so
+// amounts and numbers come from the file, never the body; a chosen client must be a known ClientTerms GSTIN.
+const sheetFile = (b: any): string | null => {
+  const d = typeof b?.dataBase64 === 'string' ? b.dataBase64 : ''
+  return d && d.length < 15_000_000 ? d : null
+}
+const cleanDecisions = (raw: unknown): Decisions => {
+  const out: Decisions = {}
+  if (!raw || typeof raw !== 'object') return out
+  for (const [k, v] of Object.entries(raw as Record<string, any>).slice(0, 5000)) {
+    if (!/^\d{1,6}$/.test(k) || !v || typeof v !== 'object') continue
+    out[k] = {
+      ...(typeof v.skip === 'boolean' ? { skip: v.skip } : {}),
+      ...(typeof v.clientGstin === 'string' && /^[0-9A-Z]{15}$/.test(v.clientGstin) ? { clientGstin: v.clientGstin } : {}),
+    }
+  }
+  return out
+}
+const planForClient = (plan: Awaited<ReturnType<typeof buildPlan>>) => ({
+  ...plan, rows: plan.rows.map(({ raw, ...r }) => ({ ...r, sheetGrnValue: raw.grnValue, pending: raw.pending, flag: raw.flag })),
+})
+
+router.post('/invoice-import/preview', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const data = sheetFile(req.body)
+  if (!data) return res.status(400).json({ error: 'bad_request' })
+  try {
+    const rows = await parseInvoiceSheet(data)
+    res.json(planForClient(await buildPlan(res.locals.orgId, rows, cleanDecisions(req.body?.decisions))))
+  } catch (err: any) {
+    if (err?.code === 'no_summary_tab') return res.status(400).json({ error: 'no_summary_tab' })
+    console.error('[billing invoice-import preview]', err)
+    res.status(400).json({ error: 'sheet_unreadable' })
+  }
+})
+
+router.post('/invoice-import/commit', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const data = sheetFile(req.body)
+  if (!data) return res.status(400).json({ error: 'bad_request' })
+  let rows
+  try { rows = await parseInvoiceSheet(data) } catch (err: any) {
+    return res.status(400).json({ error: err?.code === 'no_summary_tab' ? 'no_summary_tab' : 'sheet_unreadable' })
+  }
+  try {
+    const plan = await buildPlan(res.locals.orgId, rows, cleanDecisions(req.body?.decisions))
+    const result = await commitPlan(res.locals.orgId, plan, data, { uid: res.locals.uid, name: res.locals.displayName ?? null })
+    res.json({ ok: true, ...result })
+  } catch (err) {
+    console.error('[billing invoice-import commit]', err)
+    res.status(500).json({ error: 'import_failed' })
   }
 })
 

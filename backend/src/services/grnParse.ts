@@ -86,6 +86,14 @@ export function normInvoiceNo(s: string | null | undefined): string {
     .replace(/[O0-9]+$/, tail => /\d/.test(tail) ? tail.replace(/O/g, '0') : tail)
 }
 
+// Looser key for matching WITHIN ONE CLIENT: zero padding and a client suffix don't count, so MS001233 ≡ MS1233 ≡
+// MS1233_F. MFlow's own numbering (MS001233…) restarted on numbers the old invoice sheet had already used, and a
+// clash is told apart by a client suffix (MS1233_F FirstClub, MS1233_M Moksh) — so never compare these across
+// clients. Spec 2026-10-18-imported-invoices-from-sheet.md.
+export function looseInvoiceKey(s: string | null | undefined): string {
+  return normInvoiceNo(String(s ?? '').trim().replace(/_[A-Za-z]{1,3}$/, '')).replace(/^([A-Z]+)0+(?=\d)/, '$1')
+}
+
 // Every matching key an invoice-number FIELD answers to. Operators have typed a whole batch into one challan's
 // field ("ms0619 ms0620 ms0621", "Ms0652. MS0653.") when one truck carried several POs, so the field is split
 // on spaces/commas/semicolons/trailing dots into separate numbers (tokens without a digit dropped), plus the

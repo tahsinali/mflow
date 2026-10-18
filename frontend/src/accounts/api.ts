@@ -21,8 +21,9 @@ export interface AccountEntryRow {
   dueDate?: string
   termsDays?: number
   status: 'committed' | 'open' | 'settled' | 'cancelled'
-  // Receivables only: joined-in dispatch context from the source challan (date, qty, customer POs).
-  dispatch?: { dispatchedAt: string | null; invoiceNo?: string | null; poNumbers: string[]; units: number; cartons: number; weightKg: number }
+  // Receivables only: joined-in dispatch context from the source challan (date, qty, customer POs), or for an invoice
+  // imported from the old sheet its invoice no., PO and dispatch date (dispatchDateAssumed ⇒ the invoice date).
+  dispatch?: { dispatchedAt: string | null; dispatchDateAssumed?: boolean; invoiceNo?: string | null; poNumbers: string[]; units: number; cartons: number; weightKg: number }
   // credit_note only: the bill the client's deduction landed on (spec D7).
   appliesTo?: { invoiceNo?: string | null; challanId?: string | null }
   note?: string

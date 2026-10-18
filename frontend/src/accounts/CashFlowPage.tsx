@@ -18,7 +18,7 @@ function dispatchRef(e: AccountEntryRow): string {
     if (d.weightKg) qty.push(`${num(d.weightKg)} kg`)
     else if (d.cartons) qty.push(`${num(d.cartons)} cartons`)
     const parts = [
-      d.dispatchedAt ? `Dispatched ${fmtDate(d.dispatchedAt)}` : null,
+      d.dispatchedAt ? `Dispatched ${fmtDate(d.dispatchedAt)}${d.dispatchDateAssumed ? ' (invoice date — no dispatch date recorded)' : ''}` : null,
       qty.length ? qty.join(', ') : null,
       d.poNumbers.length ? `PO ${d.poNumbers.join(', ')}` : null,
     ].filter(Boolean)

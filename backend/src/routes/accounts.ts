@@ -1,6 +1,7 @@
 import { Router, Response } from 'express'
 import AccountEntry from '../models/AccountEntry'
 import Challan from '../models/Challan'
+import ImportedInvoice from '../models/ImportedInvoice'
 import Organization from '../models/Organization'
 import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import { buildCashflow, type FlowEntry } from '../services/cashflow'
@@ -57,6 +58,19 @@ async function listEntries(orgId: string, type: 'receivable' | 'payable') {
 // quantity, and the customer PO numbers the shipment fulfilled) by joining back to its Challan. Done
 // at read time so existing ledger rows need no backfill; payables (material_po source) are untouched.
 async function attachDispatchContext(orgId: string, entries: any[]): Promise<void> {
+  // Invoices made outside MFlow (the old sheet): invoice no., PO and the dispatch date the sheet gives (else the invoice date).
+  const impIds = entries.filter(e => e.source?.kind === 'imported_invoice' && e.source?.id).map(e => e.source.id)
+  if (impIds.length) {
+    const imps = new Map(((await ImportedInvoice.find({ orgId, _id: { $in: impIds } }).select('invoiceNo poNumber dispatchDate dispatchDateSource').lean()) as any[]).map(i => [String(i._id), i]))
+    for (const e of entries) {
+      const i = e.source?.kind === 'imported_invoice' ? imps.get(String(e.source.id)) : null
+      if (i) e.dispatch = {
+        dispatchedAt: i.dispatchDate ? new Date(`${i.dispatchDate}T00:00:00+05:30`).toISOString() : null,
+        dispatchDateAssumed: i.dispatchDateSource !== 'sheet',   // no dispatch date in the sheet → the invoice date
+        invoiceNo: i.invoiceNo, poNumbers: i.poNumber ? [i.poNumber] : [], units: 0, cartons: 0, weightKg: 0,
+      }
+    }
+  }
   const ids = entries.filter(e => e.source?.kind === 'challan' && e.source?.id).map(e => e.source.id)
   if (ids.length === 0) return
   const challans = await Challan.find({ orgId, _id: { $in: ids } })

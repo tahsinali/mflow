@@ -22,11 +22,14 @@ interface Candidate { challanId: string; invoiceNo: string | null; dispatchedAt:
 interface Pin { grnReceiptId: string; fileHash: string; parsedInvoiceNos: string[]; candidates: Candidate[] }
 interface Row {
   rowId: string; date: string | null; dateSource: 'invoice' | 'grn' | 'dispatch'
-  invoiceNo: string | null; invoiceNoSource: 'dispatch' | 'grn' | 'credit_note'
+  invoiceNo: string | null; invoiceNoSource: 'dispatch' | 'grn' | 'credit_note' | 'sheet'
   poNumbers: string[]; clientGstin: string; clientName: string | null; customer: string; channel: string | null
   orderedValue: number | null; orderedPos: { poNumber: string; value: number }[]
   invoiceValue: number | null; grnValue: number | null; variance: number | null; grnUnits: number | null
   status: RowStatus; unpricedLines: number; amountMismatch: boolean
+  // importedInvoiceIds: invoices made outside MFlow (the old sheet). dispatchDate: MFlow's dispatch, else the sheet's
+  // dispatch date — or the invoice date when the sheet gave none (dispatchDateAssumed).
+  importedInvoiceIds: string[]; dispatchInMflow: boolean; dispatchDate: string | null; dispatchDateAssumed: boolean
   challanIds: string[]; invoiceIds: string[]; grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null }[]
   matchedByQty: boolean; pin: Pin | null
 }
@@ -104,6 +107,7 @@ export default function B2bBillingPage() {
   const [invQ, setInvQ] = useStickyState('billing.inv')
   const [openPin, setOpenPin] = useState<string | null>(null)
   const [openUpload, setOpenUpload] = useState<string | null>(null)
+  const [showImport, setShowImport] = useState(false)
 
   const range = useMemo(() => periodRange(period, customFrom, customTo), [period, customFrom, customTo])
 
@@ -231,6 +235,9 @@ export default function B2bBillingPage() {
   const exportCsv = () => downloadCsv(`b2b-billing-${csvStamp()}.csv`, toCsv(filtered, [
     { header: 'Invoice date', value: r => r.date ?? '' },
     { header: 'Dated by', value: r => r.dateSource },
+    { header: 'Dispatch date', value: r => r.dispatchDate ?? '' },
+    { header: 'Dispatch date assumed (invoice date)', value: r => r.dispatchDateAssumed ? 'yes' : '' },
+    { header: 'Invoice from', value: r => r.invoiceNoSource === 'sheet' ? 'invoice sheet' : r.challanIds.length ? 'MFlow' : '' },
     { header: 'Invoice no', value: r => r.invoiceNo ?? 'PENDING' },
     { header: 'PO no', value: r => r.poNumbers.join(' / ') },
     { header: 'Channel', value: r => channelLabel(r.channel) },
@@ -272,7 +279,11 @@ export default function B2bBillingPage() {
               <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)} className={ctl} aria-label="To date" />
             </span>
           )}
-          <span className="ml-auto"><CsvButton onClick={exportCsv} label="Export CSV" disabled={!filtered.length} /></span>
+          <span className="ml-auto flex items-center gap-2">
+            <button type="button" onClick={() => setShowImport(v => !v)} className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt"
+              title="Bring in invoices made in the old Google Sheet (before MFlow invoicing), so their GRNs and money owed line up">Import invoices</button>
+            <CsvButton onClick={exportCsv} label="Export CSV" disabled={!filtered.length} />
+          </span>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <label className="flex items-center gap-1 text-xs text-ink-faint">Channel
@@ -297,6 +308,8 @@ export default function B2bBillingPage() {
         </div>
         <SegmentedControl options={STATUS_FILTERS.map(g => ({ value: g.key, label: g.label }))} value={statusFilter} onChange={setStatusFilter} />
       </Card>
+
+      {showImport && <ImportInvoicesCard onDone={() => { setShowImport(false); load() }} onCancel={() => setShowImport(false)} />}
 
       {/* Totals — follow the filters */}
       <Card className="p-3 mb-3 text-sm">
@@ -357,6 +370,12 @@ export default function B2bBillingPage() {
                 <td className={`${td} whitespace-nowrap`} title={dateHint[r.dateSource]}>
                   {fmtDay(r.date)}
                   {r.dateSource !== 'invoice' && <span className="ml-1 text-[10px] text-ink-faint">{r.dateSource === 'grn' ? 'GRN date' : 'dispatch'}</span>}
+                  {r.dispatchDate && r.dateSource !== 'dispatch' && (
+                    <span className={`block text-[10px] ${r.dispatchDateAssumed ? 'text-warn' : 'text-ink-faint'}`}
+                      title={r.dispatchDateAssumed ? 'The invoice sheet has no dispatch date for this invoice, so this is the invoice date. Add a "Dispatch date" column to the sheet and re-import to correct it.' : 'Dispatch date'}>
+                      dispatched {fmtDay(r.dispatchDate)}{r.dispatchDateAssumed ? '?' : ''}
+                    </span>
+                  )}
                 </td>
                 <td className={`${td} whitespace-nowrap`}>
                   {r.invoiceNo
@@ -364,6 +383,7 @@ export default function B2bBillingPage() {
                     : <span className="text-ink-faint italic">pending</span>}
                   {r.invoiceNoSource === 'grn' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice number read off the client's GRN copy">from GRN</span>}
                   {r.invoiceNoSource === 'credit_note' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice number entered on the Credit Notes screen">from credit note</span>}
+                  {r.invoiceNoSource === 'sheet' && <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice made in the old Google Sheet, before MFlow invoicing — imported">from sheet</span>}
                   {seq && <span className="block text-[10px] text-ink-faint">{seq}</span>}
                 </td>
                 <td className={`${td} whitespace-nowrap`}>
@@ -396,6 +416,7 @@ export default function B2bBillingPage() {
                   {r.amountMismatch && <span className="ml-1.5 text-[10px] font-bold text-warn" title="A line's printed total doesn't match qty × rate + GST. The printed total is counted; check the GRN for a misread digit.">check</span>}
                   {r.unpricedLines > 0 && <span className="ml-1.5 text-[10px] font-bold text-warn" title="Lines with no rate on the GRN or the PO — counted as ₹0">{r.unpricedLines} unpriced</span>}
                   {r.pin && <button type="button" onClick={() => setOpenPin(p => p === r.rowId ? null : r.rowId)} className="ml-1.5 text-[11px] text-accent hover:underline">match dispatch</button>}
+                  {!r.dispatchInMflow && r.importedInvoiceIds.length > 0 && <span className="ml-1.5 text-[10px] text-ink-faint" title="The goods shipped (there is an invoice, and a GRN if received) but MFlow has no dispatch record for it">dispatch not in MFlow</span>}
                   {r.status === 'awaiting' && r.challanIds.length > 0 && (
                     <button type="button" onClick={() => setOpenUpload(p => p === r.rowId ? null : r.rowId)}
                       className="ml-1.5 text-[11px] font-semibold text-accent hover:underline" title="The client's GRN didn't arrive by email? Upload it here and it's attached to this invoice">Upload GRN</button>
@@ -673,5 +694,141 @@ function UploadGrnCard({ row, onDone, onCancel }: { row: Row; onDone: () => void
       )}
       {msg && <p className="text-xs text-bad">{msg}</p>}
     </div>
+  )
+}
+
+// Import invoices made in the old Google Sheet ("B2B Summary" tab, downloaded as .xlsx) — spec
+// 2026-10-18-imported-invoices-from-sheet.md. Preview first: every invoice from 1 Sep 2026, its client (from MFlow, or
+// suggested from the PO's shape), payment, dispatch date and issues. Changing a client or skipping re-runs the preview
+// with the same decisions commit will use, so what's shown is what gets written.
+interface ImportRow {
+  sheetRow: number; sheetInvoiceNo: string; invoiceNo: string; invoiceDate: string; dispatchDate: string; dispatchDateSource: 'sheet' | 'invoice_date'
+  poNumber: string | null; total: number; clientGstin: string | null; clientName: string | null; clientSource: 'mflow' | 'suggested' | 'chosen' | null
+  paid: boolean; outstanding: number; arStatus: 'open' | 'settled'
+  issues: { code: string; detail: string }[]; decision: 'import' | 'skip'
+  renames: { from: string; to: string; clientName: string | null }[]
+}
+interface ImportPlan {
+  rows: ImportRow[]; clients: { gstin: string; name: string }[]
+  summary: { parsed: number; beforeCutoff: number; notAnInvoice: number; inScope: number; toImport: number; toSkip: number; invoiced: number; outstanding: number; issues: Record<string, number> }
+}
+type ImportDecisions = Record<string, { skip?: boolean; clientGstin?: string }>
+const IMPORT_ERRORS: Record<string, string> = {
+  no_summary_tab: 'No tab with an "Invoice Number" header was found. Download the Google Sheet as Excel (.xlsx) and pick that file.',
+  sheet_unreadable: 'Could not read that file. Download the Google Sheet as Excel (.xlsx) and try again.',
+  bad_request: 'Pick an .xlsx file.',
+}
+
+function ImportInvoicesCard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const [data, setData] = useState<string | null>(null)
+  const [plan, setPlan] = useState<ImportPlan | null>(null)
+  const [decisions, setDecisions] = useState<ImportDecisions>({})
+  const [showAll, setShowAll] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [result, setResult] = useState<{ imported: number; updated: number; renamed: string[]; renameStale: string[]; receivablesOpen: number; receivablesSettled: number; receivablesKept: number } | null>(null)
+
+  const preview = async (d: string, dec: ImportDecisions) => {
+    setBusy(true); setMsg('')
+    try { setPlan(await apiPost<ImportPlan>('/billing/invoice-import/preview', { dataBase64: d, decisions: dec })) }
+    catch (e) { setMsg(IMPORT_ERRORS[errCode(e)] ?? 'Could not read the sheet.') }
+    finally { setBusy(false) }
+  }
+  const onFile = async (f: File | undefined) => {
+    if (!f) return
+    const d = await toBase64(f)
+    setData(d); setDecisions({}); setResult(null)
+    await preview(d, {})
+  }
+  const decide = (row: number, patch: { skip?: boolean; clientGstin?: string }) => {
+    const next = { ...decisions, [row]: { ...decisions[row], ...patch } }
+    setDecisions(next)
+    if (data) preview(data, next)
+  }
+  const commit = async () => {
+    if (!data || !plan) return
+    if (!window.confirm(`Import ${plan.summary.toImport} invoices into B2B Billing and receivables?${plan.rows.some(r => r.renames.length) ? ' MFlow invoices with a clashing number will be renamed as shown.' : ''}`)) return
+    setBusy(true); setMsg('')
+    try { setResult(await apiPost('/billing/invoice-import/commit', { dataBase64: data, decisions })) }
+    catch (e) { setMsg(IMPORT_ERRORS[errCode(e)] ?? 'The import failed. Nothing may have been written; try again.') }
+    finally { setBusy(false) }
+  }
+
+  const lakh = (n: number) => `₹${(n / 100000).toFixed(1)}L`
+  const rows = plan ? (showAll ? plan.rows : plan.rows.filter(r => r.issues.length || r.decision === 'skip')) : []
+  const renames = plan ? plan.rows.flatMap(r => r.renames) : []
+  return (
+    <Card className="p-3 mb-3 text-sm space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <b>Import invoices from the old sheet</b>
+        <span className="text-xs text-ink-faint">Download the Google Sheet as Excel (.xlsx). Invoices dated from 1 Sep 2026 are imported; older ones are ignored.</span>
+        <span className="ml-auto flex items-center gap-2">
+          <label className={`text-xs font-semibold border border-line rounded-lg px-2.5 py-1 ${busy ? 'opacity-40' : 'cursor-pointer hover:bg-surface-alt'}`}>
+            {busy ? 'Working…' : data ? 'Pick another file' : 'Choose .xlsx'}
+            <input type="file" className="hidden" disabled={busy} accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              onChange={e => { onFile(e.target.files?.[0]); e.target.value = '' }} />
+          </label>
+          <button type="button" onClick={onCancel} className="text-xs text-ink-faint hover:underline">Close</button>
+        </span>
+      </div>
+      {msg && <p className="text-xs text-bad">{msg}</p>}
+      {result ? (
+        <div className="text-xs space-y-1">
+          <p className="text-good font-semibold">Imported {result.imported} new, updated {result.updated}. Receivables: {result.receivablesOpen} open, {result.receivablesSettled} settled{result.receivablesKept ? `, ${result.receivablesKept} left as you settled them` : ''}.</p>
+          {result.renamed.length > 0 && <p>Renamed in MFlow: {result.renamed.join(', ')}</p>}
+          {result.renameStale.length > 0 && <p className="text-warn">Not renamed (changed since the preview): {result.renameStale.join(', ')}</p>}
+          <button type="button" onClick={onDone} className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt">Done</button>
+        </div>
+      ) : plan && (
+        <>
+          <p className="text-xs text-ink-soft tabular-nums">
+            <b className="text-ink">{plan.summary.inScope}</b> invoices from 1 Sep 2026 ({plan.summary.beforeCutoff} older ignored{plan.summary.notAnInvoice ? `, ${plan.summary.notAnInvoice} rows that aren't invoices` : ''}).
+            {' '}Import <b className="text-ink">{plan.summary.toImport}</b> · {lakh(plan.summary.invoiced)} invoiced · {lakh(plan.summary.outstanding)} still owed
+            {plan.summary.toSkip ? <> · skip <b className="text-ink">{plan.summary.toSkip}</b></> : null}
+          </p>
+          {renames.length > 0 && (
+            <p className="text-xs text-warn">Number clash: MFlow's {renames.map(r => `${r.from} (${r.clientName ?? 'client'}) becomes ${r.to}`).join('; ')}. The sheet's invoice gets its own suffix, so each is a separate row.</p>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead><tr className="text-left text-[10.5px] uppercase tracking-wide text-ink-faint">
+                <th className="px-2 py-1">Import</th><th className="px-2 py-1">Invoice</th><th className="px-2 py-1">Invoice date</th><th className="px-2 py-1">Dispatched</th>
+                <th className="px-2 py-1">PO</th><th className="px-2 py-1 text-right">₹</th><th className="px-2 py-1">Client</th><th className="px-2 py-1">Payment</th><th className="px-2 py-1">Check</th>
+              </tr></thead>
+              <tbody>
+                {rows.map(r => (
+                  <tr key={r.sheetRow} className={`border-t border-line ${r.decision === 'skip' ? 'opacity-60' : ''}`}>
+                    <td className="px-2 py-1"><input type="checkbox" checked={r.decision === 'import'} disabled={busy || !r.clientGstin} onChange={e => decide(r.sheetRow, { skip: !e.target.checked })} /></td>
+                    <td className="px-2 py-1 whitespace-nowrap font-medium">{r.invoiceNo}{r.invoiceNo !== r.sheetInvoiceNo && <span className="text-ink-faint font-normal"> (sheet: {r.sheetInvoiceNo})</span>}</td>
+                    <td className="px-2 py-1 whitespace-nowrap">{fmtDay(r.invoiceDate)}</td>
+                    <td className={`px-2 py-1 whitespace-nowrap ${r.dispatchDateSource === 'sheet' ? '' : 'text-warn'}`} title={r.dispatchDateSource === 'sheet' ? 'From the sheet' : 'No dispatch date in the sheet — using the invoice date'}>
+                      {fmtDay(r.dispatchDate)}{r.dispatchDateSource === 'sheet' ? '' : '?'}
+                    </td>
+                    <td className="px-2 py-1 whitespace-nowrap">{r.poNumber ?? '—'}</td>
+                    <td className="px-2 py-1 text-right tabular-nums">{inr(r.total)}</td>
+                    <td className="px-2 py-1">
+                      <select value={r.clientGstin ?? ''} disabled={busy} onChange={e => decide(r.sheetRow, { clientGstin: e.target.value, skip: false })}
+                        className={`border rounded px-1 py-0.5 bg-surface max-w-[11rem] ${r.clientSource === 'mflow' || r.clientSource === 'chosen' ? 'border-line' : 'border-warn'}`}>
+                        {!r.clientGstin && <option value="">pick client…</option>}
+                        {plan.clients.map(c => <option key={c.gstin} value={c.gstin}>{c.name}</option>)}
+                      </select>
+                      {r.clientSource === 'suggested' && <span className="ml-1 text-[10px] text-warn">suggested</span>}
+                    </td>
+                    <td className="px-2 py-1 whitespace-nowrap">{!r.paid ? <span className="text-warn">unpaid {inr(r.outstanding)}</span> : r.arStatus === 'settled' ? 'paid' : <span className="text-warn">owes {inr(r.outstanding)}</span>}</td>
+                    <td className="px-2 py-1 text-ink-soft">{r.issues.map(i => <span key={i.code} className="block">{i.detail}</span>)}</td>
+                  </tr>
+                ))}
+                {!rows.length && <tr><td colSpan={9} className="px-2 py-3 text-ink-faint">Nothing to check — every invoice matched a client in MFlow.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center gap-3">
+            <button type="button" onClick={commit} disabled={busy || !plan.summary.toImport}
+              className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt disabled:opacity-40">Import {plan.summary.toImport} invoices</button>
+            <button type="button" onClick={() => setShowAll(v => !v)} className="text-xs text-accent hover:underline">{showAll ? 'Show only rows to check' : `Show all ${plan.rows.length} rows`}</button>
+          </div>
+        </>
+      )}
+    </Card>
   )
 }
