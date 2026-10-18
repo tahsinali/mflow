@@ -51,7 +51,8 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   }
   if (!cur) return <div className="rounded-2xl border border-line bg-surface p-3.5 text-sm text-ink-faint">Loading…</div>
   const famOf = new Map([...cur.products, ...(last?.products ?? [])].map(p => [p.ourSku, p.familyId ?? '']))
-  for (const d of [cur, last]) for (const r of d?.runs ?? []) for (const i of r.items) if (!famOf.get(i.ourSku)) famOf.set(i.ourSku, familyOf(i.ourSku) ?? '')
+  // An order line carries its product's family (server); older answers fall back to this week's plan.
+  for (const d of [cur, last]) for (const r of d?.runs ?? []) for (const i of r.items) if (!famOf.get(i.ourSku)) famOf.set(i.ourSku, i.familyId ?? familyOf(i.ourSku) ?? '')
   const name = new Map(families.map(f => [f.id, f.name]))
   const sum = (u: Map<string, number>, fam: string) => {
     let packs = 0, kg = 0, sized = true
@@ -68,8 +69,8 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   const rows = [...families.map(f => f.id), ''].map(id => ({ id, label: id ? name.get(id)! : 'No category', now: sum(curU, id), was: sum(lastU, id) }))
     .filter(r => r.now.packs || r.was.packs)
   const total = rows.reduce((a, r) => ({ now: a.now + r.now.packs, was: a.was + r.was.packs, nowKg: a.nowKg + r.now.kg, wasKg: a.wasKg + r.was.kg }), { now: 0, was: 0, nowKg: 0, wasKg: 0 })
-  // A week not over yet is till date: daily-PO channels (NOICE: a batch a day, due 3 days on) have not sent the rest
-  // of the week's orders, so its numbers will still grow (Tahsin 2026-10-18).
+  // A week not over yet is till date: orders due on its remaining days may still come in (Tahsin 2026-10-18). By due
+  // date, a channel that orders a few days ahead (NOICE: due 3 days after it arrives) is usually already complete.
   const end = addDays(start, 6)
   const tillDate = cur.today >= start && cur.today < end
   const n = (x: number) => Math.round(x).toLocaleString('en-IN')
@@ -101,8 +102,9 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
       </p>
       {tillDate && (
         <p className="mt-1.5 rounded-lg bg-warn-soft px-2.5 py-1.5 text-xs text-ink">
-          <b>This week is till date ({fmtDayMonth(cur.today)})</b> — not a full week yet. Channels that order daily, like NOICE, have
-          not sent the rest of this week's orders, so their numbers will still grow; last week's are complete.
+          <b>This week is till date ({fmtDayMonth(cur.today)})</b> — orders due on its remaining days ({fmtDayMonth(addDays(cur.today, 1))} – {fmtDayMonth(end)})
+          can still come in, so this week may still grow; last week's is complete. Counted by due date: NOICE orders arrive 3 days before they are
+          due, so NOICE's for this week are already in.
         </p>
       )}
       {!last ? <p className="mt-2 text-sm text-ink-faint">Loading last week…</p> : (

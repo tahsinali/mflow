@@ -574,7 +574,6 @@ export default function TaskPlannerPage() {
           <p className="text-xs leading-relaxed text-ink-faint">{TAB_SAYS[tab]}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link to="/task-planner/rhythm" className={btn}>Rhythm &amp; setup</Link>
           {/* In the order the week runs (Tahsin 2026-10-18): incoming demand, plan (two views of one plan), act, track —
               each its own pill, like Rhythm & setup. */}
           <nav aria-label="Views" className="inline-flex flex-wrap items-center gap-2">
@@ -591,6 +590,8 @@ export default function TaskPlannerPage() {
               </span>
             ))}
           </nav>
+          {/* Set-up last: the standing pattern behind the plan, not a step of the week (Tahsin 2026-10-18). */}
+          <Link to="/task-planner/rhythm" className={btn}>Rhythm &amp; setup</Link>
         </div>
       </header>
       {err && <p role="alert" className="text-xs text-bad">{err}</p>}
