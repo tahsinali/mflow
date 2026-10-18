@@ -589,7 +589,7 @@ export default function TaskPlannerPage() {
       )}
 
       {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onAddWork={addWork} onAddTask={addTask}
-        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d) => void pasteLine(l, p, d)} />}
+        onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d) => void pasteLine(l, p, d)} onStart={s => void load(s)} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
       {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} />}
 

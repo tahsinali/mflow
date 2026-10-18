@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { STEP_LABEL, STEPS, type Cell, type PlannerResponse, type PlanTask, type Step } from './types'
-import { fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
+import { addDays, fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
 import { fmtHours, personName } from './view'
 import { btn, btnPrimary, withPack } from './ui'
 import { usePersisted } from './persist'
@@ -18,7 +18,7 @@ export type Line =
   | { kind: 'work'; key: string; ourSku: string; step: Step; date: string; label: string; planned: number; done: number | null; people: string[]; hours: number }
   | { kind: 'routine' | 'order'; key: string; id: string; date: string; label: string; done: boolean; people: string[]; hours: number }
 
-export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask, onGiveTo, onPaste }: {
+export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask, onGiveTo, onPaste, onStart }: {
   data: PlannerResponse
   onDone: (entries: DoneEntry[]) => Promise<void>
   onTaskDone: (id: string, done: boolean) => Promise<void>
@@ -29,6 +29,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
   onOpenTask: (date: string, task: PlanTask) => void
   onGiveTo: (line: { key: string } | { taskId: string }, person: string) => void
   onPaste: (line: Line, person: string, date: string) => void
+  onStart: (start: string) => void   // the same 7-day window as the plan grid (one window, both tabs)
 }) {
   const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
   const who = (u: string) => personName(u, names)
@@ -159,7 +160,15 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
             <button type="button" className="font-bold hover:underline" title="Stop pasting: clears what you copied (Esc does the same)" onClick={() => setClip(null)}>Done</button>
           </div>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Same window as the plan grid: moving it here moves it there too (Tahsin 2026-10-18). */}
+          <div className="flex items-center gap-1" aria-label="Dates shown">
+            <button type="button" className={btn} aria-label="Previous 7 days" title="Show the 7 days before" onClick={() => onStart(addDays(data.start, -7))}>‹</button>
+            <input type="date" className="h-9 rounded-xl border border-line bg-surface-solid px-2 text-sm text-ink" aria-label="Start date" title="First day shown"
+              value={data.start} onChange={e => e.target.value && onStart(e.target.value)} />
+            <span className="px-1 font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
+            <button type="button" className={btn} aria-label="Next 7 days" title="Show the next 7 days" onClick={() => onStart(addDays(data.start, 7))}>›</button>
+          </div>
           <input type="search" aria-label="Find a person" placeholder="Find a person…" value={search}
             onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setSearch('') }}
             className="h-9 w-48 rounded-xl border border-line bg-surface-solid px-3 text-sm text-ink" />
