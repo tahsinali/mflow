@@ -182,7 +182,7 @@ export default function MonthGridPage() {
         <table className="min-w-max text-xs">
           <thead>
             <tr className="border-b border-line-soft">
-              <th className="sticky left-0 z-10 bg-surface px-3 py-2 text-left font-medium text-ink-soft">Worker</th>
+              <th className="sticky left-0 z-10 bg-surface-solid px-3 py-2 text-left font-medium text-ink-soft">Worker</th>
               {grid?.dates.map(d => (
                 <th key={d} className="px-1 py-2 font-normal text-ink-faint">
                   <button onClick={() => setBulk({ date: d })} className="hover:text-ink"
@@ -198,7 +198,7 @@ export default function MonthGridPage() {
               const byDate = new Map(row.cells.map(c => [c.date, c]))
               return (
                 <tr key={row.userId} className="border-b border-line-soft">
-                  <td className="sticky left-0 z-10 bg-surface px-3 py-1.5 whitespace-nowrap">
+                  <td className="sticky left-0 z-10 bg-surface-solid px-3 py-1.5 whitespace-nowrap">
                     <button onClick={() => setBulk({ userId: row.userId })} className="font-medium text-ink hover:underline">
                       {row.userName}
                     </button>

@@ -631,7 +631,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder={`Search ${noun}s to add…`}
             className="w-full border border-line rounded-lg px-3 py-2 text-sm" />
           {searchMatches.length > 0 && (
-            <div className="absolute z-10 left-0 right-0 mt-1 bg-surface border border-line rounded-lg shadow-lg max-h-60 overflow-auto">
+            <div className="absolute z-10 left-0 right-0 mt-1 bg-surface-solid border border-line rounded-lg shadow-lg max-h-60 overflow-auto">
               {searchMatches.map(it => {
                 const sug = toOrder(it)
                 return (

@@ -102,7 +102,7 @@ export default function DateRangePicker({ from, to, onChange, max, label = 'Pick
       </button>
 
       {open && (
-        <div className="absolute z-40 mt-1 w-[17rem] rounded-2xl border border-line bg-surface shadow-lg p-3">
+        <div className="absolute z-40 mt-1 w-[17rem] rounded-2xl border border-line bg-surface-solid shadow-lg p-3">
           <div className="flex items-center justify-between mb-2">
             <button type="button" onClick={() => setCursor(new Date(year, month - 1, 1))}
               className="px-2 py-0.5 text-ink-faint hover:text-ink rounded" aria-label="Previous month">‹</button>

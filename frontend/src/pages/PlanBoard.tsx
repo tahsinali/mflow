@@ -389,7 +389,7 @@ export default function PlanBoard() {
       )}
 
       {/* action bar */}
-      <div className="fixed bottom-0 inset-x-0 bg-surface border-t border-line p-3">
+      <div className="fixed bottom-0 inset-x-0 bg-surface-solid border-t border-line p-3">
         <div className="max-w-4xl mx-auto flex items-center gap-3">
           <button onClick={() => setShowShare(s => !s)} className="border border-line text-ink-soft rounded px-3 py-2 text-sm font-semibold">Share to miller</button>
           <div className="flex-1" />

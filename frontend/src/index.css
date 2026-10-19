@@ -119,3 +119,10 @@ body {
   background: var(--color-canvas);
   color: var(--color-ink);
 }
+
+/* Native <select> option lists inherit the select's background on some platforms; selects sit on the
+   glass `surface`, which would make the open list see-through. Pin options to the opaque surface. */
+select option {
+  background-color: var(--color-surface-solid);
+  color: var(--color-ink);
+}

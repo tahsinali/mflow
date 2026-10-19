@@ -46,7 +46,7 @@ export function MaterialCombobox({ items, value, onChange, placeholder = 'Search
         className={inputClassName ?? 'w-full border border-line rounded-lg px-3 py-2 text-sm text-ink bg-surface'}
       />
       {open && (
-        <ul className="absolute z-10 mt-1 w-full max-h-60 overflow-auto bg-surface border border-line rounded-lg shadow-lg text-sm">
+        <ul className="absolute z-10 mt-1 w-full max-h-60 overflow-auto bg-surface-solid border border-line rounded-lg shadow-lg text-sm">
           {filtered.length === 0 && (
             <li className="px-3 py-2 text-ink-faint">No matches</li>
           )}

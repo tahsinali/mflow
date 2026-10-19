@@ -148,7 +148,7 @@ export default function WorkHistoryPage() {
           )}
         </div>
         {userOpen && filteredUsers.length > 0 && (
-          <div className="absolute z-10 mt-1 w-full max-h-64 overflow-y-auto bg-surface border border-line rounded-lg shadow-lg">
+          <div className="absolute z-10 mt-1 w-full max-h-64 overflow-y-auto bg-surface-solid border border-line rounded-lg shadow-lg">
             {filteredUsers.map(u => (
               <button
                 key={u.uid}
