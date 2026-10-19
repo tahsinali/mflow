@@ -87,6 +87,9 @@ const DAY = 24 * 3600 * 1000
 const invoiceValueOf = (lines: any[], mode: 'intra' | 'inter') =>
   r2((lines ?? []).reduce((s, l) => s + lineValue(Number(l.dispatchedUnits) || 0, Number(l.unitSellPrice) || 0, Number(l.gstRate) || 0, mode), 0))
 
+// A GRN line's ₹, or null when unpriced. A line received as 0 units is worth ₹0 whatever its rate — Hyperpure's
+// Excel GRN lists every PO SKU and leaves the rate blank on the ones not delivered, which aren't 'unpriced'.
+const valueOf = (l: any): number | null => l.value ?? (!(Number(l.qty) > 0) ? 0 : null)
 interface GLine { docId: string; clientSku: string; qty: number; value: number | null; amountMismatch: boolean; date: string; dateSource: 'invoice' | 'grn' | 'dispatch' }
 interface Group { key: string; gstin: string; invoiceKey: string | null; invoiceNo: string | null; lines: GLine[]; docs: Map<string, any> }
 
@@ -218,7 +221,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       if (!date) return   // surfaced by the undated query below
       const key = `${d.clientGstin}|${l.invoiceKey ?? `grn:${d.fileHash}`}`
       const g: Group = groups.get(key) ?? { key, gstin: d.clientGstin, invoiceKey: l.invoiceKey ?? null, invoiceNo: l.invoiceNo ?? null, lines: [], docs: new Map() }
-      g.lines.push({ docId: String(d._id), clientSku: l.clientSku, qty: Number(l.qty) || 0, value: l.value ?? null, amountMismatch: !!l.amountMismatch, date, dateSource: l.invoiceDate ? 'invoice' : d.grnDate ? 'grn' : 'dispatch' })
+      g.lines.push({ docId: String(d._id), clientSku: l.clientSku, qty: Number(l.qty) || 0, value: valueOf(l), amountMismatch: !!l.amountMismatch, date, dateSource: l.invoiceDate ? 'invoice' : d.grnDate ? 'grn' : 'dispatch' })
       g.docs.set(String(d._id), d)
       groups.set(key, g)
     })
@@ -432,7 +435,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     undated.push({
       grnDocId: String(d._id), lineIdx: i, fileUrl: d.fileUrl ?? null, grnNumber: d.grnNumber ?? null, uploadedAt: iso(d.uploadedAt)!,
       clientGstin: d.clientGstin, customer: customerOf(d.clientGstin, d.clientName), channel: channelOf(d.clientGstin),
-      invoiceNo: l.invoiceNo ?? null, clientSku: l.clientSku, qty: Number(l.qty) || 0, value: l.value ?? null,
+      invoiceNo: l.invoiceNo ?? null, clientSku: l.clientSku, qty: Number(l.qty) || 0, value: valueOf(l),
     })
   })
   const shownUndated = undatedDocs.filter(d => !pinnedUndated.has(d.fileHash))

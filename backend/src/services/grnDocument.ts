@@ -37,7 +37,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 // Pure: parsed lines → stored billing lines, GST-inclusive. The value is the GRN's own printed line total when it
 // has one (the GRN is the source of truth, to the paisa), else qty × ex-GST rate × (1 + GST%). When both exist and
 // disagree by more than ₹1 the line is marked — the GRN is computer-generated, so a gap means WE misread a digit —
-// and still counts. No total, no rate on the GRN and none on the PO ⇒ stored unpriced (value null).
+// and still counts. No total, no rate on the GRN and none on the PO ⇒ stored unpriced (value null) — unless 0 units were received (₹0).
 export function buildDocLines(lines: ParsedGrnLine[], poPrices: Map<string, PoPrice> = new Map()) {
   return lines.map(l => {
     let unitRate = l.unitRate ?? null, gstRate = l.gstRate ?? null
@@ -48,7 +48,8 @@ export function buildDocLines(lines: ParsedGrnLine[], poPrices: Map<string, PoPr
       if (p) { unitRate = p.unitPrice; gstRate = gstRate ?? p.gstRate; priceSource = 'po' }
     }
     const computed = unitRate != null ? lineValue(Number(l.receivedQty) || 0, unitRate, gstRate ?? 0, 'inter') : null
-    const value = lineAmount ?? computed
+    // Nothing received ⇒ ₹0, priced or not (a 0-unit line is never 'unpriced').
+    const value = lineAmount ?? computed ?? (!(Number(l.receivedQty) > 0) ? 0 : null)
     return {
       clientSku: l.clientSku,
       invoiceNo: l.invoiceNo ?? null, invoiceKey: normInvoiceNo(l.invoiceNo) || null, invoiceDate: l.invoiceDate ?? null,

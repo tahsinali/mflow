@@ -99,7 +99,10 @@ describe('GET /api/billing/register (GRN is the source of truth)', () => {
     await doc(o, 'h1', { poNumber: '13579', lines: [
       { ...line('MS/7', '10/09/2026', 2), lineAmount: 999 },                          // 999 printed vs 210 computed
       { clientSku: 'S2', receivedQty: 1, invoiceNo: 'MS/7', invoiceDate: '10/09/2026' }, // no rate anywhere
+      { clientSku: 'S3', receivedQty: 0, invoiceNo: 'MS/7', invoiceDate: '10/09/2026' }, // not delivered: ₹0, not unpriced
     ] })
+    // A GRN filed before 0-unit lines were stored as ₹0 holds null there — still not 'unpriced'.
+    await GrnDocument.updateOne({ orgId: o, 'lines.clientSku': 'S3' }, { $set: { 'lines.$.value': null } })
     const r = (await as(pm(o)).get(`/api/billing/register?${RANGE}`)).body.rows[0]
     // The printed total is the GRN's own figure, so it is the value; the disagreement is only marked.
     expect(r).toMatchObject({ invoiceNo: 'MS/7', status: 'no_dispatch', grnValue: 999, amountMismatch: true, unpricedLines: 1 })

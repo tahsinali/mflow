@@ -17,6 +17,8 @@ test('buildDocLines: printed total wins; computed only checks it; PO price only 
   expect(c).toMatchObject({ value: 999, amountMismatch: true })
   expect(d).toMatchObject({ value: 31.5, unitRate: 10, priceSource: 'po' })
   expect(buildDocLines([{ clientSku: 'E', receivedQty: 1 }])[0]).toMatchObject({ value: null, priceSource: null })
+  // Not received (Hyperpure's Excel lists every PO SKU, rate blank on the undelivered ones) ⇒ ₹0, not unpriced.
+  expect(buildDocLines([{ clientSku: 'F', receivedQty: 0 }])[0]).toMatchObject({ value: 0, priceSource: null })
 })
 
 test('normGstin: uppercases and validates shape', () => {
