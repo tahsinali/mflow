@@ -155,6 +155,18 @@ describe('POST /api/billing/invoice-import', () => {
     expect(rows.find(r => r.invoiceNo === 'MS001253')).toMatchObject({ grnValue: 2100, poNumbers: ['BLRPO7'] })
   })
 
+  test('a delivery recorded in MFlow as a dispatch under the sheet number AND imported: the row is worth the sheet invoice, not both', async () => {
+    const o = await setup()
+    await challan(o, FC, 'PO-179966-FRHHYDMDL01', 'MS1154', '2026-10-01T10:00:00+05:30')   // 10 × ₹100 + 5% = ₹1,050
+    await as(pm(o)).post('/api/billing/invoice-import/commit').send({ dataBase64: await sheet([['MS1154', '01-10-2026', 'PO-179966', 1050]]) })
+    await grn(o, FC, 'v1', 'MS1154', 1050, '01/10/2026')
+    const rows = (await as(pm(o)).get(`/api/billing/register?${OCT}`)).body.rows.filter((r: any) => r.invoiceNo === 'MS1154')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ invoiceValue: 1050, grnValue: 1050, variance: 0, status: 'received' })
+    expect(rows[0].challanIds).toHaveLength(1)
+    expect(rows[0].importedInvoiceIds).toHaveLength(1)
+  })
+
   test('a "Dispatch date" column in the sheet is used as the dispatch date', async () => {
     const o = await setup()
     await challan(o, FC, 'PO-185818-FRHBLRKKH01', 'MS0999', '2026-08-01T10:00:00+05:30')

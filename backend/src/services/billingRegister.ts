@@ -319,22 +319,28 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
 
     const gstin = comp.groups[0]?.gstin ?? chs[0]?.clientGstin ?? imps[0].clientGstin
     const groupDocs = [...new Map(comp.groups.flatMap(g => [...g.docs])).values()]
-    const invoiceValue = chs.length || imps.length
-      ? r2(chs.reduce((s, c) => s + invoiceValueOf(c.lines, c.gstMode ?? 'inter'), 0) + imps.reduce((s, i) => s + (Number(i.total) || 0), 0))
+    // A sheet/PDF invoice on the row IS the bill for the delivery a dispatch here recorded (deliveries billed from the
+    // sheet were also entered in MFlow as dispatches, under the sheet's number or as a GRN-recognised dispatch) — so
+    // its total is the invoice value, never added to the dispatch's. A Firstclub PO recorded as one big dispatch but
+    // billed as several sheet invoices would otherwise show the whole PO on each. (MFlow-issued invoices never join an
+    // imported one: the import skips numbers MFlow issued.)
+    const invoiceValue = imps.length ? r2(imps.reduce((s, i) => s + (Number(i.total) || 0), 0))
+      : chs.length ? r2(chs.reduce((s, c) => s + invoiceValueOf(c.lines, c.gstMode ?? 'inter'), 0))
       : null
     const grnValue = gLines.length ? r2(gLines.reduce((s, l) => s + (l.value ?? 0), 0)) : null
 
     let status: RowStatus
-    if (gLines.length && chs.length) {
+    if (gLines.length && imps.length) {
+      // A sheet invoice has no item lines: compare the money (±₹1). It wins over a dispatch on the same row — it is the
+      // bill; that dispatch may be a whole PO the sheet billed as several invoices.
+      const d = r2((grnValue ?? 0) - (invoiceValue ?? 0))
+      status = Math.abs(d) <= 1 ? 'received' : d < 0 ? 'short' : 'excess'
+    } else if (gLines.length && chs.length) {
       const diff = new Map<string, number>()
       for (const c of chs) for (const l of c.lines ?? []) diff.set(l.clientSku, (diff.get(l.clientSku) ?? 0) - (Number(l.dispatchedUnits) || 0))
       for (const l of gLines) diff.set(l.clientSku, (diff.get(l.clientSku) ?? 0) + l.qty)
       const ds = [...diff.values()]
       status = ds.some(d => d < 0) ? 'short' : ds.some(d => d > 0) ? 'excess' : 'received'
-    } else if (gLines.length && imps.length) {
-      // A sheet invoice has no item lines: compare the money (±₹1).
-      const d = r2((grnValue ?? 0) - (invoiceValue ?? 0))
-      status = Math.abs(d) <= 1 ? 'received' : d < 0 ? 'short' : 'excess'
     } else if (chs.length || imps.length) {
       status = 'awaiting'
     } else {
