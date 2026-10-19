@@ -240,6 +240,14 @@ export default function ProductConfigPage() {
     cfg.productType !== 'blend' &&
     ((cfg.milledRecipe && cfg.milledRecipe.length > 0) || (!!cfg.rawMaterialId && grainMatIds.has(cfg.rawMaterialId))),
   )
+  // Grain rows pick a milled FLOUR by product key, which often differs from the grain's name (sattu is
+  // milled from Roasted Chana), so each option also names the raw grain behind it.
+  const matName = (id: string) => rawMaterials.find(m => m._id === id)?.name ?? '?'
+  const flourLabel = (cfg: Cfg) => {
+    const ids = cfg.milledRecipe?.length ? cfg.milledRecipe.map(r => r.rawMaterialId) : cfg.rawMaterialId ? [cfg.rawMaterialId] : []
+    if (!ids.length) return cfg.productKey
+    return `${cfg.productKey} (${matName(ids[0])}${ids.length > 1 ? ` + ${ids.length - 1} more` : ''})`
+  }
 
   return (
     <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-md mx-auto">
@@ -395,8 +403,8 @@ export default function ProductConfigPage() {
                         >
                           <option value="">Select…</option>
                           {row.kind === 'grain'
-                            ? milledFlourOptions.map(cfg => (
-                                <option key={cfg._id} value={cfg.productKey}>{cfg.productKey}</option>
+                            ? milledFlourOptions.filter(cfg => cfg.productKey !== c.productKey).map(cfg => (
+                                <option key={cfg._id} value={cfg.productKey}>{flourLabel(cfg)}</option>
                               ))
                             : row.kind === 'repack'
                               ? rawMaterials
