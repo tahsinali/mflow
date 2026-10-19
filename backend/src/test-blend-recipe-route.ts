@@ -44,6 +44,18 @@ test('blend-recipe route sets productType+blendRecipe; validates fractions and r
   })
   assert.equal(badVar.status, 400)
 
+  // grain refs are milled flour productKeys, which can differ from the raw grain's varietyKey
+  const chana = await RawMaterial.create({ orgId: ORG, name: 'Roasted Chana', varietyKey: 'roasted-chana', category: 'grain', createdBy: 'qa' })
+  await ProductConfig.create({ orgId: ORG, productKey: 'sattu', rawMaterialId: chana._id, updatedBy: 'qa' })
+  const grainOk = await mgr().post('/api/product-config/pancake/blend-recipe').send({
+    blendRecipe: [{ kind: 'grain', ref: 'sattu', fraction: 0.9 }, { kind: 'additive', ref: String(sugar._id), fraction: 0.1 }],
+  })
+  assert.equal(grainOk.status, 200)
+  for (const ref of ['roasted-chana', 'pancake']) { // a bare grain key; the product itself
+    const r = await mgr().post('/api/product-config/pancake/blend-recipe').send({ blendRecipe: [{ kind: 'grain', ref, fraction: 1.0 }] })
+    assert.equal(r.status, 400, ref)
+  }
+
   // non-manager forbidden
   const forbidden = await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).post('/api/product-config/pancake/blend-recipe').send({
     blendRecipe: [{ kind: 'intermediate', ref: 'wheat_sharbati', fraction: 1.0 }],

@@ -266,11 +266,14 @@ router.post('/:productKey/blend-recipe', requireAuth, async (req, res) => {
   const sum = recipe.reduce((acc, r) => acc + r.fraction, 0)
   if (Math.abs(sum - 1) > 0.01) return res.status(400).json({ error: 'invalid_value' })
 
-  // Validate refs: grain → existing grain-category RawMaterial varietyKey (milled to order, keyed by
-  // variety); intermediate → existing productKey (draw its flour pool); additive → existing RawMaterial _id.
+  // Validate refs: grain → a milled (non-blend) ProductConfig's productKey, never this product itself — it
+  // is milled to order (provisionMilling spawns grainVariety=ref) and drawn from the flour pool keyed by
+  // productKey, so a raw-grain varietyKey would not resolve (sattu is milled from 'roasted-chana');
+  // intermediate → existing productKey (draw its flour pool); additive → existing RawMaterial _id.
   for (const c of recipe) {
     if (c.kind === 'grain') {
-      const exists = await RawMaterial.exists({ orgId: res.locals.orgId, varietyKey: c.ref, category: 'grain' })
+      const exists = c.ref !== req.params.productKey
+        && await ProductConfig.exists({ orgId: res.locals.orgId, productKey: c.ref, productType: { $ne: 'blend' } })
       if (!exists) return res.status(400).json({ error: 'invalid_value', field: c.ref })
     } else if (c.kind === 'intermediate') {
       const exists = await ProductConfig.exists({ orgId: res.locals.orgId, productKey: c.ref })
