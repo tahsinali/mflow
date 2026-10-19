@@ -10,6 +10,7 @@ import BankStatement from '../models/BankStatement'
 import CounterpartyMapping from '../models/CounterpartyMapping'
 import BankStatementParseCache from '../models/BankStatementParseCache'
 import Organization from '../models/Organization'
+import { isOrgStorageFileUrl } from '../services/photos'
 
 const router = Router()
 const cpKey = (s: string | null | undefined) => String(s ?? '').trim().toLowerCase()
@@ -22,7 +23,7 @@ router.post('/resolve', requireAuth, async (req, res) => {
   const mediaType = req.body?.mediaType === 'application/pdf' ? 'application/pdf' : 'text/csv'
   const fileUrl = typeof req.body?.fileUrl === 'string' ? req.body.fileUrl : null
   if (!dataBase64) return res.status(400).json({ error: 'no_file' })
-  if (fileUrl && !fileUrl.includes(`/bank-statements%2F${orgId}%2F`) && !fileUrl.includes(`/bank-statements/${orgId}/`)) {
+  if (fileUrl && !isOrgStorageFileUrl(fileUrl, 'bank-statements', orgId)) {
     return res.status(400).json({ error: 'bad_file_url' })
   }
   const fileHash = pdfHash(dataBase64)

@@ -17,6 +17,8 @@ import FillRing from '../ui/FillRing'
 // GST-inclusive, no charts by design. plant_manager only (routes/billing.ts).
 // Specs: docs/superpowers/specs/2026-10-08-b2b-billing-grn-source-of-truth.md, 2026-10-18-b2b-billing-upload-grn-flat-rows.md
 
+// Stored file links are only ever opened when they are https — a stored javascript:/data: URL never becomes a live href.
+const httpsOnly = (u: string | null | undefined) => (u && /^https:\/\//i.test(u) ? u : undefined)
 type RowStatus = 'received' | 'short' | 'excess' | 'awaiting' | 'no_dispatch' | 'no_po'
 interface Candidate { challanId: string; invoiceNo: string | null; dispatchedAt: string | null; invoiceValue: number }
 interface Pin { grnReceiptId: string; fileHash: string; parsedInvoiceNos: string[]; candidates: Candidate[] }
@@ -404,7 +406,7 @@ export default function B2bBillingPage() {
                     ? <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice made outside MFlow — imported from its PDF">from PDF</span>
                     : <span className="ml-1.5 text-[10px] font-bold uppercase text-accent" title="Invoice made in the old Google Sheet, before MFlow invoicing — imported">from sheet</span>)}
                   {r.importedInvoices.filter(i => i.fileUrl).map(i => (
-                    <a key={i.id} href={i.fileUrl!} target="_blank" rel="noreferrer" className="ml-1.5 text-[10px] text-accent hover:underline" title={`Open the PDF of ${i.invoiceNo}`}>PDF</a>
+                    <a key={i.id} href={httpsOnly(i.fileUrl)} target="_blank" rel="noreferrer" className="ml-1.5 text-[10px] text-accent hover:underline" title={`Open the PDF of ${i.invoiceNo}`}>PDF</a>
                   ))}
                   {seq && <span className="block text-[10px] text-ink-faint">{seq}</span>}
                 </td>
@@ -427,7 +429,7 @@ export default function B2bBillingPage() {
                 <td className={`${tdNum} font-semibold`}>
                   {inr(r.grnValue)}
                   {r.grnDocs.filter(g => g.fileUrl).map(g => (
-                    <a key={g.id} href={g.fileUrl!} target="_blank" rel="noreferrer" className="block text-[10px] font-normal text-accent hover:underline">{g.grnNumber ?? 'GRN'}</a>
+                    <a key={g.id} href={httpsOnly(g.fileUrl)} target="_blank" rel="noreferrer" className="block text-[10px] font-normal text-accent hover:underline">{g.grnNumber ?? 'GRN'}</a>
                   ))}
                 </td>
                 <td className={`${tdNum} ${r.variance ? 'text-bad' : ''}`}>{r.variance == null ? '—' : inr(r.variance)}</td>
@@ -543,7 +545,7 @@ function UndatedGrnRow({ u, onDone, td, tdNum, ctl }: { u: UndatedGrn; onDone: (
       <td className={`${td} whitespace-nowrap`}>{fmtDate(u.uploadedAt)}{u.source === 'inbound_email' && <span className="block text-xs text-ink-faint">by email</span>}</td>
       <td className={td}>{u.customer}</td>
       <td className={`${td} font-mono whitespace-nowrap`}>{u.poNumber ?? '—'}</td>
-      <td className={`${td} whitespace-nowrap`}>{u.fileUrl ? <a href={u.fileUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">{u.grnNumber ?? 'open'}</a> : (u.grnNumber ?? '—')}
+      <td className={`${td} whitespace-nowrap`}>{u.fileUrl ? <a href={httpsOnly(u.fileUrl)} target="_blank" rel="noreferrer" className="text-accent hover:underline">{u.grnNumber ?? 'open'}</a> : (u.grnNumber ?? '—')}
         {u.invoiceNos.length > 0 && <span className="block text-xs text-ink-faint">cites {u.invoiceNos.join(', ')}</span>}</td>
       <td className={tdNum}>{u.units}<span className="block text-xs text-ink-faint">{u.lines} lines</span></td>
       <td className={tdNum}>{inr(u.value)}</td>

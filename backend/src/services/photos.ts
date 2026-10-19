@@ -29,6 +29,17 @@ export function isSafePhotoUrl(raw: unknown): boolean {
   return isAllowedHost(u.hostname.toLowerCase())
 }
 
+/** An uploaded document's URL: a safe storage URL (above) whose object path sits under this org's
+ *  `<folder>/<orgId>/` prefix. A bare substring test on the raw string let `javascript:…//invoices/<org>/`
+ *  through, and that URL is later rendered as a link — so the host is checked structurally first and
+ *  the prefix is matched on the decoded path only. */
+export function isOrgStorageFileUrl(raw: unknown, folder: string, orgId: string): boolean {
+  if (!isSafePhotoUrl(raw)) return false
+  let path: string
+  try { path = decodeURIComponent(new URL(String(raw).trim()).pathname) } catch { return false }
+  return path.includes(`/${folder}/${orgId}/`) && !path.includes('..')
+}
+
 // ── Lab-report attachments ──────────────────────────────────────────────────────────────────────
 // A released/rejected lot can carry external lab-report PDFs (uploaded client-side to Firebase Storage,
 // same host allowlist as photos — isSafePhotoUrl is content-agnostic). Kept deliberately lightweight:

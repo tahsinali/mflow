@@ -18,6 +18,7 @@ import { parseOurInvoicePdf, pdfIssue, toSheetRow, type ParsedOurInvoice } from 
 import { pdfHash } from '../services/poDedup'
 import { buildBillingRegister } from '../services/billingRegister'
 import { candidateChallans, resolveMismatchFlags, isPlaceholderInvoiceNo } from '../services/invoiceAttribution'
+import { isOrgStorageFileUrl } from '../services/photos'
 
 // B2B Billing register (spec 2026-10-08-b2b-billing-grn-source-of-truth.md; GRN-first rows replaced the
 // challan-first rows of 2026-09-15-b2b-billing-register-design.md). plant_manager ONLY — it is all ₹,
@@ -563,7 +564,7 @@ router.post('/invoice-pdf/read', requireAuth, async (req, res) => {
   const data = sheetFile(req.body)
   if (!data) return res.status(400).json({ error: 'bad_request' })
   const fileUrl = typeof req.body?.fileUrl === 'string' ? req.body.fileUrl : null
-  if (fileUrl && !fileUrl.includes(`/invoices%2F${orgId}%2F`) && !fileUrl.includes(`/invoices/${orgId}/`)) return res.status(400).json({ error: 'bad_file_url' })
+  if (fileUrl && !isOrgStorageFileUrl(fileUrl, 'invoices', orgId)) return res.status(400).json({ error: 'bad_file_url' })
   const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName.slice(0, 200) : null
   const fileHash = pdfHash(data)
   try {

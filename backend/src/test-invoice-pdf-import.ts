@@ -97,6 +97,11 @@ describe('invoice PDF import', () => {
   test('a file URL outside this org\'s invoices folder is refused; non plant-manager is forbidden', async () => {
     const bad = await as(pm(o)).post('/api/billing/invoice-pdf/read').send({ fileName: 'x.pdf', fileUrl: url('other-org', 'x'), dataBase64: pdf({ invoiceNo: 'X' }) })
     expect(bad.status).toBe(400)
+    // the old substring check let a non-storage link through as long as it contained the folder
+    for (const fileUrl of [`javascript:alert(1)//invoices/${o}/x.pdf`, `https://evil.example.com/invoices%2F${o}%2Fx.pdf`]) {
+      const r = await as(pm(o)).post('/api/billing/invoice-pdf/read').send({ fileName: 'x.pdf', fileUrl, dataBase64: pdf({ invoiceNo: 'X' }) })
+      expect(r.status).toBe(400)
+    }
     expect((await as({ roles: ['ops_manager'], orgId: o }).post('/api/billing/invoice-pdf/read').send({ dataBase64: pdf({}) })).status).toBe(403)
   })
 })

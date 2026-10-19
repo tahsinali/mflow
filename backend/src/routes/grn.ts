@@ -10,6 +10,7 @@ import { fileGrnDocument, normGstin, parsedFromCache } from '../services/grnDocu
 import GrnParseCache from '../models/GrnParseCache'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { shortNameMap } from '../services/clientShortNames'
+import { isOrgStorageFileUrl } from '../services/photos'
 
 const router = Router()
 
@@ -30,7 +31,7 @@ router.post('/resolve', requireAuth, async (req, res) => {
     const fileName = typeof f?.fileName === 'string' ? f.fileName : undefined
     if (!dataBase64) { results.push({ fileName, resolution: 'no_po', parsedPoNumber: null, parsedClient: { name: null, gstin: null }, fileHash: '', error: 'no_file' }); continue }
     // Reject a fileUrl that isn't this org's GRN prefix (the client uploads to grn/{orgId}/...).
-    if (fileUrl && !fileUrl.includes(`/grn%2F${orgId}%2F`) && !fileUrl.includes(`/grn/${orgId}/`)) {
+    if (fileUrl && !isOrgStorageFileUrl(fileUrl, 'grn', orgId)) {
       results.push({ fileName, resolution: 'no_po', parsedPoNumber: null, parsedClient: { name: null, gstin: null }, fileHash: '', error: 'bad_file_url' }); continue
     }
     const fileHash = pdfHash(dataBase64)   // hashes the raw bytes — format-agnostic dedup key
