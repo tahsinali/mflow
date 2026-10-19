@@ -150,11 +150,13 @@ async function seed(dnEnabled = true) {
 }
 
 let mail: ReturnType<typeof vi.spyOn>
+let roles: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   vi.restoreAllMocks()
   mail = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
-  vi.spyOn(emailModule, 'resolveRoleRecipients').mockResolvedValue(['ops@millstory.in'])
+  roles = vi.spyOn(emailModule, 'resolveRoleRecipients').mockResolvedValue(['pm@millstory.in'])
 })
+
 
 test('a debit note forwarded to the GRN inbox is queued awaiting confirmation, unnumbered', async () => {
   await connectDB(); await seed()
@@ -168,6 +170,7 @@ test('a debit note forwarded to the GRN inbox is queued awaiting confirmation, u
   expect(Buffer.from(row.debitNote.pdf.buffer ?? row.debitNote.pdf).toString('base64')).toBe(pdfOf('BLR-DN862517'))
   expect(mail).toHaveBeenCalledOnce()
   expect(mail.mock.calls[0][1]).toBe('Debit note received — BLR-DN862517')
+  expect(roles).toHaveBeenCalledWith(expect.anything(), ['plant_manager'])   // plant manager only (20 Oct 2026)
 })
 
 test('an unmapped pack size leaves clientSku null rather than guessing', async () => {

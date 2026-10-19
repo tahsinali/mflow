@@ -126,13 +126,15 @@ export async function resolveDebitNoteOrg(recipients: string[]): Promise<{ org: 
 
 // ---- notify --------------------------------------------------------------------------------------------
 
-// Access per D18 — the same roles get the heads-up as can act on the screen.
+// Access per D18: these roles can act on the Credit Notes screen. Only the plant manager gets the debit-note
+// emails (asked 20 Oct 2026) — the others still see every note on the screen.
 export { parkText }
 export const CREDIT_NOTE_ROLES = ['plant_manager', 'ops_manager', 'accountant']
+export const DEBIT_NOTE_MAIL_ROLES = ['plant_manager']
 const appBase = () => (process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')
 
 async function notify(orgId: string, subject: string, lines: string[]): Promise<void> {
-  const to = await resolveRoleRecipients(orgId, CREDIT_NOTE_ROLES)
+  const to = await resolveRoleRecipients(orgId, DEBIT_NOTE_MAIL_ROLES)
   if (!to.length) return
   const html = `<div style="font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;max-width:560px;color:#111">`
     + lines.map(l => `<p style="font-size:14px;margin:6px 0">${esc(l)}</p>`).join('')
