@@ -25,7 +25,8 @@ export interface InboundDebitNoteOutcome { status: InboundDebitNoteStatus; reaso
 // Moksh/Zoho: "The Debit Note MBF-DN787921 has been created in Moksh Enterprises Private Limited for RAINIER
 // FOODS AND HEALTH PRIVATE LIMITED". Tolerant of any stack of Re:/Fwd:/Fw: prefixes.
 const PREFIX = /^\s*((re|fwd?|fw)\s*:\s*)+/i
-const DEBIT_NOTE_SUBJECT = /^the debit note (\S+) has been created in (.+?) for (.+?)\s*$/i
+// Since 13 Oct 2026 the number carries a '#' ("The Debit Note #BLR-DN877941 has been created…") — not part of it.
+const DEBIT_NOTE_SUBJECT = /^the debit note #?(\S+) has been created in (.+?) for (.+?)\s*$/i
 const GRN_SUBJECT = /^grn & purchase return (\S+) \|\| (.+) \|\| (\w+)_(\S+)\s*$/i
 // Anything that SMELLS like a debit note but doesn't match the exact template: a reworded subject must be
 // parked for a human, never fall through to the GRN parser (D11).

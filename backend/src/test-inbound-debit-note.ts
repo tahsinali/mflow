@@ -58,6 +58,11 @@ test('classifySubject: the Moksh debit-note template, under any Re:/Fwd: stack',
     .toMatchObject({ kind: 'debit_note', number: 'BLR-DN862517' })
 })
 
+test("classifySubject: the number after a '#' (Moksh's subject since 13 Oct 2026) is the note number", () => {
+  expect(classifySubject('The Debit Note #BLR-DN877941 has been created in Moksh Enterprises Private Limited for RAINIER FOODS AND HEALTH PRIVATE LIMITED'))
+    .toMatchObject({ kind: 'debit_note', number: 'BLR-DN877941', issuerName: 'Moksh Enterprises Private Limited' })
+})
+
 test('classifySubject: a GRN is positively a GRN; a reworded debit note is debit_note_like, never other', () => {
   expect(classifySubject('Fwd: GRN & Purchase Return BLR000175244 || Moksh Enterprises Private Limited || Bangalore_BLRPO144173').kind).toBe('grn')
   expect(classifySubject('Debit note raised for your invoice MS0750').kind).toBe('debit_note_like')
