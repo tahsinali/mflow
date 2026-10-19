@@ -167,6 +167,20 @@ describe('POST /api/billing/invoice-import', () => {
     expect(rows[0].importedInvoiceIds).toHaveLength(1)
   })
 
+  test('a dispatch and a sheet invoice under one number with no GRN are one row, dated by the invoice (MS1114)', async () => {
+    const o = await setup()
+    // The dispatch MFlow made from the GRN on 1 Oct; the sheet invoice is dated 25 Sep.
+    await challan(o, FC, 'PO-177086-FRHBLRKKH01', 'MS1114', '2026-10-01T10:00:00+05:30')
+    await as(pm(o)).post('/api/billing/invoice-import/commit').send({ dataBase64: await sheet([['MS1114', '25-09-2026', 'PO-177086', 1050]]) })
+    const oct = (await as(pm(o)).get(`/api/billing/register?${OCT}`)).body.rows.filter((r: any) => r.invoiceNo === 'MS1114')
+    expect(oct).toHaveLength(0)
+    const sep = (await as(pm(o)).get(`/api/billing/register?from=${encodeURIComponent('2026-09-01T00:00:00+05:30')}&to=${encodeURIComponent('2026-10-01T00:00:00+05:30')}`)).body.rows.filter((r: any) => r.invoiceNo === 'MS1114')
+    expect(sep).toHaveLength(1)
+    expect(sep[0]).toMatchObject({ date: '2026-09-25', dateSource: 'invoice', invoiceValue: 1050 })
+    expect(sep[0].challanIds).toHaveLength(1)
+    expect(sep[0].importedInvoiceIds).toHaveLength(1)
+  })
+
   test('a "Dispatch date" column in the sheet is used as the dispatch date', async () => {
     const o = await setup()
     await challan(o, FC, 'PO-185818-FRHBLRKKH01', 'MS0999', '2026-08-01T10:00:00+05:30')

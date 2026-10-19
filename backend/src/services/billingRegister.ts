@@ -121,7 +121,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
 
   // Atlas M0 hands back documents slowly (~90 KB/s per connection, 2026-10-18), so every read asks only for the fields
   // used here, and reads that don't depend on each other run together.
-  const challanSel = 'clientGstin clientName poNumbers externalInvoiceNo invoiceNoSource gstMode dispatchedAt lines.clientSku lines.dispatchedUnits lines.unitSellPrice lines.gstRate lines.jobId'
+  const challanSel = 'challanNo clientGstin clientName poNumbers externalInvoiceNo invoiceNoSource gstMode dispatchedAt lines.clientSku lines.dispatchedUnits lines.unitSellPrice lines.gstRate lines.jobId'
   const importSel = 'invoiceNo looseKey clientGstin clientName invoiceDate dispatchDate dispatchDateSource poNumber total source fileUrl'
   const docSel = 'fileHash fileUrl source uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber challanIds importedInvoiceIds lines.invoiceDate lines.invoiceKey lines.invoiceNo lines.clientSku lines.qty lines.value lines.amountMismatch'
   const knownPosP = PoDraft.distinct('sourcePos.poNumber', { orgId })
@@ -245,6 +245,27 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     if (hits.length) for (const c of await Challan.find({ orgId, _id: { $in: hits } }).select(challanSel).lean() as any[]) challans.set(String(c._id), c)
     for (const i of nearImports) if (wanted.has(`${i.clientGstin}|${i.looseKey}`)) imports.set(String(i._id), i)
   }
+  // ---- 4b. A dispatch and a sheet/PDF invoice under one number are one delivery even with no GRN between them.
+  // Bring in the other half from outside the window, so the row lands on the invoice's date with both halves.
+  {
+    const chKeys = [...new Set([...challans.values()].flatMap(c => [...looseKeysOf(c.externalInvoiceNo)]))]
+    const chGstins = [...new Set([...challans.values()].map(c => c.clientGstin))]
+    const impWanted = new Set([...imports.values()].map(i => `${i.clientGstin}|${i.looseKey}`))
+    const impGstins = [...new Set([...imports.values()].map(i => i.clientGstin))]
+    const [moreImports, nearForImports] = await Promise.all([
+      chKeys.length
+        ? ImportedInvoice.find({ orgId, ...notTest, ...live, clientGstin: { $in: chGstins }, looseKey: { $in: chKeys } }).select(importSel).lean() as Promise<any[]>
+        : Promise.resolve([] as any[]),
+      impGstins.length
+        ? Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, clientGstin: { $in: impGstins },
+            dispatchedAt: { $gte: new Date(from.getTime() - 120 * DAY), $lt: new Date(to.getTime() + 120 * DAY) } }).select('clientGstin externalInvoiceNo').lean() as Promise<any[]>
+        : Promise.resolve([] as any[]),
+    ])
+    const chWanted = new Set([...challans.values()].flatMap(c => [...looseKeysOf(c.externalInvoiceNo)].map(k => `${c.clientGstin}|${k}`)))
+    for (const i of moreImports) if (chWanted.has(`${i.clientGstin}|${i.looseKey}`)) imports.set(String(i._id), i)
+    const hits = nearForImports.filter(c => !challans.has(String(c._id)) && [...looseKeysOf(c.externalInvoiceNo)].some(k => impWanted.has(`${c.clientGstin}|${k}`))).map(c => c._id)
+    if (hits.length) for (const c of await Challan.find({ orgId, _id: { $in: hits } }).select(challanSel).lean() as any[]) challans.set(String(c._id), c)
+  }
   // ---- 5. Merge ----------------------------------------------------------------------------------------
   const noPrefix = (p: string) => p.replace(/^PO-?/i, '')
   const samePo = (a: string, b: string) => poNumbersMatch(a, b) || poNumbersMatch(noPrefix(a), b) || poNumbersMatch(a, noPrefix(b))
@@ -279,6 +300,15 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       for (const id of placeholders.length ? placeholders : pins.length === 1 ? pins : []) uf.union(node, `c:${id}`)
     }
   }
+  // A dispatch and an imported invoice under one number join directly when their POs agree (or either names none) —
+  // 76 September invoices showed twice, once from the sheet and once as the dispatch that recorded the delivery.
+  for (const nodes of byLoose.values()) {
+    const cs = nodes.filter(n => n.startsWith('c:')), ms = nodes.filter(n => n.startsWith('m:'))
+    for (const c of cs) for (const m of ms) {
+      const cp: string[] = challans.get(c.slice(2))?.poNumbers ?? [], mp = imports.get(m.slice(2))?.poNumber
+      if (!cp.length || !mp || cp.some(p => samePo(p, mp))) uf.union(c, m)
+    }
+  }
   const comps = new Map<string, { groups: Group[]; challans: any[]; imports: any[] }>()
   const compOf = (node: string) => { const r = uf.find(node); const e = comps.get(r) ?? { groups: [], challans: [], imports: [] }; comps.set(r, e); return e }
   for (const g of groups.values()) compOf(`g:${g.key}`).groups.push(g)
@@ -306,8 +336,17 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     const gLines = comp.groups.flatMap(g => g.lines)
     const chs = [...comp.challans].sort((a, b) => new Date(a.dispatchedAt ?? 0).getTime() - new Date(b.dispatchedAt ?? 0).getTime())
     const imps = [...comp.imports].sort((a, b) => String(a.invoiceDate).localeCompare(String(b.invoiceDate)))
+    // A dispatch MFlow made from a GRN (GRNDISP-*) is dated the day the GRN was recorded, not the day it shipped.
+    const realChs = chs.filter(c => !String(c.challanNo ?? '').startsWith('GRNDISP-'))
     let date: string | null, dateSource: RegisterRow['dateSource']
-    if (gLines.length) {
+    // The invoice's own date wins: a GRN line's printed invoice date, else the sheet/PDF invoice's date, before
+    // any GRN or dispatch date (MS1114 — invoiced 25 Sep, GRN recorded 1 Oct — sat in October).
+    const invLine = gLines.filter(l => l.dateSource === 'invoice').reduce<GLine | null>((m, l) => (!m || l.date < m.date ? l : m), null)
+    if (invLine) {
+      date = invLine.date; dateSource = 'invoice'
+    } else if (imps[0]?.invoiceDate) {
+      date = imps[0].invoiceDate; dateSource = 'invoice'
+    } else if (gLines.length) {
       const first = gLines.reduce((m, l) => (l.date < m.date ? l : m))
       date = first.date; dateSource = first.dateSource
     } else if (chs.length) {
@@ -374,8 +413,8 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       amountMismatch: gLines.some(l => l.amountMismatch),
       challanIds: chs.map(c => String(c._id)), invoiceIds: [],
       importedInvoiceIds: imps.map(i => String(i._id)), dispatchInMflow: chs.length > 0,
-      dispatchDate: chs[0]?.dispatchedAt ? istDay(chs[0].dispatchedAt) : imps[0]?.dispatchDate ?? null,
-      dispatchDateAssumed: !chs.length && !!imps.length && imps[0].dispatchDateSource !== 'sheet',
+      dispatchDate: realChs[0]?.dispatchedAt ? istDay(realChs[0].dispatchedAt) : imps[0]?.dispatchDate ?? (chs[0]?.dispatchedAt ? istDay(chs[0].dispatchedAt) : null),
+      dispatchDateAssumed: !realChs.length && !!imps.length && imps[0].dispatchDateSource !== 'sheet',
       grnDocs: groupDocs.map(d => ({ id: String(d._id), fileUrl: d.fileUrl ?? null, grnNumber: d.grnNumber ?? null,
         value: r2(gLines.filter(l => l.docId === String(d._id)).reduce((s, l) => s + (l.value ?? 0), 0)), source: d.source ?? null, uploadedAt: iso(d.uploadedAt) })),
       importedInvoices: imps.map(i => ({ id: String(i._id), invoiceNo: i.invoiceNo, total: Number(i.total) || 0, source: i.source === 'pdf' ? 'pdf' : 'sheet', fileUrl: i.fileUrl ?? null })),
