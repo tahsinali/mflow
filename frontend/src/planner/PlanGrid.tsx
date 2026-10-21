@@ -9,6 +9,9 @@ import { cellKey, cellOf, fmtHours, hasWork, personName, shownDates, shownSteps,
 import type { Cell } from './types'
 import { btn, eyebrow, withPack } from './ui'
 
+// The at-risk mark on an order pill (Tahsin 2026-10-21): worked out on the server from the plan as it stands.
+const RISK_TIP = "At risk: not enough is planned to be filled on or before this date for this order (and the product's earlier orders). Change the plan to cover it; the mark goes when it is covered."
+
 export interface PlanGridProps {
   rows: PlannerRow[]; dates: string[]; today: string; people: Person[]
   isOpen: (ourSku: string) => boolean; condensed: boolean; pulse: string | null
@@ -225,8 +228,8 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
           return (
             <td key={d} className={`border-r border-t border-line px-1 py-1.5 text-center align-middle ${d === p.today ? todayBg : 'planner-head'}`}>
               {r.sos.filter(s => s.target === d).map(s => (
-                <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''}`} title={`Order due ${fmtWeekday(d)} ${fmtDateMonth(d)}: ${s.brand}, ${s.units.toLocaleString('en-IN')} still to ship${s.missed ? ' · dispatch target missed' : ''} · ${poTitle(s.poNumbers)}`}>
-                  ⚑ {s.brand} · {s.units}{s.missed ? ' · missed' : ''}
+                <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''}`} title={`${s.atRisk ? `${RISK_TIP}\n` : ''}Order due ${fmtWeekday(d)} ${fmtDateMonth(d)}: ${s.brand}, ${s.units.toLocaleString('en-IN')} still to ship${s.missed ? ' · dispatch target missed' : ''} · ${poTitle(s.poNumbers)}`}>
+                  {s.atRisk && <span className="risk" aria-label="at risk">⚠ AT RISK</span>}⚑ {s.brand} · {s.units}{s.missed ? ' · missed' : ''}
                 </span>
               ))}
               {(r.closedSos ?? []).filter(s => s.target === d).map(s => (
@@ -372,10 +375,10 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
         {days.map(d => {
           const filled = rows.reduce((a, r) => a + (cellOf(r, headStep, d)?.plannedUnits ?? 0), 0)
           const byBrand = (sos: (r: PlannerRow) => PlannerRow['sos']) => {
-            const due = new Map<string, { units: number; shipped: number; pos: Set<string> }>()
+            const due = new Map<string, { units: number; shipped: number; pos: Set<string>; risk: boolean }>()
             for (const r of rows) for (const s of sos(r)) if (s.target === d) {
-              const x = due.get(s.brand) ?? { units: 0, shipped: 0, pos: new Set<string>() }
-              x.units += s.units; x.shipped += s.shipped ?? 0; s.poNumbers.forEach(n => x.pos.add(n)); due.set(s.brand, x)
+              const x = due.get(s.brand) ?? { units: 0, shipped: 0, pos: new Set<string>(), risk: false }
+              x.units += s.units; x.shipped += s.shipped ?? 0; s.poNumbers.forEach(n => x.pos.add(n)); x.risk ||= !!s.atRisk; due.set(s.brand, x)
             }
             return due
           }
@@ -390,7 +393,7 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
                 </span>
               )}
               {[...due].map(([brand, x]) => (
-                <span key={brand} className="planner-flag" title={`Orders due ${fmtWeekday(d)} ${fmtDateMonth(d)} from ${brand}: ${x.units.toLocaleString('en-IN')} still to ship, all products in this family · ${poTitle([...x.pos])}`}>⚑ {brand} · {x.units.toLocaleString('en-IN')}</span>
+                <span key={brand} className="planner-flag" title={`${x.risk ? 'At risk: at least one of these orders is not planned to be filled by this date — open the products to see which.\n' : ''}Orders due ${fmtWeekday(d)} ${fmtDateMonth(d)} from ${brand}: ${x.units.toLocaleString('en-IN')} still to ship, all products in this family · ${poTitle([...x.pos])}`}>{x.risk && <span className="risk" aria-label="at risk">⚠ AT RISK</span>}⚑ {brand} · {x.units.toLocaleString('en-IN')}</span>
               ))}
               {[...closed].map(([brand, x]) => (
                 <span key={`c-${brand}`} className={`planner-flag closed ${fillClass(x.shipped, x.units)}`} title={`${closedTitle([...x.pos])} · ${x.shipped.toLocaleString('en-IN')} of ${x.units.toLocaleString('en-IN')} shipped`}>⚑ {brand} · {x.units.toLocaleString('en-IN')} · {fillPct(x.shipped, x.units)}</span>

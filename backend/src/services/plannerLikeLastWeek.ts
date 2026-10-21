@@ -1,11 +1,12 @@
 import PlanCell from '../models/PlanCell'
 import PlanTask from '../models/PlanTask'
 import { fillContext } from './plannerFill'
-import { fillFromRhythm, type EngineCell, type EngineOverflow, type EngineProduct, type EngineSlot } from './plannerRhythm'
+import { fillFromRhythm, type EngineCell, type EngineOverflow, type EngineProduct, type EngineSlot, type EngineTask } from './plannerRhythm'
+import { copyRhythm } from './plannerCopyRhythm'
 import { planHours, hoursKey } from './plannerHours'
 import { hrHours, capOn } from './plannerConfig'
 import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
-import { weekdayOf, OPTIONAL_STEPS, POUCH_PREP, POUCH_PREP_TASK, needsPouchPrep, type Step } from './plannerMath'
+import { weekdayOf, stepCoverage, OPTIONAL_STEPS, POUCH_PREP, POUCH_PREP_TASK, needsPouchPrep, type Step } from './plannerMath'
 
 // Plan like last week (Tahsin 2026-10-18): the same people on the same kinds of work on the same weekdays as the
 // 7 days before, with the quantities from the open orders. Then say what that costs: overtime per person per day,
@@ -36,6 +37,8 @@ export interface LikeResult {
   ot: LikeOt[]                  // planned hours over the person's day
   offDay: { person: string; date: string; hours: number }[]
   uncovered: LikeUncovered[]   // planned with nobody on it: no slot could take it
+  // Orders this plan does not fill by their date (Tahsin 2026-10-21) — the same test as the grid's at-risk mark.
+  atRisk: { ourSku: string; displayName: string; brand: string; poNumbers: string[]; due: string; short: number }[]
 }
 
 type Prod = EngineProduct & { displayName: string }
@@ -47,7 +50,7 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   const ctx = await fillContext(orgId, start, now, ['rhythm', 'auto'])
   const { dates, cfg, prodOf, rows, heldKeys, held, need, here } = ctx
   const last = Array.from({ length: 7 }, (_, i) => shiftDate(start, i - 7))
-  const empty: LikeResult = { from: last[0], to: last[6], days: 0, cells: 0, tasks: 0, kept: 0, crews: 0, fromRhythm: [], ot: [], offDay: [], uncovered: [] }
+  const empty: LikeResult = { from: last[0], to: last[6], days: 0, cells: 0, tasks: 0, kept: 0, crews: 0, fromRhythm: [], ot: [], offDay: [], uncovered: [], atRisk: [] }
   if (!dates.length) return empty
 
   const fam = new Map(cfg.families.map(f => [f.id, f]))
@@ -128,12 +131,18 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
     fillFromRhythm({ dates, products: [...engineProducts.values()], families: cfg.families, settings: cfg.settings, slots, demand, prepNeeds })
 
   // ---- 3. fill: in the day, then the rest with unlimited overtime, then the rest with nobody on it ---------
-  const first = engine([...slotsFor(budget), ...rhythmSlots(false)], need)
+  // From the rhythm the plan is a straight COPY of the rhythm (plannerCopyRhythm, Tahsin 2026-10-21) — none of the
+  // passes below. From last week, the engine fills as before.
+  const copied = from === 'rhythm'
+    ? copyRhythm({ dates, products: [...engineProducts.values()], families: cfg.families, slots: rhythmSlots(false), demand: need })
+    : null
+  const noPass = { cells: [] as EngineCell[], tasks: [] as EngineTask[], overflow: [] as EngineOverflow[] }
+  const first = copied ? { ...noPass, cells: copied.cells, tasks: copied.tasks } : engine([...slotsFor(budget), ...rhythmSlots(false)], need)
   // Overtime pass: the filling that did not fit, and the prep still owed for this pass's and the first pass's fills.
   const rest = first.overflow.filter(o => o.step === 'filling_casing' && o.soKey).map(o => ({ ourSku: o.ourSku, soKey: o.soKey!, target: o.by, units: o.units }))
   const owed = first.overflow.filter(o => o.step !== 'filling_casing').map(o => ({ ourSku: o.ourSku, step: o.step, by: o.by, units: o.units }))
-  const second = rest.length || owed.length ? engine([...slotsFor(() => OT_UNLIMITED), ...rhythmSlots(true)], rest, owed) : { cells: [], tasks: [], overflow: [] as EngineOverflow[] }
-  const leftover = second.overflow.length || rest.length || owed.length ? second.overflow : first.overflow
+  const second = !copied && (rest.length || owed.length) ? engine([...slotsFor(() => OT_UNLIMITED), ...rhythmSlots(true)], rest, owed) : { cells: [], tasks: [], overflow: [] as EngineOverflow[] }
+  const leftover = copied ? [] : second.overflow.length || rest.length || owed.length ? second.overflow : first.overflow
   const onDay = (by: string) => by < dates[0] ? dates[0] : by > dates[dates.length - 1] ? dates[dates.length - 1] : by
   // A fill no slot could take still goes on the plan (below) — and still needs its prep (stickering, batch-coding,
   // grinding…), on or before its day, in the rhythm's prep slots with as much overtime as it takes (Tahsin 2026-10-21:
@@ -175,7 +184,8 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
     }
     for (const [date, d] of byDay) if (d.units > 0) prepTasks.push({
       date, task: POUCH_PREP_TASK[step], assignees: [...d.people], units: d.units,
-      hours: Math.min(24, Math.ceil((d.personHours / Math.max(1, d.people.size)) * 4) / 4),
+      // Copied from the rhythm: the slot's own hours. Otherwise the work at the family's rate.
+      hours: copied?.prepSlots.get(`${date}|${step}`)?.hours ?? Math.min(24, Math.ceil((d.personHours / Math.max(1, d.people.size)) * 4) / 4),
     })
   }
   const cells = allCells.filter(c => !POUCH_PREP.includes(c.step))
@@ -226,9 +236,25 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
     unc.set(k, u)
   }
   const uncovered = [...unc.values()].sort((a, b) => a.by.localeCompare(b.by) || b.units - a.units)
+  // At risk: per product, this week's orders (already netted for hand-planned and earlier filling) against the filling
+  // this plan writes on or before each date.
+  const atRisk: LikeResult['atRisk'] = []
+  const lastDay = dates[dates.length - 1]
+  for (const sku of new Set(need.map(d => d.ourSku))) {
+    const mine = need.filter(d => d.ourSku === sku && (d.overdue || d.target <= lastDay))
+    if (!mine.length) continue
+    const targets = mine.map(d => ({ key: d.soKey, date: d.overdue ? dates[0] : d.target, units: d.units }))
+    const fills = write.filter(c => c.ourSku === sku && c.step === 'filling_casing').map(c => ({ date: c.date, plannedUnits: c.plannedUnits, doneUnits: null }))
+    const cover = stepCoverage('filling_casing', targets, fills, dates[0], { from: null, alreadyDispatched: 0 })
+    for (const c of cover) if (c.short > 0) {
+      const sd = so.get(c.key)
+      atRisk.push({ ourSku: sku, displayName: prods.get(sku)?.displayName ?? sku, brand: sd?.brand ?? '', poNumbers: sd?.poNumbers ?? [], due: c.date, short: c.short })
+    }
+  }
+  atRisk.sort((a, b) => a.due.localeCompare(b.due) || b.short - a.short)
 
   const result: LikeResult = { from: last[0], to: last[6], days: dates.length, cells: write.length, tasks: tasks.length, kept: cells.length - write.length, crews: crews.size, fromRhythm,
-    ot: ot.sort((x, y) => x.date.localeCompare(y.date) || y.hours - x.hours), offDay: offDay.sort((x, y) => x.date.localeCompare(y.date)), uncovered }
+    ot: ot.sort((x, y) => x.date.localeCompare(y.date) || y.hours - x.hours), offDay: offDay.sort((x, y) => x.date.localeCompare(y.date)), uncovered, atRisk }
   if (dryRun) return result
 
   await PlanCell.deleteMany({ orgId, date: { $in: dates }, source: { $in: ['rhythm', 'auto'] }, doneUnits: null })

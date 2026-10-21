@@ -72,43 +72,8 @@ test('plan like last week: same crews, order quantities, then as much overtime a
   expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 100 })
 })
 
-test('plan the week from the rhythm: its slots and routine tasks, then as much overtime as it takes', async () => {
-  const { ramesh, bharat } = await seed()
-  const famId = String((await PlannerProduct.findOne({ orgId: ORG, ourSku: 'MS-A' }).lean() as any).familyId)
-  await RhythmSlot.create({ orgId: ORG, weekday: 4, kind: 'work', familyId: famId, step: 'filling_casing', how: 'ffs', assignees: [ramesh], hours: 2, updatedBy: 'seed' })
-  await RhythmSlot.create({ orgId: ORG, weekday: 5, kind: 'routine', task: 'Clean the FFS', assignees: [bharat], hours: 1, updatedBy: 'seed' })
-  // 2 h FFS = 500 in the slot; the other 1,500 + 300 rolls are all overtime on the same slot, past Ramesh's 6 h.
-  const r = await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
-  expect(r.fromRhythm.length).toBe(r.days)
-  expect(r.ot).toEqual([expect.objectContaining({ person: ramesh, date: THU, cap: 6 })])
-  // The rhythm has no stickering slot: the day's Stickering task is still planned, with nobody on it.
-  expect(r.uncovered).toEqual([])
-  expect(await PlanTask.findOne({ orgId: ORG, date: THU, task: 'Stickering' }).lean()).toMatchObject({ units: 2000, assignees: [] })
-  expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000, assignees: [ramesh], source: 'rhythm' })
-  // The rhythm's routine task, not last week's stock count.
-  expect((await PlanTask.find({ orgId: ORG, date: FRI }).lean() as any[]).map(t => [t.task, t.source])).toEqual([['Clean the FFS', 'rhythm']])
-})
 
-test('work no slot can take is still planned: on its due day, with nobody on it, and dispatched that day', async () => {
-  const { bharat } = await seed()
-  await RhythmSlot.create({ orgId: ORG, weekday: 5, kind: 'routine', task: 'Clean the FFS', assignees: [bharat], hours: 1, updatedBy: 'seed' })
-  // No filling slot in the rhythm at all.
-  const r = await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
-  const SAT = '2026-10-17'
-  expect(r.uncovered).toEqual(expect.arrayContaining([expect.objectContaining({ ourSku: 'MS-A', step: 'filling_casing', units: 2000, by: SAT, on: SAT })]))
-  expect(await PlanCell.findOne({ orgId: ORG, date: SAT, step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000, assignees: [], source: 'rhythm' })
-  expect(await PlanCell.findOne({ orgId: ORG, date: SAT, step: 'dispatch', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000 })
-})
 
-test('a fill with nobody on it still gets its stickering, in the rhythm\'s stickering slot', async () => {
-  const { bharat } = await seed()
-  const famId = String((await PlannerProduct.findOne({ orgId: ORG, ourSku: 'MS-A' }).lean() as any).familyId)
-  // A stickering slot on Thursday, but no filling slot anywhere: the 2,000 fill goes on Sat with nobody on it.
-  await RhythmSlot.create({ orgId: ORG, weekday: 4, kind: 'work', familyId: famId, step: 'stickering', how: 'hand', assignees: [bharat], hours: 2, updatedBy: 'seed' })
-  await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
-  expect(await PlanCell.findOne({ orgId: ORG, date: '2026-10-17', step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000, assignees: [] })
-  expect(await PlanTask.findOne({ orgId: ORG, date: THU, task: 'Stickering' }).lean()).toMatchObject({ units: 2000, assignees: [bharat] })
-})
 
 test('route: planner editors only; apply and from are checked', async () => {
   await connectDB()
@@ -143,4 +108,52 @@ test('a counted task takes an actual like a line; a replan keeps it once counted
   await planWeek(ORG, 'sup', THU, NOW, false)
   expect((await PlanTask.find({ orgId: ORG, date: THU, task: 'Stickering' }).lean() as any[]).map(x => x.doneUnits)).toEqual([1500])
   expect((await pm.patch(`/api/planner/tasks/${t._id}/count`).send({ doneUnits: -1 })).status).toBe(400)
+})
+
+// ---- from the rhythm = a straight copy (Tahsin 2026-10-21) --------------------------------------------------------
+test('from the rhythm: each slot copied onto its day with its people; the week\'s total split by hours × people', async () => {
+  const { ramesh, bharat } = await seed()
+  const famId = String((await PlannerProduct.findOne({ orgId: ORG, ourSku: 'MS-A' }).lean() as any).familyId)
+  // Thu: 5 h × 2 people = 10, Fri: 2 h × 1 = 2 → MS-A's 2,000 splits 1,667 / 333; no capacity check, no overtime pass.
+  await RhythmSlot.create({ orgId: ORG, weekday: 4, kind: 'work', familyId: famId, step: 'filling_casing', how: 'ffs', assignees: [ramesh, bharat], hours: 5, updatedBy: 'seed' })
+  await RhythmSlot.create({ orgId: ORG, weekday: 5, kind: 'work', familyId: famId, step: 'filling_casing', how: 'ffs', assignees: [bharat], hours: 2, updatedBy: 'seed' })
+  await RhythmSlot.create({ orgId: ORG, weekday: 5, kind: 'routine', task: 'Clean the FFS', assignees: [bharat], hours: 1, updatedBy: 'seed' })
+  const r = await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
+  const fill = async (date: string, sku: string) => (await PlanCell.findOne({ orgId: ORG, date, step: 'filling_casing', ourSku: sku }).lean() as any)
+  expect(await fill(THU, 'MS-A')).toMatchObject({ plannedUnits: 1667, assignees: [ramesh, bharat], source: 'rhythm' })
+  expect(await fill(FRI, 'MS-A')).toMatchObject({ plannedUnits: 333, assignees: [bharat] })
+  expect((await fill(THU, 'MS-A~roll')).plannedUnits + (await fill(FRI, 'MS-A~roll')).plannedUnits).toBe(300)
+  expect(r.atRisk).toEqual([])   // all filled before Saturday
+  expect((await PlanTask.find({ orgId: ORG, date: FRI }).lean() as any[]).map(t => [t.task, t.source])).toEqual([['Clean the FFS', 'rhythm']])
+})
+
+test('from the rhythm: a slot runs only its pack sizes; nothing is planned where the rhythm has no slot — those POs are at risk', async () => {
+  const { ramesh } = await seed()
+  const famId = String((await PlannerProduct.findOne({ orgId: ORG, ourSku: 'MS-A' }).lean() as any).familyId)
+  await RhythmSlot.create({ orgId: ORG, weekday: 4, kind: 'work', familyId: famId, step: 'filling_casing', how: 'ffs', assignees: [ramesh], hours: 3, packSizes: [500], updatedBy: 'seed' })
+  const r = await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
+  expect(await PlanCell.countDocuments({ orgId: ORG, step: 'filling_casing', date: { $gte: THU } })).toBe(0)   // 1 kg ≠ 500 g
+  expect(r.atRisk).toEqual(expect.arrayContaining([expect.objectContaining({ ourSku: 'MS-A', due: '2026-10-17', short: 2000, brand: 'FirstClub', poNumbers: ['FC-1'] })]))
+  expect(await PlanCell.findOne({ orgId: ORG, date: '2026-10-17', step: 'dispatch', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000 })
+})
+
+test('from the rhythm: stickering is copied as the day\'s one task, with its slot\'s people and hours', async () => {
+  const { bharat } = await seed()
+  const famId = String((await PlannerProduct.findOne({ orgId: ORG, ourSku: 'MS-A' }).lean() as any).familyId)
+  await RhythmSlot.create({ orgId: ORG, weekday: 4, kind: 'work', familyId: famId, step: 'stickering', how: 'hand', assignees: [bharat], hours: 2, updatedBy: 'seed' })
+  await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
+  // 2,000 pouches; the 300 on rolls need no sticker.
+  expect(await PlanTask.findOne({ orgId: ORG, date: THU, task: 'Stickering' }).lean()).toMatchObject({ units: 2000, assignees: [bharat], hours: 2 })
+})
+
+test('the at-risk mark is worked out from the plan as it stands: it goes when an edit covers the order', async () => {
+  const { ramesh } = await seed()
+  const famId = String((await PlannerProduct.findOne({ orgId: ORG, ourSku: 'MS-A' }).lean() as any).familyId)
+  // Only a Sunday slot: after Saturday's orders, so they are at risk.
+  await RhythmSlot.create({ orgId: ORG, weekday: 0, kind: 'work', familyId: famId, step: 'filling_casing', how: 'ffs', assignees: [ramesh], hours: 3, updatedBy: 'seed' })
+  await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
+  const chip = async () => ((await buildPlanner(ORG, THU, NOW)).products.find((x: any) => x.ourSku === 'MS-A') as any).sos[0]
+  expect(await chip()).toMatchObject({ target: '2026-10-17', atRisk: true })
+  await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'filling_casing', date: FRI, plannedUnits: 2000, assignees: [ramesh], updatedBy: 'hand' })
+  expect(await chip()).toMatchObject({ atRisk: false })
 })

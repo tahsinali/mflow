@@ -93,6 +93,14 @@ export function stepCoverage(step: Step, targets: Target[], cells: CellLite[], t
   })
 }
 
+/** The orders at risk (Tahsin 2026-10-21): not enough filling planned on or before the order's date for it and every
+ *  earlier order of the product (a late order counts from today). Worked out from the plan as it stands, so an edit
+ *  that covers it clears the mark. */
+export function atRiskKeys(targets: Target[], fillCells: CellLite[], today: string, credit: Credit): Set<string> {
+  const clamped = targets.map(t => (t.date && t.date < today ? { ...t, date: today } : t))
+  return new Set(stepCoverage('filling_casing', clamped, fillCells, today, credit).filter(c => c.short > 0).map(c => c.key))
+}
+
 /** Units planned on earlier days that the entered actual says were not done. */
 export const behindUnits = (cells: CellLite[], today: string): number =>
   cells.reduce((a, c) => a + (c.date < today && c.doneUnits != null ? Math.max(0, c.plannedUnits - c.doneUnits) : 0), 0)

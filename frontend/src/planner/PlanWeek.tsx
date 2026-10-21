@@ -15,6 +15,7 @@ interface Result {
   ot: { person: string; date: string; hours: number; cap: number }[]
   offDay: { person: string; date: string; hours: number }[]
   uncovered: { ourSku: string; displayName: string; packSizeGrams: number | null; step: Step; units: number; by: string; on: string; brand: string | null }[]
+  atRisk?: { ourSku: string; displayName: string; brand: string; poNumbers: string[]; due: string; short: number }[]
 }
 
 export type PlanFrom = 'last_week' | 'rhythm'
@@ -69,7 +70,7 @@ export default function PlanWeek({ data, onDone, onClose }: { data: PlannerRespo
           <p className="mt-1.5 text-xs text-ink-faint">
             {from === 'last_week'
               ? <>Each crew of {r ? `${fmtDayMonth(r.from)} – ${fmtDayMonth(r.to)}` : 'the 7 days before'} gets its share of the people's day; what does not fit gets as much overtime as it takes.</>
-              : <>The rhythm's slots and hours; what does not fit gets as much overtime as it takes.</>}
+              : <>The rhythm copied as it is — its slots, people and hours on each day. Each product's total for the week is split over its slots by hours × people; nothing is moved to fit order dates.</>}
             {' '}Lines edited by hand or already counted stay as they are; days before today are not touched.
           </p>
         </div>
@@ -101,7 +102,24 @@ export default function PlanWeek({ data, onDone, onClose }: { data: PlannerRespo
                 </ul>
               ) : <p className="mt-1 text-ink-soft">No overtime, and nobody works on a day off.</p>}
             </section>
-            <section>
+            {from === 'rhythm' && (
+              <section>
+                <h3 className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">POs at risk</h3>
+                {(r.atRisk ?? []).length ? (
+                  <div className="mt-1 flex flex-col gap-1">
+                    <p className="text-xs text-bad">I have laid out the plan according to the rhythm. These POs are at risk — you should modify the plan to accommodate them. Each is marked ⚠ on its order pill until the plan covers it.</p>
+                    <ul className="flex flex-col gap-0.5">
+                      {r.atRisk!.map(a => (
+                        <li key={`${a.ourSku}|${a.due}|${a.poNumbers.join()}`}>
+                          <b>{fmtDayMonth(a.due)}</b> · {a.displayName} · <b className="font-mono">{a.short.toLocaleString('en-IN')}</b> short{a.brand ? <span className="text-ink-faint"> · {a.brand}</span> : ''}{a.poNumbers.length ? <span className="font-mono text-ink-faint"> · {a.poNumbers.join(', ')}</span> : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : <p className="mt-1 text-ink-soft">None — every PO is planned to be filled by its date.</p>}
+              </section>
+            )}
+            {from === 'last_week' && <section>
               <h3 className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">On the plan with nobody on it — assign someone</h3>
               {r.uncovered.length ? (
                 <div className="mt-1 flex flex-col gap-2">
@@ -115,7 +133,7 @@ export default function PlanWeek({ data, onDone, onClose }: { data: PlannerRespo
                   <p className="text-xs text-ink-faint">Nobody {from === 'last_week' ? 'did this work on or before its day last week' : 'has a slot for this work on or before its day in the rhythm'} (that product, pack size or step), so it is planned on its day for you to assign.</p>
                 </div>
               ) : <p className="mt-1 text-good-ink">Everything has someone on it.</p>}
-            </section>
+            </section>}
           </div>
         ))}
         <div className="flex flex-wrap items-center gap-2">
