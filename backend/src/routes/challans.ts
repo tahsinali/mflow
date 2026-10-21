@@ -308,6 +308,7 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   const outRows = money ? rows : rows.map(r => ({
     ...r, dispatchedValue: 0, receivedValue: r.receivedValue == null ? null : 0, variance: 0,
     mlotTotal: null, mlotProvisional: false,
+    poFileUrl: null, poFileRemoved: false,   // the PO PDF prints prices
     demand: zeroTrip(r.demand), dispatched: zeroTrip(r.dispatched), accepted: zeroTrip(r.accepted),
     damaged: zeroTrip(r.damaged), rejected: zeroTrip(r.rejected),
   }))

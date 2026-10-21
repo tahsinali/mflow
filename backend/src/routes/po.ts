@@ -2,7 +2,7 @@ import { Router } from 'express'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductionJob from '../models/ProductionJob'
-import { requireAuth, hasRole } from '../middleware/auth'
+import { requireAuth, hasRole, hasWorkflowMoneyAccess } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
 import { normalizeGstInclusivePrices } from '../services/poPriceGst'
 import { pdfHash, dedupAction } from '../services/poDedup'
@@ -290,6 +290,7 @@ router.get('/list', requireAuth, async (req, res) => {
   // ₹ is analytics money here (selling value across the order book) → plant_manager only. Everyone
   // else gets units + weight: unitPrice and totalRevenue go out as null, never computed client-side.
   const showMoney = hasRole(res, 'plant_manager')
+  const showPoFiles = hasWorkflowMoneyAccess(res)
   const q: any = { orgId: res.locals.orgId }
   const statusKey = String(req.query.status ?? 'active')
   if (statusKey === 'expired' || statusKey === 'pastdue') {
@@ -337,8 +338,9 @@ router.get('/list', requireAuth, async (req, res) => {
       _id: String(d._id), poNumber: d.poNumber, clientName: d.clientName,
       status: d.status, dispatchTargetDate: d.dispatchTargetDate, poExpiryDate: d.poExpiryDate,
       createdAt: d.createdAt, lineCount: lines.length, totalUnits, totalRevenue, lines,
-      // Each member PO's PDF (kept 30 days). removed = the 30-day sweep deleted it; neither = none was kept.
-      poFiles: ((d.sourcePos as any[]) ?? []).map(s => ({ poNumber: s.poNumber ?? null, fileUrl: s.fileUrl ?? null, removed: !!s.fileRemovedAt })),
+      // Each member PO's PDF (kept 30 days). removed = the 30-day sweep deleted it; neither = none was kept. The PDF
+      // prints prices, so only for roles that see workflow ₹ (as on Dispatcher); others get no link at all.
+      poFiles: showPoFiles ? ((d.sourcePos as any[]) ?? []).map(s => ({ poNumber: s.poNumber ?? null, fileUrl: s.fileUrl ?? null, removed: !!s.fileRemovedAt })) : [],
     }
   }))
 })
