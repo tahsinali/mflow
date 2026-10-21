@@ -97,8 +97,8 @@ function PlanGrid(p: PlanGridProps) {
                   const n = (v: number) => v.toLocaleString('en-IN')
                   return (
                     <div className="mt-1 text-[11px] leading-tight text-ink">
-                      <b>{n(target)} planned</b> in these days
-                      {duePast > 0 && <span className="block">Done before today: <b className={actual >= duePast ? 'text-good' : 'text-warn'}>{n(actual)}</b> of {n(duePast)} planned</span>}
+                      <b title={`Every product's ${STEP_LABEL[p.totalsStep ?? 'dispatch']} plan, added up over the ${days.length} days shown. Hover a day's number for its products.`}>{n(target)} planned</b> in these days
+                      {duePast > 0 && <span className="block" title="Days before today only — today is still being worked. Actual counts against what was planned for those days.">Done before today: <b className={actual >= duePast ? 'text-good' : 'text-warn'}>{n(actual)}</b> of {n(duePast)} planned</span>}
                       {notEntered > 0 && <span className="block text-warn" title="Lines on days before today where nobody has typed what was actually done. Open the line and enter the count (0 if nothing was done).">{n(notEntered)} on past days with no count entered</span>}
                     </div>
                   )
@@ -111,18 +111,20 @@ function PlanGrid(p: PlanGridProps) {
                 // Hover text: what the two numbers are, for this day.
                 const n = (v: number) => v.toLocaleString('en-IN')
                 const stepName = STEP_LABEL[p.totalsStep ?? 'dispatch']
+                const isDispatch = (p.totalsStep ?? 'dispatch') === 'dispatch'
                 const tip = [
                   `${stepName}, all products, ${fmtWeekday(d)} ${fmtDateMonth(d)}.`,
-                  `Top: packs planned for this day (${planned ? n(planned) : 'none'}).`,
-                  d > p.today ? 'Bottom: what was actually done — entered on the day, on each line.'
-                    : done == null ? (planned ? 'Bottom: what was actually done — no line has a count entered yet.' : 'Bottom: what was actually done — nothing planned.')
-                    : `Bottom: actually done, from the counts entered on the lines (${n(done)}${t?.notEntered ? `; ${n(t.notEntered)} planned on lines with no count yet` : ''}). Green = at or above plan, amber = below.`,
+                  `Planned ${planned ? n(planned) : '—'}: the ${stepName} lines of every product, added up — what the plan says to ${isDispatch ? 'ship' : 'do'} this day.${isDispatch ? ' Not the orders due: those are the ⚑ flags.' : ''}`,
+                  d > p.today ? 'Actual: filled in on the day, from each line.'
+                    : done == null ? (planned ? 'Actual: no line has a count yet.' : 'Actual: nothing planned.')
+                    : `Actual ${n(done)}: ${isDispatch ? 'shipped (recorded dispatches) or the count typed in' : 'the counts entered'}, added up over the lines that have one${t?.notEntered ? `; ${n(t.notEntered)} planned on lines with no count yet is left out` : ''}. Green = at or above plan, amber = below.`,
+                  ...(t?.lines.length ? ['', 'By product (planned → actual):', ...t.lines.map(l => `• ${withPack(l.displayName, l.packSizeGrams)}: ${n(l.planned)} → ${l.done == null ? (d > p.today ? '—' : 'no count') : `${n(l.done)}${l.shipped ? ' shipped' : ''}`}`)] : []),
                 ].join('\n')
                 return (
                   <td key={d} title={tip} className={`border-b-2 border-r border-line px-2 py-2 text-center align-middle ${d === p.today ? todayBg : ''}`}>
-                    <div className="font-display text-[15px] font-bold text-ink">{planned ? planned.toLocaleString('en-IN') : '—'}</div>
+                    <div className="font-display text-[15px] font-bold text-ink"><span className="mr-1 text-[11px] font-bold text-ink-faint">Planned</span>{planned ? planned.toLocaleString('en-IN') : '—'}</div>
                     <div className={`text-[11px] font-bold ${tone || 'text-ink-faint'}`}>
-                      {d > p.today ? 'actual —' : done == null ? (planned ? 'not entered' : 'actual —') : `actual ${done.toLocaleString('en-IN')}`}
+                      {d > p.today ? 'Actual —' : done == null ? (planned ? 'Actual not entered' : 'Actual —') : `Actual ${done.toLocaleString('en-IN')}`}
                     </div>
                   </td>
                 )
@@ -188,8 +190,9 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
             <div className="flex min-w-0 flex-col gap-1">
               <div className="font-display text-[15px] font-bold tracking-tight">{withPack(r.displayName, r.packSizeGrams)}</div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-ink">
-                  {r.requiredUnits.toLocaleString('en-IN')} units{r.requiredKg != null ? ` · ${r.requiredKg.toLocaleString('en-IN')} kg` : ''}
+                <span className="rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-ink"
+                  title={['Still to ship on this product’s open orders, all due dates (orders already shipped or closed are not counted):', ...r.sos.map(s => `• ${s.target ? `${fmtWeekday(s.target)} ${fmtDateMonth(s.target)}` : 'no date'} · ${s.brand}: ${s.units.toLocaleString('en-IN')}${s.missed ? ' (target missed)' : ''} · ${poTitle(s.poNumbers)}`)].join('\n')}>
+                  {r.requiredUnits.toLocaleString('en-IN')} to ship{r.requiredKg != null ? ` · ${r.requiredKg.toLocaleString('en-IN')} kg` : ''}
                 </span>
                 {!r.inCatalog && <Badge tone="warn">not in catalog</Badge>}
                 {r.shortSteps.length > 0 && (
@@ -222,14 +225,14 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
           return (
             <td key={d} className={`border-r border-t border-line px-1 py-1.5 text-center align-middle ${d === p.today ? todayBg : 'planner-head'}`}>
               {r.sos.filter(s => s.target === d).map(s => (
-                <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''}`} title={`${s.missed ? 'Dispatch target missed · ' : ''}${poTitle(s.poNumbers)}`}>
+                <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''}`} title={`Order due ${fmtWeekday(d)} ${fmtDateMonth(d)}: ${s.brand}, ${s.units.toLocaleString('en-IN')} still to ship${s.missed ? ' · dispatch target missed' : ''} · ${poTitle(s.poNumbers)}`}>
                   ⚑ {s.brand} · {s.units}{s.missed ? ' · missed' : ''}
                 </span>
               ))}
               {(r.closedSos ?? []).filter(s => s.target === d).map(s => (
                 <span key={s.key} className={`planner-flag closed ${fillClass(s.shipped ?? 0, s.units)}`} title={`${closedTitle(s.poNumbers)} · ${(s.shipped ?? 0).toLocaleString('en-IN')} of ${s.units.toLocaleString('en-IN')} shipped`}>⚑ {s.brand} · {s.units} · {fillPct(s.shipped ?? 0, s.units)}</span>
               ))}
-              {!open && !p.condensed && n > 0 && <span className="mt-1 block text-[11px] font-semibold text-accent-ink">{n} planned</span>}
+              {!open && !p.condensed && n > 0 && <span className="mt-1 block text-[11px] font-semibold text-accent-ink" title={`${n} step${n === 1 ? '' : 's'} with work planned this day (${r.steps.filter(s => s.on && hasWork(s.cells.find(c => c.date === d))).map(s => STEP_LABEL[s.step]).join(', ')}). Open the product to see them.`}>{n} step{n === 1 ? '' : 's'} planned</span>}
             </td>
           )
         })}
@@ -283,12 +286,26 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
   const small = (t: ReactNode) => <small className="ml-0.5 text-[10px] font-medium opacity-75">{t}</small>
   let q: ReactNode = null
   if (c && tone !== 'empty') {
-    q = date <= today && c.doneUnits != null ? <>{c.doneUnits}{small(`/ ${c.plannedUnits} ${c.shipped ? 'shipped' : 'done'}`)}{step === 'dispatch' && <ActualBy shipped={c.shipped} />}{c.movedFrom?.length ? <span className="block text-[10px] font-medium text-ink-soft">planned {c.movedFrom.map(m => fmtWeekday(m.date)).join(', ')}</span> : null}</>
-      : date < today ? <>{c.plannedUnits}{small('done?')}</>
+    q = date <= today && c.doneUnits != null ? <>{c.doneUnits}{small(c.shipped ? 'shipped' : 'done')}{step === 'dispatch' && <ActualBy shipped={c.shipped} />}<span className="block text-[10px] font-medium text-ink-soft">of {c.plannedUnits} planned</span>{c.movedFrom?.length ? <span className="block text-[10px] font-medium text-ink-soft">planned {c.movedFrom.map(m => fmtWeekday(m.date)).join(', ')}</span> : null}</>
+      : date < today ? <>{c.plannedUnits}{small('planned')}<span className="block text-[10px] font-medium text-warn">count not entered</span></>
       : <>{c.plannedUnits || '—'}{(step === 'mixing' || step === 'grinding' || step === 'making') && packSizeGrams ? small(`${(c.plannedUnits * packSizeGrams / 1000).toLocaleString('en-IN')} kg`) : null}</>
   }
+  // Hover: everything the tile shows, in words.
+  const n = (v: number) => v.toLocaleString('en-IN')
+  const tip = !c || tone === 'empty' ? `${label}: nothing planned. Click to select, double-click to plan.` : [
+    `${label}`,
+    `Planned: ${n(c.plannedUnits)} packs${packSizeGrams && c.plannedUnits ? ` (${(c.plannedUnits * packSizeGrams / 1000).toLocaleString('en-IN')} kg)` : ''}`,
+    date > today ? 'Actual: entered on the day.'
+      : c.doneUnits == null ? 'Actual: no count entered yet — double-click to enter it (0 if nothing was done).'
+      : `Actual: ${n(c.doneUnits)} ${c.shipped ? 'shipped (from the recorded dispatches)' : 'done (typed in by hand)'}`,
+    ...(c.movedFrom?.length ? [`Planned on ${c.movedFrom.map(m => `${fmtWeekday(m.date)} (${n(m.units)})`).join(', ')}, shipped this day`] : []),
+    ...(c.hours ? [`Time: ${fmtHours(c.hours)} h${c.assignees.length > 1 ? ' each' : ''}${c.machine === 'ffs' ? ' on the FFS machine' : c.machine === 'small' ? ` on the small machine${c.handUnits ? ` (${n(c.machineUnits ?? 0)} by machine + ${n(c.handUnits)} by hand)` : ''}` : ''}`] : []),
+    `People: ${c.assignees.length ? c.assignees.map(who).join(', ') : 'nobody assigned yet'}`,
+    c.bySystem ? 'Planned by the system (Plan the week).' : 'Entered or edited by hand.',
+    ...(late ? ['After this product’s last order date — nothing is due after it.'] : []),
+  ].join('\n')
   return (
-    <td className={`border-b border-r border-line-soft p-[3px] ${date === today ? todayBg : ''} ${isTarget ? 'shadow-[inset_-2px_0_0_var(--color-ink-faint)]' : ''}`}>
+    <td title={tip} className={`border-b border-r border-line-soft p-[3px] ${date === today ? todayBg : ''} ${isTarget ? 'shadow-[inset_-2px_0_0_var(--color-ink-faint)]' : ''}`}>
       <button type="button" data-cell={key} aria-pressed={isSel}
         aria-label={label}
         onClick={e => onCellClick(key, e)}
@@ -365,9 +382,15 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
           const due = byBrand(r => r.sos), closed = byBrand(r => r.closedSos ?? [])
           return (
             <td key={d} className={`border-r border-t-2 border-line bg-surface-solid px-1 py-1.5 text-center align-top ${d === today ? todayBg : ''}`}>
-              {filled > 0 && <span className="block text-[11px] font-bold text-ink-soft">{headStep === 'filling_casing' ? 'Filling' : STEP_LABEL[headStep]} {filled.toLocaleString('en-IN')}</span>}
+              {filled > 0 && (
+                <span className="block text-[11px] font-bold text-ink-soft"
+                  title={[`${STEP_LABEL[headStep]} planned for ${fmtWeekday(d)} ${fmtDateMonth(d)}, every product in ${fam ? fam.name : 'this group'} added up. It can include packing ahead for orders due on later days, so it need not match the ⚑ orders due this day.`,
+                    ...rows.flatMap(r => { const c = cellOf(r, headStep, d); return c?.plannedUnits ? [`• ${withPack(r.displayName, r.packSizeGrams)}: ${c.plannedUnits.toLocaleString('en-IN')}`] : [] })].join('\n')}>
+                  {headStep === 'filling_casing' ? 'Filling' : STEP_LABEL[headStep]} planned {filled.toLocaleString('en-IN')}
+                </span>
+              )}
               {[...due].map(([brand, x]) => (
-                <span key={brand} className="planner-flag" title={poTitle([...x.pos])}>⚑ {brand} · {x.units.toLocaleString('en-IN')}</span>
+                <span key={brand} className="planner-flag" title={`Orders due ${fmtWeekday(d)} ${fmtDateMonth(d)} from ${brand}: ${x.units.toLocaleString('en-IN')} still to ship, all products in this family · ${poTitle([...x.pos])}`}>⚑ {brand} · {x.units.toLocaleString('en-IN')}</span>
               ))}
               {[...closed].map(([brand, x]) => (
                 <span key={`c-${brand}`} className={`planner-flag closed ${fillClass(x.shipped, x.units)}`} title={`${closedTitle([...x.pos])} · ${x.shipped.toLocaleString('en-IN')} of ${x.units.toLocaleString('en-IN')} shipped`}>⚑ {brand} · {x.units.toLocaleString('en-IN')} · {fillPct(x.shipped, x.units)}</span>

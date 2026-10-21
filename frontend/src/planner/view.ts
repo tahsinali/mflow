@@ -64,12 +64,15 @@ export function narrowToStep(rows: PlannerRow[], step: StepFilter): PlannerRow[]
 
 /** Per day, across every product, for one step: planned, done (null = no actual entered yet on any of them), and
  *  notEntered = planned units on cells with no actual yet (so a missing count does not read as behind). */
-export type DayTotal = { planned: number; done: number | null; notEntered: number }
+/*  lines = each product's part of the day, for the hover text, so the total can be checked line by line. */
+export type DayLine = { ourSku: string; displayName: string; packSizeGrams: number | null; planned: number; done: number | null; shipped: boolean }
+export type DayTotal = { planned: number; done: number | null; notEntered: number; lines: DayLine[] }
 export function stepTotals(rows: PlannerRow[], dates: string[], step: Step = 'dispatch'): Map<string, DayTotal> {
-  const out = new Map(dates.map(d => [d, { planned: 0, done: null as number | null, notEntered: 0 }]))
+  const out = new Map(dates.map(d => [d, { planned: 0, done: null as number | null, notEntered: 0, lines: [] as DayLine[] }]))
   for (const r of rows) for (const s of r.steps) if (s.step === step && s.on) for (const c of s.cells) {
     const t = out.get(c.date)
     if (!t) continue
+    if (c.plannedUnits || c.doneUnits != null) t.lines.push({ ourSku: r.ourSku, displayName: r.displayName, packSizeGrams: r.packSizeGrams, planned: c.plannedUnits, done: c.doneUnits, shipped: !!c.shipped })
     t.planned += c.plannedUnits
     if (c.doneUnits != null) t.done = (t.done ?? 0) + c.doneUnits
     else t.notEntered += c.plannedUnits
