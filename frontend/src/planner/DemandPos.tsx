@@ -1,0 +1,67 @@
+import { Fragment, useEffect, useState } from 'react'
+import type { ProgressResponse } from './types'
+import { addDays, fmtDayMonth } from './dates'
+import { getProgress } from './progressFetch'
+import { withPack } from './ui'
+
+// Incoming demand's PO list (Tahsin 2026-10-21): the POs whose target date falls in the window, with what they
+// ordered — so a person can check every intended PO is counted. Ordered only: no shipped / left / late / close
+// (that is Progress and the Dispatcher, not demand). Same server answer as the category table (getProgress is cached).
+const n = (x: number) => x.toLocaleString('en-IN')
+
+export default function DemandPos({ start, sizeOf }: { start: string; sizeOf: (ourSku: string) => number | null }) {
+  const [d, setD] = useState<{ start: string; data: ProgressResponse } | null>(null)
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    let live = true
+    getProgress(start).then(r => { if (live) setD({ start, data: r }) }, () => {})
+    return () => { live = false }
+  }, [start])
+  const end = addDays(start, 6)
+  const runs = d?.start === start ? (d.data.runs ?? []).filter(r => r.due >= start && r.due <= end).sort((a, b) => a.due.localeCompare(b.due) || a.channel.localeCompare(b.channel)) : null
+  const kgOf = (items: { ourSku: string; ordered: number }[]) => items.reduce((a, i) => a + (sizeOf(i.ourSku) ?? 0) * i.ordered / 1000, 0)
+  const units = (runs ?? []).reduce((a, r) => a + r.items.reduce((s, i) => s + i.ordered, 0), 0)
+  return (
+    <details className="rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-sm">
+      <summary className="cursor-pointer">
+        <b>POs with a target date in this range: {runs ? runs.reduce((a, r) => a + r.poNumbers.length, 0) : '…'}</b>
+        {runs && <span className="ml-2 text-ink-soft">{n(units)} units ordered</span>}
+      </summary>
+      <p className="mt-1 text-xs text-ink-soft">
+        The planner only includes POs whose target date falls within this date range. Target dates are set by rules and may
+        not reflect changes made after the PO was issued — please check that every PO you expect is in the list below.
+      </p>
+      {runs && (runs.length ? (
+        <table className="mt-2 w-full text-xs tabular-nums">
+          <thead><tr className="text-left text-ink-faint">
+            <th className="py-1">Client</th><th>PO</th><th>Target</th><th className="text-right">Units ordered</th><th className="text-right">Kg ordered</th>
+          </tr></thead>
+          <tbody>
+            {runs.map(r => (
+              <Fragment key={r.key}>
+                <tr className="border-t border-line-soft">
+                  <td className="py-1 pr-2">{r.channel}</td>
+                  <td className="pr-2 font-mono">
+                    <button type="button" className="text-left hover:underline" title="Show the items" onClick={() => setOpen(o => ({ ...o, [r.key]: !o[r.key] }))}>
+                      {open[r.key] ? '▾' : '▸'} {r.poNumbers.join(', ')}
+                    </button>
+                  </td>
+                  <td className="pr-2">{fmtDayMonth(r.due)}</td>
+                  <td className="pr-2 text-right">{n(r.items.reduce((s, i) => s + i.ordered, 0))}</td>
+                  <td className="text-right">{n(Math.round(kgOf(r.items) * 10) / 10)} kg</td>
+                </tr>
+                {open[r.key] && r.items.map(i => (
+                  <tr key={i.ourSku} className="text-ink-soft">
+                    <td></td><td colSpan={2} className="pl-4">{withPack(i.displayName, sizeOf(i.ourSku))}</td>
+                    <td className="pr-2 text-right">{n(i.ordered)}</td>
+                    <td className="text-right">{sizeOf(i.ourSku) ? `${n(Math.round((sizeOf(i.ourSku)! * i.ordered) / 100) / 10)} kg` : '—'}</td>
+                  </tr>
+                ))}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      ) : <p className="mt-2 text-xs text-ink-faint">No PO has a target date in this range.</p>)}
+    </details>
+  )
+}
