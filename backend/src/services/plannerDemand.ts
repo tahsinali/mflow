@@ -32,6 +32,7 @@ export interface SoDemand {
   target: string | null  // local YYYY-MM-DD of dispatchTargetDate; null = undated
   receivedOn: string     // local date the SO was created — start of the past-work credit window
   expiresOn: string | null  // the PO's own expiry (local date): an open PO past its target stays planned until then
+  movedFrom?: string | null // its target was moved by hand in the PO aggregator; the date the rules had set
   orderedUnits: number
   dispatchedUnits: number
   remainingUnits: number
@@ -46,7 +47,7 @@ export interface ProductDemand {
 
 // Only what demandOf reads (memberPosFromDraft + orderedLinesForPo). A whole draft is ~12 KB and the M0 cluster
 // sends ~100 KB/s, so the full documents made every planner load ~1 s slower (Tahsin 2026-10-18: slow moves).
-const DEMAND_FIELDS = 'poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status sourcePos.poNumber sourcePos.clientGstin ' +
+const DEMAND_FIELDS = 'targetMoved poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status sourcePos.poNumber sourcePos.clientGstin ' +
   'sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.hsn sourcePos.lines.description ' +
   'lines.clientSku lines.qty lines.unitPrice lines.gstRate lines.hsn lines.description lines.productLabel lines.packSizeGrams'
 
@@ -148,6 +149,7 @@ async function demandOf(orgId: string, tz: string, drafts: any[], skipClosed = f
           target: due ? localDateKey(new Date(due), tz) : null,
           receivedOn: localDateKey(new Date(d.get('createdAt') as Date), tz),
           expiresOn: d.get('poExpiryDate') ? localDateKey(new Date(d.get('poExpiryDate') as Date), tz) : null,
+          movedFrom: d.get('targetMoved')?.from ? localDateKey(new Date(d.get('targetMoved').from as Date), tz) : null,
           orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0,
         }
         row.sos.push(so)

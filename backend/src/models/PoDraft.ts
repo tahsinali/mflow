@@ -85,6 +85,9 @@ const PoDraftSchema = new mongoose.Schema({
   poExpiryDate: { type: Date },       // when the PO lapses (drives the expiry sweep) — user-entered in review, or auto-set
                                        // from the parsed PO for inbound-auto POs
   rush: { type: Boolean, default: false },
+  // The target date was moved by hand in the PO aggregator (Tahsin 2026-10-21). from = the date the rules had set.
+  // While set, the automatic paths (add-to-run earliest date, buffering revision) leave dispatchTargetDate alone.
+  targetMoved: { type: new mongoose.Schema({ from: Date, at: Date, by: String }, { _id: false }), default: undefined },
   // How this draft was started — 'upload' (drag a PDF), 'inbound_email' (auto-forwarded + parsed), or
   // 'manual' (typed from scratch). Provenance only; the review + create flow is identical for all.
   source: { type: String, enum: ['upload', 'inbound_email', 'manual'], default: 'upload' },

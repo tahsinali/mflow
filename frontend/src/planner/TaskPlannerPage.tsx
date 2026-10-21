@@ -13,7 +13,8 @@ import TaskEditor from './TaskEditor'
 import PlanWeek from './PlanWeek'
 import WeekCompare from './WeekCompare'
 import DemandPos from './DemandPos'
-import { defaultWeekStart, getProgress } from './progressFetch'
+import PoAggregator from './PoAggregator'
+import { clearProgressCache, defaultWeekStart, getProgress } from './progressFetch'
 import { STEPS, STEP_LABEL, WEEKDAY, type Cell, type PlannerResponse, type PlanTask, type Share, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
@@ -126,6 +127,7 @@ export default function TaskPlannerPage() {
     return p
   }
 
+  const [demandVer, setDemandVer] = useState(0)   // bumped when the PO aggregator moves dates: demand views re-read
   const say = (text: string, undoable = false) => { setToast(text); setToastUndo(undoable) }
   useEffect(() => {
     if (!toast) return
@@ -677,8 +679,9 @@ export default function TaskPlannerPage() {
             <span className="font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
             <button type="button" className={btn} aria-label="Next 7 days" title="The next 7 days" onClick={() => void load(addDays(data.start, 7))}>›</button>
           </div>
-          <DemandPos start={data.start} sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />
-          <WeekCompare key={data.start} start={data.start} measures={['ordered']} trend families={data.families}
+          <PoAggregator dates={data.dates} today={data.today} onChanged={() => { clearProgressCache(); setDemandVer(v => v + 1); void reload() }} />
+          <DemandPos key={`pos|${data.start}|${demandVer}`} start={data.start} sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />
+          <WeekCompare key={`${data.start}|${demandVer}`} start={data.start} measures={['ordered']} trend families={data.families}
             sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} familyOf={sku => data.products.find(r => r.ourSku === sku)?.familyId ?? null} />
         </section>
       )}

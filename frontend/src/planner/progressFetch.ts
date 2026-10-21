@@ -21,3 +21,6 @@ export function defaultWeekStart(now = new Date()): string {
   const wd = new Date(`${today}T00:00:00Z`).getUTCDay()
   return addDays(today, -((wd - 3 + 7) % 7))
 }
+
+/** Forget cached weeks — after something that changes orders' dates (the PO aggregator), so the demand view re-reads. */
+export function clearProgressCache(): void { cache.clear() }

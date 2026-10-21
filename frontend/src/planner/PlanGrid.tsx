@@ -229,7 +229,7 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
             <td key={d} className={`border-r border-t border-line px-1 py-1.5 text-center align-middle ${d === p.today ? todayBg : 'planner-head'}`}>
               {r.sos.filter(s => s.target === d).map(s => (
                 <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''}`} title={`${s.atRisk ? `${RISK_TIP}\n` : ''}Order due ${fmtWeekday(d)} ${fmtDateMonth(d)}: ${s.brand}, ${s.units.toLocaleString('en-IN')} still to ship${s.missed ? ' · dispatch target missed' : ''} · ${poTitle(s.poNumbers)}`}>
-                  {s.atRisk && <span className="risk" aria-label="at risk">⚠ AT RISK</span>}⚑ {s.brand} · {s.units}{s.missed ? ' · missed' : ''}
+                  {s.atRisk && <span className="risk" aria-label="at risk">⚠ AT RISK</span>}{s.movedFrom && <span aria-label="ship day moved by hand" title={`Ship day moved by hand from ${fmtWeekday(s.movedFrom)} ${fmtDateMonth(s.movedFrom)} (PO aggregator)`}>✋ </span>}⚑ {s.brand} · {s.units}{s.missed ? ' · missed' : ''}
                 </span>
               ))}
               {(r.closedSos ?? []).filter(s => s.target === d).map(s => (

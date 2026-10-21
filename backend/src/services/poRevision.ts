@@ -403,7 +403,8 @@ export async function applyPoRevision(
   // job on the order — so a date move there is REPORTED (dateDiff) and left to a person.
   // A client with a fixed "N days after PO date" rule (services/clientPoDates) — a revision never moves its dates.
   let datesApplied = false
-  if (status === 'buffering' && !(await hasFixedPoDate(orgId, draft.get('clientGstin') as string))) {
+  // A date moved by hand in the PO aggregator stays too.
+  if (status === 'buffering' && !draft.get('targetMoved') && !(await hasFixedPoDate(orgId, draft.get('clientGstin') as string))) {
     const effectives = members
       .map(m => dueDateFromParsed(m.parsedDispatchDate ?? null, m.parsedExpiryDate ?? null))
       .filter((d): d is Date => !!d)

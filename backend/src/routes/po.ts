@@ -24,6 +24,9 @@ import Challan from '../models/Challan'
 import PoCloseout from '../models/PoCloseout'
 import { memberPosFromDraft } from '../services/poCloseout'
 import { savePoFile } from '../services/grnFileStore'
+import mongoose from 'mongoose'
+import { aggregatorPos, movePoTargets } from '../services/poAggregator'
+import { plannerToday } from '../services/plannerBoard'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -101,7 +104,7 @@ router.post('/upload', requireAuth, async (req, res) => {
       run.set({
         sourcePos, lines, poNumber: runPoNumber(sourcePos),
         parsedDispatchDate: earliestDate, parsedExpiryDate: newExpiry ?? run.get('parsedExpiryDate'),
-        ...(earliestDate && !fixedRun ? { dispatchTargetDate: earliestDate } : {}),
+        ...(earliestDate && !fixedRun && !run.get('targetMoved') ? { dispatchTargetDate: earliestDate } : {}),   // a date moved by hand stays
       })
       run.markModified('sourcePos'); run.markModified('lines')
       await run.save()
@@ -285,6 +288,29 @@ const STATUS_GROUPS: Record<string, string[]> = {
   completed: ['completed'],
   all: ['buffering', 'review', 'created', 'expired', 'completed'],
 }
+// PO aggregator (Incoming demand): the open POs due in a window, and moving them to other ship days. Seeing them is for
+// the planner's roles; moving a target date is a manager's call, as on the PO screen. Past expiry = a warning only.
+router.get('/aggregator', requireAuth, async (req, res) => {
+  if (![...VIEW_ROLES, 'hr'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const from = String(req.query.from ?? ''), to = String(req.query.to ?? '')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const { tz } = await plannerToday(res.locals.orgId)
+    res.json({ pos: await aggregatorPos(res.locals.orgId, tz, from, to), canMove: MANAGER_ROLES.some(r => hasRole(res, r)) })
+  } catch (err) { console.error('[po aggregator] list failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
+})
+
+router.post('/aggregator/move', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const moves = Array.isArray(req.body?.moves) ? req.body.moves : null
+  if (!moves || !moves.length || moves.length > 500 || !moves.every((m: any) => mongoose.isValidObjectId(m?.draftId) && /^\d{4}-\d{2}-\d{2}$/.test(String(m?.date))))
+    return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const { tz } = await plannerToday(res.locals.orgId)
+    res.json(await movePoTargets(res.locals.orgId, res.locals.uid, tz, moves.map((m: any) => ({ draftId: String(m.draftId), date: String(m.date) }))))
+  } catch (err) { console.error('[po aggregator] move failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
+})
+
 router.get('/list', requireAuth, async (req, res) => {
   if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   // ₹ is analytics money here (selling value across the order book) → plant_manager only. Everyone

@@ -22,7 +22,7 @@ export interface Cell {
 export interface Share { person: string; plannedUnits: number; doneUnits: number | null }
 export interface StepRow { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: Cell[] }
 // shipped: on a past (closed) order, the units dispatched against it — its fill colours the flag.
-export interface SoChip { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean; shipped?: number; atRisk?: boolean }
+export interface SoChip { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean; shipped?: number; atRisk?: boolean; movedFrom?: string | null }
 export interface PlannerRow {
   ourSku: string; displayName: string; inCatalog: boolean; packSizeGrams: number | null
   requiredUnits: number; requiredKg: number | null; sos: SoChip[]; steps: StepRow[]
