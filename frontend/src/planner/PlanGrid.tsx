@@ -84,19 +84,22 @@ function PlanGrid(p: PlanGridProps) {
             <tr>
               <td className="sticky left-0 z-10 border-b-2 border-r border-line bg-surface-solid px-3 py-2 align-middle">
                 <div className={eyebrow}>{STEP_LABEL[p.totalsStep ?? 'dispatch']} · all products</div>
-                <div className="text-[11px] text-ink-faint">target · actual</div>
-                {/* The days shown, summed. Actual only exists up to today, so it is set against the target up to today too. */}
+                <div className="text-[11px] text-ink-faint">planned · done on past days</div>
+                {/* The days shown, summed. Done is only checked for days BEFORE today (today is still being worked and
+                    counted), so it is set against what was planned for those past days. */}
                 {(() => {
                   const ts = days.map(d => ({ d, t: p.dispatchTotals!.get(d) }))
+                  const past = ts.filter(x => x.d < p.today)
                   const target = ts.reduce((a, x) => a + (x.t?.planned ?? 0), 0)
-                  const dueSoFar = ts.filter(x => x.d <= p.today).reduce((a, x) => a + (x.t?.planned ?? 0), 0)
-                  const actual = ts.filter(x => x.d <= p.today).reduce((a, x) => a + (x.t?.done ?? 0), 0)
-                  const notEntered = ts.filter(x => x.d <= p.today).reduce((a, x) => a + (x.t?.notEntered ?? 0), 0)
+                  const duePast = past.reduce((a, x) => a + (x.t?.planned ?? 0), 0)
+                  const actual = past.reduce((a, x) => a + (x.t?.done ?? 0), 0)
+                  const notEntered = past.reduce((a, x) => a + (x.t?.notEntered ?? 0), 0)
+                  const n = (v: number) => v.toLocaleString('en-IN')
                   return (
                     <div className="mt-1 text-[11px] leading-tight text-ink">
-                      <b>Total {target.toLocaleString('en-IN')}</b> · actual <b className={actual >= dueSoFar ? 'text-good' : 'text-warn'}>{actual.toLocaleString('en-IN')}</b>
-                      {dueSoFar !== target && <span className="block text-ink-faint">of {dueSoFar.toLocaleString('en-IN')} due up to today</span>}
-                      {notEntered > 0 && <span className="block text-warn">{notEntered.toLocaleString('en-IN')} not entered yet</span>}
+                      <b>{n(target)} planned</b> in these days
+                      {duePast > 0 && <span className="block">Done before today: <b className={actual >= duePast ? 'text-good' : 'text-warn'}>{n(actual)}</b> of {n(duePast)} planned</span>}
+                      {notEntered > 0 && <span className="block text-warn" title="Lines on days before today where nobody has typed what was actually done. Open the line and enter the count (0 if nothing was done).">{n(notEntered)} on past days with no count entered</span>}
                     </div>
                   )
                 })()}
