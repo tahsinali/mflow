@@ -99,7 +99,7 @@ export default function PlanWeek({ data, onDone, onClose }: { data: PlannerRespo
                     )
                   })}
                 </ul>
-              ) : <p className="mt-1 text-good-ink">None — it fits in everyone's day.</p>}
+              ) : <p className="mt-1 text-ink-soft">No overtime, and nobody works on a day off.</p>}
             </section>
             <section>
               <h3 className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">On the plan with nobody on it — assign someone</h3>
