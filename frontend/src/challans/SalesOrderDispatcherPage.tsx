@@ -688,7 +688,7 @@ export default function SalesOrderDispatcherPage() {
                                     </span>
                                     <span className="flex items-center gap-2">
                                       {g.fileUrl
-                                        ? <a href={g.fileUrl} target="_blank" rel="noreferrer" className="text-xs font-semibold text-accent hover:underline">View source PDF ↗</a>
+                                        ? <a href={g.fileUrl} target="_blank" rel="noreferrer" className="text-xs font-semibold text-accent hover:underline">View GRN PDF ↗</a>
                                         : g.fileRemovedAt
                                           ? <span className="text-xs text-ink-faint" title="GRN files are kept 30 days. The received / damaged / rejected numbers below are kept for good.">file removed after 30 days</span>
                                           : <span className="text-xs text-ink-faint" title="MFlow has no copy of this GRN's file. The original is in the email it came in.">no file</span>}
