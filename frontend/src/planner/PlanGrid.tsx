@@ -5,7 +5,7 @@ import Badge from '../ui/Badge'
 import { OPTIONAL_STEPS, STEP_LABEL, FILLING_LABEL, type FamilyLite, type Person, type PlannerResponse, type PlannerRow, type Step } from './types'
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
 import { cellTone, TONE_CLASS } from './cellTone'
-import { cellKey, cellOf, fmtHours, hasWork, personName, shownDates, shownSteps, type DayTotal } from './view'
+import { cellKey, cellOf, fmtHours, hasWork, personName, shownDates, shownSteps, taskLabel, taskTip, type DayTotal } from './view'
 import type { Cell } from './types'
 import { btn, eyebrow, withPack } from './ui'
 
@@ -484,10 +484,10 @@ function TasksBody({ tasks, days, today, who, condensed, onOpen }: {
           <td key={d} className={`border-r border-t-2 border-line px-1 py-1 align-top ${d === today ? todayBg : 'planner-head'}`}>
             <div className="flex flex-col gap-1">
               {tasks.filter(t => t.date === d).map(t => (
-                <button key={t.id} type="button" disabled={!onOpen} onClick={() => onOpen?.(d, t)}
+                <button key={t.id} type="button" disabled={!onOpen} onClick={() => onOpen?.(d, t)} title={taskTip(t)}
                   className={`relative flex flex-col rounded-lg border px-1.5 py-1 pr-4 text-left text-[11px] ${t.kind === 'order' ? 'border-warn bg-warn-soft' : 'border-line bg-surface-solid'} ${t.done ? 'opacity-60' : ''}`}>
                   <MadeBy bySystem={t.bySystem} className="absolute right-1 top-1" />
-                  <span className={`${t.kind === 'order' ? 'font-bold' : 'italic'} ${t.done ? 'line-through' : ''}`}>{t.task}</span>
+                  <span className={`${t.kind === 'order' ? 'font-bold' : 'italic'} ${t.done ? 'line-through' : ''}`}>{taskLabel(t)}</span>
                   <span className="text-ink-soft">{t.assignees.length ? t.assignees.map(who).join(', ') : 'nobody'}{t.hours ? ` · ${fmtHours(t.hours)} h` : ''}</span>
                 </button>
               ))}

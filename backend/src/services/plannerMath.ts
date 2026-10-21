@@ -9,6 +9,11 @@ export type Step = typeof STEPS[number]
 export const OPTIONAL_STEPS: readonly Step[] = ['stickering', 'batch_coding', 'grinding', 'mixing', 'making']
 // Done on the empty pouch, so never for a product packed from rolls.
 export const POUCH_PREP: readonly Step[] = ['stickering', 'batch_coding']
+// Pouch prep (stickering, batch-coding) is planned as ONE task a day per step, not per product (Tahsin 2026-10-21).
+// Its target counts every pouch except NOICE (packed from rolls — no stickers or codes) and Sharbati 5 kg (needs neither).
+export const POUCH_PREP_TASK: Record<'stickering' | 'batch_coding', string> = { stickering: 'Stickering', batch_coding: 'Batch-coding' }
+export const needsPouchPrep = (p: { onRolls?: boolean; ourSku: string; displayName?: string | null; packSizeGrams?: number | null }) =>
+  !p.onRolls && !isRollKey(p.ourSku) && !(/sharbati/i.test(p.displayName ?? '') && p.packSizeGrams === 5000)
 export const ALWAYS_STEPS: readonly Step[] = ['filling_casing', 'dispatch']
 export const STEP_LABEL: Record<Step, string> = {
   grinding: 'Grinding', mixing: 'Mixing', making: 'Making', batch_coding: 'Batch-coding', stickering: 'Stickering',

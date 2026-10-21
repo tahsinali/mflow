@@ -28,7 +28,10 @@ export const shownDates = (rows: PlannerRow[], dates: string[], condensed: boole
 /** The sub-task rows under a product: active steps; print keeps only those with work in the shown days. */
 export function shownSteps(row: PlannerRow, open: boolean, condensed: boolean, dates: string[]): StepRow[] {
   if (!row.inCatalog || (!open && !condensed)) return []
-  return row.steps.filter(s => s.on && (!condensed || s.cells.some(c => dates.includes(c.date) && hasWork(c))))
+  // Stickering / batch-coding are one task a day now (Tahsin 2026-10-21), not a line per product: their rows show only
+  // while a product still has such a line in view (an older plan, or one added by hand).
+  const pouchPrep = (st: string) => st === 'stickering' || st === 'batch_coding'
+  return row.steps.filter(s => s.on && (!(condensed || pouchPrep(s.step)) || s.cells.some(c => dates.includes(c.date) && hasWork(c))))
 }
 
 export const gridRows = (rows: PlannerRow[], isOpen: (ourSku: string) => boolean, condensed: boolean, dates: string[]) =>
@@ -151,3 +154,9 @@ export function byFamily(rows: PlannerRow[], familyIds: string[]): PlannerRow[] 
 }
 
 export const fmtHours = (h: number) => (Math.round(h * 10) / 10).toLocaleString('en-IN', { minimumFractionDigits: h < 10 ? 1 : 0, maximumFractionDigits: 1 })
+
+// A task's label with its pouch count (Stickering / Batch-coding, Tahsin 2026-10-21), and what that count is.
+export const taskLabel = (t: { task: string; units?: number | null }) => t.units ? `${t.task} · ${t.units.toLocaleString('en-IN')} pouches` : t.task
+export const taskTip = (t: { task: string; units?: number | null }) => t.units
+  ? `${t.task} for all products in one go: ${t.units.toLocaleString('en-IN')} pouches — every pouch filled from this plan on or after this day that needs it, except NOICE (packed from rolls) and Sharbati 5 kg.`
+  : undefined

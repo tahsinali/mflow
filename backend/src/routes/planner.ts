@@ -158,7 +158,7 @@ router.post('/fill', requireAuth, async (req, res) => {
 })
 
 // ---- tasks with no product (routine, material orders) ----------------------------------------------
-const taskDto = (t: any) => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, fromRhythm: t.source === 'rhythm', bySystem: t.source === 'rhythm' || t.source === 'auto', done: !!t.done })
+const taskDto = (t: any) => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, units: t.units ?? null, fromRhythm: t.source === 'rhythm', bySystem: t.source === 'rhythm' || t.source === 'auto', done: !!t.done })
 function taskPeople(raw: unknown): string[] | null {
   if (!Array.isArray(raw) || raw.length > 30) return null
   const out: string[] = []

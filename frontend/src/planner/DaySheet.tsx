@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { apiGet, apiPatch } from '../api/client'
 import { STEP_LABEL, type DaySheetPerson, type DayTask } from './types'
 import { fmtDayMonth } from './dates'
-import { errorText, fmtHours } from './view'
+import { errorText, fmtHours, taskLabel, taskTip } from './view'
 import { btn, btnPrimary, field } from './ui'
 
 export function TaskLine({ t }: { t: DayTask }) {
@@ -111,7 +111,7 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
                       <td className="py-1"><input type="checkbox" className="accent-accent print:hidden" checked={t.done} aria-label={`Done: ${t.task}`} onChange={e => void tickTask(t.id, e.target.checked)} />
                         <span className="hidden h-3.5 w-3.5 border-[1.5px] border-black print:inline-block" /></td>
                       <td className="py-1 pr-1" colSpan={3}>
-                        <span className={t.kind === 'order' ? 'font-bold' : 'italic'}>{t.task}</span>
+                        <span className={t.kind === 'order' ? 'font-bold' : 'italic'} title={taskTip(t)}>{taskLabel(t)}</span>
                         {t.neededBy && <span className="block text-[11px] text-ink-soft print:text-black">needed by {fmtDayMonth(t.neededBy)}</span>}
                         {t.with.length ? <span className="block text-[11px] text-ink-soft print:text-black">with {t.with.join(', ')}</span> : null}
                       </td>

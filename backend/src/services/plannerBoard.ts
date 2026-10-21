@@ -45,7 +45,7 @@ export interface PlannerResponse {
   tasks: TaskDto[]; short: ShortDto[]; prepShort: PrepShortDto[]
 }
 export interface DayTask { ourSku: string; displayName: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; hours: number; with: string[] }
-export interface DayOtherTask { id: string; kind: 'routine' | 'order'; task: string; hours: number; neededBy: string | null; done: boolean; with: string[] }
+export interface DayOtherTask { id: string; kind: 'routine' | 'order'; task: string; units: number | null; hours: number; neededBy: string | null; done: boolean; with: string[] }
 export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[]; other: DayOtherTask[] }
 
 export async function plannerToday(orgId: string, now: Date = new Date()) {
@@ -237,7 +237,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     hasRhythm: (slots as any[]).length > 0,
     rhythmWork: (slots as any[]).filter(x => x.kind === 'work' && x.familyId && x.step).map(x => ({ weekday: x.weekday, familyId: String(x.familyId), step: x.step, packSizes: x.packSizes ?? [] })),
     hours: { people: hoursPeople, ffs: hrs.ffs, small: { ...hrs.small, dailyMax: cfg.settings.small.dailyMax } },
-    tasks: (tasks as any[]).map(t => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, fromRhythm: t.source === 'rhythm', bySystem: t.source === 'rhythm' || t.source === 'auto', done: !!t.done })),
+    tasks: (tasks as any[]).map(t => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, units: t.units ?? null, fromRhythm: t.source === 'rhythm', bySystem: t.source === 'rhythm' || t.source === 'auto', done: !!t.done })),
     short,
     prepShort: prepShortfalls(dates, today, windowCells, engineProducts, cfg.families).map(x => ({ ...x, displayName: rows.find(r => r.ourSku === x.ourSku)?.displayName ?? x.ourSku, familyId: engineProducts.get(x.ourSku)?.familyId ?? null })),
   }
@@ -287,7 +287,7 @@ export async function buildDaySheet(orgId: string, date: string, onlyUid?: strin
   for (const t of tasks) for (const u of t.assignees as string[]) {
     if (onlyUid && u !== onlyUid) continue
     const list = otherOf.get(u) ?? []
-    list.push({ id: String(t._id), kind: t.kind, task: t.task, hours: t.hours ?? 0, neededBy: t.neededBy ?? null, done: !!t.done, with: (t.assignees as string[]).filter(x => x !== u).map(nm) })
+    list.push({ id: String(t._id), kind: t.kind, task: t.task, units: t.units ?? null, hours: t.hours ?? 0, neededBy: t.neededBy ?? null, done: !!t.done, with: (t.assignees as string[]).filter(x => x !== u).map(nm) })
     otherOf.set(u, list)
   }
   const ids = onlyUid ? [onlyUid] : [...new Set([...roster.map(p => p.userId), ...byPerson.keys(), ...otherOf.keys()])]

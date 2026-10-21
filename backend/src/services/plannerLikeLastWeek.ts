@@ -5,7 +5,7 @@ import { fillFromRhythm, type EngineCell, type EngineOverflow, type EngineProduc
 import { planHours, hoursKey } from './plannerHours'
 import { hrHours, capOn } from './plannerConfig'
 import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
-import { weekdayOf, type Step } from './plannerMath'
+import { weekdayOf, POUCH_PREP, POUCH_PREP_TASK, needsPouchPrep, type Step } from './plannerMath'
 
 // Plan like last week (Tahsin 2026-10-18): the same people on the same kinds of work on the same weekdays as the
 // 7 days before, with the quantities from the open orders. Then say what that costs: overtime per person per day,
@@ -148,7 +148,29 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
     merged.set(k, m)
   }
   for (const c of merged.values()) if (c.step === 'dispatch') c.assignees = [...(dispatchCrew.get(`${weekdayOf(c.date)}|${prods.get(c.ourSku)?.familyId}`) ?? [])]
-  const cells = [...merged.values()].map(c => ({ ...c, assignees: c.assignees.filter(here(c.date)) }))
+  const allCells = [...merged.values()].map(c => ({ ...c, assignees: c.assignees.filter(here(c.date)) }))
+  // ---- pouch prep as one task a day (Tahsin 2026-10-21) ------------------------------------------
+  // The engine still sizes stickering / batch-coding per product — that keeps each on or before its fill. Here each
+  // day's lines of a step become ONE task: everyone on them, the pouches they cover (not NOICE, not Sharbati 5 kg),
+  // and each person's hours for that at the family's rate. No per-product prep lines are written.
+  const prepTasks: { date: string; task: string; assignees: string[]; hours: number; units: number }[] = []
+  for (const step of POUCH_PREP as ('stickering' | 'batch_coding')[]) {
+    const byDay = new Map<string, { people: Set<string>; units: number; personHours: number }>()
+    for (const c of allCells) {
+      const p = prods.get(c.ourSku)
+      if (c.step !== step || !p || !needsPouchPrep(p)) continue
+      const d = byDay.get(c.date) ?? { people: new Set<string>(), units: 0, personHours: 0 }
+      for (const a of c.assignees) d.people.add(a)
+      d.units += c.plannedUnits
+      d.personHours += c.plannedUnits / Math.max(1, fam.get(p.familyId)?.rates[step] ?? 500)
+      byDay.set(c.date, d)
+    }
+    for (const [date, d] of byDay) if (d.units > 0) prepTasks.push({
+      date, task: POUCH_PREP_TASK[step], assignees: [...d.people], units: d.units,
+      hours: Math.min(24, Math.ceil((d.personHours / Math.max(1, d.people.size)) * 4) / 4),
+    })
+  }
+  const cells = allCells.filter(c => !POUCH_PREP.includes(c.step))
   const write = cells.filter(c => !heldKeys.has(hoursKey(c)))
 
   // ---- 4. routine tasks ----------------------------------------------------------------------------
@@ -158,10 +180,13 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   const mine = (t: any) => t.kind === 'routine' && (t.source === 'rhythm' || t.source === 'auto')
   const have = await PlanTask.find({ orgId, date: { $in: dates } }).select('date task kind source assignees hours').lean() as any[]
   const haveKey = new Set(have.filter(t => !mine(t)).map(t => `${t.date}|${t.task}`))
-  const tasks = [
-    ...lastTasks.map(t => ({ date: shiftDate(t.date, 7), task: t.task as string, assignees: ((t.assignees ?? []) as string[]), hours: t.hours ?? 0 }))
+  const prepNames = new Set<string>(Object.values(POUCH_PREP_TASK))
+  const tasks: { date: string; task: string; assignees: string[]; hours: number; units?: number }[] = [
+    // Last week's app-made Stickering / Batch-coding tasks are not copied: this week's are worked out from this week's fills.
+    ...lastTasks.filter(t => !(prepNames.has(t.task) && t.source)).map(t => ({ date: shiftDate(t.date, 7), task: t.task as string, assignees: ((t.assignees ?? []) as string[]), hours: t.hours ?? 0 }))
       .filter(t => !fromRhythm.includes(t.date)),
     ...first.tasks,
+    ...prepTasks,
   ].filter(t => inWin.has(t.date) && !haveKey.has(`${t.date}|${t.task}`))
     .map(t => ({ ...t, assignees: t.assignees.filter(here(t.date)) }))
 
@@ -185,6 +210,7 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   // One line per product, step and day (an order's lines were each their own).
   const unc = new Map<string, LikeUncovered>()
   for (const o of uncoveredRaw) {
+    if (POUCH_PREP.includes(o.step)) continue   // in the day's Stickering / Batch-coding task
     const k = `${o.ourSku}|${o.step}|${o.by}`
     const u = unc.get(k) ?? { ourSku: o.ourSku, displayName: prods.get(o.ourSku)?.displayName ?? o.ourSku, packSizeGrams: prods.get(o.ourSku)?.packSizeGrams ?? null, step: o.step, units: 0, by: o.by, on: onDay(o.by), brand: o.soKey ? so.get(o.soKey)?.brand ?? null : null }
     u.units += o.units
@@ -205,7 +231,7 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
     },
   })), { ordered: false })
   await PlanTask.deleteMany({ orgId, date: { $in: dates }, kind: 'routine', source: { $in: ['rhythm', 'auto'] } })
-  if (tasks.length) await PlanTask.insertMany(tasks.map(t => ({ orgId, date: t.date, kind: 'routine', task: t.task, assignees: t.assignees, hours: t.hours, source: from === 'rhythm' ? 'rhythm' : 'auto', updatedBy: uid })))
+  if (tasks.length) await PlanTask.insertMany(tasks.map(t => ({ orgId, date: t.date, kind: 'routine', task: t.task, assignees: t.assignees, hours: t.hours, units: t.units ?? null, source: from === 'rhythm' ? 'rhythm' : 'auto', updatedBy: uid })))
   return result
 }
 

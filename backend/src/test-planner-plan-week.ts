@@ -49,7 +49,7 @@ test('plan like last week: same crews, order quantities, then as much overtime a
   // rolls go on him too, as overtime — hours are unlimited, nothing is left off (Fri he is off).
   const preview = await planWeek(ORG, 'sup', THU, NOW, true)
   expect(await PlanCell.countDocuments({ orgId: ORG, date: { $gte: THU } })).toBe(0)
-  expect(preview).toMatchObject({ from: LAST_THU, crews: 2, tasks: 1 })
+  expect(preview).toMatchObject({ from: LAST_THU, crews: 2, tasks: 2 })   // the stock count + Thursday's Stickering
   expect(preview.ot).toEqual([expect.objectContaining({ person: ramesh, date: THU, cap: 6 })])
   expect(preview.ot[0].hours).toBeGreaterThan(2)
   expect(preview.uncovered).toEqual([])
@@ -59,15 +59,17 @@ test('plan like last week: same crews, order quantities, then as much overtime a
   expect(done.cells).toBe(preview.cells)
   const fill = await PlanCell.find({ orgId: ORG, date: THU, step: 'filling_casing' }).lean() as any[]
   expect(fill.map(c => [c.ourSku, c.plannedUnits, c.assignees, c.source]).sort()).toEqual([['MS-A', 2000, [ramesh], 'auto'], ['MS-A~roll', 300, [ramesh], 'auto']])
-  const stick = await PlanCell.findOne({ orgId: ORG, date: THU, step: 'stickering' }).lean() as any
-  expect(stick).toMatchObject({ ourSku: 'MS-A', plannedUnits: 2000, assignees: [bharat] })
+  // Stickering is one task for the day, not a line per product: the 2,000 pouches (the 300 on rolls need none).
+  expect(await PlanCell.countDocuments({ orgId: ORG, step: 'stickering', date: { $gte: THU } })).toBe(0)
+  expect(await PlanTask.findOne({ orgId: ORG, date: THU, task: 'Stickering' }).lean()).toMatchObject({ units: 2000, assignees: [bharat], source: 'auto' })
   expect(await PlanTask.find({ orgId: ORG, date: FRI }).lean()).toEqual([expect.objectContaining({ task: 'Stock count', assignees: [bharat], source: 'auto' })])
 
   // Again: its own output is replaced, the copied task is not doubled, a hand edit is kept.
-  await PlanCell.updateOne({ orgId: ORG, date: THU, step: 'stickering' }, { $set: { plannedUnits: 100 }, $unset: { source: 1 } })
+  await PlanCell.updateOne({ orgId: ORG, date: THU, step: 'filling_casing', ourSku: 'MS-A' }, { $set: { plannedUnits: 100 }, $unset: { source: 1 } })
   await planWeek(ORG, 'sup', THU, NOW, false)
   expect(await PlanTask.countDocuments({ orgId: ORG, date: FRI })).toBe(1)
-  expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'stickering' }).lean()).toMatchObject({ plannedUnits: 100 })
+  expect(await PlanTask.countDocuments({ orgId: ORG, date: THU, task: 'Stickering' })).toBe(1)
+  expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 100 })
 })
 
 test('plan the week from the rhythm: its slots and routine tasks, then as much overtime as it takes', async () => {
@@ -79,9 +81,9 @@ test('plan the week from the rhythm: its slots and routine tasks, then as much o
   const r = await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
   expect(r.fromRhythm.length).toBe(r.days)
   expect(r.ot).toEqual([expect.objectContaining({ person: ramesh, date: THU, cap: 6 })])
-  // The rhythm has no stickering slot: that prep is planned on the fill day with nobody on it.
-  expect(r.uncovered).toEqual([expect.objectContaining({ ourSku: 'MS-A', step: 'stickering', units: 2000, on: THU })])
-  expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'stickering', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000, assignees: [] })
+  // The rhythm has no stickering slot: the day's Stickering task is still planned, with nobody on it.
+  expect(r.uncovered).toEqual([])
+  expect(await PlanTask.findOne({ orgId: ORG, date: THU, task: 'Stickering' }).lean()).toMatchObject({ units: 2000, assignees: [] })
   expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000, assignees: [ramesh], source: 'rhythm' })
   // The rhythm's routine task, not last week's stock count.
   expect((await PlanTask.find({ orgId: ORG, date: FRI }).lean() as any[]).map(t => [t.task, t.source])).toEqual([['Clean the FFS', 'rhythm']])
@@ -109,4 +111,13 @@ test('route: planner editors only; apply and from are checked', async () => {
   const hr = as({ roles: ['hr'], orgId: ORG, uid: 'hr' })
   expect((await hr.post('/api/planner/plan-week').send({ start: THU, apply: false, from: 'last_week' })).status).toBe(200)
   expect((await hr.get('/api/challans/open-pos')).status).toBe(200)
+})
+
+test('pouch prep target: every pouch except NOICE (rolls) and Sharbati 5 kg', async () => {
+  const { needsPouchPrep } = await import('./services/plannerMath')
+  expect(needsPouchPrep({ ourSku: 'MS-A', displayName: 'Sharbati Atta', packSizeGrams: 1000 })).toBe(true)
+  expect(needsPouchPrep({ ourSku: 'MS-A~roll', displayName: 'Sharbati Atta', packSizeGrams: 1000 })).toBe(false)
+  expect(needsPouchPrep({ ourSku: 'MS-B', displayName: 'Jowar Flour', packSizeGrams: 1000, onRolls: true })).toBe(false)
+  expect(needsPouchPrep({ ourSku: 'MS-S5', displayName: 'Sharbati Atta', packSizeGrams: 5000 })).toBe(false)
+  expect(needsPouchPrep({ ourSku: 'MS-K5', displayName: 'Khapli Wheat Atta', packSizeGrams: 5000 })).toBe(true)
 })

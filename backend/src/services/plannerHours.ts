@@ -115,7 +115,8 @@ export function prepShortfalls(dates: string[], today: string, cells: HoursCell[
     const f = fam.get(p.familyId)
     if (!f) continue
     for (const step of f.steps as Step[]) {
-      if (p.onRolls && (step === 'stickering' || step === 'batch_coding')) continue
+      // Pouch prep is one task a day for all products (Tahsin 2026-10-21), so there is no per-product line to keep up.
+      if (step === 'stickering' || step === 'batch_coding') continue
       let fill = 0, prep = 0
       for (const d of days) {
         prep += cells.filter(c => c.ourSku === p.ourSku && c.step === step && c.date === d).reduce((a, c) => a + c.plannedUnits, 0)

@@ -16,6 +16,8 @@ const PlanTaskSchema = new mongoose.Schema({
   // A material order belongs to the planner window it was ticked in (its first day), so the box knows its state.
   forStart: { type: String, default: null },
   source: { type: String, enum: ['rhythm', 'auto', null], default: null },   // 'auto': a material order raised by its box
+  // Stickering (Tahsin 2026-10-21): one task a day for all products, with how many pouches it covers. null otherwise.
+  units: { type: Number, default: null, min: 0 },
   done: { type: Boolean, default: false },
   updatedBy: { type: String, required: true },
 }, { timestamps: true })

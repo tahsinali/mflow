@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { STEP_LABEL, STEPS, type Cell, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
-import { fmtHours, personName } from './view'
+import { fmtHours, personName, taskLabel } from './view'
 import { btn, btnPrimary, popover, withPack } from './ui'
 import { usePersisted } from './persist'
 import { CARD_TONE, STEP_STRIPE, TASK_STRIPE, cellTone, type Tone } from './cellTone'
@@ -106,7 +106,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
         } else
         out.push({ kind: 'work', key: `${r.ourSku}|${s.step}|${c.date}`, ourSku: r.ourSku, step: s.step, date: c.date, label: `${STEP_LABEL[s.step]} · ${withPack(r.displayName, r.packSizeGrams)}`, planned: c.plannedUnits, done: c.doneUnits, people: c.assignees, hours: c.hours ?? 0 })
     for (const t of data.tasks) if (t.assignees.length)
-      out.push({ kind: t.kind, key: t.id, id: t.id, date: t.date, label: t.task, done: t.done, people: t.assignees, hours: t.hours })
+      out.push({ kind: t.kind, key: t.id, id: t.id, date: t.date, label: taskLabel(t), done: t.done, people: t.assignees, hours: t.hours })
     // A person's day grouped by kind of work, in work order — all their filling together, all their dispatch
     // together — then material orders, then other tasks; by name within a group (Tahsin 2026-10-18). A fixed
     // order, so cards never jump when a count is entered.
@@ -122,7 +122,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     for (const r of data.products) for (const s of r.steps) if (s.on && !(s.step === 'dispatch' && r.familyId && famIds.has(r.familyId)))
       for (const c of s.cells) if (c.date >= data.today && c.plannedUnits > 0 && !c.assignees.length)
         out.push({ key: `${r.ourSku}|${s.step}|${c.date}`, date: c.date, label: `${STEP_LABEL[s.step]} · ${withPack(r.displayName, r.packSizeGrams)}`, planned: c.plannedUnits, step: s.step })
-    for (const t of data.tasks) if (t.date >= data.today && !t.assignees.length) out.push({ key: t.id, taskId: t.id, date: t.date, label: t.task, planned: 0 })
+    for (const t of data.tasks) if (t.date >= data.today && !t.assignees.length) out.push({ key: t.id, taskId: t.id, date: t.date, label: taskLabel(t), planned: 0 })
     return out
   }, [data])
   const everyone = [...data.people.map(p => p.userId), ...data.guests].sort((a, b) => who(a).localeCompare(who(b)))
