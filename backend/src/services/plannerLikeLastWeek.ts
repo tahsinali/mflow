@@ -5,7 +5,7 @@ import { fillFromRhythm, type EngineCell, type EngineOverflow, type EngineProduc
 import { planHours, hoursKey } from './plannerHours'
 import { hrHours, capOn } from './plannerConfig'
 import { enrolledWorkers, employedOn, shiftDate } from './attendanceCalendar'
-import { weekdayOf, POUCH_PREP, POUCH_PREP_TASK, needsPouchPrep, type Step } from './plannerMath'
+import { weekdayOf, OPTIONAL_STEPS, POUCH_PREP, POUCH_PREP_TASK, needsPouchPrep, type Step } from './plannerMath'
 
 // Plan like last week (Tahsin 2026-10-18): the same people on the same kinds of work on the same weekdays as the
 // 7 days before, with the quantities from the open orders. Then say what that costs: overtime per person per day,
@@ -133,14 +133,22 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   const rest = first.overflow.filter(o => o.step === 'filling_casing' && o.soKey).map(o => ({ ourSku: o.ourSku, soKey: o.soKey!, target: o.by, units: o.units }))
   const owed = first.overflow.filter(o => o.step !== 'filling_casing').map(o => ({ ourSku: o.ourSku, step: o.step, by: o.by, units: o.units }))
   const second = rest.length || owed.length ? engine([...slotsFor(() => OT_UNLIMITED), ...rhythmSlots(true)], rest, owed) : { cells: [], tasks: [], overflow: [] as EngineOverflow[] }
-  const uncoveredRaw = second.overflow.length || rest.length || owed.length ? second.overflow : first.overflow
+  const leftover = second.overflow.length || rest.length || owed.length ? second.overflow : first.overflow
   const onDay = (by: string) => by < dates[0] ? dates[0] : by > dates[dates.length - 1] ? dates[dates.length - 1] : by
+  // A fill no slot could take still goes on the plan (below) — and still needs its prep (stickering, batch-coding,
+  // grinding…), on or before its day, in the rhythm's prep slots with as much overtime as it takes (Tahsin 2026-10-21:
+  // 748 pouches on unassigned fills were missing from the Stickering count). The engine keeps only the steps the
+  // product's family has, and no pouch prep for rolls.
+  const orphanPrep = leftover.filter(o => o.step === 'filling_casing')
+    .flatMap(o => OPTIONAL_STEPS.map(step => ({ ourSku: o.ourSku, step, by: onDay(o.by), units: o.units })))
+  const third = orphanPrep.length ? engine([...slotsFor(() => OT_UNLIMITED), ...rhythmSlots(true)], [], orphanPrep) : { cells: [], tasks: [], overflow: [] as EngineOverflow[] }
+  const uncoveredRaw = [...leftover, ...third.overflow]
   const unassigned: EngineCell[] = uncoveredRaw.flatMap(o => {
     const c: EngineCell = { ourSku: o.ourSku, step: o.step, date: onDay(o.by), plannedUnits: o.units, assignees: [] }
     return o.step === 'filling_casing' ? [c, { ...c, step: 'dispatch' as Step }] : [c]   // filled → out the same day
   })
   const merged = new Map<string, EngineCell>()
-  for (const c of [...first.cells, ...second.cells, ...unassigned]) {
+  for (const c of [...first.cells, ...second.cells, ...third.cells, ...unassigned]) {
     const k = hoursKey(c)
     const m = merged.get(k) ?? { ...c, plannedUnits: 0, assignees: [] }
     m.plannedUnits += c.plannedUnits

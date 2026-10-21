@@ -100,6 +100,16 @@ test('work no slot can take is still planned: on its due day, with nobody on it,
   expect(await PlanCell.findOne({ orgId: ORG, date: SAT, step: 'dispatch', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000 })
 })
 
+test('a fill with nobody on it still gets its stickering, in the rhythm\'s stickering slot', async () => {
+  const { bharat } = await seed()
+  const famId = String((await PlannerProduct.findOne({ orgId: ORG, ourSku: 'MS-A' }).lean() as any).familyId)
+  // A stickering slot on Thursday, but no filling slot anywhere: the 2,000 fill goes on Sat with nobody on it.
+  await RhythmSlot.create({ orgId: ORG, weekday: 4, kind: 'work', familyId: famId, step: 'stickering', how: 'hand', assignees: [bharat], hours: 2, updatedBy: 'seed' })
+  await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
+  expect(await PlanCell.findOne({ orgId: ORG, date: '2026-10-17', step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000, assignees: [] })
+  expect(await PlanTask.findOne({ orgId: ORG, date: THU, task: 'Stickering' }).lean()).toMatchObject({ units: 2000, assignees: [bharat] })
+})
+
 test('route: planner editors only; apply and from are checked', async () => {
   await connectDB()
   const r = await as({ roles: ['miller'], orgId: ORG, uid: 'm' }).post('/api/planner/plan-week').send({ start: THU, apply: false, from: 'last_week' })
