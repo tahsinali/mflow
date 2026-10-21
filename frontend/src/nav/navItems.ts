@@ -132,6 +132,7 @@ const FLOOR_ROLES: Role[] = ['miller', 'siever', 'packer', 'housekeeping']
 export const MY_WAGE_ENABLED = false
 // Mirrors PLANNER_ROLES in backend/src/routes/plan.ts — who can set the daily milling targets.
 const PLANNER_ROLES: Role[] = ['plant_manager', 'ops_manager', 'supervisor']
+const TASK_PLANNER_ROLES: Role[] = [...PLANNER_ROLES, 'hr']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.
@@ -141,8 +142,8 @@ export const NAV: NavSectionDef[] = [
     entries: [
       { label: 'Milling Planner', path: '/plan', icon: Target, roles: PLANNER_ROLES },
       // Daily who-does-what for packing-side steps (mixing → dispatch). Same roles as the Milling
-      // Planner, which is why it reuses PLANNER_ROLES; the backend twin is PLANNER_EDIT_ROLES in routes/planner.ts.
-      { label: 'Task Planner', path: '/task-planner', icon: CalendarDays, roles: PLANNER_ROLES },
+      // Planner, plus hr (2026-10-21: they plan people's hours); the backend twin is PLANNER_EDIT_ROLES in routes/planner.ts.
+      { label: 'Task Planner', path: '/task-planner', icon: CalendarDays, roles: TASK_PLANNER_ROLES },
       // Plan-driven milling (Task 7): siever's per-grain-lot production card — replaces the old
       // per-job `siever_sieve_run` task card for NEW flour. Siever-only; legacy in-flight job task
       // cards are untouched and still reachable via My Tasks.

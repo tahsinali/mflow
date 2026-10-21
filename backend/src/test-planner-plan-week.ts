@@ -105,4 +105,8 @@ test('route: planner editors only; apply and from are checked', async () => {
   const pm = as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' })
   expect((await pm.post('/api/planner/plan-week').send({ start: THU, from: 'last_week' })).status).toBe(400)
   expect((await pm.post('/api/planner/plan-week').send({ start: THU, apply: false, from: 'copy' })).status).toBe(400)
+  // hr works the planner too (2026-10-21), and can read the POs in the plan.
+  const hr = as({ roles: ['hr'], orgId: ORG, uid: 'hr' })
+  expect((await hr.post('/api/planner/plan-week').send({ start: THU, apply: false, from: 'last_week' })).status).toBe(200)
+  expect((await hr.get('/api/challans/open-pos')).status).toBe(200)
 })

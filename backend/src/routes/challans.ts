@@ -23,6 +23,7 @@ import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { productName } from '../services/productName'
+import { PLANNER_EDIT_ROLES } from './planner'
 import { shortNameMap } from '../services/clientShortNames'
 import { getPoDispatchLines } from '../services/poDispatchDetail'
 import { openPoBook, recentlyClosedPos, closePos, reopenMemberPo, CLOSE_REASONS } from '../services/openPoBook'
@@ -859,7 +860,8 @@ router.get('/by-po', requireAuth, async (req, res) => {
 // Open POs view (Dispatcher): every open client PO, whether the Task Planner counts it, and the recently closed
 // ones — closing is a person's call here, never a date rule (services/openPoBook).
 router.get('/open-pos', requireAuth, async (_req, res) => {
-  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  // Read-only, no ₹: the Task Planner's "POs in the plan" reads it too, so its roles (incl. hr) may. Closing stays CHALLAN_ROLES.
+  if (!canOperate(res) && !PLANNER_EDIT_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const { tz } = await plannerToday(res.locals.orgId)
     res.json({ ...(await openPoBook(res.locals.orgId, tz)), reasons: CLOSE_REASONS })

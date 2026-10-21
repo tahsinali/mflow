@@ -18,8 +18,9 @@ import { isGuest, normalizeGuest, windowDates } from '../services/plannerMath'
 // The Task Planner: a standalone daily work plan. Never touches jobs, tasks or stock.
 const router = Router()
 
-// Mirrors PLANNER_ROLES in frontend/src/nav/navItems.ts. Workers only get /my-day.
-export const PLANNER_EDIT_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
+// Mirrors TASK_PLANNER_ROLES in frontend/src/nav/navItems.ts. Workers only get /my-day. hr added 2026-10-21 (Tahsin):
+// they plan people's hours and days off, so they work the planner too.
+export const PLANNER_EDIT_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'hr']
 const canEdit = (res: Response) => PLANNER_EDIT_ROLES.some(r => hasRole(res, r))
 const STATUS: Record<PatchError, number> = { unknown_product: 404, step_off: 409, done_in_future: 400, unknown_assignee: 400, duplicate_cell: 400, split_cell: 409 }
 

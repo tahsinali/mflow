@@ -83,7 +83,7 @@ function PlanGrid(p: PlanGridProps) {
           <tbody>
             <tr>
               <td className="sticky left-0 z-10 border-b-2 border-r border-line bg-surface-solid px-3 py-2 align-middle">
-                <div className={eyebrow}>{STEP_LABEL[p.totalsStep ?? 'dispatch']} · all products</div>
+                <div className={eyebrow} title="Every product added up, per day: planned at the top of each day's column, actually done (from the counts entered) below it. This box sums the days shown.">{STEP_LABEL[p.totalsStep ?? 'dispatch']} · all products</div>
                 <div className="text-[11px] text-ink-faint">planned · done on past days</div>
                 {/* The days shown, summed. Done is only checked for days BEFORE today (today is still being worked and
                     counted), so it is set against what was planned for those past days. */}
@@ -108,8 +108,18 @@ function PlanGrid(p: PlanGridProps) {
                 const t = p.dispatchTotals!.get(d)
                 const planned = t?.planned ?? 0, done = t?.done ?? null
                 const tone = done == null ? '' : done >= planned ? 'text-good' : 'text-warn'
+                // Hover text: what the two numbers are, for this day.
+                const n = (v: number) => v.toLocaleString('en-IN')
+                const stepName = STEP_LABEL[p.totalsStep ?? 'dispatch']
+                const tip = [
+                  `${stepName}, all products, ${fmtWeekday(d)} ${fmtDateMonth(d)}.`,
+                  `Top: packs planned for this day (${planned ? n(planned) : 'none'}).`,
+                  d > p.today ? 'Bottom: what was actually done — entered on the day, on each line.'
+                    : done == null ? (planned ? 'Bottom: what was actually done — no line has a count entered yet.' : 'Bottom: what was actually done — nothing planned.')
+                    : `Bottom: actually done, from the counts entered on the lines (${n(done)}${t?.notEntered ? `; ${n(t.notEntered)} planned on lines with no count yet` : ''}). Green = at or above plan, amber = below.`,
+                ].join('\n')
                 return (
-                  <td key={d} className={`border-b-2 border-r border-line px-2 py-2 text-center align-middle ${d === p.today ? todayBg : ''}`}>
+                  <td key={d} title={tip} className={`border-b-2 border-r border-line px-2 py-2 text-center align-middle ${d === p.today ? todayBg : ''}`}>
                     <div className="font-display text-[15px] font-bold text-ink">{planned ? planned.toLocaleString('en-IN') : '—'}</div>
                     <div className={`text-[11px] font-bold ${tone || 'text-ink-faint'}`}>
                       {d > p.today ? 'actual —' : done == null ? (planned ? 'not entered' : 'actual —') : `actual ${done.toLocaleString('en-IN')}`}
