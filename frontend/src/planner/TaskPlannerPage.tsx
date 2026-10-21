@@ -381,7 +381,7 @@ export default function TaskPlannerPage() {
   const materialRef = useRef(material)
   materialRef.current = material
   const onMaterial = useCallback((f: string, m: 'raw' | 'pack', on: boolean) => void materialRef.current(f, m, on), [])
-  const saveTask = async (v: { task: string; assignees: string[]; hours: number; done: boolean; date: string }) => {
+  const saveTask = async (v: { task: string; assignees: string[]; hours: number; done: boolean; date: string; units?: number | null; doneUnits?: number | null }) => {
     if (!taskEdit) return
     const { date, task } = taskEdit
     setTaskEdit(null)
@@ -564,6 +564,10 @@ export default function TaskPlannerPage() {
   const taskDone = async (id: string, done: boolean) => {
     try { await queueSave(() => apiPatch(`/planner/tasks/${id}/done`, { done })); await reload() } catch (e) { setErr(errorText(e)) }
   }
+  // A counted task's actual (Stickering / Batch-coding).
+  const taskCount = async (id: string, doneUnits: number) => {
+    try { await queueSave(() => apiPatch(`/planner/tasks/${id}/count`, { doneUnits })); await reload() } catch (e) { setErr(errorText(e)) }
+  }
   const onTaskOpen = useCallback((date: string, task: PlanTask | null) => setTaskEdit({ date, task }), [])
 
   const stepRef = useRef(toggleStep)
@@ -661,7 +665,7 @@ export default function TaskPlannerPage() {
         </section>
       )}
 
-      {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onAddWork={addWork} onAddTask={addTask}
+      {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onTaskCount={taskCount} onAddWork={addWork} onAddTask={addTask}
         onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d, cut) => void pasteLine(l, p, d, cut)} onStart={s => void load(s)} onLikeLastWeek={() => setLikeOpen(true)} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
       {/* Incoming demand (Tahsin 2026-10-18): only what was ordered, by category, against last week — no progress around it. */}

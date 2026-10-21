@@ -488,6 +488,7 @@ function TasksBody({ tasks, days, today, who, condensed, onOpen }: {
                   className={`relative flex flex-col rounded-lg border px-1.5 py-1 pr-4 text-left text-[11px] ${t.kind === 'order' ? 'border-warn bg-warn-soft' : 'border-line bg-surface-solid'} ${t.done ? 'opacity-60' : ''}`}>
                   <MadeBy bySystem={t.bySystem} className="absolute right-1 top-1" />
                   <span className={`${t.kind === 'order' ? 'font-bold' : 'italic'} ${t.done ? 'line-through' : ''}`}>{taskLabel(t)}</span>
+                  {t.units != null && <span className="font-mono font-bold">{t.units.toLocaleString('en-IN')} <span className={`font-sans text-[10px] font-bold ${t.doneUnits == null ? 'text-ink-faint' : t.doneUnits >= t.units ? 'text-good' : 'text-warn'}`}>{d > today ? '' : t.doneUnits == null ? 'not entered' : `actual ${t.doneUnits.toLocaleString('en-IN')}`}</span></span>}
                   <span className="text-ink-soft">{t.assignees.length ? t.assignees.map(who).join(', ') : 'nobody'}{t.hours ? ` · ${fmtHours(t.hours)} h` : ''}</span>
                 </button>
               ))}

@@ -33,7 +33,7 @@ export default function MyDayPage() {
       {tasks && (tasks.length + other.length
         ? <ol className="flex list-decimal flex-col gap-2 rounded-2xl border border-line bg-surface p-4 pl-8 text-sm shadow-sm backdrop-blur-lg">
             {tasks.map((t, i) => <TaskLine key={i} t={t} />)}
-            {other.map(t => <li key={t.id} className={t.kind === 'order' ? 'font-bold' : 'italic'} title={taskTip(t)}>{taskLabel(t)}{t.done ? ' ✓' : ''}</li>)}
+            {other.map(t => <li key={t.id} className={t.kind === 'order' ? 'font-bold' : 'italic'} title={taskTip(t)}>{taskLabel(t)}{t.units != null ? ` · target ${t.units.toLocaleString('en-IN')}${t.doneUnits != null ? ` · done ${t.doneUnits.toLocaleString('en-IN')}` : ''}` : t.done ? ' ✓' : ''}</li>)}
           </ol>
         : <p className="rounded-2xl border border-line bg-surface p-4 text-sm text-ink-faint shadow-sm backdrop-blur-lg">Nothing planned for you on this day.</p>)}
     </div>

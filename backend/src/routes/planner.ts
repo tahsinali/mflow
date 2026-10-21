@@ -158,7 +158,9 @@ router.post('/fill', requireAuth, async (req, res) => {
 })
 
 // ---- tasks with no product (routine, material orders) ----------------------------------------------
-const taskDto = (t: any) => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, units: t.units ?? null, fromRhythm: t.source === 'rhythm', bySystem: t.source === 'rhythm' || t.source === 'auto', done: !!t.done })
+// undefined (not sent), null (not entered) or a whole count.
+const okCount = (v: unknown) => v === undefined || v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 10_000_000)
+const taskDto = (t: any) => ({ id: String(t._id), date: t.date, kind: t.kind, task: t.task, assignees: t.assignees ?? [], hours: t.hours ?? 0, familyId: t.familyId ?? null, material: t.material ?? null, neededBy: t.neededBy ?? null, forStart: t.forStart ?? null, units: t.units ?? null, doneUnits: t.doneUnits ?? null, fromRhythm: t.source === 'rhythm', bySystem: t.source === 'rhythm' || t.source === 'auto', done: !!t.done })
 function taskPeople(raw: unknown): string[] | null {
   if (!Array.isArray(raw) || raw.length > 30) return null
   const out: string[] = []
@@ -189,10 +191,12 @@ router.put('/tasks/:id', requireAuth, async (req, res) => {
   const b = req.body ?? {}
   const assignees = taskPeople(b.assignees)
   if (!mongoose.isValidObjectId(req.params.id) || !okText(b.task) || !okHours(b.hours) || !assignees || typeof b.done !== 'boolean'
-    || (b.date !== undefined && !isDateKey(b.date))) return res.status(400).json({ error: 'invalid_value' })
+    || (b.date !== undefined && !isDateKey(b.date)) || !okCount(b.units) || !okCount(b.doneUnits)) return res.status(400).json({ error: 'invalid_value' })
   try {
+    // A counted task (target + actual): done = an actual has been entered.
+    const counted = b.units !== undefined ? { units: b.units, doneUnits: b.doneUnits ?? null, done: b.doneUnits != null } : {}
     const t = await PlanTask.findOneAndUpdate({ orgId: res.locals.orgId, _id: req.params.id },
-      { $set: { task: b.task.trim(), assignees, hours: b.hours, done: b.done, updatedBy: res.locals.uid, ...(b.date ? { date: b.date } : {}) }, $unset: { source: 1 } }, { new: true }).lean()
+      { $set: { task: b.task.trim(), assignees, hours: b.hours, done: b.done, ...counted, updatedBy: res.locals.uid, ...(b.date ? { date: b.date } : {}) }, $unset: { source: 1 } }, { new: true }).lean()
     if (!t) return res.status(404).json({ error: 'not_found' })
     res.json(taskDto(t))
   } catch (err) { console.error('[planner] task save failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
@@ -206,6 +210,19 @@ router.patch('/tasks/:id/done', requireAuth, async (req, res) => {
     if (!t) return res.status(404).json({ error: 'not_found' })
     res.json(taskDto(t))
   } catch (err) { console.error('[planner] task done failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
+})
+
+// A counted task's actual (Stickering / Batch-coding): doneUnits = how many were done, null = clear it.
+router.patch('/tasks/:id/count', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const doneUnits = req.body?.doneUnits
+  if (!mongoose.isValidObjectId(req.params.id) || doneUnits === undefined || !okCount(doneUnits)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const t = await PlanTask.findOneAndUpdate({ orgId: res.locals.orgId, _id: req.params.id, units: { $ne: null } },
+      { $set: { doneUnits, done: doneUnits != null, updatedBy: res.locals.uid } }, { new: true }).lean()
+    if (!t) return res.status(404).json({ error: 'not_found' })
+    res.json(taskDto(t))
+  } catch (err) { console.error('[planner] task count failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
 })
 
 router.delete('/tasks/:id', requireAuth, async (req, res) => {

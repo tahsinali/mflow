@@ -155,8 +155,9 @@ export function byFamily(rows: PlannerRow[], familyIds: string[]): PlannerRow[] 
 
 export const fmtHours = (h: number) => (Math.round(h * 10) / 10).toLocaleString('en-IN', { minimumFractionDigits: h < 10 ? 1 : 0, maximumFractionDigits: 1 })
 
-// A task's label with its pouch count (Stickering / Batch-coding, Tahsin 2026-10-21), and what that count is.
-export const taskLabel = (t: { task: string; units?: number | null }) => t.units ? `${t.task} · ${t.units.toLocaleString('en-IN')} pouches` : t.task
-export const taskTip = (t: { task: string; units?: number | null }) => t.units
-  ? `${t.task} for all products in one go: ${t.units.toLocaleString('en-IN')} pouches — every pouch filled from this plan on or after this day that needs it, except NOICE (packed from rolls) and Sharbati 5 kg.`
+// Counted tasks (Stickering / Batch-coding, Tahsin 2026-10-21): one a day for all products, with a target and an actual.
+export const isCounted = (t: { units?: number | null }) => t.units != null
+export const taskLabel = (t: { task: string }) => t.task
+export const taskTip = (t: { task: string; units?: number | null }) => t.units != null
+  ? `${t.task} for all products in one go. Target ${t.units.toLocaleString('en-IN')}: every unit to be delivered in this plan that this day's ${t.task.toLowerCase()} is for, except NOICE (packed from rolls) and Sharbati 5 kg. Enter the actual like a product line.`
   : undefined

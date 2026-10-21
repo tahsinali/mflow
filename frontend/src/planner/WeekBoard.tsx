@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { STEP_LABEL, STEPS, type Cell, type PlannerResponse, type PlanTask, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDayMonth, fmtWeekday } from './dates'
-import { fmtHours, personName, taskLabel } from './view'
+import { fmtHours, personName, taskLabel, taskTip } from './view'
 import { btn, btnPrimary, popover, withPack } from './ui'
 import { usePersisted } from './persist'
 import { CARD_TONE, STEP_STRIPE, TASK_STRIPE, cellTone, type Tone } from './cellTone'
@@ -18,12 +18,14 @@ export interface DoneEntry { ourSku: string; step: Step; date: string; doneUnits
 export type Line =
   // person: one person's own share of a split line (their target and count); key then ends in |person.
   | { kind: 'work'; key: string; ourSku: string; step: Step; date: string; label: string; planned: number; done: number | null; people: string[]; hours: number; person?: string }
-  | { kind: 'routine' | 'order'; key: string; id: string; date: string; label: string; done: boolean; people: string[]; hours: number }
+  // units: a counted task's target (Stickering / Batch-coding), count its actual; both null on a tick-done task.
+  | { kind: 'routine' | 'order'; key: string; id: string; date: string; label: string; done: boolean; people: string[]; hours: number; units: number | null; count: number | null }
 
-export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTask, onOpenCell, onOpenTask, onGiveTo, onPaste, onStart, onLikeLastWeek }: {
+export default function WeekBoard({ data, onDone, onTaskDone, onTaskCount, onAddWork, onAddTask, onOpenCell, onOpenTask, onGiveTo, onPaste, onStart, onLikeLastWeek }: {
   data: PlannerResponse
   onDone: (entries: DoneEntry[]) => Promise<void>
   onTaskDone: (id: string, done: boolean) => Promise<void>
+  onTaskCount: (id: string, doneUnits: number) => Promise<void>   // a counted task's actual
   onAddWork: (w: WorkAdd) => Promise<void>
   onAddTask: (t: TaskAdd) => Promise<void>
   // A card opens the same editor as the plan grid: target, count, people (Tahsin 2026-10-18).
@@ -106,7 +108,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
         } else
         out.push({ kind: 'work', key: `${r.ourSku}|${s.step}|${c.date}`, ourSku: r.ourSku, step: s.step, date: c.date, label: `${STEP_LABEL[s.step]} · ${withPack(r.displayName, r.packSizeGrams)}`, planned: c.plannedUnits, done: c.doneUnits, people: c.assignees, hours: c.hours ?? 0 })
     for (const t of data.tasks) if (t.assignees.length)
-      out.push({ kind: t.kind, key: t.id, id: t.id, date: t.date, label: taskLabel(t), done: t.done, people: t.assignees, hours: t.hours })
+      out.push({ kind: t.kind, key: t.id, id: t.id, date: t.date, label: taskLabel(t), done: t.done, people: t.assignees, hours: t.hours, units: t.units ?? null, count: t.doneUnits ?? null })
     // A person's day grouped by kind of work, in work order — all their filling together, all their dispatch
     // together — then material orders, then other tasks; by name within a group (Tahsin 2026-10-18). A fixed
     // order, so cards never jump when a count is entered.
@@ -167,16 +169,17 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
     setTyped(t => { const n = { ...t }; delete n[l.key]; return n })
   })
   const allAsPlanned = (person: string, d: string) => run(`${person}|${d}`, async () => {
-    const open = of(person, d).filter(l => (l.kind === 'work' ? l.done == null : !l.done))
+    const open = of(person, d).filter(l => (l.kind === 'work' ? l.done == null : l.units != null ? l.count == null : !l.done))
     const work = open.filter((l): l is Extract<Line, { kind: 'work' }> => l.kind === 'work')
     if (work.length) await onDone(work.map(l => ({ ourSku: l.ourSku, step: l.step, date: l.date, doneUnits: l.planned, person: l.person })))
-    for (const t of open) if (t.kind !== 'work') await onTaskDone(t.id, true)
+    for (const t of open) if (t.kind !== 'work') await (t.units != null ? onTaskCount(t.id, t.units) : onTaskDone(t.id, true))
   })
   // Status = the plan grid's colours (cellTone): purple planned, green done, amber part done, red none done,
   // dashed grey = a past day not counted. Kind of work = the stripe on the left (Tahsin 2026-10-18).
   const tone = (l: Line) => {
     const t: Tone = l.kind === 'work'
       ? cellTone({ date: l.date, plannedUnits: l.planned, doneUnits: l.done, assignees: l.people } as Cell, data.today)
+      : l.units != null ? cellTone({ date: l.date, plannedUnits: l.units, doneUnits: l.count, assignees: l.people } as Cell, data.today)
       : l.done ? 'met' : l.date < data.today ? 'nodone' : 'planned'
     return `${CARD_TONE[t]} border-l-4 ${l.kind === 'work' ? STEP_STRIPE[l.step] : TASK_STRIPE[l.kind]}`
   }
@@ -219,6 +222,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
           {l.kind === 'work' && (l.planned > 0
             ? <b className="font-mono"> {l.done != null && past ? `${l.done.toLocaleString('en-IN')} / ` : ''}{l.planned.toLocaleString('en-IN')}</b>
             : <><b className="font-mono"> {(l.done ?? 0).toLocaleString('en-IN')}</b> <span className="text-[10px] text-ink-faint">not planned</span></>)}
+          {l.kind !== 'work' && l.units != null && <b className="font-mono" title={taskTip({ task: l.label, units: l.units })}> {l.count != null && past ? `${l.count.toLocaleString('en-IN')} / ` : ''}{l.units.toLocaleString('en-IN')}</b>}
         </div>
         {others.length > 0 && <div className="text-[10px] text-accent-ink print:text-black">↔ with {others.map(who).join(', ')}{l.kind === 'work' ? ' · one count' : ''}</div>}
         {l.kind === 'work' && l.person && (() => {
@@ -239,9 +243,17 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
         </span>
         {past && (
           <div className="mt-1 flex items-center gap-1 print:hidden">
-            {!(l.kind === 'work' && l.planned === 0) && <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
+            {!(l.kind === 'work' && l.planned === 0) && <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done != null && l.done >= l.planned : l.units != null ? l.count != null && l.count >= l.units : l.done) ? 'border-good bg-good text-white' : 'bg-surface-solid text-ink-soft hover:border-good'}`}
               disabled={busy === l.key} aria-label={`Done: ${l.label}`} title={l.kind === 'work' ? `Done as planned: count it as ${l.planned.toLocaleString('en-IN')}` : 'Mark the task done'}
-              onClick={() => void (l.kind === 'work' ? setWork(l, l.planned) : run(l.key, () => onTaskDone(l.id, true)))}>✓</button>}
+              onClick={() => void (l.kind === 'work' ? setWork(l, l.planned) : l.units != null ? run(l.key, () => onTaskCount(l.id, l.units!)) : run(l.key, () => onTaskDone(l.id, true)))}>✓</button>}
+            {l.kind !== 'work' && l.units != null && (
+              <input inputMode="numeric" aria-label={`Partly done: ${l.label}`} title="Partly done: type how many were done, then Enter" placeholder="part"
+                className="h-6 w-14 rounded-md border border-line bg-surface-solid px-1 text-right font-mono text-[11px] text-ink"
+                value={typed[l.key] ?? (l.count != null && l.count > 0 && l.count < l.units ? String(l.count) : '')}
+                onChange={e => setTyped(t => ({ ...t, [l.key]: e.target.value }))}
+                onBlur={e => { const v = e.target.value.replace(/,/g, '').trim(); if (v !== '' && Number(v) !== l.count) void run(l.key, async () => { await onTaskCount(l.id, Math.max(0, Math.round(Number(v) || 0))); setTyped(t => { const n = { ...t }; delete n[l.key]; return n }) }) }}
+                onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+            )}
             {l.kind === 'work' && (
               <input inputMode="numeric" aria-label={`Partly done: ${l.label}`} title="Partly done: type how many packs were done, then Enter" placeholder="part"
                 className="h-6 w-14 rounded-md border border-line bg-surface-solid px-1 text-right font-mono text-[11px] text-ink"
@@ -250,9 +262,9 @@ export default function WeekBoard({ data, onDone, onTaskDone, onAddWork, onAddTa
                 onBlur={e => { const v = e.target.value.replace(/,/g, '').trim(); if (v !== '' && Number(v) !== l.done) void setWork(l, Math.max(0, Math.round(Number(v) || 0))) }}
                 onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
             )}
-            <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done === 0 : false) ? 'border-bad bg-bad text-white' : 'bg-surface-solid text-ink-soft hover:border-bad'}`}
+            <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done === 0 : l.count === 0) ? 'border-bad bg-bad text-white' : 'bg-surface-solid text-ink-soft hover:border-bad'}`}
               disabled={busy === l.key} aria-label={`Not done: ${l.label}`} title={l.kind === 'work' ? 'Not done: count it as 0' : 'Mark the task not done'}
-              onClick={() => void (l.kind === 'work' ? setWork(l, 0) : run(l.key, () => onTaskDone(l.id, false)))}>✗</button>
+              onClick={() => void (l.kind === 'work' ? setWork(l, 0) : l.units != null ? run(l.key, () => onTaskCount(l.id, 0)) : run(l.key, () => onTaskDone(l.id, false)))}>✗</button>
           </div>
         )}
       </div>

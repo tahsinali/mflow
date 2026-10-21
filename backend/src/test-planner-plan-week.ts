@@ -131,3 +131,16 @@ test('pouch prep target: every pouch except NOICE (rolls) and Sharbati 5 kg', as
   expect(needsPouchPrep({ ourSku: 'MS-S5', displayName: 'Sharbati Atta', packSizeGrams: 5000 })).toBe(false)
   expect(needsPouchPrep({ ourSku: 'MS-K5', displayName: 'Khapli Wheat Atta', packSizeGrams: 5000 })).toBe(true)
 })
+
+test('a counted task takes an actual like a line; a replan keeps it once counted', async () => {
+  const { bharat } = await seed()
+  await planWeek(ORG, 'sup', THU, NOW, false)
+  const t = await PlanTask.findOne({ orgId: ORG, date: THU, task: 'Stickering' }).lean() as any
+  const pm = as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' })
+  const r = await pm.patch(`/api/planner/tasks/${t._id}/count`).send({ doneUnits: 1500 })
+  expect(r.status).toBe(200)
+  expect(r.body).toMatchObject({ units: 2000, doneUnits: 1500, done: true, assignees: [bharat] })
+  await planWeek(ORG, 'sup', THU, NOW, false)
+  expect((await PlanTask.find({ orgId: ORG, date: THU, task: 'Stickering' }).lean() as any[]).map(x => x.doneUnits)).toEqual([1500])
+  expect((await pm.patch(`/api/planner/tasks/${t._id}/count`).send({ doneUnits: -1 })).status).toBe(400)
+})

@@ -34,7 +34,7 @@ export interface Person { userId: string; name: string }
 export type Filling = 'hand' | 'ffs' | 'small'
 export interface FamilyLite { id: string; name: string; teamId: string | null; filling: Filling; steps: Step[]; buyers: { raw: string | null; pack: string | null } }
 export interface Team { id: string; name: string; members: string[]; hours: number[]; buffer: { weekday: number; hours: number } | null; sort: number }
-export interface PlanTask { id: string; date: string; kind: 'routine' | 'order'; task: string; assignees: string[]; hours: number; familyId: string | null; material: 'raw' | 'pack' | null; neededBy: string | null; forStart: string | null; units?: number | null; fromRhythm: boolean; bySystem?: boolean; done: boolean }
+export interface PlanTask { id: string; date: string; kind: 'routine' | 'order'; task: string; assignees: string[]; hours: number; familyId: string | null; material: 'raw' | 'pack' | null; neededBy: string | null; forStart: string | null; units?: number | null; doneUnits?: number | null; fromRhythm: boolean; bySystem?: boolean; done: boolean }
 export interface PersonHours { id: string; hours: number[]; cap: number[]; teamId: string | null }
 export interface PrepShort { ourSku: string; displayName: string; familyId: string | null; step: Step; units: number; by: string }
 export interface Short { ourSku: string; displayName: string; familyId: string | null; target: string; units: number; brand: string; poNumbers: string[] }
@@ -47,7 +47,7 @@ export interface PlannerResponse {
 }
 export interface FillResult { days: number; cells: number; tasks: number; kept: number; overflow: { familyId: string; ourSku: string; displayName: string; step: Step; units: number; by: string; brand: string | null; poNumbers: string[] }[] }
 export interface DayTask { ourSku: string; displayName: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; hours: number; with: string[] }
-export interface DayOtherTask { id: string; kind: 'routine' | 'order'; task: string; units?: number | null; hours: number; neededBy: string | null; done: boolean; with: string[] }
+export interface DayOtherTask { id: string; kind: 'routine' | 'order'; task: string; units?: number | null; doneUnits?: number | null; hours: number; neededBy: string | null; done: boolean; with: string[] }
 export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[]; other: DayOtherTask[] }
 
 // ---- Rhythm & setup page (backend routes/plannerSetup.ts) ----------------------------------------------

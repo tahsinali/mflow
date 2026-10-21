@@ -112,6 +112,7 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
                         <span className="hidden h-3.5 w-3.5 border-[1.5px] border-black print:inline-block" /></td>
                       <td className="py-1 pr-1" colSpan={3}>
                         <span className={t.kind === 'order' ? 'font-bold' : 'italic'} title={taskTip(t)}>{taskLabel(t)}</span>
+                        {t.units != null && <span className="block text-[11px] print:text-black">target <b className="font-mono">{t.units.toLocaleString('en-IN')}</b> · done <span className="inline-block w-16 border-b border-ink-faint align-bottom font-mono">{t.doneUnits != null ? t.doneUnits.toLocaleString('en-IN') : ''}</span></span>}
                         {t.neededBy && <span className="block text-[11px] text-ink-soft print:text-black">needed by {fmtDayMonth(t.neededBy)}</span>}
                         {t.with.length ? <span className="block text-[11px] text-ink-soft print:text-black">with {t.with.join(', ')}</span> : null}
                       </td>

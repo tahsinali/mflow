@@ -185,8 +185,9 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   const inWin = new Set(dates)
   // Last week's for days planned from its crews, the rhythm's for the rest. The app's own earlier ones in these days
   // are replaced; one added or edited by hand stays (and is not doubled).
-  const mine = (t: any) => t.kind === 'routine' && (t.source === 'rhythm' || t.source === 'auto')
-  const have = await PlanTask.find({ orgId, date: { $in: dates } }).select('date task kind source assignees hours').lean() as any[]
+  // A counted task with an actual entered is kept, like a counted line.
+  const mine = (t: any) => t.kind === 'routine' && (t.source === 'rhythm' || t.source === 'auto') && t.doneUnits == null
+  const have = await PlanTask.find({ orgId, date: { $in: dates } }).select('date task kind source assignees hours doneUnits').lean() as any[]
   const haveKey = new Set(have.filter(t => !mine(t)).map(t => `${t.date}|${t.task}`))
   const prepNames = new Set<string>(Object.values(POUCH_PREP_TASK))
   const tasks: { date: string; task: string; assignees: string[]; hours: number; units?: number }[] = [
@@ -238,7 +239,7 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
       upsert: true,
     },
   })), { ordered: false })
-  await PlanTask.deleteMany({ orgId, date: { $in: dates }, kind: 'routine', source: { $in: ['rhythm', 'auto'] } })
+  await PlanTask.deleteMany({ orgId, date: { $in: dates }, kind: 'routine', source: { $in: ['rhythm', 'auto'] }, doneUnits: null })
   if (tasks.length) await PlanTask.insertMany(tasks.map(t => ({ orgId, date: t.date, kind: 'routine', task: t.task, assignees: t.assignees, hours: t.hours, units: t.units ?? null, source: from === 'rhythm' ? 'rhythm' : 'auto', updatedBy: uid })))
   return result
 }

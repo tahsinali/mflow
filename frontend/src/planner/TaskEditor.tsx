@@ -4,19 +4,29 @@ import { fmtDayMonth, moveDays } from './dates'
 import PersonPicker from './PersonPicker'
 import NumberField from './NumberField'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
+import { taskTip } from './view'
 
 // Add or edit a task with no product (routine / material order) on one day, from the grid's Other tasks row.
 // Saving a rhythm task takes it over, so a refill keeps it.
 export default function TaskEditor({ date, today, task, people, guests, onSave, onDelete, onClose }: {
   date: string; today: string; task: PlanTask | null; people: Person[]; guests: string[]
-  onSave: (t: { task: string; assignees: string[]; hours: number; done: boolean; date: string }) => void
+  onSave: (t: { task: string; assignees: string[]; hours: number; done: boolean; date: string; units?: number | null; doneUnits?: number | null }) => void
   onDelete?: () => void; onClose: () => void
 }) {
   const [v, setV] = useState({ task: task?.task ?? '', assignees: task?.assignees ?? [], hours: task?.hours ?? 1, done: task?.done ?? false, date })
+  // A counted task (Stickering / Batch-coding): a target and an actual, like a product line — not a tick.
+  const counted = task?.units != null
+  const [target, setTarget] = useState(task?.units ?? 0)
+  const [actual, setActual] = useState(task?.doneUnits == null ? '' : String(task.doneUnits))
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 p-4 print:hidden" onClick={onClose}>
       <form className={`${popover} flex w-full max-w-md flex-col gap-3 p-4`} onClick={e => e.stopPropagation()}
-        onSubmit={e => { e.preventDefault(); if (v.task.trim()) onSave(v) }}>
+        onSubmit={e => {
+          e.preventDefault()
+          if (!v.task.trim()) return
+          const a = actual.replace(/,/g, '').trim()
+          onSave(counted ? { ...v, units: target, doneUnits: a === '' ? null : Math.max(0, Math.round(Number(a) || 0)) } : v)
+        }}>
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="font-display text-base font-bold">{task ? 'Edit task' : 'New task'}</h2>
           <span className="text-xs text-ink-faint">{fmtDayMonth(date)}{task?.kind === 'order' ? ' · material order' : task?.fromRhythm ? ' · from the rhythm' : ''}</span>
@@ -40,7 +50,17 @@ export default function TaskEditor({ date, today, task, people, guests, onSave, 
             </select>
           </label>
         )}
-        {task && (
+        {counted && (
+          <div className="flex flex-wrap gap-3">
+            <label className={`flex w-32 flex-col gap-1 ${eyebrow}`} title={taskTip(task!)}>Target
+              <NumberField min={0} step={1} className={field} value={target} onValue={n => setTarget(Math.max(0, Math.round(n)))} />
+            </label>
+            <label className={`flex w-32 flex-col gap-1 ${eyebrow}`} title="How many were actually done. Leave blank until counted.">Actual
+              <input inputMode="numeric" className={field} placeholder="not entered yet" value={actual} onChange={e => setActual(e.target.value.replace(/[^\d,]/g, ''))} />
+            </label>
+          </div>
+        )}
+        {task && !counted && (
           <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={v.done} onChange={e => setV({ ...v, done: e.target.checked })} /> Done</label>
         )}
         <div className="flex flex-wrap gap-2">
