@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '../api/client'
-import PlanGrid from './PlanGrid'
+import PlanGrid, { OrderMark } from './PlanGrid'
 import CellEditor from './CellEditor'
 import SelectionBar from './SelectionBar'
 import DaySheet from './DaySheet'
@@ -631,6 +631,10 @@ export default function TaskPlannerPage() {
                   {[['bg-accent-soft', 'Planned'], ['bg-good-soft', 'Done in full'], ['bg-warn-soft', 'Partly done'], ['bg-bad-soft', 'Nothing done'],
                     ['border border-dashed border-ink-faint', 'Past day, actual not entered'], ['shadow-[inset_0_0_0_2px_var(--color-bad)]', 'After the last dispatch target']]
                     .map(([cls, label]) => <span key={label} className="inline-flex items-center gap-1.5"><i className={`inline-block h-3.5 w-3.5 rounded ${cls}`} />{label}</span>)}
+                  <span className="mt-1 font-bold">Orders on their day (hover one for client, units and POs)</span>
+                  {([['due', false, 'Due, still to ship'], ['missed', false, 'Due date missed'], ['due', true, 'At risk: not planned to be filled by its date'],
+                    ['good', false, 'Past: 90%+ shipped'], ['part', false, 'Past: 50–89% shipped'], ['low', false, 'Past: under 50% shipped'], ['none', false, 'Past: nothing shipped']] as const)
+                    .map(([tone, risk, label]) => <span key={label} className="inline-flex items-center gap-1.5"><OrderMark tone={tone} risk={risk} title={label} />{label}</span>)}
                 </div>
               </details>
             </div>

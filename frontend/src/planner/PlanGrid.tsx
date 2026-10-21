@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, Bot, ChevronDown, ChevronRight, UserRound } from 'lucide-react'
+import { AlertTriangle, Bot, ChevronDown, ChevronRight, Flag, UserRound } from 'lucide-react'
 import Badge from '../ui/Badge'
 import { OPTIONAL_STEPS, STEP_LABEL, FILLING_LABEL, type FamilyLite, type Person, type PlannerResponse, type PlannerRow, type Step } from './types'
 import { fmtDateMonth, fmtDay, fmtWeekday } from './dates'
@@ -228,12 +228,11 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
           return (
             <td key={d} className={`border-r border-t border-line px-1 py-1.5 text-center align-middle ${d === p.today ? todayBg : 'planner-head'}`}>
               {r.sos.filter(s => s.target === d).map(s => (
-                <span key={s.key} className={`planner-flag ${s.missed ? 'missed' : ''}`} title={`${s.atRisk ? `${RISK_TIP}\n` : ''}Order due ${fmtWeekday(d)} ${fmtDateMonth(d)}: ${s.brand}, ${s.units.toLocaleString('en-IN')} still to ship${s.missed ? ' · dispatch target missed' : ''} · ${poTitle(s.poNumbers)}`}>
-                  {s.atRisk && <span className="risk" aria-label="at risk">⚠ AT RISK</span>}{s.movedFrom && <span aria-label="ship day moved by hand" title={`Ship day moved by hand from ${fmtWeekday(s.movedFrom)} ${fmtDateMonth(s.movedFrom)} (PO aggregator)`}>✋ </span>}⚑ {s.brand} · {s.units}{s.missed ? ' · missed' : ''}
-                </span>
+                <OrderMark key={s.key} tone={s.missed ? 'missed' : 'due'} risk={s.atRisk}
+                  title={`${s.atRisk ? `${RISK_TIP}\n` : ''}Order due ${fmtWeekday(d)} ${fmtDateMonth(d)}: ${s.brand}, ${s.units.toLocaleString('en-IN')} still to ship${s.missed ? ' · dispatch target missed' : ''}${s.movedFrom ? ` · ✋ ship day moved by hand from ${fmtWeekday(s.movedFrom)} ${fmtDateMonth(s.movedFrom)}` : ''} · ${poTitle(s.poNumbers)}`} />
               ))}
               {(r.closedSos ?? []).filter(s => s.target === d).map(s => (
-                <span key={s.key} className={`planner-flag closed ${fillClass(s.shipped ?? 0, s.units)}`} title={`${closedTitle(s.poNumbers)} · ${(s.shipped ?? 0).toLocaleString('en-IN')} of ${s.units.toLocaleString('en-IN')} shipped`}>⚑ {s.brand} · {s.units} · {fillPct(s.shipped ?? 0, s.units)}</span>
+                <OrderMark key={s.key} tone={fillTone(s.shipped ?? 0, s.units)} title={`${closedTitle(s.poNumbers)} · ${s.brand} · ${(s.shipped ?? 0).toLocaleString('en-IN')} of ${s.units.toLocaleString('en-IN')} shipped (${fillPct(s.shipped ?? 0, s.units)})`} />
               ))}
               {!open && !p.condensed && n > 0 && <span className="mt-1 block text-[11px] font-semibold text-accent-ink" title={`${n} step${n === 1 ? '' : 's'} with work planned this day (${r.steps.filter(s => s.on && hasWork(s.cells.find(c => c.date === d))).map(s => STEP_LABEL[s.step]).join(', ')}). Open the product to see them.`}>{n} step{n === 1 ? '' : 's'} planned</span>}
             </td>
@@ -345,7 +344,22 @@ const closedTitle = (pos: string[]) => `Closed: shipped, closed or expired — n
 // A past order's fill: ≥ 90% green, 50–89% amber, 1–49% red, 0% grey (Tahsin 2026-10-18).
 const fillOf = (shipped: number, units: number) => (units ? Math.min(100, Math.round((shipped / units) * 100)) : 0)
 const fillPct = (shipped: number, units: number) => `${fillOf(shipped, units)}%`
-const fillClass = (shipped: number, units: number) => { const p = fillOf(shipped, units); return p >= 90 ? 'fill-good' : p >= 50 ? 'fill-part' : p > 0 ? 'fill-low' : '' }
+const fillTone = (shipped: number, units: number): MarkTone => { const p = fillOf(shipped, units); return p >= 90 ? 'good' : p >= 50 ? 'part' : p > 0 ? 'low' : 'none' }
+
+// An order on its day, as one small mark the size of the made-by icon (Tahsin 2026-10-21: the red pills took too much
+// room for what they say). Everything is in the hover text. Open: a solid red flag (ringed = its target is missed) or
+// a red ⚠ when it is at risk. Past its date: an outline flag coloured by how much shipped.
+export type MarkTone = 'due' | 'missed' | 'good' | 'part' | 'low' | 'none'
+const MARK_CLASS: Record<MarkTone, string> = { due: 'text-bad', missed: 'text-bad rounded-full ring-1 ring-bad ring-offset-1 ring-offset-surface-solid', good: 'text-good', part: 'text-warn', low: 'text-bad opacity-70', none: 'text-ink-faint' }
+export function OrderMark({ tone, risk, title }: { tone: MarkTone; risk?: boolean; title: string }) {
+  const Icon = risk ? AlertTriangle : Flag
+  const solid = tone === 'due' || tone === 'missed'
+  return (
+    <span title={title} aria-label={title} className={`mx-px inline-flex align-middle ${MARK_CLASS[tone]}`}>
+      <Icon size={11} strokeWidth={2.25} fill={solid && !risk ? 'currentColor' : 'none'} aria-hidden />
+    </span>
+  )
+}
 
 // A family's header: name, how it is filled, its Raw / Pack order boxes, and per day the filling planned and
 // the orders due (one flag per client; hover lists the PO numbers).
@@ -393,10 +407,10 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
                 </span>
               )}
               {[...due].map(([brand, x]) => (
-                <span key={brand} className="planner-flag" title={`${x.risk ? 'At risk: at least one of these orders is not planned to be filled by this date — open the products to see which.\n' : ''}Orders due ${fmtWeekday(d)} ${fmtDateMonth(d)} from ${brand}: ${x.units.toLocaleString('en-IN')} still to ship, all products in this family · ${poTitle([...x.pos])}`}>{x.risk && <span className="risk" aria-label="at risk">⚠ AT RISK</span>}⚑ {brand} · {x.units.toLocaleString('en-IN')}</span>
+                <OrderMark key={brand} tone="due" risk={x.risk} title={`${x.risk ? 'At risk: at least one of these orders is not planned to be filled by this date — open the products to see which.\n' : ''}Orders due ${fmtWeekday(d)} ${fmtDateMonth(d)} from ${brand}: ${x.units.toLocaleString('en-IN')} still to ship, all products in this family · ${poTitle([...x.pos])}`} />
               ))}
               {[...closed].map(([brand, x]) => (
-                <span key={`c-${brand}`} className={`planner-flag closed ${fillClass(x.shipped, x.units)}`} title={`${closedTitle([...x.pos])} · ${x.shipped.toLocaleString('en-IN')} of ${x.units.toLocaleString('en-IN')} shipped`}>⚑ {brand} · {x.units.toLocaleString('en-IN')} · {fillPct(x.shipped, x.units)}</span>
+                <OrderMark key={`c-${brand}`} tone={fillTone(x.shipped, x.units)} title={`${closedTitle([...x.pos])} · ${brand} · ${x.shipped.toLocaleString('en-IN')} of ${x.units.toLocaleString('en-IN')} shipped (${fillPct(x.shipped, x.units)})`} />
               ))}
             </td>
           )
