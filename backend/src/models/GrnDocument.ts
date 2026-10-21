@@ -24,6 +24,7 @@ const GrnDocumentSchema = new Schema({
   orgId: { type: String, required: true },
   fileHash: { type: String, required: true },
   fileUrl: { type: String, default: null },
+  fileRemovedAt: { type: Date, default: null },    // set when the 30-day retention sweep deleted the file (grnFileStore)
   source: { type: String, enum: ['upload', 'inbound_email', 'backfill'], required: true },
   sourceEmailId: { type: String, default: null },
   uploadedAt: { type: Date, required: true },

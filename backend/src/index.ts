@@ -4,6 +4,7 @@ import { connectDB } from './db'
 import { sweepExpiredPos } from './services/poExpiry'
 import { runInventorySweepAllOrgs } from './services/inventorySweep'
 import { runPayrollNudgeAllOrgs } from './services/payrollNudge'
+import { sweepOldGrnFiles } from './services/grnFileStore'
 
 const app = createApp()
 const PORT = process.env.PORT || 4000
@@ -16,6 +17,8 @@ connectDB().then(() => {
     // interval cannot be relied on to fire (Cloud Run recycles the instance) and a payroll month
     // silently missing a day would be far worse than a missed email.
     runPayrollNudgeAllOrgs().catch(e => console.error('[payroll nudge]', e))
+    // GRN source files are kept 30 days. Idempotent, so firing on every instance start as well is fine.
+    sweepOldGrnFiles().catch(e => console.error('[grn file sweep]', e))
   }
   runSweep()
   setInterval(runSweep, 24 * 60 * 60 * 1000)

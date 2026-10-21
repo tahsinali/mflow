@@ -33,7 +33,7 @@ interface Row {
   // dispatch date — or the invoice date when the sheet gave none (dispatchDateAssumed).
   importedInvoiceIds: string[]; dispatchInMflow: boolean; dispatchDate: string | null; dispatchDateAssumed: boolean
   // grnDocs[].value: that GRN's lines on THIS row. importedInvoices: the sheet invoice(s) behind it.
-  challanIds: string[]; invoiceIds: string[]; grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null; value: number; source: string | null; uploadedAt: string | null }[]
+  challanIds: string[]; invoiceIds: string[]; grnDocs: { id: string; fileUrl: string | null; fileRemoved: boolean; grnNumber: string | null; value: number; source: string | null; uploadedAt: string | null }[]
   importedInvoices: { id: string; invoiceNo: string; total: number; source: 'sheet' | 'pdf'; fileUrl: string | null }[]
   matchedByQty: boolean; pin: Pin | null
 }
@@ -448,7 +448,7 @@ export default function B2bBillingPage() {
                   {(r.challanIds.length > 0 || r.importedInvoiceIds.length > 0) && (r.status === 'awaiting'
                     ? <button type="button" onClick={() => setOpenUpload(p => p === r.rowId ? null : r.rowId)}
                         className="ml-1.5 text-[11px] font-semibold text-accent hover:underline" title="The client's GRN didn't arrive by email? Upload it here and it's attached to this invoice">Upload GRN</button>
-                    : r.grnDocs.length > 0 && r.grnDocs.every(g => !g.fileUrl) && (
+                    : r.grnDocs.length > 0 && r.grnDocs.every(g => !g.fileUrl && !g.fileRemoved) && (
                       <button type="button" onClick={() => setOpenUpload(p => p === r.rowId ? null : r.rowId)}
                         className="ml-1.5 text-[11px] text-accent hover:underline" title="This GRN came by email, so MFlow has no copy to open. Upload the file and it's kept with this invoice">Add GRN file</button>
                     ))}

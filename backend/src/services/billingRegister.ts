@@ -56,7 +56,7 @@ export interface RegisterRow {
   dispatchDate: string | null         // YYYY-MM-DD — the MFlow dispatch, else the sheet invoice's dispatch date
   dispatchDateAssumed: boolean        // true ⇒ the sheet gave no dispatch date, so it's the invoice date
   dispatchInMflow: boolean            // false ⇒ goods shipped (GRN / sheet invoice) but MFlow has no dispatch record
-  grnDocs: { id: string; fileUrl: string | null; grnNumber: string | null; value: number; source: string | null; uploadedAt: string | null }[]   // value: this GRN's lines on THIS row
+  grnDocs: { id: string; fileUrl: string | null; fileRemoved: boolean; grnNumber: string | null; value: number; source: string | null; uploadedAt: string | null }[]   // value: this GRN's lines on THIS row
   importedInvoices: { id: string; invoiceNo: string; total: number; source: 'sheet' | 'pdf'; fileUrl: string | null }[]
   matchedByQty: boolean
   // Present on GRN-only rows whose GRN is filed against an MFlow PO: lets a human pin it to a dispatch.
@@ -123,7 +123,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   // used here, and reads that don't depend on each other run together.
   const challanSel = 'challanNo clientGstin clientName poNumbers externalInvoiceNo invoiceNoSource gstMode dispatchedAt lines.clientSku lines.dispatchedUnits lines.unitSellPrice lines.gstRate lines.jobId'
   const importSel = 'invoiceNo looseKey clientGstin clientName invoiceDate dispatchDate dispatchDateSource poNumber total source fileUrl'
-  const docSel = 'fileHash fileUrl source uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber challanIds importedInvoiceIds lines.invoiceDate lines.invoiceKey lines.invoiceNo lines.clientSku lines.qty lines.value lines.amountMismatch'
+  const docSel = 'fileHash fileUrl fileRemovedAt source uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber challanIds importedInvoiceIds lines.invoiceDate lines.invoiceKey lines.invoiceNo lines.clientSku lines.qty lines.value lines.amountMismatch'
   const knownPosP = PoDraft.distinct('sourcePos.poNumber', { orgId })
   const [terms, windowChallans, windowImports, datedDocs] = await Promise.all([
     ClientTerms.find({ orgId }).select('clientGstin clientName shortName channel').lean() as Promise<any[]>,
@@ -415,7 +415,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       importedInvoiceIds: imps.map(i => String(i._id)), dispatchInMflow: chs.length > 0,
       dispatchDate: realChs[0]?.dispatchedAt ? istDay(realChs[0].dispatchedAt) : imps[0]?.dispatchDate ?? (chs[0]?.dispatchedAt ? istDay(chs[0].dispatchedAt) : null),
       dispatchDateAssumed: !realChs.length && !!imps.length && imps[0].dispatchDateSource !== 'sheet',
-      grnDocs: groupDocs.map(d => ({ id: String(d._id), fileUrl: d.fileUrl ?? null, grnNumber: d.grnNumber ?? null,
+      grnDocs: groupDocs.map(d => ({ id: String(d._id), fileUrl: d.fileUrl ?? null, fileRemoved: !!d.fileRemovedAt, grnNumber: d.grnNumber ?? null,
         value: r2(gLines.filter(l => l.docId === String(d._id)).reduce((s, l) => s + (l.value ?? 0), 0)), source: d.source ?? null, uploadedAt: iso(d.uploadedAt) })),
       importedInvoices: imps.map(i => ({ id: String(i._id), invoiceNo: i.invoiceNo, total: Number(i.total) || 0, source: i.source === 'pdf' ? 'pdf' : 'sheet', fileUrl: i.fileUrl ?? null })),
       matchedByQty: uploads.some(u => u.upload.matchedBy === 'qty_fit'),

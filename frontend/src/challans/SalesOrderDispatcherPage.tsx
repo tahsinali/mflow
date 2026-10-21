@@ -31,7 +31,7 @@ interface OverviewRow {
 interface Counts { all: number; awaiting_dispatch: number; awaiting_grn: number; discrepancy: number; reconciled: number }
 interface ParsedLine { clientSku: string; batchCode: string | null; receivedQty: number; damagedQty: number | null; rejectedQty: number | null }
 interface DetailGrn {
-  fileHash: string; uploadedAt: string; uploadedByName: string | null; fileUrl: string | null; parsedPoNumber: string | null
+  fileHash: string; uploadedAt: string; uploadedByName: string | null; fileUrl: string | null; fileRemovedAt?: string | null; parsedPoNumber: string | null
   source: 'upload' | 'inbound_email'; sourceEmailFrom: string | null; parsedLines: ParsedLine[]
 }
 interface Detail { _id: string; grns: DetailGrn[] }
@@ -689,7 +689,9 @@ export default function SalesOrderDispatcherPage() {
                                     <span className="flex items-center gap-2">
                                       {g.fileUrl
                                         ? <a href={g.fileUrl} target="_blank" rel="noreferrer" className="text-xs font-semibold text-accent hover:underline">View source PDF ↗</a>
-                                        : <span className="text-xs text-ink-faint">no file</span>}
+                                        : g.fileRemovedAt
+                                          ? <span className="text-xs text-ink-faint" title="GRN files are kept 30 days. The received / damaged / rejected numbers below are kept for good.">file removed after 30 days</span>
+                                          : <span className="text-xs text-ink-faint" title="MFlow has no copy of this GRN's file. The original is in the email it came in.">no file</span>}
                                       {r.grnReceiptId && !move && (
                                         <button type="button" className="text-xs font-semibold text-accent hover:underline"
                                           title="Filed against the wrong PO? Move this document (with its parsed lines) to the correct one."

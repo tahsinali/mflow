@@ -7,6 +7,7 @@ import type { AutoDispatch } from './grnDispatchRecognition'
 import { commitGrn } from './grnReceipt'
 import { podInvoicesFromNames, applyPodInvoices } from './podInvoices'
 import { fileGrnDocument } from './grnDocument'
+import { saveGrnFile } from './grnFileStore'
 import { poDispatchedSkus, grnSkuOverlap } from './dispatchAttribution'
 import { checkGrnSkus } from './grnSkuValidate'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -109,6 +110,7 @@ export interface InboundGrnDeps {
   fetchPdf?: (emailId: string, apiKey: string) => Promise<{ filename: string; base64: string } | null>
   parsePdf?: (base64: string) => Promise<ParsedGrn>
   fetchXlsx?: (emailId: string, apiKey: string) => Promise<{ filename: string; base64: string } | null>
+  saveFile?: (orgId: string, file: { filename: string; base64: string }) => Promise<string | null>
   parseXlsx?: (base64: string) => Promise<ParsedGrn>
   parseXlsxPerPo?: (base64: string) => Promise<ParsedGrn[]>
   fetchZipNames?: (emailId: string, apiKey: string) => Promise<string[]>
@@ -123,6 +125,8 @@ export async function processInboundGrn(
   const fetchXlsx = deps.fetchXlsx ?? fetchInboundXlsxBase64
   const parseXlsx = deps.parseXlsx ?? parseGrnXlsx
   const fetchBody = deps.fetchBody ?? fetchInboundEmailText
+  // A caller that injects its own fetchers is a test: never write to real Storage from one unless it asks to.
+  const saveFile = deps.saveFile ?? (deps.fetchPdf || deps.fetchXlsx ? async () => null : saveGrnFile)
   // A test that injects only parseXlsx keeps its one-PO behaviour; production splits a consolidated report by PO.
   const parseXlsxPerPo = deps.parseXlsxPerPo ?? (deps.parseXlsx ? async (b: string) => [await deps.parseXlsx!(b)] : parseGrnXlsxPerPo)
   // A test that fakes the Excel fetch gets no zip unless it fakes that too (never a live Resend call).
@@ -191,6 +195,10 @@ export async function processInboundGrn(
       return { status: 'error', reason: 'no_pdf' }
     }
 
+    // Keep a copy so the GRN screens can open the original (kept 30 days — grnFileStore). Best-effort: null on failure.
+    const ext = usedXlsx ? '.xlsx' : '.pdf'
+    const fileUrl = await saveFile(org.orgId, { ...file, filename: /\.(pdf|xlsx?)$/i.test(file.filename) ? file.filename : `${file.filename || 'grn'}${ext}` })
+
     // One email can carry several GRNs: Hyperpure's consolidated Excel covers every PO it received that day. Split it
     // by PO and file each as its own GRN (a per-PO file hash keeps re-forwards idempotent). Their zip names each
     // delivery's invoice (`<PO>_<invoice>.pdf`) — the only place the email ties a PO to our invoice number.
@@ -221,7 +229,7 @@ export async function processInboundGrn(
       let billed = false
       try {
         const b = await fileGrnDocument({
-          orgId: org.orgId, parsed, fileHash, fileUrl: null, source: 'inbound_email', sourceEmailId: evt.emailId,
+          orgId: org.orgId, parsed, fileHash, fileUrl, source: 'inbound_email', sourceEmailId: evt.emailId,
           uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
           poNumber: resolution.resolution === 'matched' ? resolution.matchedPo!.poNumber : null,
           fallbackGstin: resolution.matchedPo?.clientGstin ?? null, fallbackClientName: resolution.matchedPo?.clientName ?? null,
@@ -266,7 +274,7 @@ export async function processInboundGrn(
         }
         const r = await commitGrn(org.orgId, po.poNumber, po.clientGstin, {
           uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
-          fileHash, fileUrl: null, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedLines: parsed.lines,
+          fileHash, fileUrl, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedLines: parsed.lines,
           source: 'inbound_email', sourceEmailFrom: extractEmail(evt.from), sourceEmailId: evt.emailId,
         }, false, { autoDispatch: true })
         if (!r.ok) {

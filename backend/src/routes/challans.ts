@@ -323,7 +323,7 @@ router.get('/grn-list/:id', requireAuth, async (req, res) => {
     status: r.status,
     grns: (r.grns as any[] ?? []).map(g => ({
       fileHash: g.fileHash, uploadedAt: g.uploadedAt, uploadedByName: g.uploadedByName ?? null,
-      fileUrl: g.fileUrl ?? null, parsedPoNumber: g.parsedPoNumber ?? null,
+      fileUrl: g.fileUrl ?? null, fileRemovedAt: g.fileRemovedAt ?? null, parsedPoNumber: g.parsedPoNumber ?? null,
       source: g.source ?? 'upload', sourceEmailFrom: g.sourceEmailFrom ?? null,
       parsedLines: (g.parsedLines as any[] ?? []).map(l => ({
         clientSku: l.clientSku, batchCode: l.batchCode ?? null, receivedQty: l.receivedQty,
