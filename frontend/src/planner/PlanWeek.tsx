@@ -77,11 +77,13 @@ export default function PlanWeek({ data, onDone, onClose }: { data: PlannerRespo
         {!r && !err && <p className="text-sm text-ink-faint">Working it out…</p>}
         {r && (r.days === 0 ? <p className="text-sm text-ink-soft">These days are all in the past — nothing to plan.</p> : (
           <div className="flex flex-col gap-3 overflow-y-auto text-sm">
-            <p>
-              <b>{r.cells}</b> lines and <b>{r.tasks}</b> task{r.tasks === 1 ? '' : 's'} to plan{from === 'last_week' ? <> from <b>{r.crews}</b> crews</> : ' from the rhythm'}
-              {r.kept ? <> · <b>{r.kept}</b> kept as edited by hand</> : ''}.
-              {from === 'last_week' && r.fromRhythm.length > 0 && <span className="block text-xs text-warn">Nothing was planned on {r.fromRhythm.map(d => fmtDayMonth(d).split(' ')[0]).join(', ')} last week — {r.fromRhythm.length > 1 ? 'those days are' : 'that day is'} planned from the weekly rhythm.</span>}
-            </p>
+            {/* No line/task counts (Tahsin 2026-10-21: nobody acts on them) — only the notes that change what to check. */}
+            {(r.kept > 0 || (from === 'last_week' && r.fromRhythm.length > 0)) && (
+              <p className="text-xs">
+                {r.kept > 0 && <span className="block text-ink-soft"><b>{r.kept}</b> line{r.kept === 1 ? '' : 's'} edited by hand or already counted stay as they are.</span>}
+                {from === 'last_week' && r.fromRhythm.length > 0 && <span className="block text-warn">Nothing was planned on {r.fromRhythm.map(d => fmtDayMonth(d).split(' ')[0]).join(', ')} last week — {r.fromRhythm.length > 1 ? 'those days are' : 'that day is'} planned from the weekly rhythm.</span>}
+              </p>
+            )}
             <section>
               <h3 className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">Overtime and days off</h3>
               {days.length ? (
