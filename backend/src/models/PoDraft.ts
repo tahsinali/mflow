@@ -33,6 +33,8 @@ const SourcePoSchema = new mongoose.Schema({
   parsedPoDate: { type: String },   // the date printed on this PO as its creation date ('YYYY-MM-DD') — base of the client "N days after PO date" rule
   billingAddress: { type: String },  // this PO's buyer "Bill To" / registered address, parsed from the PDF — the invoice's buyer address (Client Setup is the fallback)
   deliveryAddress: { type: String }, // this PO's "Ship To" block, parsed from the PDF — the invoice's ship-to (per member: NOICE's warehouses differ)
+  fileUrl: { type: String, default: null },      // this PO's PDF in Storage (po/{orgId}/…), kept 30 days — services/grnFileStore
+  fileRemovedAt: { type: Date, default: null },  // set when the 30-day sweep deleted that file
   lines: [{
     clientSku: { type: String, required: true },
     description: { type: String },

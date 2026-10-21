@@ -7,6 +7,7 @@ import { ChartCard } from './poCharts'
 interface ListLine { clientSku: string; productLabel?: string; shortLabel?: string | null; grainVariety?: string | null; qty: number; unitPrice?: number | null; packSizeGrams?: number | null }
 interface ListPo {
   _id: string; poNumber?: string; clientName?: string; status: string
+  poFiles?: { poNumber: string | null; fileUrl: string | null; removed: boolean }[]   // each member PO's PDF, kept 30 days
   dispatchTargetDate?: string | null; poExpiryDate?: string | null; createdAt?: string
   lineCount: number; totalUnits: number; totalRevenue: number | null; lines: ListLine[]
 }
@@ -155,9 +156,10 @@ export default function PoListPage() {
       {!loading && pos.length === 0 && <p className="text-sm text-ink-faint">No Sales Orders match these filters.</p>}
       <div className="space-y-2">
         {pos.map(po => (
-          <button key={po._id} onClick={canOpen ? () => nav(`/po/review/${po._id}?from=analyzer`) : undefined}
+          <div key={po._id} className="bg-surface rounded-lg shadow-sm overflow-hidden">
+          <button onClick={canOpen ? () => nav(`/po/review/${po._id}?from=analyzer`) : undefined}
             disabled={!canOpen}
-            className={`w-full bg-surface rounded-lg shadow-sm p-3 text-left ${canOpen ? 'hover:bg-surface-alt' : 'cursor-default'}`}>
+            className={`w-full p-3 text-left ${canOpen ? 'hover:bg-surface-alt' : 'cursor-default'}`}>
             <div className="flex justify-between items-baseline gap-2">
               <span className="text-sm font-medium text-ink truncate">{po.poNumber || '(no PO#)'}</span>
               <span className="shrink-0 flex items-center gap-1">
@@ -169,6 +171,20 @@ export default function PoListPage() {
             <p className="text-[11px] text-ink-faint mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units{showMoney && po.totalRevenue != null ? ` · ${inr(po.totalRevenue)}` : ''}</p>
             {createdVal(po.createdAt) && <p className="text-[11px] text-ink-faint mt-0.5">created {createdVal(po.createdAt)}</p>}
           </button>
+          {(() => {
+            // The PO PDF(s) as the client sent them, to cross-check against. Outside the row button (a link can't sit in one).
+            const multi = (po.poFiles ?? []).length > 1
+            const shown = (po.poFiles ?? []).filter(f => f.fileUrl || f.removed)
+            if (!shown.length) return null
+            return (
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5 px-3 pb-2 -mt-1 text-[11px]">
+                {shown.map((f, i) => f.fileUrl
+                  ? <a key={i} href={f.fileUrl} target="_blank" rel="noreferrer" className="font-semibold text-accent hover:underline" title="The PO as the client sent it">View PO PDF{multi && f.poNumber ? ` · ${f.poNumber}` : ''} ↗</a>
+                  : <span key={i} className="text-ink-faint" title="PO files are kept 30 days. The order's lines are kept for good.">PO file{multi && f.poNumber ? ` ${f.poNumber}` : ''} removed after 30 days</span>)}
+              </div>
+            )
+          })()}
+          </div>
         ))}
       </div>
     </div>

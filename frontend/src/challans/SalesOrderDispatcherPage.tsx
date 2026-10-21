@@ -27,9 +27,10 @@ interface OverviewRow {
   poReceivedAt: string
   mlotTotal: number | null; mlotProvisional: boolean
   dispatchedAt: string | null; dispatchTargetDate: string
+  poFileUrl: string | null; poFileRemoved: boolean   // the client's PO PDF, kept 30 days
 }
 interface Counts { all: number; awaiting_dispatch: number; awaiting_grn: number; discrepancy: number; reconciled: number }
-interface ParsedLine { clientSku: string; batchCode: string | null; receivedQty: number; damagedQty: number | null; rejectedQty: number | null }
+interface ParsedLine { clientSku: string; productName: string | null; batchCode: string | null; receivedQty: number; damagedQty: number | null; rejectedQty: number | null }
 interface DetailGrn {
   fileHash: string; uploadedAt: string; uploadedByName: string | null; fileUrl: string | null; fileRemovedAt?: string | null; parsedPoNumber: string | null
   source: 'upload' | 'inbound_email'; sourceEmailFrom: string | null; parsedLines: ParsedLine[]
@@ -598,6 +599,10 @@ export default function SalesOrderDispatcherPage() {
                   <td className={`${td} font-display font-bold max-w-[9rem]`}>
                     {/* Long PO numbers (PO-196513-FRHBLRKKH01) wrap after a hyphen instead of widening the table. */}
                     {r.poNumber.split('-').map((part, i, all) => <span key={i}>{part}{i < all.length - 1 && <>-<wbr /></>}</span>)}
+                    {r.poFileUrl
+                      ? <a href={r.poFileUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}
+                          className="block mt-0.5 text-[11px] font-sans font-semibold text-accent hover:underline" title="The PO as the client sent it">View PO PDF ↗</a>
+                      : r.poFileRemoved && <span className="block mt-0.5 text-[11px] font-sans font-normal text-ink-faint" title="PO files are kept 30 days. The order's lines are kept for good.">PO file removed after 30 days</span>}
                     {canDelete && (
                       <button type="button" disabled={deleting === r.draftId}
                         className="block mt-0.5 text-[11px] font-sans font-semibold text-bad hover:underline disabled:text-ink-faint"
@@ -724,7 +729,7 @@ export default function SalesOrderDispatcherPage() {
                                     ? <p className="text-xs text-ink-faint">No lines parsed.</p>
                                     : <table className="w-full">
                                         <thead><tr>
-                                          <th className="text-left text-[11px] font-bold uppercase tracking-wide text-ink-faint px-2 py-1">SKU</th>
+                                          <th className="text-left text-[11px] font-bold uppercase tracking-wide text-ink-faint px-2 py-1">Product</th>
                                           <th className="text-left text-[11px] font-bold uppercase tracking-wide text-ink-faint px-2 py-1">Batch</th>
                                           <th className="text-right text-[11px] font-bold uppercase tracking-wide text-ink-faint px-2 py-1">Received</th>
                                           <th className="text-right text-[11px] font-bold uppercase tracking-wide text-ink-faint px-2 py-1">Damaged</th>
@@ -733,7 +738,10 @@ export default function SalesOrderDispatcherPage() {
                                         <tbody>
                                           {g.parsedLines.map((l, li) => (
                                             <tr key={li} className="border-t border-line-soft">
-                                              <td className="px-2 py-1 text-sm">{l.clientSku}</td>
+                                              <td className="px-2 py-1 text-sm">
+                                                {l.productName ?? l.clientSku}
+                                                {l.productName && <span className="block text-[11px] font-mono text-ink-faint">{l.clientSku}</span>}
+                                              </td>
                                               <td className="px-2 py-1 text-sm text-ink-faint">{l.batchCode ?? '—'}</td>
                                               <td className="px-2 py-1 text-sm text-right">{l.receivedQty}</td>
                                               <td className="px-2 py-1 text-sm text-right">{l.damagedQty ?? '—'}</td>

@@ -12,6 +12,7 @@ import {
   summarizeLineDiff, type RevisedPo,
 } from './poRevision'
 import { emitFlag } from './flags'
+import { savePoFile } from './grnFileStore'
 
 // Orchestrates one inbound `email.received` event into a PO run. The webhook route has already verified
 // the Svix signature (proving the request is really from Resend); everything here is trust + parse +
@@ -88,6 +89,7 @@ export interface InboundPoDeps {
   // that is the only moment the word "amendment"/"revised" decides anything, so no happy-path email
   // pays for the extra Resend call.
   fetchText?: (emailId: string, apiKey: string) => Promise<string>
+  saveFile?: (orgId: string, file: { filename: string; base64: string }) => Promise<string | null>
 }
 
 // A parse is "good" enough to buffer/group automatically: a PO number + at least one line. Anything
@@ -133,6 +135,10 @@ export async function processInboundPo(
     }
 
     const parsed = await parsePdf(file.base64)
+    // Keep the PDF so Sales Orders / Dispatcher can open it (30 days — grnFileStore). Saved only where a PO is
+    // actually written, so a skipped re-forward stores nothing. Best-effort: null on failure.
+    const saveFile = deps.saveFile ?? savePoFile
+    const fileUrl = () => saveFile(org.orgId, file)
     await normalizeGstInclusivePrices(org.orgId, parsed.clientGstin, parsed.lines ?? [])
 
     // A PO number we ALREADY hold. Two very different things arrive this way: a pointless re-forward,
@@ -143,7 +149,7 @@ export async function processInboundPo(
         orgId: org.orgId, status: { $ne: 'discarded' },
         $or: [{ 'sourcePos.poNumber': parsed.poNumber }, { poNumber: parsed.poNumber }],
       })
-      if (existingMember) return handleRepeatPoNumber(org, evt, parsed, existingMember, deps, apiKey)
+      if (existingMember) return handleRepeatPoNumber(org, evt, parsed, existingMember, deps, apiKey, fileUrl)
     }
 
     // Weak parse (no PO number or no lines): don't guess. Land an editable review draft so nothing is
@@ -170,7 +176,7 @@ export async function processInboundPo(
         sourcePos: [{ poNumber: parsed.poNumber || undefined, clientGstin: parsed.clientGstin,
           parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : null,
           parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null, parsedPoDate: parsed.poDate ?? undefined, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
-          lines: (parsed.lines ?? []).map(rawLine) }],
+          lines: (parsed.lines ?? []).map(rawLine), fileUrl: await fileUrl() }],
         lines: parsed.lines?.length ? await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines([{ lines: parsed.lines.map(rawLine) }])) : [],
         ...(fixedDate ? { dispatchTargetDate: fixedDate, poExpiryDate: fixedDate, rush: isRush(fixedDate, now) } : {}),
         createdBy: 'inbound-email',
@@ -218,7 +224,7 @@ export async function processInboundPo(
         sourcePos.push({
           poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
           parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, parsedPoDate: parsed.poDate ?? undefined, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
-          lines: parsed.lines.map(rawLine),
+          lines: parsed.lines.map(rawLine), fileUrl: await fileUrl(),
         })
         const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
         const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregated)
@@ -239,7 +245,7 @@ export async function processInboundPo(
     const sourcePos = [{
       poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
       parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, parsedPoDate: parsed.poDate ?? undefined, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
-      lines: parsed.lines.map(rawLine),
+      lines: parsed.lines.map(rawLine), fileUrl: await fileUrl(),
     }]
     const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines(sourcePos.map(s => ({ lines: s.lines }))))
 
@@ -295,7 +301,7 @@ export async function processInboundPo(
 //   no diff, no kw  → the existing "already in MFlow" ack (a re-forward)
 async function handleRepeatPoNumber(
   org: { orgId: string; settings: any }, evt: InboundEmailEvent, parsed: ParsedPo, draft: any,
-  deps: InboundPoDeps, apiKey: string,
+  deps: InboundPoDeps, apiKey: string, fileUrl: () => Promise<string | null> = async () => null,
 ): Promise<InboundPoOutcome> {
   const poNumber = parsed.poNumber as string
   const status = draft.get('status') as string
@@ -376,7 +382,7 @@ async function handleRepeatPoNumber(
     return { status: 'revision_review', reason: 'unannounced_change', poNumber, draftId: String(draft._id) }
   }
 
-  const applied = await applyPoRevision(org.orgId, draft, revised, 'inbound-email')
+  const applied = await applyPoRevision(org.orgId, draft, { ...revised, fileUrl: await fileUrl() }, 'inbound-email')
 
   if (!applied.ok) {
     if (applied.reason === 'dispatch_history') {

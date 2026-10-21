@@ -193,6 +193,7 @@ export interface RevisedPo {
   // The revised PDF's addresses. Absent/null = it printed none, so the member keeps what it had.
   deliveryAddress?: string | null
   billingAddress?: string | null
+  fileUrl?: string | null         // the revised PDF in Storage; absent = the member keeps its file
 }
 
 export type HeldReason = 'unconfirmed_sku' | 'job_missing' | 'job_dispatched' | 'job_not_cancellable'
@@ -363,6 +364,9 @@ export async function applyPoRevision(
     // Rebuilding the member must not drop its addresses — the invoice reads both from here.
     deliveryAddress: revised.deliveryAddress ?? (idx >= 0 ? members[idx].deliveryAddress : null) ?? null,
     billingAddress: revised.billingAddress ?? (idx >= 0 ? members[idx].billingAddress : null) ?? null,
+    // The revised PDF replaces the old one; without one the member keeps its file (and its removed mark).
+    fileUrl: revised.fileUrl ?? (idx >= 0 ? members[idx].fileUrl : null) ?? null,
+    fileRemovedAt: revised.fileUrl ? null : (idx >= 0 ? members[idx].fileRemovedAt : null) ?? null,
     lines: incoming,
   }
   if (idx >= 0) members[idx] = member

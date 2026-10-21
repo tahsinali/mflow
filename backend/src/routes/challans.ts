@@ -22,6 +22,7 @@ import { resolvePoForClient } from '../services/grnMatch'
 import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
+import { productName } from '../services/productName'
 import { shortNameMap } from '../services/clientShortNames'
 import { getPoDispatchLines } from '../services/poDispatchDetail'
 import { openPoBook, recentlyClosedPos, closePos, reopenMemberPo, CLOSE_REASONS } from '../services/openPoBook'
@@ -144,12 +145,17 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     ? await Promise.all([
         GrnReceipt.find({ orgId, poNumber: { $in: allPos } }).select('poNumber clientGstin status grns').lean(),
         PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
-          .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.packSizeGrams').lean(),
+          .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.fileUrl sourcePos.fileRemovedAt sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.packSizeGrams').lean(),
         ClientSkuMapping.find({ orgId }).select('clientGstin clientSku packSizeGrams').lean(),
         ProductionJob.find({ orgId, poNumber: { $in: allPos } }).select('_id poNumber').lean(),
       ])
     : [[], [], [], []]
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
+  // The PO's own PDF (kept 30 days), by PO number — what the client sent, to cross-check against.
+  const poFile = new Map<string, { url: string | null; removed: boolean }>()
+  for (const d of drafts as any[]) for (const sp of (d.sourcePos as any[] ?? [])) {
+    if (sp.poNumber && (sp.fileUrl || sp.fileRemovedAt)) poFile.set(sp.poNumber, { url: sp.fileUrl ?? null, removed: !sp.fileUrl && !!sp.fileRemovedAt })
+  }
   // Lookups for the quality funnel in three bases (Units / Kg / ₹):
   //  • priceMap  (po|||sku → ₹/unit) + gstRateMap (po|||sku → %): PRIMARY from the PO ORDER — it prices
   //    every SKU regardless of which shipment (or whether) it dispatched in; a GRN can acknowledge a SKU
@@ -285,6 +291,7 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
       poReceivedAt: h.poReceivedAt,
       mlotTotal: h.mlotTotal, mlotProvisional: h.mlotProvisional,
       dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
+      poFileUrl: poFile.get(h.poNumber)?.url ?? null, poFileRemoved: poFile.get(h.poNumber)?.removed ?? false,
     }
   })
   const counts = {
@@ -318,6 +325,12 @@ router.get('/grn-list/:id', requireAuth, async (req, res) => {
   if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const r = await GrnReceipt.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
   if (!r) return res.status(404).json({ error: 'not_found' })
+  // Client SKUs are opaque ('SKU253723408'): show the product, with its pack size ('Sharbati Atta 1 kg'). This
+  // client's mapping first; the same code under another of the org's GSTINs as a fallback (a new GSTIN of a known client).
+  const skus = [...new Set((r.grns as any[] ?? []).flatMap(g => (g.parsedLines as any[] ?? []).map(l => l.clientSku)))]
+  const maps = skus.length ? await ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientGstin clientSku productLabel packSizeGrams').lean() as any[] : []
+  const nameOf = new Map<string, string>()
+  for (const m of maps.sort((a, b) => Number(a.clientGstin === r.clientGstin) - Number(b.clientGstin === r.clientGstin))) { const n = productName(m.productLabel, m.packSizeGrams); if (n) nameOf.set(m.clientSku, n) }
   res.json({
     _id: String(r._id), poNumber: r.poNumber, clientGstin: r.clientGstin, clientName: r.clientName ?? null,
     status: r.status,
@@ -326,7 +339,7 @@ router.get('/grn-list/:id', requireAuth, async (req, res) => {
       fileUrl: g.fileUrl ?? null, fileRemovedAt: g.fileRemovedAt ?? null, parsedPoNumber: g.parsedPoNumber ?? null,
       source: g.source ?? 'upload', sourceEmailFrom: g.sourceEmailFrom ?? null,
       parsedLines: (g.parsedLines as any[] ?? []).map(l => ({
-        clientSku: l.clientSku, batchCode: l.batchCode ?? null, receivedQty: l.receivedQty,
+        clientSku: l.clientSku, productName: nameOf.get(l.clientSku) ?? null, batchCode: l.batchCode ?? null, receivedQty: l.receivedQty,
         damagedQty: l.damagedQty ?? null, rejectedQty: l.rejectedQty ?? null,
       })),
     })),

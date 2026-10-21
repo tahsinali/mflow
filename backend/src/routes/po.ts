@@ -23,6 +23,7 @@ import Task from '../models/Task'
 import Challan from '../models/Challan'
 import PoCloseout from '../models/PoCloseout'
 import { memberPosFromDraft } from '../services/poCloseout'
+import { savePoFile } from '../services/grnFileStore'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -93,6 +94,7 @@ router.post('/upload', requireAuth, async (req, res) => {
         parsedDispatchDate: newDate, parsedExpiryDate: newExpiry, parsedPoDate: parsed.poDate ?? undefined,
         deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
         lines: parsed.lines.map(rawLine),
+        fileUrl: await savePoFile(orgId, { filename: String(req.body?.fileName ?? 'po.pdf'), base64: dataBase64 }),
       })
       const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
       const lines = await determineLines(orgId, parsed.clientGstin, parsed.clientName, aggregated)
@@ -157,6 +159,7 @@ router.post('/upload', requireAuth, async (req, res) => {
       parsedPoDate: parsed.poDate ?? undefined,
       deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
       lines: parsed.lines.map(rawLine),
+      fileUrl: await savePoFile(orgId, { filename: String(req.body?.fileName ?? 'po.pdf'), base64: dataBase64 }),
     }]
     const lines = await determineLines(orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines(sourcePos.map(s => ({ lines: s.lines }))))
 
@@ -315,7 +318,7 @@ router.get('/list', requireAuth, async (req, res) => {
   // archive — the heaviest, ever-growing group. Skipping Mongoose document hydration + the unused
   // sourcePos/recommendation/demandSummary fields is what keeps this page fast as that archive grows.
   const drafts = await PoDraft.find(q).sort({ dispatchTargetDate: -1, createdAt: -1 }).limit(200)
-    .select('poNumber clientName status dispatchTargetDate poExpiryDate createdAt lines').lean()
+    .select('poNumber clientName status dispatchTargetDate poExpiryDate createdAt lines sourcePos.poNumber sourcePos.fileUrl sourcePos.fileRemovedAt').lean()
 
   // Join the curated floor-facing short labels (ClientSkuMapping.shortLabel) keyed by clientSku.
   const skus = [...new Set(drafts.flatMap((d: any) => (d.lines as any[]).map(l => l.clientSku)))]
@@ -334,6 +337,8 @@ router.get('/list', requireAuth, async (req, res) => {
       _id: String(d._id), poNumber: d.poNumber, clientName: d.clientName,
       status: d.status, dispatchTargetDate: d.dispatchTargetDate, poExpiryDate: d.poExpiryDate,
       createdAt: d.createdAt, lineCount: lines.length, totalUnits, totalRevenue, lines,
+      // Each member PO's PDF (kept 30 days). removed = the 30-day sweep deleted it; neither = none was kept.
+      poFiles: ((d.sourcePos as any[]) ?? []).map(s => ({ poNumber: s.poNumber ?? null, fileUrl: s.fileUrl ?? null, removed: !!s.fileRemovedAt })),
     }
   }))
 })
