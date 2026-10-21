@@ -10,7 +10,7 @@ import PlanTask from './models/PlanTask'
 import WorkerWage from './models/WorkerWage'
 import { makeUser, as } from './test/http'
 import { buildPlanner } from './services/plannerBoard'
-import { planWeek, OT_MAX } from './services/plannerLikeLastWeek'
+import { planWeek } from './services/plannerLikeLastWeek'
 import RhythmSlot from './models/RhythmSlot'
 
 const ORG = 'planner-plan-week'
@@ -43,21 +43,22 @@ async function seed() {
   return { ramesh, bharat }
 }
 
-test('plan like last week: same crews, order quantities, overtime then uncovered; preview writes nothing', async () => {
+test('plan like last week: same crews, order quantities, then as much overtime as it takes; preview writes nothing', async () => {
   const { ramesh, bharat } = await seed()
-  // Thu: Ramesh's whole day was FFS → a 6 h FFS slot = 1,500 of MS-A at 250/h; the other 500 needs 2 h overtime;
-  // the 300 on rolls finds no room even then (Fri he is off and did not work last Friday).
+  // Thu: Ramesh's whole day was FFS → a 6 h FFS slot = 1,500 of MS-A at 250/h; the other 500 (2 h) and the 300 on
+  // rolls go on him too, as overtime — hours are unlimited, nothing is left off (Fri he is off).
   const preview = await planWeek(ORG, 'sup', THU, NOW, true)
   expect(await PlanCell.countDocuments({ orgId: ORG, date: { $gte: THU } })).toBe(0)
   expect(preview).toMatchObject({ from: LAST_THU, crews: 2, tasks: 1 })
-  expect(preview.ot).toEqual([{ person: ramesh, date: THU, hours: OT_MAX, cap: 6 }])
-  expect(preview.uncovered).toEqual([expect.objectContaining({ ourSku: 'MS-A~roll', step: 'filling_casing', units: 300, brand: 'Noice' })])
+  expect(preview.ot).toEqual([expect.objectContaining({ person: ramesh, date: THU, cap: 6 })])
+  expect(preview.ot[0].hours).toBeGreaterThan(2)
+  expect(preview.uncovered).toEqual([])
   expect(preview.offDay).toEqual([])
 
   const done = await planWeek(ORG, 'sup', THU, NOW, false)
   expect(done.cells).toBe(preview.cells)
   const fill = await PlanCell.find({ orgId: ORG, date: THU, step: 'filling_casing' }).lean() as any[]
-  expect(fill.map(c => [c.ourSku, c.plannedUnits, c.assignees, c.source])).toEqual([['MS-A', 2000, [ramesh], 'auto']])
+  expect(fill.map(c => [c.ourSku, c.plannedUnits, c.assignees, c.source]).sort()).toEqual([['MS-A', 2000, [ramesh], 'auto'], ['MS-A~roll', 300, [ramesh], 'auto']])
   const stick = await PlanCell.findOne({ orgId: ORG, date: THU, step: 'stickering' }).lean() as any
   expect(stick).toMatchObject({ ourSku: 'MS-A', plannedUnits: 2000, assignees: [bharat] })
   expect(await PlanTask.find({ orgId: ORG, date: FRI }).lean()).toEqual([expect.objectContaining({ task: 'Stock count', assignees: [bharat], source: 'auto' })])
@@ -69,19 +70,32 @@ test('plan like last week: same crews, order quantities, overtime then uncovered
   expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'stickering' }).lean()).toMatchObject({ plannedUnits: 100 })
 })
 
-test('plan the week from the rhythm: its slots and routine tasks, then up to 2 h more per slot', async () => {
+test('plan the week from the rhythm: its slots and routine tasks, then as much overtime as it takes', async () => {
   const { ramesh, bharat } = await seed()
   const famId = String((await PlannerProduct.findOne({ orgId: ORG, ourSku: 'MS-A' }).lean() as any).familyId)
   await RhythmSlot.create({ orgId: ORG, weekday: 4, kind: 'work', familyId: famId, step: 'filling_casing', how: 'ffs', assignees: [ramesh], hours: 2, updatedBy: 'seed' })
   await RhythmSlot.create({ orgId: ORG, weekday: 5, kind: 'routine', task: 'Clean the FFS', assignees: [bharat], hours: 1, updatedBy: 'seed' })
-  // 2 h FFS = 500; 2 h more = 500 more; still within Ramesh's 6 h, so no overtime. The rest does not fit.
+  // 2 h FFS = 500 in the slot; the other 1,500 + 300 rolls are all overtime on the same slot, past Ramesh's 6 h.
   const r = await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
   expect(r.fromRhythm.length).toBe(r.days)
-  expect(r.ot).toEqual([])
-  expect(r.uncovered).toEqual(expect.arrayContaining([expect.objectContaining({ ourSku: 'MS-A', step: 'filling_casing', units: 1000 })]))
-  expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 1000, assignees: [ramesh], source: 'rhythm' })
+  expect(r.ot).toEqual([expect.objectContaining({ person: ramesh, date: THU, cap: 6 })])
+  // The rhythm has no stickering slot: that prep is planned on the fill day with nobody on it.
+  expect(r.uncovered).toEqual([expect.objectContaining({ ourSku: 'MS-A', step: 'stickering', units: 2000, on: THU })])
+  expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'stickering', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000, assignees: [] })
+  expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000, assignees: [ramesh], source: 'rhythm' })
   // The rhythm's routine task, not last week's stock count.
   expect((await PlanTask.find({ orgId: ORG, date: FRI }).lean() as any[]).map(t => [t.task, t.source])).toEqual([['Clean the FFS', 'rhythm']])
+})
+
+test('work no slot can take is still planned: on its due day, with nobody on it, and dispatched that day', async () => {
+  const { bharat } = await seed()
+  await RhythmSlot.create({ orgId: ORG, weekday: 5, kind: 'routine', task: 'Clean the FFS', assignees: [bharat], hours: 1, updatedBy: 'seed' })
+  // No filling slot in the rhythm at all.
+  const r = await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
+  const SAT = '2026-10-17'
+  expect(r.uncovered).toEqual(expect.arrayContaining([expect.objectContaining({ ourSku: 'MS-A', step: 'filling_casing', units: 2000, by: SAT, on: SAT })]))
+  expect(await PlanCell.findOne({ orgId: ORG, date: SAT, step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000, assignees: [], source: 'rhythm' })
+  expect(await PlanCell.findOne({ orgId: ORG, date: SAT, step: 'dispatch', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000 })
 })
 
 test('route: planner editors only; apply and from are checked', async () => {

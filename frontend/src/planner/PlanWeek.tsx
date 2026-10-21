@@ -14,7 +14,7 @@ interface Result {
   from: string; to: string; days: number; cells: number; tasks: number; kept: number; crews: number; fromRhythm: string[]
   ot: { person: string; date: string; hours: number; cap: number }[]
   offDay: { person: string; date: string; hours: number }[]
-  uncovered: { ourSku: string; displayName: string; packSizeGrams: number | null; step: Step; units: number; by: string; brand: string | null }[]
+  uncovered: { ourSku: string; displayName: string; packSizeGrams: number | null; step: Step; units: number; by: string; on: string; brand: string | null }[]
 }
 
 export type PlanFrom = 'last_week' | 'rhythm'
@@ -46,7 +46,8 @@ export default function PlanWeek({ data, onDone, onClose }: { data: PlannerRespo
   const later = (r?.uncovered ?? []).filter(u => !late.includes(u))
   const unc = (u: Result['uncovered'][number]) => (
     <li key={`${u.ourSku}|${u.step}|${u.by}`}>
-      <b>{fmtDayMonth(u.by)}</b> · {STEP_LABEL[u.step]} · {withPack(u.displayName, u.packSizeGrams)} · <b className="font-mono">{u.units.toLocaleString('en-IN')}</b>{u.brand ? <span className="text-ink-faint"> · {u.brand}</span> : ''}
+      <b>{fmtDayMonth(u.on)}</b> · {STEP_LABEL[u.step]} · {withPack(u.displayName, u.packSizeGrams)} · <b className="font-mono">{u.units.toLocaleString('en-IN')}</b>{u.brand ? <span className="text-ink-faint"> · {u.brand}</span> : ''}
+      {u.on !== u.by && <span className="text-ink-faint"> · due {fmtDayMonth(u.by)}</span>}
     </li>
   )
 
@@ -67,8 +68,8 @@ export default function PlanWeek({ data, onDone, onClose }: { data: PlannerRespo
           </div>
           <p className="mt-1.5 text-xs text-ink-faint">
             {from === 'last_week'
-              ? <>Each crew of {r ? `${fmtDayMonth(r.from)} – ${fmtDayMonth(r.to)}` : 'the 7 days before'} gets its share of the people's day; what does not fit gets up to 2 h more each.</>
-              : <>The rhythm's slots and hours; what does not fit gets up to 2 h more per slot.</>}
+              ? <>Each crew of {r ? `${fmtDayMonth(r.from)} – ${fmtDayMonth(r.to)}` : 'the 7 days before'} gets its share of the people's day; what does not fit gets as much overtime as it takes.</>
+              : <>The rhythm's slots and hours; what does not fit gets as much overtime as it takes.</>}
             {' '}Lines edited by hand or already counted stay as they are; days before today are not touched.
           </p>
         </div>
@@ -99,19 +100,19 @@ export default function PlanWeek({ data, onDone, onClose }: { data: PlannerRespo
               ) : <p className="mt-1 text-good-ink">None — it fits in everyone's day.</p>}
             </section>
             <section>
-              <h3 className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">Does not fit, even with overtime</h3>
+              <h3 className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">On the plan with nobody on it — assign someone</h3>
               {r.uncovered.length ? (
                 <div className="mt-1 flex flex-col gap-2">
                   {later.length > 0 && <ul className="flex flex-col gap-0.5">{later.map(unc)}</ul>}
                   {late.length > 0 && (
                     <div>
-                      <span className="text-xs font-bold text-bad">Due before these days — already late, plan them by hand:</span>
+                      <span className="text-xs font-bold text-bad">Already late — put on the first day:</span>
                       <ul className="flex flex-col gap-0.5">{late.map(unc)}</ul>
                     </div>
                   )}
-                  <p className="text-xs text-ink-faint">Prep (stickering, batch-coding, grinding, mixing, making) shows here when nobody {from === 'last_week' ? 'did that step on or before the filling day last week' : 'has that step on or before the filling day in the rhythm'}.</p>
+                  <p className="text-xs text-ink-faint">Nobody {from === 'last_week' ? 'did this work on or before its day last week' : 'has a slot for this work on or before its day in the rhythm'} (that product, pack size or step), so it is planned on its day for you to assign.</p>
                 </div>
-              ) : <p className="mt-1 text-good-ink">Everything fits.</p>}
+              ) : <p className="mt-1 text-good-ink">Everything has someone on it.</p>}
             </section>
           </div>
         ))}

@@ -16,23 +16,26 @@ import { weekdayOf, type Step } from './plannerMath'
 //   2. Slots. Next week, each crew becomes a one-week slot: hours = the crew's average of (their day × their share).
 //      A day off next week drops the person — unless they worked that weekday last week too, then they are kept for
 //      the hours they did (and flagged as booked on a day off).
-//   3. Fill twice with the rhythm engine: within the day, then what did not fit with up to OT_MAX more hours per
-//      person on the same slots, earliest day first. What still does not fit is uncovered.
+//   3. Fill twice with the rhythm engine: within the day, then what did not fit with as much overtime as it takes on
+//      the same slots, earliest day first (Tahsin 2026-10-21: nothing is left off the plan, hours are unlimited).
+//      What still has no slot at all — no slot for that family / pack size / step on or before its day — goes on its
+//      day with nobody on it (uncovered), to assign by hand. An order already past due goes on the first day.
 //   4. Routine tasks: last week's, on the same weekday, unless that day already has the same task.
 // dryRun = the preview; otherwise it writes like Fill from rhythm: hand-edited lines and lines with a count are
 // kept; the app's earlier output (rhythm / auto) in those days is replaced. Days before today are never touched.
 
-export const OT_MAX = 2   // overtime hours a person may be given in one day before work counts as uncovered
+export const OT_UNLIMITED = 1e6   // the overtime pass's hours: unlimited (Tahsin 2026-10-21), finite so hours × share stays a number
 
 export interface LikeOt { person: string; date: string; hours: number; cap: number }
-export interface LikeUncovered { ourSku: string; displayName: string; packSizeGrams: number | null; step: Step; units: number; by: string; brand: string | null }
+// by = the day it was due; on = the day it is planned, with nobody on it.
+export interface LikeUncovered { ourSku: string; displayName: string; packSizeGrams: number | null; step: Step; units: number; by: string; on: string; brand: string | null }
 export interface LikeResult {
   from: string; to: string; days: number; cells: number; tasks: number; kept: number
   crews: number                 // last week's crews found
   fromRhythm: string[]          // days whose weekday had no work last week: planned from the weekly rhythm
   ot: LikeOt[]                  // planned hours over the person's day
   offDay: { person: string; date: string; hours: number }[]
-  uncovered: LikeUncovered[]
+  uncovered: LikeUncovered[]   // planned with nobody on it: no slot could take it
 }
 
 type Prod = EngineProduct & { displayName: string }
@@ -120,18 +123,24 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   const rhythmSlots = (extra: boolean): EngineSlot[] => (ctx.slots as any[])
     .filter(x => (x.kind === 'work' || (!extra && x.kind === 'routine')) && fromRhythm.some(d => weekdayOf(d) === x.weekday))
     .map(x => ({ id: `r${extra ? 'ot' : ''}|${x._id}`, weekday: x.weekday, kind: x.kind, familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', task: x.task ?? null,
-      assignees: (x.assignees ?? []) as string[], hours: extra ? OT_MAX : x.hours, packSizes: x.packSizes ?? [] }))
+      assignees: (x.assignees ?? []) as string[], hours: extra ? OT_UNLIMITED : x.hours, packSizes: x.packSizes ?? [] }))
   const engine = (slots: EngineSlot[], demand: typeof need, prepNeeds: { ourSku: string; step: Step; by: string; units: number }[] = []) =>
     fillFromRhythm({ dates, products: [...engineProducts.values()], families: cfg.families, settings: cfg.settings, slots, demand, prepNeeds })
 
-  // ---- 3. fill: in the day, then the rest with overtime ---------------------------------------------
+  // ---- 3. fill: in the day, then the rest with unlimited overtime, then the rest with nobody on it ---------
   const first = engine([...slotsFor(budget), ...rhythmSlots(false)], need)
   // Overtime pass: the filling that did not fit, and the prep still owed for this pass's and the first pass's fills.
   const rest = first.overflow.filter(o => o.step === 'filling_casing' && o.soKey).map(o => ({ ourSku: o.ourSku, soKey: o.soKey!, target: o.by, units: o.units }))
   const owed = first.overflow.filter(o => o.step !== 'filling_casing').map(o => ({ ourSku: o.ourSku, step: o.step, by: o.by, units: o.units }))
-  const second = rest.length || owed.length ? engine([...slotsFor(() => OT_MAX), ...rhythmSlots(true)], rest, owed) : { cells: [], tasks: [], overflow: [] as EngineOverflow[] }
+  const second = rest.length || owed.length ? engine([...slotsFor(() => OT_UNLIMITED), ...rhythmSlots(true)], rest, owed) : { cells: [], tasks: [], overflow: [] as EngineOverflow[] }
+  const uncoveredRaw = second.overflow.length || rest.length || owed.length ? second.overflow : first.overflow
+  const onDay = (by: string) => by < dates[0] ? dates[0] : by > dates[dates.length - 1] ? dates[dates.length - 1] : by
+  const unassigned: EngineCell[] = uncoveredRaw.flatMap(o => {
+    const c: EngineCell = { ourSku: o.ourSku, step: o.step, date: onDay(o.by), plannedUnits: o.units, assignees: [] }
+    return o.step === 'filling_casing' ? [c, { ...c, step: 'dispatch' as Step }] : [c]   // filled → out the same day
+  })
   const merged = new Map<string, EngineCell>()
-  for (const c of [...first.cells, ...second.cells]) {
+  for (const c of [...first.cells, ...second.cells, ...unassigned]) {
     const k = hoursKey(c)
     const m = merged.get(k) ?? { ...c, plannedUnits: 0, assignees: [] }
     m.plannedUnits += c.plannedUnits
@@ -141,7 +150,6 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   for (const c of merged.values()) if (c.step === 'dispatch') c.assignees = [...(dispatchCrew.get(`${weekdayOf(c.date)}|${prods.get(c.ourSku)?.familyId}`) ?? [])]
   const cells = [...merged.values()].map(c => ({ ...c, assignees: c.assignees.filter(here(c.date)) }))
   const write = cells.filter(c => !heldKeys.has(hoursKey(c)))
-  const uncoveredRaw = second.overflow.length || rest.length || owed.length ? second.overflow : first.overflow
 
   // ---- 4. routine tasks ----------------------------------------------------------------------------
   const inWin = new Set(dates)
@@ -178,7 +186,7 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   const unc = new Map<string, LikeUncovered>()
   for (const o of uncoveredRaw) {
     const k = `${o.ourSku}|${o.step}|${o.by}`
-    const u = unc.get(k) ?? { ourSku: o.ourSku, displayName: prods.get(o.ourSku)?.displayName ?? o.ourSku, packSizeGrams: prods.get(o.ourSku)?.packSizeGrams ?? null, step: o.step, units: 0, by: o.by, brand: o.soKey ? so.get(o.soKey)?.brand ?? null : null }
+    const u = unc.get(k) ?? { ourSku: o.ourSku, displayName: prods.get(o.ourSku)?.displayName ?? o.ourSku, packSizeGrams: prods.get(o.ourSku)?.packSizeGrams ?? null, step: o.step, units: 0, by: o.by, on: onDay(o.by), brand: o.soKey ? so.get(o.soKey)?.brand ?? null : null }
     u.units += o.units
     unc.set(k, u)
   }
