@@ -228,11 +228,11 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
           return (
             <td key={d} className={`border-r border-t border-line px-1 py-1.5 text-center align-middle ${d === p.today ? todayBg : 'planner-head'}`}>
               {r.sos.filter(s => s.target === d).map(s => (
-                <OrderMark key={s.key} tone={s.missed ? 'missed' : 'due'} risk={s.atRisk}
+                <OrderMark key={s.key} tone={s.missed ? 'missed' : 'due'} risk={s.atRisk} brand={s.brand}
                   title={`${s.atRisk ? `${RISK_TIP}\n` : ''}Order due ${fmtWeekday(d)} ${fmtDateMonth(d)}: ${s.brand}, ${s.units.toLocaleString('en-IN')} still to ship${s.missed ? ' · dispatch target missed' : ''}${s.movedFrom ? ` · ✋ ship day moved by hand from ${fmtWeekday(s.movedFrom)} ${fmtDateMonth(s.movedFrom)}` : ''} · ${poTitle(s.poNumbers)}`} />
               ))}
               {(r.closedSos ?? []).filter(s => s.target === d).map(s => (
-                <OrderMark key={s.key} tone={fillTone(s.shipped ?? 0, s.units)} title={`${closedTitle(s.poNumbers)} · ${s.brand} · ${(s.shipped ?? 0).toLocaleString('en-IN')} of ${s.units.toLocaleString('en-IN')} shipped (${fillPct(s.shipped ?? 0, s.units)})`} />
+                <OrderMark key={s.key} brand={s.brand} tone={fillTone(s.shipped ?? 0, s.units)} title={`${closedTitle(s.poNumbers)} · ${s.brand} · ${(s.shipped ?? 0).toLocaleString('en-IN')} of ${s.units.toLocaleString('en-IN')} shipped (${fillPct(s.shipped ?? 0, s.units)})`} />
               ))}
               {!open && !p.condensed && n > 0 && <span className="mt-1 block text-[11px] font-semibold text-accent-ink" title={`${n} step${n === 1 ? '' : 's'} with work planned this day (${r.steps.filter(s => s.on && hasWork(s.cells.find(c => c.date === d))).map(s => STEP_LABEL[s.step]).join(', ')}). Open the product to see them.`}>{n} step{n === 1 ? '' : 's'} planned</span>}
             </td>
@@ -351,14 +351,25 @@ const fillTone = (shipped: number, units: number): MarkTone => { const p = fillO
 // a red ⚠ when it is at risk. Past its date: an outline flag coloured by how much shipped.
 export type MarkTone = 'due' | 'missed' | 'good' | 'part' | 'low' | 'none'
 const MARK_CLASS: Record<MarkTone, string> = { due: 'text-bad', missed: 'text-bad rounded-full ring-1 ring-bad ring-offset-1 ring-offset-surface-solid', good: 'text-good', part: 'text-warn', low: 'text-bad opacity-70', none: 'text-ink-faint' }
-export function OrderMark({ tone, risk, title }: { tone: MarkTone; risk?: boolean; title: string }) {
+export function OrderMark({ tone, risk, title, brand }: { tone: MarkTone; risk?: boolean; title: string; brand?: string }) {
   const Icon = risk ? AlertTriangle : Flag
   const solid = tone === 'due' || tone === 'missed'
   return (
-    <span title={title} aria-label={title} className={`mx-px inline-flex align-middle ${MARK_CLASS[tone]}`}>
+    <span title={title} aria-label={title} className={`mx-0.5 inline-flex items-center gap-px align-middle ${MARK_CLASS[tone]}`}>
       <Icon size={11} strokeWidth={2.25} fill={solid && !risk ? 'currentColor' : 'none'} aria-hidden />
+      {brand && <span className="font-mono text-[9px] font-bold leading-none" aria-hidden>{clientCode(brand)}</span>}
     </span>
   )
+}
+
+/** Two letters for a client on a mark (Tahsin 2026-10-21): the first two words' initials (Blinkit Hyderabad → BH,
+ *  Zomato Hyperpure → ZH), a one-word name's capitals (FirstClub → FC), else its first two letters (NOICE → NO). */
+export function clientCode(brand: string): string {
+  const words = brand.trim().split(/\s+/).filter(w => /[A-Za-z]/.test(w))
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase()
+  const w = words[0] ?? brand
+  const caps = w.replace(/[^A-Z]/g, '')
+  return (caps.length >= 2 ? caps.slice(0, 2) : w.replace(/[^A-Za-z]/g, '').slice(0, 2)).toUpperCase()
 }
 
 // A family's header: name, how it is filled, its Raw / Pack order boxes, and per day the filling planned and
@@ -407,10 +418,10 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
                 </span>
               )}
               {[...due].map(([brand, x]) => (
-                <OrderMark key={brand} tone="due" risk={x.risk} title={`${x.risk ? 'At risk: at least one of these orders is not planned to be filled by this date — open the products to see which.\n' : ''}Orders due ${fmtWeekday(d)} ${fmtDateMonth(d)} from ${brand}: ${x.units.toLocaleString('en-IN')} still to ship, all products in this family · ${poTitle([...x.pos])}`} />
+                <OrderMark key={brand} brand={brand} tone="due" risk={x.risk} title={`${x.risk ? 'At risk: at least one of these orders is not planned to be filled by this date — open the products to see which.\n' : ''}Orders due ${fmtWeekday(d)} ${fmtDateMonth(d)} from ${brand}: ${x.units.toLocaleString('en-IN')} still to ship, all products in this family · ${poTitle([...x.pos])}`} />
               ))}
               {[...closed].map(([brand, x]) => (
-                <OrderMark key={`c-${brand}`} tone={fillTone(x.shipped, x.units)} title={`${closedTitle([...x.pos])} · ${brand} · ${x.shipped.toLocaleString('en-IN')} of ${x.units.toLocaleString('en-IN')} shipped (${fillPct(x.shipped, x.units)})`} />
+                <OrderMark key={`c-${brand}`} brand={brand} tone={fillTone(x.shipped, x.units)} title={`${closedTitle([...x.pos])} · ${brand} · ${x.shipped.toLocaleString('en-IN')} of ${x.units.toLocaleString('en-IN')} shipped (${fillPct(x.shipped, x.units)})`} />
               ))}
             </td>
           )

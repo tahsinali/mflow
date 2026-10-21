@@ -84,3 +84,8 @@ test('step filter: only products that do the step, each with just that row; tota
   expect(t.get('2026-10-15')).toMatchObject({ planned: 300, done: 250, notEntered: 0 })
   expect(t.get('2026-10-16')).toMatchObject({ planned: 200, done: null, notEntered: 200 })
 })
+
+test('clientCode: two letters per client', async () => {
+  const { clientCode } = await import('./PlanGrid')
+  expect(['Blinkit Hyderabad', 'Zomato Hyperpure', 'FirstClub', 'NOICE', 'Moksh', 'Blinkit Bangalore'].map(clientCode)).toEqual(['BH', 'ZH', 'FC', 'NO', 'MO', 'BB'])
+})
