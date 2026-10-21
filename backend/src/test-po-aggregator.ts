@@ -9,7 +9,7 @@ const ORG = 'po-aggregator'
 const pm = as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' })
 const at = (d: string) => new Date(`${d}T07:30:00Z`)   // 13:00 IST
 
-async function po(no: string, target: string, expiry: string | null, status = 'review', qty = 10) {
+async function po(no: string, target: string, expiry: string | null, status: 'review' | 'created' | 'completed' = 'review', qty = 10) {
   return PoDraft.create({ orgId: ORG, clientName: 'Blinkit', clientGstin: '36BLINK', status, createdBy: 's', poNumber: no,
     dispatchTargetDate: at(target), ...(expiry ? { poExpiryDate: at(expiry) } : {}),
     sourcePos: [{ poNumber: no, clientGstin: '36BLINK', lines: [{ clientSku: 'S1', qty }] }], lines: [{ clientSku: 'S1', qty, productLabel: 'X' }] })
