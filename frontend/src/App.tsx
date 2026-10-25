@@ -60,6 +60,7 @@ import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import SalesOrderDispatcherPage from './challans/SalesOrderDispatcherPage'
 import B2bBillingPage from './billing/B2bBillingPage'
 import CreditNotesPage from './creditnotes/CreditNotesPage'
+import PaymentsPage from './payments/PaymentsPage'
 import PoDispatchDetailPage from './challans/PoDispatchDetailPage'
 import GrnUploadFormPage from './challans/GrnUploadFormPage'
 import TracePage from './trace/TracePage'
@@ -199,6 +200,7 @@ export default function App() {
             <Route path="/sales-order-dispatcher" element={<SalesOrderDispatcherPage />} />
             <Route path="/b2b-billing" element={<B2bBillingPage />} />
             <Route path="/credit-notes" element={<CreditNotesPage />} />
+            <Route path="/payments" element={<PaymentsPage />} />
             <Route path="/sales-order-dispatcher/dispatch" element={<PoDispatchDetailPage />} />
             <Route path="/po-ledger" element={<Navigate to="/sales-order-dispatcher" replace />} />
             <Route path="/dispatch/grn" element={<Navigate to="/sales-order-dispatcher" replace />} />

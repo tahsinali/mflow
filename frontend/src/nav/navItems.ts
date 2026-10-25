@@ -1,5 +1,6 @@
 import {
   ReceiptText,
+  Banknote,
   ListChecks,
   Gauge,
   AlertTriangle,
@@ -59,7 +60,7 @@ export interface NavItem {
   path: string
   icon: LucideIcon
   roles: Role[]
-  badgeKey?: 'myUpkeep' | 'toTriage' | 'creditNotes'
+  badgeKey?: 'myUpkeep' | 'toTriage' | 'creditNotes' | 'payments'
 }
 
 // A group: an expandable parent (one level of nesting) holding leaf children.
@@ -312,6 +313,9 @@ export const NAV: NavSectionDef[] = [
       // runs this workflow. The badge is every debit note still awaiting a human — without it this is a page
       // nobody opens, and an unanswered debit note is GST we keep paying.
       { label: 'Credit Notes', path: '/credit-notes', icon: ReceiptText, roles: ['plant_manager', 'ops_manager', 'accountant'], badgeKey: 'creditNotes' },
+      // What clients actually paid, per invoice: advices from Noice/Eternal by email, Firstclub credits from the bank
+      // statement. Plant manager + accountant only — they are the only ones who may confirm a payment (spec D2).
+      { label: 'Payments', path: '/payments', icon: Banknote, roles: ['plant_manager', 'accountant'], badgeKey: 'payments' },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
       // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
       // analyst reads the full register too (2026-08-19) — a claim is money OUT, an expense, which

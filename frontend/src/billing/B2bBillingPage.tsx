@@ -36,7 +36,36 @@ interface Row {
   challanIds: string[]; invoiceIds: string[]; grnDocs: { id: string; fileUrl: string | null; fileRemoved: boolean; grnNumber: string | null; value: number; source: string | null; uploadedAt: string | null }[]
   importedInvoices: { id: string; invoiceNo: string; total: number; source: 'sheet' | 'pdf'; fileUrl: string | null }[]
   matchedByQty: boolean; pin: Pin | null
+  // What the client paid (B2B payments spec): null when the row has no invoice behind it. Expected = what it pays on
+  // (invoice for Noice, GRN for Eternal/Firstclub) − 0.1% TDS − credit notes; remaining = expected − paid.
+  payment?: Pay | null
 }
+type PayStatus = 'unpaid' | 'overdue' | 'part_paid' | 'short' | 'paid'
+interface Pay {
+  basis: 'invoice' | 'grn'; basisValue: number; tds: number; creditNotes: number; grnShort: number; expected: number
+  paid: number; remaining: number; status: PayStatus; paidOn: string | null; dueDate: string | null
+  payments: { id: string; utr: string | null; paidOn: string | null; amount: number; source: string }[]
+}
+const payBadge: Record<PayStatus, { tone: BadgeTone; label: string; title: string }> = {
+  paid: { tone: 'good', label: 'paid', title: 'Paid in full — what came in matches what the client should pay (after TDS and credit notes)' },
+  short: { tone: 'bad', label: 'paid short', title: 'Paid, but less than expected and nothing on file explains the difference — chase it' },
+  part_paid: { tone: 'warn', label: 'part-paid', title: 'Some of it has been paid; more is expected' },
+  overdue: { tone: 'bad', label: 'overdue', title: 'Nothing paid and past its due date' },
+  unpaid: { tone: 'neutral', label: 'unpaid', title: 'Nothing paid yet' },
+}
+const PAY_FILTERS: { key: '' | PayStatus | 'owed'; label: string }[] = [
+  { key: '', label: 'All' }, { key: 'owed', label: 'Not fully paid' }, { key: 'overdue', label: 'Overdue' },
+  { key: 'part_paid', label: 'Part-paid' }, { key: 'short', label: 'Paid short' }, { key: 'paid', label: 'Paid' },
+]
+const payTitle = (p: Pay) => [
+  `Pays on ${p.basis === 'grn' ? 'GRN value' : 'invoice value'} ${inr(p.basisValue)}`,
+  `− TDS ${inr(p.tds)}`,
+  p.creditNotes ? `− credit notes ${inr(p.creditNotes)}` : '',
+  `= expected ${inr(p.expected)}`,
+  p.grnShort ? `(GRN short ${inr(p.grnShort)} is not paid — no debit note needed)` : '',
+  ...p.payments.map(x => `${x.paidOn ?? '—'} · ${inr(x.amount)} · UTR ${x.utr ?? '—'}`),
+  p.paid && Math.abs(p.remaining) > 2 ? `${p.remaining > 0 ? 'Still owed / unexplained' : 'Overpaid'} ${inr(Math.abs(p.remaining))}` : '',
+].filter(Boolean).join('\n')
 // Per PO, lifetime. receivedUnits null = no GRN yet, so no fill rate (not 0%). dispatches: every dispatch, any period, oldest first.
 interface PoTotal { ordered: number; grnToDate: number; fillRate: number | null; orderedUnits: number; receivedUnits: number | null; dispatches: { challanId: string; dispatchedAt: string }[] }
 interface Undated {
@@ -118,6 +147,7 @@ export default function B2bBillingPage() {
   const [statusFilter, setStatusFilter] = useStickyState('billing.status', 'all') as [StatusFilter, (v: StatusFilter) => void]
   const [poQ, setPoQ] = useStickyState('billing.po')
   const [invQ, setInvQ] = useStickyState('billing.inv')
+  const [payQ, setPayQ] = useStickyState('billing.pay')    // '' all · 'owed' · a payment status
   const [openPin, setOpenPin] = useState<string | null>(null)
   const [openUpload, setOpenUpload] = useState<string | null>(null)
   const [showImport, setShowImport] = useState(false)
@@ -147,6 +177,7 @@ export default function B2bBillingPage() {
     (!customer || r.customer === customer) &&
     (!poQ.trim() || r.poNumbers.some(p => p.toLowerCase().includes(poQ.trim().toLowerCase()))) &&
     (!invQ.trim() || (r.invoiceNo ?? '').toLowerCase().includes(invQ.trim().toLowerCase())) &&
+    (!payQ || (payQ === 'owed' ? !!r.payment && r.payment.status !== 'paid' : r.payment?.status === payQ)) &&
     (statusFilter === 'all' ? true
       : statusFilter === 'no_grn_dispatch' ? r.status === 'no_dispatch' || r.status === 'no_po'
       : statusFilter === 'check' ? r.amountMismatch || r.unpricedLines > 0
@@ -154,7 +185,7 @@ export default function B2bBillingPage() {
 
   const filtered = useMemo(() => rows.filter(r => channelOk(r.channel) && otherOk(r)),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [rows, channel, customer, poQ, invQ, statusFilter])
+  [rows, channel, customer, poQ, invQ, payQ, statusFilter])
 
   const totals = useMemo(() => {
     const sum = (xs: (number | null)[]) => xs.reduce<number>((s, x) => s + (x ?? 0), 0)
@@ -172,6 +203,11 @@ export default function B2bBillingPage() {
       noDispatch: filtered.filter(r => r.status === 'no_dispatch' || r.status === 'no_po').length,
       check: filtered.filter(r => r.amountMismatch || r.unpricedLines > 0).length,
       pos: orderedByPo.size,
+      paid: sum(filtered.map(r => r.payment?.paid ?? null)),
+      tds: sum(filtered.filter(r => r.payment && r.payment.paid > 0).map(r => r.payment!.tds)),
+      owed: sum(filtered.filter(r => r.payment && r.payment.status !== 'paid' && r.payment.status !== 'short').map(r => r.payment!.remaining)),
+      unexplained: sum(filtered.filter(r => r.payment?.status === 'short').map(r => r.payment!.remaining)),
+      overdue: filtered.filter(r => r.payment?.status === 'overdue').length,
     }
   }, [filtered])
   // The issued invoice, in a new tab. The tab is opened at click time (before the fetch) so a popup blocker lets it
@@ -243,7 +279,7 @@ export default function B2bBillingPage() {
       .map(c => ({ ...c, value: m.get(c.key) ?? 0 }))
       .filter(c => c.key !== 'untagged' || c.value > 0)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, customer, poQ, invQ, statusFilter])
+  }, [rows, customer, poQ, invQ, payQ, statusFilter])
   const undatedGrnsShown = useMemo(() => undatedGrns.filter(u => channelOk(u.channel) && (!customer || u.customer === customer)),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [undatedGrns, channel, customer])
@@ -267,6 +303,15 @@ export default function B2bBillingPage() {
     { header: 'GRN value (incl GST)', value: r => r.grnValue },
     { header: 'Variance', value: r => r.variance },
     { header: 'Status', value: r => statusBadge[r.status].label + (r.matchedByQty ? ' (matched by qty)' : '') },
+    { header: 'Client pays on', value: r => r.payment?.basis ?? '' },
+    { header: 'TDS (0.1%)', value: r => r.payment?.tds ?? null },
+    { header: 'Credit notes', value: r => r.payment?.creditNotes ?? null },
+    { header: 'Expected payment', value: r => r.payment?.expected ?? null },
+    { header: 'Paid', value: r => r.payment?.paid ?? null },
+    { header: 'Paid on', value: r => r.payment?.paidOn ?? '' },
+    { header: 'Still owed / unexplained', value: r => r.payment && r.payment.paid > 0 ? r.payment.remaining : r.payment?.expected ?? null },
+    { header: 'Payment status', value: r => r.payment ? payBadge[r.payment.status].label : '' },
+    { header: 'UTRs', value: r => (r.payment?.payments ?? []).map(x => x.utr).filter(Boolean).join(' / ') },
     { header: 'GRN no', value: r => r.grnDocs.map(g => g.grnNumber).filter(Boolean).join(' / ') },
     { header: 'Check', value: r => [r.amountMismatch && 'amount mismatch', r.unpricedLines && `${r.unpricedLines} unpriced line(s)`].filter(Boolean).join('; ') },
   ]))
@@ -324,6 +369,11 @@ export default function B2bBillingPage() {
           <label className="flex items-center gap-1 text-xs text-ink-faint">Invoice no.
             <input value={invQ} onChange={e => setInvQ(e.target.value)} className={`${ctl} w-32`} />
           </label>
+          <label className="flex items-center gap-1 text-xs text-ink-faint">Payment
+            <select value={payQ} onChange={e => setPayQ(e.target.value)} className={ctl}>
+              {PAY_FILTERS.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
+            </select>
+          </label>
         </div>
         <SegmentedControl options={STATUS_FILTERS.map(g => ({ value: g.key, label: g.label }))} value={statusFilter} onChange={setStatusFilter} />
       </Card>
@@ -343,6 +393,12 @@ export default function B2bBillingPage() {
           {totals.noDispatch > 0 && <span className="text-warn">{totals.noDispatch} GRN{totals.noDispatch === 1 ? '' : 's'} with no dispatch recorded</span>}
           {totals.check > 0 && <span className="text-warn">{totals.check} to check</span>}
         </div>
+        <div className="flex flex-wrap gap-x-6 gap-y-1 mt-1 text-xs text-ink-soft tabular-nums">
+          <span>Paid <b className="text-ink">{inr(totals.paid)}</b></span>
+          <span title="0.1% of taxable value, withheld by the client on the paid invoices — claim it against Form 26AS">TDS withheld {inr(totals.tds)}</span>
+          <span>Still owed <b className="text-ink">{inr(totals.owed)}</b>{totals.overdue > 0 && <span className="text-bad"> ({totals.overdue} overdue)</span>}</span>
+          {totals.unexplained > 0 && <span className="text-bad" title="Paid, but short by more than TDS, credit notes and GRN shortfall explain">Unexplained short-payment <b>{inr(totals.unexplained)}</b></span>}
+        </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1 text-xs text-ink-faint tabular-nums">
           {byChannel.map(c => <span key={c.key} className={c.key === 'untagged' ? 'text-warn' : ''}>{c.label} {inr(c.value)}</span>)}
         </div>
@@ -359,6 +415,8 @@ export default function B2bBillingPage() {
             <th className={thNum} title="Full ordered value of the invoice's PO, incl GST — repeats on each invoice of the PO; the total counts each PO once">Ordered ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>GRN ₹</th><th className={thNum}>Var ₹</th>
             <th className={thNum} title="Units this invoice's GRN acknowledges ÷ units ordered on its PO. A PO's invoices add up to its fill — filter by PO no. to see the PO summary">Fill %</th>
             <th className={th}>Status</th>
+            <th className={thNum} title="Confirmed payments against this invoice (Payments screen). Hover for the arithmetic">Paid ₹</th>
+            <th className={th}>Payment</th>
           </tr></thead>
           <tbody>
             {poSummaries.map(g => (
@@ -378,6 +436,7 @@ export default function B2bBillingPage() {
                 <td className={`${td} whitespace-nowrap text-xs`}>
                   {g.ordered > 0 && <span title="Every GRN filed against this PO, in any period">GRNed to date <b>{inr(g.grnToDate)}</b> · {Math.round((g.grnToDate / g.ordered) * 100)}%</span>}
                 </td>
+                <td className={td} /><td className={td} />
               </tr>
             ))}
             {shown.map(r => {
@@ -453,19 +512,30 @@ export default function B2bBillingPage() {
                         className="ml-1.5 text-[11px] text-accent hover:underline" title="This GRN came by email, so MFlow has no copy to open. Upload the file and it's kept with this invoice">Add GRN file</button>
                     ))}
                 </td>
+                <td className={tdNum} title={r.payment ? payTitle(r.payment) : undefined}>
+                  {r.payment && r.payment.paid > 0 ? inr(r.payment.paid) : '—'}
+                  {r.payment && r.payment.paid > 0 && Math.abs(r.payment.remaining) > 2 && (
+                    <span className={`block text-[10px] ${r.payment.status === 'short' ? 'text-bad' : 'text-ink-faint'}`}>{r.payment.remaining > 0 ? `${inr(r.payment.remaining)} short` : `${inr(-r.payment.remaining)} over`}</span>
+                  )}
+                </td>
+                <td className={`${td} whitespace-nowrap`}>
+                  {r.payment && <span title={payTitle(r.payment)}><Badge tone={payBadge[r.payment.status].tone}>{payBadge[r.payment.status].label}</Badge></span>}
+                  {r.payment?.paidOn && <span className="block text-[10px] text-ink-faint">{fmtDay(r.payment.paidOn)}</span>}
+                  {r.payment && r.payment.status === 'overdue' && r.payment.dueDate && <span className="block text-[10px] text-bad">due {fmtDay(r.payment.dueDate)}</span>}
+                </td>
               </tr>
               {r.pin && openPin === r.rowId && (
-                <tr><td colSpan={11} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
+                <tr><td colSpan={13} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
                   <PinCard row={r} pin={r.pin} onDone={() => { setOpenPin(null); load() }} />
                 </td></tr>
               )}
               {openUpload === r.rowId && (
-                <tr><td colSpan={11} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
+                <tr><td colSpan={13} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
                   <UploadGrnCard row={r} onDone={() => { setOpenUpload(null); load() }} onCancel={() => setOpenUpload(null)} />
                 </td></tr>
               )}
               {openRemove === r.rowId && (
-                <tr><td colSpan={11} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
+                <tr><td colSpan={13} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
                   <RemoveCard row={r} onDone={() => { setOpenRemove(null); load() }} onCancel={() => setOpenRemove(null)} />
                 </td></tr>
               )}
@@ -473,7 +543,7 @@ export default function B2bBillingPage() {
               )
             })}
             {loaded && !filtered.length && (
-              <tr><td colSpan={11} className={`${td} text-center text-ink-faint py-6`}>No invoices match.</td></tr>
+              <tr><td colSpan={13} className={`${td} text-center text-ink-faint py-6`}>No invoices match.</td></tr>
             )}
           </tbody>
           {filtered.length > 0 && (
@@ -484,6 +554,8 @@ export default function B2bBillingPage() {
               <td className={tdNum}>{inr(totals.grn)}</td>
               <td className={tdNum}>{inr(totals.variance)}</td>
               <td className={td}></td>
+              <td className={td}></td>
+              <td className={tdNum}>{inr(totals.paid)}</td>
               <td className={td}></td>
             </tr></tfoot>
           )}
