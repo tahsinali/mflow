@@ -216,6 +216,11 @@ const OrgSchema = new mongoose.Schema({
       address: { type: String, default: '' },
       allowedSenders: { type: [String], default: [] },
     },
+    // Inbound PAYMENT ADVICES (services/inboundPayment.ts) — read off the inboundGrn address by their original
+    // sender (Zoho for Noice, Eternal for Hyperpure/Blinkit). Off until the Payments screen is live (spec D13).
+    inboundPayment: {
+      enabled: { type: Boolean, default: false },
+    },
     inboundPo: {
       enabled: { type: Boolean, default: false },
       address: { type: String, default: '' },

@@ -62,6 +62,7 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
       address: s?.inboundDebitNote?.address ?? '',
       allowedSenders: s?.inboundDebitNote?.allowedSenders ?? [],
     },
+    inboundPayment: { enabled: s?.inboundPayment?.enabled ?? false },
     inboundPo: {
       enabled: s?.inboundPo?.enabled ?? false,
       address: s?.inboundPo?.address ?? '',
@@ -264,6 +265,8 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     if (senders.some((s: string) => !INBOUND_SENDER.test(s))) return res.status(400).json({ error: 'invalid_inbound_senders' })
     set['settings.inboundDebitNote'] = { enabled, address, allowedSenders: Array.from(new Set(senders)) }
   }
+  // Payment advices ride the GRN inbox (B2B payments spec D13) — only an on/off switch; the payers are fixed in code.
+  if (body.inboundPayment !== undefined) set['settings.inboundPayment'] = { enabled: body.inboundPayment?.enabled === true }
   if (body.inboundPo !== undefined) {
     const ip = body.inboundPo ?? {}
     const enabled = ip.enabled === true

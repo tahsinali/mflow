@@ -34,6 +34,9 @@ const ClientTermsSchema = new mongoose.Schema({
   placeOfSupply: { type: String },
   stateName: { type: String },
   pin: { type: String },
+  // What this client pays on (B2B payments spec, D4): 'invoice' = our invoice value (Noice), 'grn' = the value its
+  // GRN accepted (Hyperpure, Blinkit, Firstclub). null = by channel — noice pays on invoice, everyone else on GRN.
+  paymentBasis: { type: String, enum: ['invoice', 'grn', null], default: null },
   createdBy: { type: String },
 }, { timestamps: true })
 

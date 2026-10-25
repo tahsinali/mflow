@@ -17,6 +17,7 @@ import Organization from '../models/Organization'
 import { parseOurInvoicePdf, pdfIssue, toSheetRow, type ParsedOurInvoice } from '../services/invoicePdfImport'
 import { pdfHash } from '../services/poDedup'
 import { buildBillingRegister } from '../services/billingRegister'
+import { attachPayments } from '../services/payments'
 import { candidateChallans, resolveMismatchFlags, isPlaceholderInvoiceNo } from '../services/invoiceAttribution'
 import { isOrgStorageFileUrl } from '../services/photos'
 
@@ -35,7 +36,9 @@ router.get('/register', requireAuth, async (req, res) => {
   const to = new Date(String(req.query.to ?? ''))
   if (isNaN(from.getTime()) || isNaN(to.getTime()) || from >= to) return res.status(400).json({ error: 'bad_range' })
   try {
-    res.json(await buildBillingRegister(res.locals.orgId, from, to))
+    const out = await buildBillingRegister(res.locals.orgId, from, to)
+    await attachPayments(res.locals.orgId, out.rows)   // Paid / Gap / payment status per invoice (B2B payments spec)
+    res.json(out)
   } catch (err) {
     console.error('[billing register]', err)
     res.status(500).json({ error: 'register_failed' })
