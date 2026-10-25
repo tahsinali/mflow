@@ -59,18 +59,22 @@ export async function targetsForRows(orgId: string, rows: RegisterRow[], opts: {
     basisBy(orgId),
     Invoice.find({ orgId, challanId: { $in: oids } }).select('challanId taxableTotal invoiceTotal').lean() as Promise<any[]>,
     Payment.find({ orgId, status: 'confirmed', 'lines.invoice.id': { $in: oids }, ...(opts.excludePaymentId ? { _id: { $ne: opts.excludePaymentId } } : {}) })
-      .select('lines.invoice lines.amount lines.creditNoteId').lean() as Promise<any[]>,
+      .select('source lines.invoice lines.amount lines.creditNoteId lines.rawBillAmount').lean() as Promise<any[]>,
     AccountEntry.find({ orgId, 'source.kind': 'credit_note', status: { $ne: 'cancelled' }, 'party.gstin': { $in: [...new Set(billRows.map(r => r.clientGstin))] } })
       .select('source.id appliesTo amount party.gstin').lean() as Promise<any[]>,
   ])
   const ratioByChallan = new Map(invs.filter(i => Number(i.invoiceTotal) > 0).map(i => [String(i.challanId), Number(i.taxableTotal) / Number(i.invoiceTotal)]))
   const paidById = new Map<string, number>()
   const repointed = new Map<string, string>()   // credit note id → the invoice id a confirmed line pointed it at (D10)
+  // Eternal prints the value its GRN accepted ("Total Amount"). Where MFlow holds no GRN for the invoice (Hyperpure's
+  // September GRNs never reached it), that confirmed figure stands in, so a GRN shortfall isn't read as unexplained.
+  const adviceGrnById = new Map<string, number>()
   for (const p of pays) for (const l of p.lines ?? []) {
     const id = l.invoice?.id ? String(l.invoice.id) : null
     if (!id) continue
     paidById.set(id, (paidById.get(id) ?? 0) + (Number(l.amount) || 0))
     if (l.creditNoteId) repointed.set(String(l.creditNoteId), id)
+    if (p.source === 'eternal_advice' && Number(l.rawBillAmount) > 0) adviceGrnById.set(id, Math.max(adviceGrnById.get(id) ?? 0, Number(l.rawBillAmount)))
   }
   const rowOfId = new Map<string, RegisterRow>()
   for (const r of billRows) for (const id of [...r.challanIds, ...r.importedInvoiceIds]) rowOfId.set(id, r)
@@ -95,7 +99,8 @@ export async function targetsForRows(orgId: string, rows: RegisterRow[], opts: {
       rowId: r.rowId, ids, customer: r.customer,
       kind: imported ? 'imported' : 'challan', id: imported ? imported.id : r.challanIds[0],
       invoiceNo: imported?.invoiceNo ?? r.invoiceNo, clientGstin: r.clientGstin, date: r.date,
-      invoiceValue: r.invoiceValue ?? 0, grnValue: r.grnValue, taxRatio: ratio,
+      invoiceValue: r.invoiceValue ?? 0, taxRatio: ratio,
+      grnValue: r.grnValue ?? (ids.map(id => adviceGrnById.get(id)).find((v): v is number => v != null) ?? null),
       basis: basis.get(r.clientGstin) ?? 'grn',
       creditNotes: r2(cnByRow.get(r.rowId) ?? 0),
       paid: r2(ids.reduce((s, id) => s + (paidById.get(id) ?? 0), 0)),
@@ -444,8 +449,10 @@ export async function backfillSheetPayments(orgId: string, apply: boolean): Prom
   for (const list of groups.values()) {
     const utr = list[0]._utr as string | null
     if (utr && known.has(utr)) { skippedExisting++; continue }
-    // The sheet writes DD-MM-YYYY (new Date() would read 11-10-2026 as 10 Nov), sometimes two dates in one cell.
-    const days = (s: any) => (String(s ?? '').match(/\d{1,2}[-/.]\d{1,2}[-/.]\d{4}/g) ?? []).map(parseSheetDate).filter((d): d is string => !!d)
+    // Stored as the import read it: YYYY-MM-DD, or the sheet's DD-MM-YYYY (new Date() would read 11-10-2026 as
+    // 10 Nov), sometimes two dates in one cell.
+    const days = (s: any) => (String(s ?? '').match(/\d{4}-\d{2}-\d{2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4}/g) ?? [])
+      .map(d => /^\d{4}-/.test(d) ? d : parseSheetDate(d)).filter((d): d is string => !!d)
     const paidOn = list.flatMap(i => days(i.payment?.receivedOn)).sort().pop() ?? null
     const doc = {
       orgId, source: 'sheet', status: 'confirmed', payerName: 'Invoice sheet', clientGstins: [...new Set(list.map(i => i.clientGstin))],

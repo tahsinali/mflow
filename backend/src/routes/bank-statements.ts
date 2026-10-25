@@ -176,6 +176,20 @@ router.post('/commit', requireAuth, async (req, res) => {
     // covering the same transactions) doesn't silently lose tagging a human already did.
     const existingDocs = await BankStatement.find({ orgId, accountLabel: canonicalLabel, month: { $in: [...byMonth.keys()] } })
       .select('month lines').lean() as any[]
+    // A commit REPLACES a month's lines. A file that starts after the 1st (or ends before the last day already
+    // uploaded) would silently drop the rest of the month — and with it any Firstclub credit not yet matched to an
+    // invoice (B2B payments spec §7). Count what falls outside this file's span and make the person say so.
+    if (req.body?.confirmDrop !== true) {
+      const day = (d: any) => (d ? new Date(d).toISOString().slice(0, 10) : null)
+      const dropped: { month: string; count: number; from: string | null; to: string | null }[] = []
+      for (const doc of existingDocs) {
+        const mine = (byMonth.get(doc.month) ?? []).map(x => day(x.p.date)).filter((d): d is string => !!d).sort()
+        if (!mine.length) continue
+        const out = (doc.lines ?? []).map((l: any) => day(l.date)).filter((d: string | null): d is string => !!d && (d < mine[0] || d > mine[mine.length - 1])).sort()
+        if (out.length) dropped.push({ month: doc.month, count: out.length, from: out[0], to: out[out.length - 1] })
+      }
+      if (dropped.length) return res.status(409).json({ error: 'would_drop_lines', months: dropped })
+    }
     const inheritedTagByKey = new Map<string, string>()
     for (const doc of existingDocs) {
       for (const l of (doc.lines ?? [])) {

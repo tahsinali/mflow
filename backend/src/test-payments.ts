@@ -249,6 +249,16 @@ describe('payments end to end', () => {
     const p = await Payment.findById(r.id).lean() as any
     expect(p).toMatchObject({ source: 'eternal_advice', channel: 'blinkit', status: 'awaiting' })
     expect(p.lines[0].invoice).toMatchObject({ clientGstin: HP })
+    // No GRN in MFlow: once confirmed, Eternal's "Total Amount" is the GRN value — a ₹50 GRN shortfall, not unexplained.
+    const r2 = await ingestAdvice(org, { base64: 'ZQ==', source: 'upload' }, async () => normalizeParsedAdvice({
+      ...ETERNAL_1102, utrs: [{ utr: 'HDFCH0000000002', amount: 999 }], amount: 999,
+      lines: [{ invoiceRef: 'MS1403', invoiceDate: 'Oct 5, 2026', baseValue: 951.43, gst: 47.57, billAmount: 999, tds: 0.95, paid: 998.05 }],
+    }))
+    const hp2 = await dispatch(o, HP, 'MS001403', '2026-10-05', 10, 100)
+    const p2 = await Payment.findById(r2.id).lean() as any
+    await confirmPayment(o, String(p2._id), [{ lineId: String(p2.lines[0]._id), invoice: { kind: 'challan', id: String(hp2._id) } }], { uid: 'a', name: 'A' })
+    const t403 = (await loadTargets(o, [HP])).find(t => t.invoiceNo === 'MS001403')!
+    expect(paySummary(t403)).toMatchObject({ grnShort: 51, status: 'paid' })
     void hp
 
     // Firstclub: two ₹1,048.95 credits for two identical ₹1,050 invoices — each suggests its own, oldest first.
@@ -273,13 +283,17 @@ describe('payments end to end', () => {
     expect(await Payment.countDocuments({ orgId: o, source: 'bank' })).toBe(1)
 
     const tds = await tdsSummary(o)
-    expect(tds).toEqual([expect.objectContaining({ clientGstin: FC, quarter: '2026-27 Q3', tds: 1, invoices: 1 })])
+    // Eternal's printed TDS (₹0.95) is used as is; Firstclub's is 0.1% of the GRN's taxable value.
+    expect(tds).toEqual([
+      expect.objectContaining({ clientGstin: FC, quarter: '2026-27 Q3', tds: 1, invoices: 1 }),
+      expect.objectContaining({ clientGstin: HP, quarter: '2026-27 Q3', tds: 0.95, invoices: 1 }),
+    ])
   })
 
   test('the sheet\'s received columns become confirmed payments once, grouped by UTR (D17)', async () => {
     const o = await setup()
     await imported(o, MOKSH, 'MS1100', '2026-09-20', 1050, { receivedAmount: 1049, receivedOn: '11-10-2026', utr: 'HSBCN52026101100000001' })
-    await imported(o, MOKSH, 'MS1101', '2026-09-20', 2100, { receivedAmount: 2098, receivedOn: '11-10-2026', utr: 'HSBCN52026101100000001' })
+    await imported(o, MOKSH, 'MS1101', '2026-09-20', 2100, { receivedAmount: 2098, receivedOn: '2026-10-11', utr: 'HSBCN52026101100000001' })
     await imported(o, FC, 'MS1102', '2026-09-21', 7476, { receivedAmount: 7469, receivedOn: '12-10-2026 / 13-10-2026', utr: 'NEFT IN42628553767338 FIRSTCLUB TECHNOLOGY PRIVAT' })
     await imported(o, FC, 'MS1103', '2026-09-22', 500, {})
     expect(await backfillSheetPayments(o, false)).toMatchObject({ payments: 2, lines: 3 })

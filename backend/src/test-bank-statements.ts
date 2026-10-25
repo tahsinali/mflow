@@ -775,3 +775,23 @@ test('commit falls back to the same account\'s previous month closing balance wh
   expect(august.openingBalance).toBe(700) // inherited from July's closing, not 0
   expect(august.closingBalance).toBe(900)
 })
+
+test('a file that does not cover what a month already holds must be confirmed before it replaces it', async () => {
+  // A commit REPLACES the month. July already holds 1 Jul and 20 Jul; this file covers only 5–7 Jul.
+  await Organization.updateOne({ slug: orgId }, { $set: { 'settings.bankAccounts': [{ label: 'HDFC', active: true }] } })
+  await BankStatement.create({ orgId, month: '2026-07', accountLabel: 'HDFC', status: 'committed', uploadedBy: 'acc', lines: [
+    { date: new Date('2026-07-01'), description: 'NEFT IN426281 FIRSTCLUB', direction: 'in', amount: 7468.88 },
+    { date: new Date('2026-07-06'), description: 'NEFT ACME', direction: 'in', amount: 420000 },
+    { date: new Date('2026-07-20'), description: 'RENT', direction: 'out', amount: 45000 },
+  ] })
+  const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  const body = { fileHash: r.body.fileHash, accountLabel: 'HDFC', lines: [] }
+  const c = await acc().post('/api/bank-statements/commit').send(body)
+  expect(c.status).toBe(409)
+  expect(c.body).toEqual({ error: 'would_drop_lines', months: [{ month: '2026-07', count: 2, from: '2026-07-01', to: '2026-07-20' }] })
+  expect((await BankStatement.findOne({ orgId, month: '2026-07' }).lean() as any).lines).toHaveLength(3)   // untouched
+
+  const ok = await acc().post('/api/bank-statements/commit').send({ ...body, confirmDrop: true })
+  expect(ok.status).toBe(200)
+  expect((await BankStatement.findOne({ orgId, month: '2026-07' }).lean() as any).lines).toHaveLength(2)
+})

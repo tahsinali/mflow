@@ -47,7 +47,9 @@ export const resolveStatement = (dataBase64: string, mediaType: string, fileUrl?
   apiPostLong<ResolveResult>('/bank-statements/resolve', { dataBase64, mediaType, fileUrl })
 // No "month" in the request — the server files each line under its OWN transaction date, which can
 // split one upload across several months (returned in `statements`).
-export const commitStatement = (body: { fileHash: string; accountLabel: string; lines: { index: number; categoryKey: string }[] }) =>
+// confirmDrop: the person has seen that this file doesn't cover the whole month(s) already uploaded and accepts that
+// the transactions outside it are removed (a commit REPLACES a month — upload from the 1st of the month).
+export const commitStatement = (body: { fileHash: string; accountLabel: string; lines: { index: number; categoryKey: string }[]; confirmDrop?: boolean }) =>
   apiPost<{ ok: boolean; statements: { id: string; month: string; lineCount: number }[] }>('/bank-statements/commit', body)
 export const fetchMonthAggregate = (month: string) => apiGet<MonthAggregate>(`/bank-statements?month=${month}`)
 export const fetchStatement = (id: string) => apiGet<{ statement: CommittedStatement }>(`/bank-statements/${id}`)
