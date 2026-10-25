@@ -362,7 +362,8 @@ export async function bankCredits(orgId: string, since: string = IMPORT_CUTOFF):
     // Oldest credit first, each taking its invoice out of the pool, so two ₹7,468.88 credits suggest two invoices.
     const taken = new Set<string>()
     for (const c of fresh) {
-      const m = matchBankCredit(c.amount, targets.filter(t => !taken.has(t.rowId)))
+      // Money can't settle an invoice raised after it arrived (a 28 Sep credit once fitted a mid-October invoice).
+      const m = matchBankCredit(c.amount, targets.filter(t => !taken.has(t.rowId) && (!t.date || t.date <= c.date)))
       if (m.target) taken.add((m.target as RowTarget).rowId)
       out.push({
         ...c, channel: bp.channel, payerLabel: bp.label, clientGstins: gstins,

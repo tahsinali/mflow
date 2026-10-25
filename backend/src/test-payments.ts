@@ -267,18 +267,21 @@ describe('payments end to end', () => {
     await BankStatement.create({ orgId: o, month: '2026-10', accountLabel: 'Kotak Current', status: 'committed', uploadedBy: 'u', lines: [
       { date: new Date('2026-10-12'), description: 'NEFT IN42628553767338 FIRSTCLUB TECHNOLOGY PRIVAT', direction: 'in', amount: 1049 },
       { date: new Date('2026-10-13'), description: 'NEFT IN42628553766909 FIRSTCLUB TECHNOLOGY PRIVAT', direction: 'in', amount: 1049 },
+      { date: new Date('2026-10-14'), description: 'NEFT IN42628553760000 FIRSTCLUB TECHNOLOGY PRIVAT', direction: 'in', amount: 1049 },
       { date: new Date('2026-10-13'), description: 'NEFT-VAIBHAV TRADERS', direction: 'out', amount: 5000 },
     ] })
+    // A third identical credit: the only invoice left that fits was raised AFTER it, so nothing is suggested.
+    await dispatch(o, FC, 'MS001409', '2026-10-20', 10, 100)
     const credits = await bankCredits(o)
-    expect(credits.map(c => [c.utr, c.suggestion?.invoiceNo])).toEqual([['IN42628553766909', 'MS001402'], ['IN42628553767338', 'MS001401']])
+    expect(credits.map(c => [c.utr, c.suggestion?.invoiceNo ?? null])).toEqual([['IN42628553760000', null], ['IN42628553766909', 'MS001402'], ['IN42628553767338', 'MS001401']])
     const acc = as({ roles: ['accountant'], orgId: o, uid: 'acc' })
-    const c0 = credits[1]
+    const c0 = credits[2]
     const res = await acc.post('/api/payments/bank-credits/confirm').send({ credit: c0, lines: [{ invoice: { kind: 'challan', id: String(f1._id) }, amount: 1049 }] })
     expect(res.status).toBe(200)
     expect(await AccountEntry.findOne({ orgId: o, 'source.kind': 'challan', 'source.id': f1._id }).lean()).toMatchObject({ status: 'settled' })
-    expect((await bankCredits(o)).map(c => c.utr)).toEqual(['IN42628553766909'])   // recorded → gone from the list
+    expect((await bankCredits(o)).map(c => c.utr)).toEqual(['IN42628553760000', 'IN42628553766909'])   // recorded → gone from the list
     // A split must add up to the credit.
-    const bad = await acc.post('/api/payments/bank-credits/confirm').send({ credit: (await bankCredits(o))[0], lines: [{ invoice: { kind: 'challan', id: String(f2._id) }, amount: 500 }] })
+    const bad = await acc.post('/api/payments/bank-credits/confirm').send({ credit: (await bankCredits(o))[1], lines: [{ invoice: { kind: 'challan', id: String(f2._id) }, amount: 500 }] })
     expect(bad.body.error).toBe('amount_mismatch')
     expect(await Payment.countDocuments({ orgId: o, source: 'bank' })).toBe(1)
 

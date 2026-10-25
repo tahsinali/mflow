@@ -1,6 +1,6 @@
 # B2B payments: what each client actually paid, invoice by invoice
 
-**Status:** DRAFT 2026-10-25 — for review before slice 1 is built.
+**Status:** BUILT 2026-10-26 — all three slices, approved by Shobhit 2026-10-25. See §8 Build notes.
 **Raised by:** Shobhit, 2026-10-24 — "to finally complete b2b billing — 1 scope is due which is if the invoice is
 paid or not, if paid how much was paid (likely gap because GRN amount is less than invoice amount, and secondly,
 TDS 0.1% is deducted by all clients…). Firstclub does not send payment emails, but Blinkit and Noice do… sometimes
@@ -154,3 +154,25 @@ Nothing else changes shape. The register reads allocations; receivables are sett
 - **The 9 unmatched Firstclub credits** include large ones (₹3,99,564.60, ₹2,13,180.03, ₹2,07,943.89, ₹1,16,093.27). Whether
   they each pay one invoice whose GRN value MFlow has wrong, or several invoices, decides how often manual split
   will be used.
+
+## 8. Build notes (2026-10-26)
+
+- **Code.** `models/Payment.ts`; `services/paymentAdviceParse.ts` (Claude read + arithmetic + trust), `paymentMatch.ts`
+  (pure: expected, matching, status), `payments.ts` (targets from the B2B Billing register, ingest, confirm/undo,
+  receivables, bank credits, sheet backfill, TDS), `inboundPayment.ts` (email stage); `routes/payments.ts`;
+  frontend `payments/PaymentsPage.tsx`, B2B Billing columns, System Admin switch. Tests: `test-payments.ts`.
+- **Trial on the real samples (read-only, prod data):** all 10 advices read with no park; all 47 lines matched the
+  right invoice (MS001242 → the renamed MS1242_N). Noice deductions reconcile to the paisa with confirmed credit notes.
+- **Additions found while building:**
+  - Hyperpure's September invoices have no GRN in MFlow, so a GRN shortfall would read as "short". A confirmed
+    Eternal line's printed "Total Amount" stands in as the GRN value where MFlow has none.
+  - D7 "paid short" vs "part-paid": paid ≥ 90% of expected with the rest unexplained = short; below = part-paid.
+    MS1227 (₹800 of ₹1,245.89) therefore reads part-paid; its remaining ₹445.89 shows either way.
+  - A bank credit is never suggested for an invoice dated after it (a 28 Sep credit fitted a mid-October invoice).
+  - Bank statement lines have no id and a re-upload replaces them, so a bank credit is identified by its UTR.
+  - Moksh's debit notes leave the same Zoho account as its payment advices: the payment stage ignores any mail whose
+    subject classifies as a debit note or GRN.
+  - Statement commit returns `would_drop_lines` (409) when the file doesn't cover transactions a month already holds;
+    the page asks before re-sending with `confirmDrop`.
+- **Go-live steps:** deploy; run `src/backfill-sheet-payments.ts` (dry run, then `--apply`); switch on "Also read
+  client payment advices" (System Admin → Inbound GRN by email); then set up the two Gmail forwards.
