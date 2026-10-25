@@ -311,6 +311,26 @@ describe('payments end to end', () => {
   })
 })
 
+describe('the sheet and the advices describe the same money', () => {
+  test('per invoice, paid is the larger record — never sheet + advice; TDS counted once', async () => {
+    const o = await setup()
+    // MS1199 (Noice): the sheet says ₹3,489.79 received, no UTR; Noice's two advices paid ₹2,801.61 + ₹688.18.
+    const inv = await imported(o, MOKSH, 'MS1199', '2026-10-08', 3493.12, { receivedAmount: 3489.79, receivedOn: '2026-10-16' })
+    await backfillSheetPayments(o, true)
+    const org = { slug: o, company: { legalName: OURS.legalName, gstin: US.gstin }, settings: {} }
+    const paidOf = async () => (await loadTargets(o, [MOKSH])).find(t => t.invoiceNo === 'MS1199')!.paid
+    expect(await paidOf()).toBe(3489.79)
+    for (const [utr, amt] of [['HSBCN52026101697656012', 2801.61], ['HSBCN52026101798076436', 688.18]] as const) {
+      const r = await ingestAdvice(org, { base64: Buffer.from(utr).toString('base64'), source: 'upload' }, async () => zohoFor([{ ref: 'MS1199', bill: 3489.79, paid: amt }], utr))
+      const p = await Payment.findById(r.id).lean() as any
+      expect(await confirmPayment(o, String(p._id), [{ lineId: String(p.lines[0]._id), invoice: { kind: 'imported', id: String(inv._id) } }], { uid: 'a', name: 'A' })).toEqual({ ok: true })
+      expect(await paidOf()).toBe(3489.79)   // the first part alone is less than the sheet's figure; both together equal it
+    }
+    const tds = await tdsSummary(o)
+    expect(tds).toEqual([expect.objectContaining({ clientGstin: MOKSH, invoices: 1, tds: 3.33, payments: 2 })])
+  })
+})
+
 describe('email intake', () => {
   test('claimed by the original sender, never a debit note, ignored when switched off', async () => {
     vi.spyOn(emailModule, 'resolveRoleRecipients').mockResolvedValue([])

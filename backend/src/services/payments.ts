@@ -64,7 +64,10 @@ export async function targetsForRows(orgId: string, rows: RegisterRow[], opts: {
       .select('source.id appliesTo amount party.gstin').lean() as Promise<any[]>,
   ])
   const ratioByChallan = new Map(invs.filter(i => Number(i.invoiceTotal) > 0).map(i => [String(i.challanId), Number(i.taxableTotal) / Number(i.invoiceTotal)]))
+  // The old sheet and a later advice / bank credit describe the SAME money — the sheet just has no UTR to dedupe on
+  // (Noice and Hyperpure rows never carried one). Per invoice, paid is the larger of the two records, never the sum.
   const paidById = new Map<string, number>()
+  const sheetPaidById = new Map<string, number>()
   const repointed = new Map<string, string>()   // credit note id → the invoice id a confirmed line pointed it at (D10)
   // Eternal prints the value its GRN accepted ("Total Amount"). Where MFlow holds no GRN for the invoice (Hyperpure's
   // September GRNs never reached it), that confirmed figure stands in, so a GRN shortfall isn't read as unexplained.
@@ -72,7 +75,8 @@ export async function targetsForRows(orgId: string, rows: RegisterRow[], opts: {
   for (const p of pays) for (const l of p.lines ?? []) {
     const id = l.invoice?.id ? String(l.invoice.id) : null
     if (!id) continue
-    paidById.set(id, (paidById.get(id) ?? 0) + (Number(l.amount) || 0))
+    const into = p.source === 'sheet' ? sheetPaidById : paidById
+    into.set(id, (into.get(id) ?? 0) + (Number(l.amount) || 0))
     if (l.creditNoteId) repointed.set(String(l.creditNoteId), id)
     if (p.source === 'eternal_advice' && Number(l.rawBillAmount) > 0) adviceGrnById.set(id, Math.max(adviceGrnById.get(id) ?? 0, Number(l.rawBillAmount)))
   }
@@ -103,7 +107,7 @@ export async function targetsForRows(orgId: string, rows: RegisterRow[], opts: {
       grnValue: r.grnValue ?? (ids.map(id => adviceGrnById.get(id)).find((v): v is number => v != null) ?? null),
       basis: basis.get(r.clientGstin) ?? 'grn',
       creditNotes: r2(cnByRow.get(r.rowId) ?? 0),
-      paid: r2(ids.reduce((s, id) => s + (paidById.get(id) ?? 0), 0)),
+      paid: r2(Math.max(ids.reduce((s, id) => s + (paidById.get(id) ?? 0), 0), ids.reduce((s, id) => s + (sheetPaidById.get(id) ?? 0), 0))),
     } as RowTarget
   })
 }
@@ -484,19 +488,39 @@ export function fyQuarter(day: string): string {
 }
 
 export async function tdsSummary(orgId: string): Promise<TdsRow[]> {
-  const pays = await Payment.find({ orgId, status: 'confirmed', paidOn: { $ne: null } }).select('paidOn lines.tds lines.invoice').lean() as any[]
+  const pays = await Payment.find({ orgId, status: 'confirmed', paidOn: { $ne: null } }).select('source paidOn lines.tds lines.rawTds lines.invoice').lean() as any[]
   const terms = await ClientTerms.find({ orgId }).select('clientGstin shortName clientName').lean() as any[]
   const nameOf = new Map(terms.map(t => [String(t.clientGstin), t.shortName || t.clientName || t.clientGstin]))
-  const m = new Map<string, TdsRow & { _p: Set<string>; _i: Set<string> }>()
+  // TDS once per invoice. A part payment carries the invoice's whole computed TDS, so two Noice advices for MS1199 must
+  // not count it twice; Eternal PRINTS the TDS of each part, so those add up. The old sheet only counts for invoices no
+  // advice or bank credit has recorded (they describe the same money). Filed in the quarter of the latest payment.
+  type Inv = { gstin: string; printed: number; computed: number; sheet: number; on: string; sheetOn: string; pays: Set<string>; sheetPays: Set<string> }
+  const byInv = new Map<string, Inv>()
   for (const p of pays) for (const l of p.lines ?? []) {
-    const g = l.invoice?.clientGstin
-    if (!g || !(Number(l.tds) > 0)) continue
-    const k = `${g}|${fyQuarter(p.paidOn)}`
-    const row = m.get(k) ?? { clientGstin: g, customer: nameOf.get(g) ?? g, quarter: fyQuarter(p.paidOn), tds: 0, payments: 0, invoices: 0, _p: new Set(), _i: new Set() }
-    row.tds = r2(row.tds + Number(l.tds)); row._p.add(String(p._id)); row._i.add(String(l.invoice?.id))
+    const g = l.invoice?.clientGstin, id = l.invoice?.id ? String(l.invoice.id) : null
+    if (!g || !id) continue
+    const v = byInv.get(id) ?? { gstin: g, printed: 0, computed: 0, sheet: 0, on: '', sheetOn: '', pays: new Set(), sheetPays: new Set() }
+    const tds = Number(l.tds) || 0
+    if (p.source === 'sheet') { v.sheet = Math.max(v.sheet, tds); v.sheetOn = p.paidOn > v.sheetOn ? p.paidOn : v.sheetOn; v.sheetPays.add(String(p._id)) }
+    else {
+      if (l.rawTds != null) v.printed += Number(l.rawTds) || 0; else v.computed = Math.max(v.computed, tds)
+      v.on = p.paidOn > v.on ? p.paidOn : v.on; v.pays.add(String(p._id))
+    }
+    byInv.set(id, v)
+  }
+  const m = new Map<string, TdsRow & { _p: Set<string> }>()
+  for (const v of byInv.values()) {
+    const own = v.pays.size > 0
+    const tds = own ? (v.printed > 0 ? v.printed : v.computed) : v.sheet
+    if (!(tds > 0)) continue
+    const quarter = fyQuarter(own ? v.on : v.sheetOn)
+    const k = `${v.gstin}|${quarter}`
+    const row = m.get(k) ?? { clientGstin: v.gstin, customer: nameOf.get(v.gstin) ?? v.gstin, quarter, tds: 0, payments: 0, invoices: 0, _p: new Set() }
+    row.tds = r2(row.tds + tds); row.invoices++
+    for (const x of own ? v.pays : v.sheetPays) row._p.add(x)
     m.set(k, row)
   }
-  return [...m.values()].map(({ _p, _i, ...r }) => ({ ...r, payments: _p.size, invoices: _i.size }))
+  return [...m.values()].map(({ _p, ...r }) => ({ ...r, payments: _p.size }))
     .sort((a, b) => b.quarter.localeCompare(a.quarter) || a.customer.localeCompare(b.customer))
 }
 
