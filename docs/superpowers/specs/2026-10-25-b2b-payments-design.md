@@ -145,8 +145,12 @@ Nothing else changes shape. The register reads allocations; receivables are sett
 - **The forwarded message format.** Debit notes established that `evt.from` is always our own forwarding
   address; the original sender must be read from the forwarded body/headers. One real forward of each advice
   (to a test address, or with the stage in log-only mode) settles where it appears.
-- **October bank statement.** The last committed statement is August; slice 2 needs September–October uploaded
-  through the existing Bank Statements flow.
+- **Bank statements.** The last committed statement was August; Shobhit is uploading through 15 Oct and will
+  then upload **every Sunday** (2026-10-25), so Firstclub credits are at most a week behind. Constraint of the
+  existing flow: a commit **replaces** that account's lines for every month the file touches
+  (`routes/bank-statements.ts`, unique `{orgId, month, accountLabel}`); tags survive by reference number. So each
+  weekly file must run from the **1st of the earliest month it covers** — a file for 26 Oct–2 Nov would leave
+  October holding only 26–31 Oct. Slice 2 should warn on a commit that would drop lines a month already had.
 - **The 9 unmatched Firstclub credits** include large ones (₹3,99,564.60, ₹2,13,180.03, ₹2,07,943.89, ₹1,16,093.27). Whether
   they each pay one invoice whose GRN value MFlow has wrong, or several invoices, decides how often manual split
   will be used.
