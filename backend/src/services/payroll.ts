@@ -600,6 +600,55 @@ export async function outstandingByWorker(orgId: string): Promise<Map<string, nu
   return m
 }
 
+// ── recovery plans ────────────────────────────────────────────────────────────
+
+const addMonths = (ym: string, n: number) => {
+  const [y, m] = ym.split('-').map(Number)
+  const d = new Date(Date.UTC(y, m - 1 + n, 1))
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+export interface PlanMonth { month: string; planned: number; recovered: number }
+export interface AdvanceLike { amount: number; outstanding?: number; status?: string; installments?: number | null; startMonth?: string | null; recoveries?: { month: string; amount: number }[] }
+
+/** Equal parts over `installments` salary months from `startMonth`, in rupees (the last part takes the
+ *  rounding), beside what each month actually recovered. Months with a recovery outside the plan are
+ *  listed too. Empty for an advance with no plan. Pure. */
+export function advanceSchedule(a: AdvanceLike): PlanMonth[] {
+  const recByMonth = new Map<string, number>()
+  for (const r of a.recoveries ?? []) recByMonth.set(r.month, paise((recByMonth.get(r.month) ?? 0) + (Number(r.amount) || 0)))
+  if (!a.startMonth) return [...recByMonth].sort().map(([month, recovered]) => ({ month, planned: 0, recovered }))
+  const n = Math.max(1, Math.min(24, Math.round(Number(a.installments) || 1)))
+  const part = Math.floor(a.amount / n)
+  const plan = new Map<string, number>()
+  for (let i = 0; i < n; i++) plan.set(addMonths(a.startMonth, i), i === n - 1 ? paise(a.amount - part * (n - 1)) : part)
+  const months = [...new Set([...plan.keys(), ...recByMonth.keys()])].sort()
+  return months.map(month => ({ month, planned: plan.get(month) ?? 0, recovered: recByMonth.get(month) ?? 0 }))
+}
+
+/** What the plan says to recover in `month`: everything planned up to and including it, less what has
+ *  been recovered so far — so a month that took less than planned is caught up next time — never more
+ *  than is still owed. 0 for an advance with no plan (recovered by hand, as before plans existed). */
+export function advanceDueIn(a: AdvanceLike, month: string): number {
+  if (!a.startMonth || a.status !== 'outstanding') return 0
+  const sched = advanceSchedule(a)
+  const plannedThrough = sched.filter(p => p.month <= month).reduce((s, p) => s + p.planned, 0)
+  const recovered = (a.recoveries ?? []).reduce((s, r) => s + (Number(r.amount) || 0), 0)
+  return paise(Math.max(0, Math.min(Number(a.outstanding) || 0, plannedThrough - recovered)))
+}
+
+/** Per worker, what the advance plans say to recover in `month` (summed over their advances). */
+export async function dueByWorker(orgId: string, month: string): Promise<Map<string, number>> {
+  const rows = await WorkerAdvance.find({ orgId, status: 'outstanding' })
+    .select('userId amount outstanding status installments startMonth recoveries').lean() as any[]
+  const m = new Map<string, number>()
+  for (const r of rows) {
+    const due = advanceDueIn(r, month)
+    if (due > 0) m.set(r.userId, paise((m.get(r.userId) ?? 0) + due))
+  }
+  return m
+}
+
 export interface RecoveryRequest { userId: string; amount: number }
 
 /**

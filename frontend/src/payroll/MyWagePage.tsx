@@ -114,8 +114,10 @@ export default function MyWagePage() {
               {c.approvedOtPay > 0 && (
                 <Row label={`Overtime approved (${fmtHours(c.approvedOtMinutes)})`} value={`+ ${rupees(c.approvedOtPay)}`} />
               )}
-              {c.advanceOutstanding > 0 && (
-                <Row label="Less advance repayment" value={`− ${rupees(c.advanceOutstanding)}`} />
+              {/* This month's repayment: what the advance plan takes (the same figure take-home is net of);
+                  an advance with no plan is still assumed recovered in full. */}
+              {(c.advanceDue ?? c.advanceOutstanding) > 0 && (
+                <Row label="Less advance repayment" value={`− ${rupees(c.advanceDue ?? c.advanceOutstanding)}`} />
               )}
               <Row label="Take home" value={rupees(c.projectedTakeHome)} strong />
             </div>

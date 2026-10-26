@@ -82,7 +82,16 @@ export default function PayoutPage() {
 
   const load = useCallback(async () => {
     setErr('')
-    try { setPayout(await fetchPayout(month)); setRecoveries({}) }
+    try {
+      const p = await fetchPayout(month)
+      setPayout(p)
+      // Pre-fill each worker's recovery from their advance plans (Worker Advances) — never above their net
+      // pay. Still just a suggestion: change or clear it before closing.
+      const net = new Map(p.lines.map(l => [l.userId, l.netPayable]))
+      setRecoveries(p.status === 'open'
+        ? Object.fromEntries(Object.entries(p.due ?? {}).map(([u, d]) => [u, String(Math.max(0, Math.min(d, net.get(u) ?? 0)))]).filter(([, v]) => Number(v) > 0))
+        : {})
+    }
     catch (e) { setErr(apiErrorMessage(e)) }
     finally { setLoading(false) }
   }, [month])
@@ -342,7 +351,7 @@ export default function PayoutPage() {
                               placeholder="0"
                               className="w-20 rounded-lg border border-line px-2 py-1 text-right text-xs tabular-nums print:hidden"
                             />
-                            <span className="text-[10px] text-ink-faint" title="Outstanding advance">/{rupees(owed)}</span>
+                            <span className="text-[10px] text-ink-faint" title={(payout.due?.[l.userId] ?? 0) > 0 ? `Outstanding advance. The recovery plan says ${rupees(payout.due![l.userId])} this month (pre-filled).` : 'Outstanding advance — no recovery plan, enter by hand'}>/{rupees(owed)}</span>
                           </div>
                         )
                         : <span className="text-ink-faint">—</span>}

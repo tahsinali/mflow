@@ -6,7 +6,7 @@ import User from '../models/User'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { materializeMonth, enrolledWorkers, employedInRange, eachDate, orgToday, calendarSettings, weekdayOf, shiftDate } from '../services/attendanceCalendar'
 import { isNonWorkingDay } from '../services/calendarDay'
-import { monthBounds, openItems, hasBlockers, computeMonth, outstandingByWorker, applyRecoveries, reverseRecoveries } from '../services/payroll'
+import { monthBounds, openItems, hasBlockers, computeMonth, outstandingByWorker, applyRecoveries, reverseRecoveries, dueByWorker, advanceSchedule, advanceDueIn } from '../services/payroll'
 import { otState, approvedOtMinutes, OT_UNSETTLED_OR } from '../services/otApproval'
 import { wageTypesForWorkers } from '../services/wages'
 import { accrueThrough, debitLeaveDay, leaveTrackingEnabled, LEAVE_TYPES, type LeaveType } from '../services/leave'
@@ -223,11 +223,13 @@ router.get('/me/wage', requireAuth, async (_req, res) => {
     const otHourlyRate = line.dailyHours > 0 ? dailyRate / line.dailyHours : 0
     const pendingOtPay = round2((pendingOtMinutes / 60) * otHourlyRate * policy.otMultiplier)
 
-    // Take-home net of everything, including advance recovery (decided 2026-08-11). The honest
-    // caveat, surfaced on the page rather than buried: the recovery amount is typed in by
-    // management at close against the outstanding balance — it is not a rule, so there is nothing
-    // to project. This assumes FULL recovery, which under-projects when recovery is partial.
+    // Take-home net of everything, including advance recovery (decided 2026-08-11). An advance with a
+    // recovery plan projects what the plan takes this month; one without a plan (recorded before plans,
+    // recovered by hand) still assumes FULL recovery, which under-projects when recovery is partial.
     const advanceOutstanding = outstanding.get(uid) ?? 0
+    const mine = await WorkerAdvance.find({ orgId, userId: uid, status: 'outstanding' })
+      .select('amount outstanding status installments startMonth recoveries').lean() as any[]
+    const advanceProjected = mine.reduce((sum, a) => sum + (a.startMonth ? advanceDueIn(a, month) : (Number(a.outstanding) || 0)), 0)
 
     res.json({
       month, status: 'open', history,
@@ -242,7 +244,8 @@ router.get('/me/wage', requireAuth, async (_req, res) => {
         pendingOtPay,
         advanceOutstanding,
         projectedEarned,
-        projectedTakeHome: Math.round(projectedEarned - line.deduction + line.otPay - advanceOutstanding),
+        advanceDue: advanceProjected,
+        projectedTakeHome: Math.round(projectedEarned - line.deduction + line.otPay - advanceProjected),
         payableDays: line.payableDays,
         // The same denominator and the same day rate the payout grid prices this worker on — sent
         // so the worker's page can show `worked / possible` and cannot drift from what HR sees.
@@ -587,16 +590,17 @@ router.get('/:month', requireAuth, async (req, res) => {
         month, status: 'closed',
         lines: closed.lines, policy: closed.policySnapshot, totals: closed.totals,
         closedByName: closed.closedByName ?? '', closedAt: closed.closedAt,
-        blockers: null, outstanding: {},
+        blockers: null, outstanding: {}, due: {},
       })
       return
     }
 
     await materializeMonth(orgId, month, res.locals.uid as string)
-    const [computation, blockers, outstanding] = await Promise.all([
+    const [computation, blockers, outstanding, due] = await Promise.all([
       computeMonth(orgId, month),
       openItems(orgId, month),
       outstandingByWorker(orgId),
+      dueByWorker(orgId, month),
     ])
     res.json({
       month, status: 'open',
@@ -606,6 +610,8 @@ router.get('/:month', requireAuth, async (req, res) => {
       blockers,
       canClose: !hasBlockers(blockers),
       outstanding: Object.fromEntries(outstanding),
+      // What each worker's advance plans say to recover this month — pre-filled on the sheet, still editable.
+      due: Object.fromEntries(due),
     })
   } catch (err) {
     console.error('[payroll] payout load failed', err)
@@ -728,18 +734,24 @@ router.post('/:month/reopen', requireAuth, async (req, res) => {
 
 // ── advances ─────────────────────────────────────────────────────────────────
 
-// GET /api/payroll/advances — outstanding first, then recently cleared.
+// GET /api/payroll/advances — outstanding first, then recently cleared. Voided ones are left out.
 router.get('/advances/list', requireAuth, async (_req, res) => {
   if (!canMoney(res)) { res.status(403).json({ error: 'forbidden' }); return }
   try {
-    const advances = await WorkerAdvance.find({ orgId: res.locals.orgId })
+    const orgId = res.locals.orgId as string
+    const today = await orgToday(orgId)
+    const advances = await WorkerAdvance.find({ orgId, status: { $ne: 'void' } })
       .sort({ status: 1, paidOn: -1 }).limit(300).lean() as any[]
     res.json({
       advances: advances.map(a => ({
         _id: String(a._id), userId: a.userId, userName: a.userName,
         amount: a.amount, outstanding: a.outstanding, status: a.status,
         paidOn: a.paidOn, paidVia: a.paidVia, note: a.note ?? '',
+        installments: a.installments ?? 1, startMonth: a.startMonth ?? null,
+        schedule: advanceSchedule(a),
+        dueThisMonth: advanceDueIn(a, today.slice(0, 7)),
         recoveries: (a.recoveries ?? []).map((r: any) => ({ month: r.month, amount: r.amount, at: r.at })),
+        history: (a.history ?? []).map((h: any) => ({ action: h.action, changes: h.changes, byName: h.byName, at: h.at })),
       })),
     })
   } catch (err) {
@@ -748,7 +760,20 @@ router.get('/advances/list', requireAuth, async (_req, res) => {
   }
 })
 
-// POST /api/payroll/advances  { userId, amount, paidOn, paidVia?, note? }
+const PAID_VIA = ['cash', 'bank', 'upi', 'card', 'other']
+const istMonthOf = (d: Date) => new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 7)
+// Recovery plan from a request body: 1–24 equal parts from a 'YYYY-MM'. Returns null on a bad value.
+function planFrom(body: any, fallbackStart: string): { installments: number; startMonth: string } | null {
+  const installments = body?.installments == null || body.installments === '' ? 1 : Number(body.installments)
+  if (!Number.isInteger(installments) || installments < 1 || installments > 24) return null
+  const startMonth = body?.startMonth ? String(body.startMonth) : fallbackStart
+  if (!MONTH_RE.test(startMonth)) return null
+  return { installments, startMonth }
+}
+const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
+
+// POST /api/payroll/advances  { userId, amount, paidOn, paidVia?, note?, installments?, startMonth? }
+// The plan defaults to one part, recovered from the salary of the month it was paid in.
 router.post('/advances', requireAuth, async (req, res) => {
   if (!canMoney(res)) { res.status(403).json({ error: 'forbidden' }); return }
   const orgId = res.locals.orgId as string
@@ -758,7 +783,9 @@ router.post('/advances', requireAuth, async (req, res) => {
     if (!userId || !Number.isFinite(amount) || amount <= 0) { res.status(400).json({ error: 'advance_invalid' }); return }
     const paidOn = new Date(req.body?.paidOn ?? Date.now())
     if (isNaN(paidOn.getTime())) { res.status(400).json({ error: 'advance_invalid' }); return }
-    const paidVia = ['cash', 'bank', 'upi', 'card', 'other'].includes(req.body?.paidVia) ? req.body.paidVia : 'cash'
+    const paidVia = PAID_VIA.includes(req.body?.paidVia) ? req.body.paidVia : 'cash'
+    const plan = planFrom(req.body, istMonthOf(paidOn))
+    if (!plan) { res.status(400).json({ error: 'advance_plan_invalid' }); return }
 
     const worker = await User.findOne({ orgId, firebaseUid: userId }).select('displayName').lean() as any
     if (!worker) { res.status(400).json({ error: 'unknown_worker' }); return }
@@ -766,7 +793,7 @@ router.post('/advances', requireAuth, async (req, res) => {
     const doc = await WorkerAdvance.create({
       orgId, userId, userName: worker.displayName,
       amount, outstanding: amount, status: 'outstanding',
-      paidOn, paidVia,
+      paidOn, paidVia, ...plan,
       note: typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : '',
       isTest: false, createdBy: res.locals.uid,
     })
@@ -774,6 +801,100 @@ router.post('/advances', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[payroll] advance create failed', err)
     res.status(400).json({ error: 'advance_create_failed' })
+  }
+})
+
+// PATCH /api/payroll/advances/:id  { amount?, paidOn?, paidVia?, note?, installments?, startMonth?, userId? }
+// Correct an advance recorded wrongly. What has already been recovered stands: the amount can't drop
+// below it, and the worker can only change while nothing has been recovered (that money came out of
+// someone's closed payslip). Every change is written to the advance's history.
+router.patch('/advances/:id', requireAuth, async (req, res) => {
+  if (!canMoney(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  if (!/^[0-9a-f]{24}$/i.test(String(req.params.id))) { res.status(404).json({ error: 'not_found' }); return }
+  try {
+    const adv = await WorkerAdvance.findOne({ _id: req.params.id, orgId }) as any
+    if (!adv || adv.status === 'void') { res.status(404).json({ error: 'not_found' }); return }
+    const b = req.body ?? {}
+    const recovered = (adv.recoveries ?? []).reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0)
+    const changes: string[] = []
+
+    if (b.userId != null && String(b.userId) !== adv.userId) {
+      if (recovered > 0) { res.status(409).json({ error: 'advance_has_recoveries' }); return }
+      const w = await User.findOne({ orgId, firebaseUid: String(b.userId) }).select('displayName').lean() as any
+      if (!w) { res.status(400).json({ error: 'unknown_worker' }); return }
+      changes.push(`worker ${adv.userName} → ${w.displayName}`)
+      adv.userId = String(b.userId); adv.userName = w.displayName
+    }
+    if (b.amount != null) {
+      const amount = Number(b.amount)
+      if (!Number.isFinite(amount) || amount <= 0) { res.status(400).json({ error: 'advance_invalid' }); return }
+      if (amount < recovered) { res.status(409).json({ error: 'amount_below_recovered', recovered }); return }
+      if (amount !== adv.amount) changes.push(`amount ${inr(adv.amount)} → ${inr(amount)}`)
+      adv.amount = amount
+    }
+    if (b.paidOn != null) {
+      const d = new Date(b.paidOn)
+      if (isNaN(d.getTime())) { res.status(400).json({ error: 'advance_invalid' }); return }
+      const was = new Date(adv.paidOn).toISOString().slice(0, 10), now = d.toISOString().slice(0, 10)
+      if (was !== now) changes.push(`paid on ${was} → ${now}`)
+      adv.paidOn = d
+    }
+    if (b.paidVia != null) {
+      if (!PAID_VIA.includes(b.paidVia)) { res.status(400).json({ error: 'advance_invalid' }); return }
+      if (b.paidVia !== adv.paidVia) changes.push(`via ${adv.paidVia} → ${b.paidVia}`)
+      adv.paidVia = b.paidVia
+    }
+    if (typeof b.note === 'string') {
+      const note = b.note.trim().slice(0, 500)
+      if (note !== (adv.note ?? '')) changes.push('note changed')
+      adv.note = note
+    }
+    if (b.installments != null || b.startMonth != null) {
+      const plan = planFrom({ installments: b.installments ?? adv.installments, startMonth: b.startMonth ?? adv.startMonth }, istMonthOf(adv.paidOn))
+      if (!plan) { res.status(400).json({ error: 'advance_plan_invalid' }); return }
+      if (plan.installments !== adv.installments || plan.startMonth !== adv.startMonth) {
+        changes.push(`plan ${adv.startMonth ? `${adv.installments} month${adv.installments === 1 ? '' : 's'} from ${adv.startMonth}` : 'none'} → ${plan.installments} month${plan.installments === 1 ? '' : 's'} from ${plan.startMonth}`)
+      }
+      adv.installments = plan.installments; adv.startMonth = plan.startMonth
+    }
+    if (!changes.length) { res.json({ ok: true, changed: false }); return }
+
+    adv.outstanding = Math.round((adv.amount - recovered) * 100) / 100
+    adv.status = adv.outstanding > 0 ? 'outstanding' : 'cleared'
+    adv.history.push({ action: 'edited', changes: changes.join('; '), by: res.locals.uid, byName: res.locals.displayName || '', at: new Date() })
+    await adv.save()
+    res.json({ ok: true, changed: true, outstanding: adv.outstanding })
+  } catch (err) {
+    console.error('[payroll] advance edit failed', err)
+    res.status(400).json({ error: 'advance_edit_failed' })
+  }
+})
+
+// POST /api/payroll/advances/:id/void  { reason } — remove an advance recorded by mistake. Only while
+// nothing has been recovered: a recovery is money taken from a closed payslip, so an advance that has
+// one is corrected by editing it (or by reopening that month), never erased.
+router.post('/advances/:id/void', requireAuth, async (req, res) => {
+  if (!canMoney(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : ''
+  if (!reason) { res.status(400).json({ error: 'reason_required' }); return }
+  if (!/^[0-9a-f]{24}$/i.test(String(req.params.id))) { res.status(404).json({ error: 'not_found' }); return }
+  try {
+    const byName = res.locals.displayName || ''
+    const done = await WorkerAdvance.findOneAndUpdate(
+      { _id: req.params.id, orgId, status: { $ne: 'void' }, 'recoveries.0': { $exists: false } },
+      { $set: { status: 'void', outstanding: 0, voidReason: reason, voidedBy: res.locals.uid, voidedByName: byName, voidedAt: new Date() },
+        $push: { history: { action: 'voided', changes: reason, by: res.locals.uid, byName, at: new Date() } } },
+    )
+    if (!done) {
+      const exists = await WorkerAdvance.exists({ _id: req.params.id, orgId, status: { $ne: 'void' } })
+      res.status(exists ? 409 : 404).json({ error: exists ? 'advance_has_recoveries' : 'not_found' }); return
+    }
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[payroll] advance void failed', err)
+    res.status(400).json({ error: 'advance_void_failed' })
   }
 })
 

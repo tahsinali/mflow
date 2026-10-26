@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPatch, apiPost } from '../api/client'
 import type { Disposition, UnauthorisedReason, OtStatus, LeaveType } from '../attendance/api'
 
 // Payroll — the ops-manager surface. The supervisor's daily queue lives in ../attendance; this is
@@ -130,6 +130,8 @@ export interface Payout {
   blockers: Blockers | null
   canClose?: boolean
   outstanding: Record<string, number>
+  /** What each worker's advance plans say to recover this month — pre-filled on the sheet. */
+  due?: Record<string, number>
   closedByName?: string
   closedAt?: string
 }
@@ -160,7 +162,14 @@ export interface Advance {
   paidOn: string
   paidVia: string
   note: string
+  /** Recovery plan: equal parts over `installments` salary months from `startMonth`. No startMonth = an
+   *  advance recorded before plans existed, recovered by hand at close. */
+  installments: number
+  startMonth: string | null
+  schedule: { month: string; planned: number; recovered: number }[]
+  dueThisMonth: number
   recoveries: { month: string; amount: number; at: string }[]
+  history: { action: 'edited' | 'voided'; changes: string; byName: string; at: string }[]
 }
 
 export const fetchGrid = (month: string) => apiGet<MonthGrid>(`/payroll/${month}/grid`)
@@ -198,8 +207,11 @@ export const reopenMonth = (month: string, note: string) =>
 
 export const fetchAdvances = () => apiGet<{ advances: Advance[] }>('/payroll/advances/list')
 
-export const addAdvance = (body: { userId: string; amount: number; paidOn: string; paidVia?: string; note?: string }) =>
+export const addAdvance = (body: { userId: string; amount: number; paidOn: string; paidVia?: string; note?: string; installments?: number; startMonth?: string }) =>
   apiPost<{ _id: string; outstanding: number }>('/payroll/advances', body)
+export const editAdvance = (id: string, body: Partial<{ userId: string; amount: number; paidOn: string; paidVia: string; note: string; installments: number; startMonth: string }>) =>
+  apiPatch<{ ok: true; changed: boolean; outstanding?: number }>(`/payroll/advances/${id}`, body)
+export const voidAdvance = (id: string, reason: string) => apiPost<{ ok: true }>(`/payroll/advances/${id}/void`, { reason })
 
 export const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 
@@ -248,6 +260,8 @@ export interface MyWageCurrent {
   pendingOtMinutes: number
   pendingOtPay: number
   advanceOutstanding: number
+  /** This month's advance repayment per the recovery plans (no plan = the whole balance). */
+  advanceDue?: number
   /** The month's working days for this worker and what one of them is worth — the SAME numbers the
    *  payout grid prices them on (`dailyRate = monthlyWage / workingDays`). Optional so a frontend
    *  deployed ahead of the backend degrades to the bare day count instead of rendering "/ undefined". */

@@ -6,7 +6,7 @@ import PayrollMonth from './models/PayrollMonth'
 import WorkerAdvance from './models/WorkerAdvance'
 import WorkerWage from './models/WorkerWage'
 import Organization from './models/Organization'
-import { computeMonth, openItems, monthBounds, labourCostForMonth } from './services/payroll'
+import { computeMonth, openItems, monthBounds, labourCostForMonth, advanceSchedule, advanceDueIn } from './services/payroll'
 import { materializeMonth } from './services/attendanceCalendar'
 
 // Payroll math and the freeze. The month used throughout is 2026-06 — safely in the past, so
@@ -829,4 +829,63 @@ test('another org cannot read or close this org`s payroll', async () => {
   const other = await makeOrg()
   const res = await as({ roles: ['plant_manager'], orgId: other }).get(`/api/payroll/${MONTH}`)
   expect(res.body.lines ?? []).toHaveLength(0)
+})
+
+// ── recovery plans, edit, void (2026-10-26) ──────────────────────────────────
+
+test('a recovery plan splits an advance into equal salary months and catches up a shortfall', () => {
+  // Jamal: ₹10,000 paid 10 Oct — ₹5,000 from the next salary, ₹5,000 from the one after.
+  const jamal = { amount: 10000, outstanding: 10000, status: 'outstanding', installments: 2, startMonth: '2026-10', recoveries: [] as any[] }
+  expect(advanceSchedule(jamal)).toEqual([{ month: '2026-10', planned: 5000, recovered: 0 }, { month: '2026-11', planned: 5000, recovered: 0 }])
+  expect(advanceDueIn(jamal, '2026-09')).toBe(0)
+  expect(advanceDueIn(jamal, '2026-10')).toBe(5000)
+  // October took only ₹3,000: November catches up to ₹7,000 — never more than is still owed.
+  const after = { ...jamal, outstanding: 7000, recoveries: [{ month: '2026-10', amount: 3000 }] }
+  expect(advanceDueIn(after, '2026-11')).toBe(7000)
+  expect(advanceSchedule(after)[0]).toEqual({ month: '2026-10', planned: 5000, recovered: 3000 })
+  // Thirds round down, the last part takes the rest.
+  expect(advanceSchedule({ amount: 10000, installments: 3, startMonth: '2026-10' }).map(p => p.planned)).toEqual([3333, 3333, 3334])
+  // No plan (recorded before plans existed): recovered by hand, nothing due.
+  expect(advanceDueIn({ amount: 5000, outstanding: 5000, status: 'outstanding' }, '2026-10')).toBe(0)
+})
+
+test('the payout sheet carries what the plan says to recover this month', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  const r = await pm().post('/api/payroll/advances').send({ userId: ravi.firebaseUid, amount: 10000, paidOn: '2026-06-10', installments: 2 })
+  expect(r.status).toBe(201)
+  const adv = await WorkerAdvance.findById(r.body._id).lean() as any
+  expect([adv.installments, adv.startMonth]).toEqual([2, '2026-06'])   // starts with the month it was paid in
+  const sheet = await pm().get(`/api/payroll/${MONTH}`)
+  expect(sheet.body.due[ravi.firebaseUid]).toBe(5000)
+  expect(sheet.body.outstanding[ravi.firebaseUid]).toBe(10000)
+})
+
+test('an advance can be corrected and voided — but what was recovered stands', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  const r = await pm().post('/api/payroll/advances').send({ userId: ravi.firebaseUid, amount: 5000, paidOn: '2026-05-01' })
+  const id = r.body._id
+  const ok = await pm().patch(`/api/payroll/advances/${id}`).send({ amount: 6000, installments: 3, startMonth: '2026-06', note: 'typed 5k, was 6k' })
+  expect(ok.body).toMatchObject({ ok: true, changed: true, outstanding: 6000 })
+  const list = await pm().get('/api/payroll/advances/list')
+  expect(list.body.advances[0]).toMatchObject({ amount: 6000, installments: 3, startMonth: '2026-06', note: 'typed 5k, was 6k' })
+  expect(list.body.advances[0].history[0].changes).toBe('amount ₹5,000 → ₹6,000; note changed; plan 1 month from 2026-05 → 3 months from 2026-06')
+
+  await pm().post(`/api/payroll/${MONTH}/close`).send({ recoveries: [{ userId: ravi.firebaseUid, amount: 2000 }] })
+  expect((await pm().patch(`/api/payroll/advances/${id}`).send({ amount: 1500 })).body.error).toBe('amount_below_recovered')
+  const other = await makeUser(orgId, { displayName: 'Jamal' })
+  expect((await pm().patch(`/api/payroll/advances/${id}`).send({ userId: other.firebaseUid })).body.error).toBe('advance_has_recoveries')
+  expect((await pm().post(`/api/payroll/advances/${id}/void`).send({ reason: 'mistake' })).body.error).toBe('advance_has_recoveries')
+  // Lowering it to exactly what was recovered clears it.
+  expect((await pm().patch(`/api/payroll/advances/${id}`).send({ amount: 2000 })).body).toMatchObject({ outstanding: 0 })
+  expect((await WorkerAdvance.findById(id).lean() as any).status).toBe('cleared')
+
+  // A wrong entry with nothing recovered is voided: gone from the list and from what is owed, kept on file.
+  const wrong = await pm().post('/api/payroll/advances').send({ userId: ravi.firebaseUid, amount: 900, paidOn: '2026-07-01' })
+  expect((await pm().post(`/api/payroll/advances/${wrong.body._id}/void`).send({})).body.error).toBe('reason_required')
+  expect((await pm().post(`/api/payroll/advances/${wrong.body._id}/void`).send({ reason: 'recorded twice' })).status).toBe(200)
+  expect((await pm().get('/api/payroll/advances/list')).body.advances.map((a: any) => a._id)).not.toContain(wrong.body._id)
+  expect(await WorkerAdvance.findById(wrong.body._id).lean()).toMatchObject({ status: 'void', voidReason: 'recorded twice', outstanding: 0 })
+  expect((await ops().patch(`/api/payroll/advances/${id}`).send({ note: 'x' })).status).toBe(403)
 })
