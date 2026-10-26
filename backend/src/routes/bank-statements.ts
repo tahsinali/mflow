@@ -175,21 +175,7 @@ router.post('/commit', requireAuth, async (req, res) => {
     // reference number (or content) rather than position, so a re-upload (even a non-identical file
     // covering the same transactions) doesn't silently lose tagging a human already did.
     const existingDocs = await BankStatement.find({ orgId, accountLabel: canonicalLabel, month: { $in: [...byMonth.keys()] } })
-      .select('month lines').lean() as any[]
-    // A commit REPLACES a month's lines. A file that starts after the 1st (or ends before the last day already
-    // uploaded) would silently drop the rest of the month — and with it any Firstclub credit not yet matched to an
-    // invoice (B2B payments spec §7). Count what falls outside this file's span and make the person say so.
-    if (req.body?.confirmDrop !== true) {
-      const day = (d: any) => (d ? new Date(d).toISOString().slice(0, 10) : null)
-      const dropped: { month: string; count: number; from: string | null; to: string | null }[] = []
-      for (const doc of existingDocs) {
-        const mine = (byMonth.get(doc.month) ?? []).map(x => day(x.p.date)).filter((d): d is string => !!d).sort()
-        if (!mine.length) continue
-        const out = (doc.lines ?? []).map((l: any) => day(l.date)).filter((d: string | null): d is string => !!d && (d < mine[0] || d > mine[mine.length - 1])).sort()
-        if (out.length) dropped.push({ month: doc.month, count: out.length, from: out[0], to: out[out.length - 1] })
-      }
-      if (dropped.length) return res.status(409).json({ error: 'would_drop_lines', months: dropped })
-    }
+      .select('month lines openingBalance closingBalance').lean() as any[]
     const inheritedTagByKey = new Map<string, string>()
     for (const doc of existingDocs) {
       for (const l of (doc.lines ?? [])) {
@@ -211,7 +197,7 @@ router.post('/commit', requireAuth, async (req, res) => {
       .select('month closingBalance').lean() as any[]
     const prevClosingByMonth = new Map(prevDocs.map(d => [d.month, d.closingBalance]))
 
-    const results: { id: string; month: string; lineCount: number }[] = []
+    const results: { id: string; month: string; lineCount: number; added: number; kept: number }[] = []
     const allLinesForLearning: any[] = []
     for (const [month, entries] of byMonth) {
       const lines = entries.map(({ p, index }) => {
@@ -230,22 +216,35 @@ router.post('/commit', requireAuth, async (req, res) => {
           referenceNo: p.referenceNo ?? null, balanceAfter: p.balanceAfter ?? null,
         }
       })
+      // A file ADDS to the month (Shobhit, 2026-10-26 — a whole month is too big to read in one go, so statements come
+      // in weekly pieces): it replaces only the days it covers. What the month already holds before and after this
+      // file's first and last day is kept, tags and all. Re-uploading a span that's already in — the whole month, or
+      // the same week again — replaces those days, so nothing is double-counted.
+      const ex = existingDocs.find(d => d.month === month)
+      const dayOf = (d: any) => (d ? new Date(d).toISOString().slice(0, 10) : null)
+      const days = lines.map(l => dayOf(l.date)).filter((d): d is string => !!d).sort()
+      const lo = days[0] ?? null, hi = days[days.length - 1] ?? null
+      const keptBefore = ex && lo ? (ex.lines ?? []).filter((l: any) => { const d = dayOf(l.date); return !!d && d < lo }) : []
+      const keptAfter = ex && hi ? (ex.lines ?? []).filter((l: any) => { const d = dayOf(l.date); return !!d && d > hi }) : []
+      const merged = [...keptBefore, ...lines, ...keptAfter]
       const totalsByCategory: any = { in: {}, out: {} }
-      for (const l of lines) {
+      for (const l of merged) {
         if (!l.categoryKey) continue
         const side = totalsByCategory[l.direction]
         side[l.categoryKey] = Math.round(((side[l.categoryKey] ?? 0) + l.amount) * 100) / 100
       }
       const bal = monthlyBalances.get(month)
       const derivedOpening = bal?.opening ?? prevClosingByMonth.get(prevMonthOf(month)) ?? null
-      const opening = Number(derivedOpening) || 0, closing = Number(bal?.closing) || 0
+      // The month opens where its earliest piece opens and closes where its latest piece closes.
+      const opening = keptBefore.length ? Number(ex.openingBalance) || 0 : Number(derivedOpening) || 0
+      const closing = keptAfter.length ? Number(ex.closingBalance) || 0 : Number(bal?.closing) || 0
       const stmt = await BankStatement.findOneAndUpdate(
         { orgId, month, accountLabel: canonicalLabel },
         { $set: { openingBalance: opening, closingBalance: closing, status: 'committed',
-          fileUrl: cached.fileUrl ?? null, fileHash, lines, totalsByCategory, uploadedBy: res.locals.uid, isTest } },
+          fileUrl: cached.fileUrl ?? null, fileHash, lines: merged, totalsByCategory, uploadedBy: res.locals.uid, isTest } },
         { upsert: true, new: true },
       )
-      results.push({ id: String(stmt._id), month, lineCount: lines.length })
+      results.push({ id: String(stmt._id), month, lineCount: merged.length, added: lines.length, kept: keptBefore.length + keptAfter.length })
       allLinesForLearning.push(...lines)
     }
 

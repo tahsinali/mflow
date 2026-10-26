@@ -776,22 +776,36 @@ test('commit falls back to the same account\'s previous month closing balance wh
   expect(august.closingBalance).toBe(900)
 })
 
-test('a file that does not cover what a month already holds must be confirmed before it replaces it', async () => {
-  // A commit REPLACES the month. July already holds 1 Jul and 20 Jul; this file covers only 5–7 Jul.
-  await Organization.updateOne({ slug: orgId }, { $set: { 'settings.bankAccounts': [{ label: 'HDFC', active: true }] } })
-  await BankStatement.create({ orgId, month: '2026-07', accountLabel: 'HDFC', status: 'committed', uploadedBy: 'acc', lines: [
-    { date: new Date('2026-07-01'), description: 'NEFT IN426281 FIRSTCLUB', direction: 'in', amount: 7468.88 },
-    { date: new Date('2026-07-06'), description: 'NEFT ACME', direction: 'in', amount: 420000 },
+test('a file adds to the month: it replaces only the days it covers, keeping earlier and later uploads (tags too)', async () => {
+  // Statements come in weekly pieces (a whole month is too big to read). July already holds 1 Jul (tagged), 6 Jul and
+  // 20 Jul; this file covers 5–7 Jul.
+  await Organization.updateOne({ slug: orgId }, { $set: {
+    'settings.bankAccounts': [{ label: 'HDFC', active: true }],
+    'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }],
+  } })
+  await BankStatement.create({ orgId, month: '2026-07', accountLabel: 'HDFC', status: 'committed', uploadedBy: 'acc', openingBalance: 500, closingBalance: 999, lines: [
+    { date: new Date('2026-07-01'), description: 'NEFT IN426281 FIRSTCLUB', direction: 'in', amount: 7468.88, categoryKey: 'client_receipts', categoryLabel: 'Client receipts' },
+    { date: new Date('2026-07-06'), description: 'NEFT ACME (old read)', direction: 'in', amount: 420000 },
     { date: new Date('2026-07-20'), description: 'RENT', direction: 'out', amount: 45000 },
-  ] })
+  ], totalsByCategory: { in: { client_receipts: 7468.88 }, out: {} } })
   const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
-  const body = { fileHash: r.body.fileHash, accountLabel: 'HDFC', lines: [] }
-  const c = await acc().post('/api/bank-statements/commit').send(body)
-  expect(c.status).toBe(409)
-  expect(c.body).toEqual({ error: 'would_drop_lines', months: [{ month: '2026-07', count: 2, from: '2026-07-01', to: '2026-07-20' }] })
-  expect((await BankStatement.findOne({ orgId, month: '2026-07' }).lean() as any).lines).toHaveLength(3)   // untouched
+  const c = await acc().post('/api/bank-statements/commit').send({ fileHash: r.body.fileHash, accountLabel: 'HDFC', lines: [{ index: 0, categoryKey: 'client_receipts' }] })
+  expect(c.status).toBe(200)
+  expect(c.body.statements).toEqual([expect.objectContaining({ month: '2026-07', lineCount: 4, added: 2, kept: 2 })])
+  const st = await BankStatement.findOne({ orgId, month: '2026-07' }).lean() as any
+  // 1 Jul and 20 Jul kept (1 Jul still tagged); the old 6 Jul read is replaced by this file's 5 and 7 Jul.
+  expect(st.lines.map((l: any) => [new Date(l.date).toISOString().slice(0, 10), l.description, l.categoryKey ?? null])).toEqual([
+    ['2026-07-01', 'NEFT IN426281 FIRSTCLUB', 'client_receipts'],
+    ['2026-07-05', 'NEFT ACME', 'client_receipts'],
+    ['2026-07-07', 'RENT', null],
+    ['2026-07-20', 'RENT', null],
+  ])
+  expect(st.totalsByCategory.in.client_receipts).toBe(427468.88)
+  // Kept pieces on both sides: the month still opens and closes where the earlier upload said.
+  expect([st.openingBalance, st.closingBalance]).toEqual([500, 999])
 
-  const ok = await acc().post('/api/bank-statements/commit').send({ ...body, confirmDrop: true })
-  expect(ok.status).toBe(200)
-  expect((await BankStatement.findOne({ orgId, month: '2026-07' }).lean() as any).lines).toHaveLength(2)
+  // Uploading the same file again replaces the same days — nothing doubles.
+  const r2 = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  await acc().post('/api/bank-statements/commit').send({ fileHash: r2.body.fileHash, accountLabel: 'HDFC', lines: [] })
+  expect((await BankStatement.findOne({ orgId, month: '2026-07' }).lean() as any).lines).toHaveLength(4)
 })

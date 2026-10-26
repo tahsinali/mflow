@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
-import { apiGetBlob, apiErrorMessage, apiErrorDetail } from '../api/client'
+import { apiGetBlob, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
 import {
@@ -419,33 +419,19 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
     if (!resolved) return
     setCommitting(true); setErr(''); setCommitMsg('')
     try {
-      const body = {
+      const r = await commitStatement({
         fileHash: resolved.fileHash,
         accountLabel: accountLabel.trim(),
         lines: lines.map(l => ({ index: l.index, categoryKey: l.categoryKey ?? '' })),
-      }
-      let r: Awaited<ReturnType<typeof commitStatement>>
-      try {
-        r = await commitStatement(body)
-      } catch (e) {
-        // Saving REPLACES each month this file touches. A file that doesn't start on the 1st (or stops short of what
-        // is already uploaded) would wipe those transactions — say so, and only go ahead if the person agrees.
-        const d = apiErrorDetail(e) as { error?: string; months?: { month: string; count: number; from: string; to: string }[] }
-        if (d.error !== 'would_drop_lines' || !d.months?.length) throw e
-        const what = d.months.map(m => `${m.count} transaction${m.count === 1 ? '' : 's'} in ${m.month} (${fmtDate(m.from)} – ${fmtDate(m.to)})`).join(', ')
-        if (!window.confirm(`This file doesn't cover everything already uploaded for that month. Saving it would REMOVE ${what}.\n\nUpload a statement that starts on the 1st of the month to keep them. Remove them anyway?`)) {
-          setErr('Not saved. Download the statement from the 1st of the month and upload that instead.')
-          return
-        }
-        r = await commitStatement({ ...body, confirmDrop: true })
-      }
+      })
       setRestored(false); setCommitted(true)
       const months = r.statements.map(s => s.month)
-      setCommitMsg(
-        months.length > 1
-          ? `Saved across ${months.length} months (${months.join(', ')}) — find them in “View and Tag Records” below to tag rows.`
-          : 'Saved. Find this statement in “View and Tag Records” below to tag its rows. Upload a new file or Discard to start another.',
-      )
+      // A file adds to what each month already holds — it replaces only the days it covers.
+      const kept = r.statements.reduce((n, s) => n + (s.kept ?? 0), 0)
+      const keptNote = kept ? ` Added to ${kept} transaction${kept === 1 ? '' : 's'} already there from earlier uploads.` : ''
+      setCommitMsg((months.length > 1
+        ? `Saved across ${months.length} months (${months.join(', ')}) — find them in “View and Tag Records” below to tag rows.`
+        : 'Saved. Find this statement in “View and Tag Records” below to tag its rows. Upload a new file or Discard to start another.') + keptNote)
       onCommitted(months, accountLabel.trim())
     } catch (e) {
       setErr(apiErrorMessage(e))
