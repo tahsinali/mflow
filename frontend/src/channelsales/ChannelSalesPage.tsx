@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell, LabelList,
 } from 'recharts'
-import { Upload, TrendingUp, TrendingDown, X, Sparkles, RefreshCw, FileText } from 'lucide-react'
+import { Upload, X, Sparkles, RefreshCw, FileText } from 'lucide-react'
 import Card from '../ui/Card'
 import SegmentedControl from '../ui/SegmentedControl'
 import { useChartTheme } from '../ui/chartTheme'
@@ -580,15 +580,12 @@ export default function ChannelSalesPage() {
 
   const chartScope = useSectionScope('chart', coverage, 'all', false)
   const insightScope = useSectionScope('insights', coverage, '30')
-  const moverScope = useSectionScope('movers', coverage, '30')
   const productScope = useSectionScope('products', coverage, 'all', false)
   const categoryScope = useSectionScope('categories', coverage, 'all', false)
   const chartR = useAnalytics(chartScope.scope, version)
-  const moverR = useAnalytics(moverScope.scope, version)
   const productR = useAnalytics(productScope.scope, version)
   const categoryR = useAnalytics(categoryScope.scope, version)
   const dChart = chartR.data?.window ? chartR.data : null
-  const dm = moverR.data?.window ? moverR.data : null
   const dp = productR.data?.window ? productR.data : null
   const dc = categoryR.data?.window ? categoryR.data : null
 
@@ -1081,54 +1078,6 @@ export default function ChannelSalesPage() {
           </Card>
 
           <CategoryTrends coverage={coverage} version={version} cities={allCities} />
-
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-ink">Gaining and slowing</h2>
-              <p className="text-xs text-ink-faint">{scopeText(dm, moverScope.city)} · second half of the range vs the first</p>
-            </div>
-            <ScopeBar s={moverScope} cities={allCities} />
-          </div>
-          {!dm && <Card className="mb-4"><SectionState r={moverR} /></Card>}
-          {dm && !dm.movers.split && (
-            <Card className="mb-4 px-4 py-6 text-sm text-ink-soft">Too few days to compare — pick at least 4 days.</Card>
-          )}
-          {dm?.movers.split && (
-            <div className="mb-4 grid gap-3 md:grid-cols-2">
-              {/* min-w-0 twice below — on the grid item (the Card) and on the truncating span. A
-                  grid item's and a flex item's default min-width is their content, so `truncate`
-                  alone never shrinks: the long product names pushed these cards past the viewport
-                  and the whole PAGE scrolled sideways on a phone. */}
-              {([
-                ['Gaining', dm.movers.risers, TrendingUp, 'text-good'],
-                ['Slowing', dm.movers.fallers, TrendingDown, 'text-bad'],
-              ] as const).map(([title, list, Icon, tone]) => (
-                <Card key={title} className="min-w-0 px-4 py-4">
-                  <h2 className={`mb-1 flex items-center gap-1.5 text-sm font-bold ${tone}`}>
-                    <Icon size={15} />{title}
-                  </h2>
-                  <p className="mb-3 text-[11px] text-ink-faint">
-                    {fmtDay(dm.movers.split!.recentFrom)}–{fmtDay(dm.movers.split!.recentTo)} vs{' '}
-                    {fmtDay(dm.movers.split!.priorFrom)}–{fmtDay(dm.movers.split!.priorTo)}, units per day
-                  </p>
-                  {list.length === 0 && <p className="text-xs text-ink-soft">Nothing moved materially.</p>}
-                  <ul className="space-y-1.5">
-                    {list.map(mv => (
-                      <li key={mv.productName} className="flex items-baseline justify-between gap-2 text-xs">
-                        <span className="min-w-0 truncate text-ink">{shortName(mv.productName)}</span>
-                        <span className="shrink-0 tabular-nums text-ink-soft">
-                          {mv.priorPerDay.toFixed(1)} → {mv.recentPerDay.toFixed(1)}
-                          <span className={`ml-1.5 font-bold ${tone}`}>
-                            {mv.changePct! > 0 ? '+' : ''}{mv.changePct!.toFixed(0)}%
-                          </span>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </Card>
-              ))}
-            </div>
-          )}
 
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
