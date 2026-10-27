@@ -533,10 +533,19 @@ export default function ChannelSalesPage() {
     }))
   }, [data, g, m])
 
-  // Headline growth reads the ALL-TIME series, matching the WoW/MoM columns: "the last week vs the
-  // one before" is a fact about the channel, not about whichever range happens to be filtered.
-  const weekChange = useMemo(() => (data ? latestChange(data.periodsAllTime.weekly, 'week', m) : null), [data, m])
-  const monthChange = useMemo(() => (data ? latestChange(data.periodsAllTime.monthly, 'month', m) : null), [data, m])
+  // Headline growth follows the selected range (and city, and measure) like every other tile: it is
+  // the last week/month INSIDE the window vs the one before. Tahsin asked for tiles that move with
+  // the filters (2026-10-27); the table's WoW/MoM columns still read the all-time series.
+  const weekChange = useMemo(() => (data ? latestChange(data.periods.weekly, 'week', m) : null), [data, m])
+  const monthChange = useMemo(() => (data ? latestChange(data.periods.monthly, 'month', m) : null), [data, m])
+  // Top-5 share on the measure on screen — the top five by GMV are not the top five by units.
+  const top5Share = useMemo(() => {
+    if (!data) return 0
+    if (m === 'units') return data.summary.top5UnitsShare
+    const total = data.summary.gmv
+    const top = [...data.products].sort((a, b) => b.gmv - a.gmv).slice(0, 5).reduce((t, p) => t + p.gmv, 0)
+    return total ? top / total : 0
+  }, [data, m])
 
   const products = useMemo(() => {
     const rows = [...(data?.products ?? [])]
@@ -760,7 +769,7 @@ export default function ChannelSalesPage() {
             <GrowthTile label="Week on week" change={weekChange} need="a second week" />
             <GrowthTile label="Month on month" change={monthChange} need="a second month" />
             <Tile label="Products" value={String(data.summary.products)} sub={`${data.summary.channelSkus} listings`} />
-            <Tile label="Top 5 share" value={pct1(data.summary.top5UnitsShare)} sub="of units" />
+            <Tile label="Top 5 share" value={pct1(top5Share)} sub={`of ${MEASURE_INLINE[m]}`} />
           </div>
 
           <InsightCard data={insights} busy={insightBusy} onRun={() => void runInsights()} />
