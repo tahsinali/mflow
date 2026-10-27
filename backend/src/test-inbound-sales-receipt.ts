@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest'
+import { salesReceiptContent } from './services/inboundSales'
+
+const evt = { from: 'chirag.jain@firstclub.co.in', subject: 'MILL STORY MTD Report' }
+
+describe('channel-sales receipt email', () => {
+  it('says what loaded and which days it covers', () => {
+    const c = salesReceiptContent({
+      status: 'committed', reason: 'ingested', channel: 'firstclub', inserted: 120, unchanged: 744, updated: 0,
+      window: { from: new Date('2026-10-01T00:00:00Z'), to: new Date('2026-10-25T00:00:00Z') }, rowsSkipped: 0,
+    }, evt)
+    expect(c.subject).toBe('Channel sales loaded — firstclub, 1 Oct 2026 to 25 Oct 2026')
+    expect(c.text).toContain('120 new rows, 744 already held, 0 changed.')
+    expect(c.text).not.toMatch(/could not be read/)
+  })
+
+  it('names the missing column when the report shape changes — the failure that went unseen for a month', () => {
+    const c = salesReceiptContent({ status: 'rejected', reason: 'parse_failed:missing_columns:gmv', channel: 'firstclub' }, evt)
+    expect(c.subject).toBe('Channel sales NOT loaded — firstclub')
+    expect(c.text).toContain('no column for gmv')
+    expect(c.text).toContain('chirag.jain@firstclub.co.in')
+  })
+
+  it('explains a rejected sender and escapes the subject in HTML', () => {
+    const c = salesReceiptContent({ status: 'rejected', reason: 'sender_not_allowed', channel: 'firstclub' },
+      { from: 'x@y.com', subject: '<b>hi</b>' })
+    expect(c.text).toContain('not on the allowed list')
+    expect(c.html).toContain('&lt;b&gt;hi&lt;/b&gt;')
+  })
+})

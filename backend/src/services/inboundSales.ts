@@ -3,6 +3,7 @@ import { fetchInboundCsvText, fetchInboundEmailText, senderAllowed, extractEmail
 import { ChannelSalesParseError } from './channelSalesParse'
 import { ingestChannelSalesCsv } from './channelSalesIngest'
 import type { InboundEmailEvent } from './inboundGrn'
+import { sendResendEmail, resolveRoleRecipients, esc } from './email'
 
 // Orchestrates one inbound `email.received` event into channel sell-through rows. The webhook route
 // has already verified the Svix signature; everything here is trust + parse + commit.
@@ -27,6 +28,65 @@ export interface InboundSalesOutcome {
   inserted?: number
   unchanged?: number
   updated?: number
+  /** Sale dates the report covers, when it parsed. */
+  window?: { from: Date; to: Date } | null
+  /** Rows the parser could not use (bad date, blank listing…); the rest still loaded. */
+  rowsSkipped?: number
+}
+
+// Every report that reaches the sales address gets a receipt to the plant managers — loaded or not.
+// FirstClub renamed a column in Sep 2026 and every report after it was rejected for a month with only
+// a log line to show for it; nobody looks at the log, so the receipt is the alarm.
+export const SALES_RECEIPT_ROLES = ['plant_manager']
+
+const REASON_TEXT: Record<string, string> = {
+  sender_not_allowed: 'it came from a sender that is not on the allowed list',
+  no_csv_attachment: 'the email had no CSV attached',
+  forwarding_confirmation: 'it is Gmail\'s forwarding confirmation, not a report — the code is in the email body below',
+  no_api_key: 'the server could not read the attachment (no email API key)',
+}
+function reasonText(reason: string): string {
+  if (reason.startsWith('parse_failed:missing_columns:')) {
+    return `the report's columns changed — no column for ${reason.slice('parse_failed:missing_columns:'.length)}. Someone needs to map the new column name`
+  }
+  if (reason.startsWith('parse_failed:')) return `the report could not be read (${reason.slice('parse_failed:'.length)})`
+  return REASON_TEXT[reason] ?? reason
+}
+const day = (d: Date) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+
+export function salesReceiptContent(
+  o: InboundSalesOutcome, evt: Pick<InboundEmailEvent, 'from' | 'subject'>, extra?: string,
+): { subject: string; html: string; text: string } {
+  const channel = o.channel ?? 'channel'
+  const loaded = o.status === 'committed'
+  const subject = loaded
+    ? `Channel sales loaded — ${channel}${o.window ? `, ${day(o.window.from)} to ${day(o.window.to)}` : ''}`
+    : `Channel sales NOT loaded — ${channel}`
+  const lines = loaded
+    ? [
+        o.window ? `Covers ${day(o.window.from)} to ${day(o.window.to)}.` : '',
+        `${o.inserted ?? 0} new rows, ${o.unchanged ?? 0} already held, ${o.updated ?? 0} changed.`,
+        o.rowsSkipped ? `${o.rowsSkipped} rows could not be read and were left out.` : '',
+      ]
+    : [`Nothing was saved because ${reasonText(o.reason)}.`, o.status === 'error' ? 'The email service will retry it.' : '']
+  const meta = `From ${evt.from || '—'} · subject: ${evt.subject || '—'}`
+  const body = [...lines.filter(Boolean), meta]
+  const text = [...body, extra ?? ''].filter(Boolean).join('\n\n')
+  const html = `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:14px;color:#1b1b22">`
+    + body.map(l => `<p>${esc(l)}</p>`).join('')
+    + (extra ? `<pre style="white-space:pre-wrap;font-size:12px">${esc(extra)}</pre>` : '')
+    + `</div>`
+  return { subject, html, text }
+}
+
+async function sendSalesReceipt(orgId: string, o: InboundSalesOutcome, evt: InboundEmailEvent, extra?: string) {
+  try {
+    const to = await resolveRoleRecipients(orgId, SALES_RECEIPT_ROLES)
+    const c = salesReceiptContent(o, evt, extra)
+    await sendResendEmail(to, c.subject, c.html, c.text)
+  } catch (err) {
+    console.error('[inbound-sales] receipt email failed', err)   // never let the receipt fail the ingest
+  }
 }
 
 function normalizeRecipient(addr: string): string {
@@ -60,7 +120,22 @@ export async function resolveInboundSalesOrg(recipients: string[]) {
 export async function processInboundSales(evt: InboundEmailEvent): Promise<InboundSalesOutcome> {
   const org = await resolveInboundSalesOrg(evt.to ?? [])
   if (!org) return { status: 'ignored', reason: 'no_org_for_address' }
+  let extra: string | undefined
+  try {
+    const outcome = await processForOrg(evt, org, body => { extra = body })
+    await sendSalesReceipt(org.orgId, outcome, evt, extra)
+    return outcome
+  } catch (err) {
+    await sendSalesReceipt(org.orgId, { status: 'error', reason: (err as Error)?.message || 'unexpected_error', channel: org.channel }, evt)
+    throw err
+  }
+}
 
+async function processForOrg(
+  evt: InboundEmailEvent,
+  org: NonNullable<Awaited<ReturnType<typeof resolveInboundSalesOrg>>>,
+  setExtra: (body: string) => void,
+): Promise<InboundSalesOutcome> {
   const apiKey = process.env.RESEND_API_KEY
   if (!apiKey) return { status: 'error', reason: 'no_api_key', channel: org.channel }
 
@@ -69,6 +144,7 @@ export async function processInboundSales(evt: InboundEmailEvent): Promise<Inbou
   // hunting for a mail that was silently dropped. Never ingested — always terminal.
   if (extractEmail(evt.from).toLowerCase() === FORWARDING_CONFIRMATION_SENDER) {
     const body = await fetchInboundEmailText(evt.emailId, apiKey).catch(() => '')
+    setExtra(body.slice(0, 2000))
     console.log(`[inbound-sales] Gmail forwarding confirmation for ${org.orgId} — subject: ${evt.subject ?? '—'}\n${body.slice(0, 2000)}`)
     return { status: 'skipped', reason: 'forwarding_confirmation', channel: org.channel }
   }
@@ -91,6 +167,7 @@ export async function processInboundSales(evt: InboundEmailEvent): Promise<Inbou
       reason: r.inserted ? 'ingested' : 'no_new_rows',
       channel: org.channel,
       inserted: r.inserted, unchanged: r.unchanged, updated: r.updated,
+      window: r.window, rowsSkipped: r.rejected.length,
     }
   } catch (err) {
     // A shape change in the export is a real signal (someone edited the report) — name it in the
