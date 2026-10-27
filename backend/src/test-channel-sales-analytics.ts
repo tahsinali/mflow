@@ -347,6 +347,24 @@ describe('growth is anchored on all history, trend on the window', () => {
     expect(p.sinceStartPct).toBe(50)
   })
 
+  it('recent 7 / 30 days are plain totals counted back from the newest day held', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 40; i++) {
+      const d = new Date(Date.UTC(2026, 5, 1) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(r(d, 'Q', i + 1))          // day n sells n units
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    const p = a.products.find(x => x.productName === 'Q')!
+    expect(a.recentWindows).toEqual({ d7: { from: '2026-07-04', to: '2026-07-10' }, d30: { from: '2026-06-11', to: '2026-07-10' } })
+    expect(p.recent.units7).toBe(34 + 35 + 36 + 37 + 38 + 39 + 40)
+    expect(p.recent.units30).toBe(Array.from({ length: 30 }, (_, i) => 11 + i).reduce((x, y) => x + y, 0))
+    const c = a.categories[0]
+    expect(c.recent.units7).toBe(p.recent.units7)
+    // The scope's own recent totals are the share denominator, and the city split adds up.
+    expect(a.recentTotals.units30).toBe(p.recent.units30)
+    expect(p.recent.cities30.reduce((t, x) => t + x.units, 0)).toBe(p.recent.units30)
+  })
+
   it('ignores the middle — a spike between the two 4-week stretches does not move it', () => {
     const rows: SaleRowLite[] = []
     for (let i = 0; i < 70; i++) {

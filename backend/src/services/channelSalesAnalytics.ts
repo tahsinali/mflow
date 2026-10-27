@@ -49,6 +49,12 @@ export interface CitySplit { city: string; units: number; gmv: number }
 /** Units and GMV in the window's first and last 28 days — the two stretches "change since" compares. */
 export interface EdgeTotals { firstUnits: number; lastUnits: number; firstGmv: number; lastGmv: number }
 export const EDGE_DAYS = 28
+/** Plain totals for the last 7 and last 30 days ending on the window's last day. */
+export interface RecentTotals {
+  units7: number; gmv7: number; units30: number; gmv30: number
+  /** City split of the last 30 days — the tables' city columns are recent, not lifetime. */
+  cities30: CitySplit[]
+}
 
 export interface ProductStat {
   productName: string
@@ -89,6 +95,8 @@ export interface ProductStat {
   sinceStartPct: number | null
   /** The totals behind sinceStartPct / gmvSinceStartPct, for the hover. null when not computable. */
   edgeTotals: EdgeTotals | null
+  /** Sales in the last 7 and last 30 days of the window (see ChannelSalesAnalytics.recentWindows). */
+  recent: RecentTotals
   /**
    * Units/DAY for each calendar week of the selected window, oldest first — the shape behind the
    * numbers, for a sparkline. Weekly rather than daily because a daily line for a product selling
@@ -141,6 +149,7 @@ export interface CategoryStat {
   /** See ProductStat.sinceStartPct. */
   sinceStartPct: number | null
   edgeTotals: EdgeTotals | null
+  recent: RecentTotals
   weeklyPerDay: number[]
   /** The GMV twins of unitsPerDay and the three growth figures — see ProductStat.gmvWowPct. */
   gmvPerDay: number
@@ -172,6 +181,10 @@ export interface ChannelSalesAnalytics {
   weekLabels: string[]
   /** The two 28-day stretches every sinceStartPct compares; null when the window is under 56 days. */
   edgeWindows: { first: { from: string; to: string }; last: { from: string; to: string } } | null
+  /** The last 7 / 30 days ending on the newest day held — clipped to the window's start. */
+  recentWindows: { d7: { from: string; to: string }; d30: { from: string; to: string } } | null
+  /** The whole scope's last-7 / last-30-day totals — the denominator for every recent share. */
+  recentTotals: RecentTotals
   /**
    * The same series over ALL history (city filter still applies, date range does not). WoW/MoM are
    * absolute facts about the channel — "the last week vs the week before" — so they must not move
@@ -286,6 +299,8 @@ export function computeChannelSalesAnalytics(
     periodsAllTime: { weekly: [], monthly: [] },
     weekLabels: [],
     edgeWindows: null,
+    recentWindows: null,
+    recentTotals: { units7: 0, gmv7: 0, units30: 0, gmv30: 0, cities30: [] },
   }
   if (!rows.length) return empty
 
@@ -434,6 +449,33 @@ export function computeChannelSalesAnalytics(
   }
   const changeOf = (first: number, last: number) => (first > 0 ? round((last - first) / first * 100, 1) : null)
 
+  // "Recent 7 / 30 days": plain totals ending on the newest day held, counted back from there — not
+  // from today, because reports arrive a week at a time.
+  const startOf = (n: number) => Math.max(from.getTime(), to.getTime() - (n - 1) * DAY_MS)
+  const start7 = startOf(7), start30 = startOf(30)
+  const recentWindows = {
+    d7: { from: iso(new Date(start7)), to: iso(to) },
+    d30: { from: iso(new Date(start30)), to: iso(to) },
+  }
+  const recentOf = (own: SaleRowLite[]): RecentTotals => {
+    const t = { units7: 0, gmv7: 0, units30: 0, gmv30: 0 }
+    const cities = new Map<string, CitySplit>()
+    for (const r of own) {
+      const ms = new Date(r.saleDate).getTime()
+      if (ms >= start30) {
+        t.units30 += r.units; t.gmv30 += r.gmv
+        const c = cities.get(r.city) ?? { city: r.city, units: 0, gmv: 0 }
+        c.units += r.units; c.gmv += r.gmv
+        cities.set(r.city, c)
+      }
+      if (ms >= start7) { t.units7 += r.units; t.gmv7 += r.gmv }
+    }
+    return {
+      ...t, gmv7: round(t.gmv7), gmv30: round(t.gmv30),
+      cities30: [...cities.values()].map(c => ({ ...c, gmv: round(c.gmv) })).sort((x, y) => y.units - x.units),
+    }
+  }
+
   const products: ProductStat[] = [...prod.entries()].map(([productName, a]) => {
     // Bucketing is the expensive part; do it once per grain rather than once per field.
     const own = byProduct.get(productName) ?? []
@@ -463,6 +505,7 @@ export function computeChannelSalesAnalytics(
     momStatus: mom.status,
     sinceStartPct: edge ? changeOf(edge.firstUnits, edge.lastUnits) : null,
     edgeTotals: edge,
+    recent: recentOf(byWindowProduct.get(productName) ?? []),
     weeklyPerDay: series,
     // The same four figures on GMV/day, so the page's Units/GMV toggle can switch the whole row.
     // Status stays shared (it is about selling at all, not about how much).
@@ -512,6 +555,7 @@ export function computeChannelSalesAnalytics(
       momPct: mom.pct, momStatus: mom.status,
       sinceStartPct: edge ? changeOf(edge.firstUnits, edge.lastUnits) : null,
       edgeTotals: edge,
+      recent: recentOf(a.rows),
       weeklyPerDay: series,
       gmvPerDay: round(a.gmv / days, 1),
       gmvWowPct: gmvWow.pct,
@@ -553,6 +597,8 @@ export function computeChannelSalesAnalytics(
     },
     weekLabels,
     edgeWindows,
+    recentWindows,
+    recentTotals: recentOf(rows),
   }
 }
 

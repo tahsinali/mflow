@@ -10,7 +10,7 @@ import { useStickyState } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import {
   downloadPdf, fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
-  type Analytics, type Coverage, type GrowthStatus, type Insights, type ProductStat, type EdgeTotals,
+  type Analytics, type Coverage, type GrowthStatus, type Insights, type ProductStat, type EdgeTotals, type RecentTotals,
   type SaleRow, type UploadResult,
 } from './api'
 
@@ -197,16 +197,17 @@ type SortDir = 'asc' | 'desc'
 // The value/share/per-day/city columns hold whichever measure is on screen, so they sort by it too —
 // otherwise the GMV view would list GMV numbers in units order.
 const sortValue = (p: ProductStat, key: string, m: Measure): number | string | null => {
-  const own = measureValue(m, p.units, p.gmv)
   if (key === 'product') return p.productName.toLowerCase()
-  if (key === 'value' || key === 'share') return own
+  // The tables are built on the last 30 days (2026-10-27): lifetime totals answered "what did this
+  // make since June", and this page is for "what is moving now".
+  if (key === 'recent30' || key === 'share30') return m === 'gmv' ? p.recent.gmv30 : p.recent.units30
+  if (key === 'recent7') return m === 'gmv' ? p.recent.gmv7 : p.recent.units7
   if (key === 'wow') return m === 'gmv' ? p.gmvWowPct : p.wowPct
   if (key === 'mom') return m === 'gmv' ? p.gmvMomPct : p.momPct
   if (key === 'trend') return m === 'gmv' ? p.gmvSinceStartPct : p.sinceStartPct
-  if (key === 'avgPrice') return p.avgPrice
-  if (key === 'perActiveDay') return p.activeDays ? own / p.activeDays : 0
+  if (key === 'avgPrice') return p.recent.units30 ? p.recent.gmv30 / p.recent.units30 : null
   if (key.startsWith('city:')) {
-    const c = p.cities.find(x => x.city === key.slice(5))
+    const c = p.recent.cities30.find(x => x.city === key.slice(5))
     return c ? measureValue(m, c.units, c.gmv) : 0
   }
   return null
@@ -214,8 +215,10 @@ const sortValue = (p: ProductStat, key: string, m: Measure): number | string | n
 
 // A sortable header cell. Numeric columns open descending (the interesting end first); the product
 // name opens ascending.
-function SortHeader({ id, label, align = 'right', sort, dir, onSort }: {
+function SortHeader({ id, label, sub, align = 'right', sort, dir, onSort }: {
   id: string; label: string; align?: 'left' | 'right'
+  /** A second, normal-case line under the label — e.g. the dates a column covers. */
+  sub?: string
   sort: string; dir: SortDir; onSort: (id: string) => void
 }) {
   const active = sort === id
@@ -229,6 +232,7 @@ function SortHeader({ id, label, align = 'right', sort, dir, onSort }: {
             neutral placeholder reads as "sorted" at a glance. */}
         <span className={active ? 'opacity-100' : 'opacity-0'} aria-hidden>{dir === 'asc' ? '▲' : '▼'}</span>
       </button>
+      {sub && <span className="block text-[10px] font-normal normal-case tracking-normal text-ink-faint">{sub}</span>}
     </th>
   )
 }
@@ -453,6 +457,22 @@ function SectionState({ r }: { r: { data: Analytics | null; failed: boolean } })
 
 const changePct = (now: number, before: number) => (before > 0 ? ((now - before) / before) * 100 : null)
 
+// "19 – 25 Oct" for a column header's date line.
+const recentSpan = (w?: { from: string; to: string }) => (w ? `${fmtDay(w.from)} – ${fmtDay(w.to)}` : undefined)
+// A row's share of the scope's last 30 days, on the table's measure.
+const share30 = (m: Measure, own: RecentTotals, all: RecentTotals) => {
+  const den = m === 'gmv' ? all.gmv30 : all.units30
+  return den ? (m === 'gmv' ? own.gmv30 : own.units30) / den : 0
+}
+// One recent-total cell, in the table's measure.
+function RecentCell({ units, gmv, measure }: { units: number; gmv: number; measure: Measure }) {
+  return (
+    <td className="px-3 py-2 text-right tabular-nums text-ink">
+      {measure === 'gmv' ? rupees(gmv) : u(units)}
+    </td>
+  )
+}
+
 // "Jun" — the month the data starts, for the "Change since" column label.
 const trendSince = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' })
 
@@ -610,12 +630,11 @@ export default function ChannelSalesPage() {
   const mc = (measureC === 'gmv' ? 'gmv' : 'units') as Measure
   const [grain, setGrain] = useStickyState('channelSales.grain', 'day')
   const g = (['day', 'week', 'month'].includes(grain) ? grain : 'day') as Grain
-  // 'units'/'gmv'/'unitsShare'/'gmvShare' were the four fixed columns; a browser that saved one of
-  // them still has it in local storage, and it now matches no column — fold it onto its successor.
-  const [sortRaw, setSort] = useStickyState('channelSales.sort', 'value')
-  const sort = sortRaw === 'units' || sortRaw === 'gmv' ? 'value'
-    : sortRaw === 'unitsShare' || sortRaw === 'gmvShare' ? 'share'
-    : sortRaw
+  // Columns that no longer exist (the lifetime value/share, per-active-day) fold onto the last-30-days
+  // column, which is now the table's default order.
+  const RETIRED_SORTS = ['value', 'share', 'units', 'gmv', 'unitsShare', 'gmvShare', 'perActiveDay']
+  const [sortRaw, setSort] = useStickyState('channelSales.sort', 'recent30')
+  const sort = RETIRED_SORTS.includes(sortRaw) ? 'recent30' : sortRaw
   const [sortDir, setSortDir] = useStickyState('channelSales.sortDir', 'desc')
   const dir = (sortDir === 'asc' ? 'asc' : 'desc') as SortDir
   // Clicking the active column flips direction; a new column starts at its natural end — biggest
@@ -702,7 +721,7 @@ export default function ChannelSalesPage() {
   }
 
   const cities = useMemo(() => dChart?.cities.map(c => c.city) ?? [], [dChart])
-  const productCities = useMemo(() => dp?.cities.map(c => c.city) ?? [], [dp])
+  const productCities = useMemo(() => dp?.recentTotals.cities30.map(c => c.city) ?? [], [dp])
 
   // One bar per calendar day, segmented by city. No dual axis — the Units/GMV toggle switches the
   // single scale rather than stacking two of them on one plot.
@@ -753,11 +772,11 @@ export default function ChannelSalesPage() {
   // the biggest number in the middle of the list — re-rank on whichever measure is showing.
   const categories = useMemo(
     () => [...(dc?.categories ?? [])]
-      .sort((a, b) => measureValue(mc, b.units, b.gmv) - measureValue(mc, a.units, a.gmv)),
+      .sort((a, b) => measureValue(mc, b.recent.units30, b.recent.gmv30) - measureValue(mc, a.recent.units30, a.recent.gmv30)),
     [dc, mc])
 
   const maxProduct = useMemo(
-    () => (dp?.products ?? []).reduce((mx, p) => Math.max(mx, measureValue(mp, p.units, p.gmv)), 0),
+    () => (dp?.products ?? []).reduce((mx, p) => Math.max(mx, measureValue(mp, p.recent.units30, p.recent.gmv30)), 0),
     [dp, mp])
 
   const exportCsv = () => {
@@ -765,9 +784,13 @@ export default function ChannelSalesPage() {
     downloadCsv(`channel-sales-${csvStamp()}.csv`, toCsv(dp.products, [
       { header: 'Product', value: r => r.productName },
       { header: 'Listing IDs', value: r => r.channelSkus.join(' | ') },
-      { header: 'Units', value: r => r.units },
-      { header: 'GMV (channel retail)', value: r => r.gmv },
-      { header: 'Avg price', value: r => r.avgPrice },
+      { header: 'Units share of last 30 days', value: r => (dp.recentTotals.units30 ? r.recent.units30 / dp.recentTotals.units30 : 0) },
+      { header: 'GMV share of last 30 days', value: r => (dp.recentTotals.gmv30 ? r.recent.gmv30 / dp.recentTotals.gmv30 : 0) },
+      { header: 'Avg price last 30 days', value: r => (r.recent.units30 ? Math.round(r.recent.gmv30 / r.recent.units30) : '') },
+      { header: 'Units last 7 days', value: r => r.recent.units7 },
+      { header: 'GMV last 7 days', value: r => r.recent.gmv7 },
+      { header: 'Units last 30 days', value: r => r.recent.units30 },
+      { header: 'GMV last 30 days', value: r => r.recent.gmv30 },
       { header: 'WoW % (units/day)', value: r => (r.wowPct ?? '') },
       { header: 'WoW % (GMV/day)', value: r => (r.gmvWowPct ?? '') },
       { header: 'WoW status', value: r => r.wowStatus },
@@ -776,13 +799,15 @@ export default function ChannelSalesPage() {
       { header: 'MoM status', value: r => r.momStatus },
       { header: 'Change since start % — last 4 wks vs first 4 (units)', value: r => (r.sinceStartPct ?? '') },
       { header: 'Change since start % — last 4 wks vs first 4 (GMV)', value: r => (r.gmvSinceStartPct ?? '') },
-      { header: 'Units share', value: r => r.unitsShare },
-      { header: 'GMV share', value: r => r.gmvShare },
-      { header: 'Active days', value: r => r.activeDays },
-      { header: 'Units per active day', value: r => r.unitsPerActiveDay },
+      // Lifetime figures stay in the export for anyone reconciling totals — off the screen only.
+      { header: 'Units (all time)', value: r => r.units },
+      { header: 'GMV (all time)', value: r => r.gmv },
+      { header: 'Units share (all time)', value: r => r.unitsShare },
+      { header: 'GMV share (all time)', value: r => r.gmvShare },
+      { header: 'Active days (all time)', value: r => r.activeDays },
       { header: 'First sale', value: r => r.firstSale },
       { header: 'Last sale', value: r => r.lastSale },
-      ...(productCities.map(c => ({ header: `${c} units`, value: (r: ProductStat) => r.cities.find(x => x.city === c)?.units ?? 0 }))),
+      ...(productCities.map(c => ({ header: `${c} units last 30 days`, value: (r: ProductStat) => r.recent.cities30.find(x => x.city === c)?.units ?? 0 }))),
     ]))
   }
 
@@ -923,7 +948,7 @@ export default function ChannelSalesPage() {
               <div>
                 <h2 className="text-sm font-bold text-ink">Categories</h2>
                 <p className="text-xs text-ink-faint">
-                  {scopeText(dc, categoryScope.city)}{dc && <> · {dc.categories.length} groups, by listing name</>} · all time
+                  {scopeText(dc, categoryScope.city)}{dc && <> · {dc.categories.length} groups, by listing name</>} · ordered and shared on the last 30 days
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -938,12 +963,30 @@ export default function ChannelSalesPage() {
                   <tr>
                     <th className="px-4 py-2 text-left font-bold">Category</th>
                     {/* Follows this table's own Units/GMV toggle. */}
-                    <th className="px-3 py-2 text-right font-bold">{MEASURES[mc]}</th>
-                    <th className="px-3 py-2 text-right font-bold">{MEASURES[mc]} share</th>
-                    <th className="px-3 py-2 text-right font-bold">Avg price</th>
-                    <th className="px-3 py-2 text-right font-bold">Per day</th>
-                    <th className="px-3 py-2 text-right font-bold">WoW</th>
-                    <th className="px-3 py-2 text-right font-bold">MoM</th>
+                    <th className="px-3 py-2 text-right font-bold">
+                      Last 7 days
+                      {dc?.recentWindows && <span className="block text-[10px] font-normal normal-case tracking-normal text-ink-faint">{recentSpan(dc.recentWindows.d7)}</span>}
+                    </th>
+                    <th className="px-3 py-2 text-right font-bold">
+                      Last 30 days
+                      {dc?.recentWindows && <span className="block text-[10px] font-normal normal-case tracking-normal text-ink-faint">{recentSpan(dc.recentWindows.d30)}</span>}
+                    </th>
+                    <th className="px-3 py-2 text-right font-bold">
+                      Share
+                      <span className="block text-[10px] font-normal normal-case tracking-normal text-ink-faint">of last 30 days</span>
+                    </th>
+                    <th className="px-3 py-2 text-right font-bold">
+                      Avg price
+                      <span className="block text-[10px] font-normal normal-case tracking-normal text-ink-faint">last 30 days</span>
+                    </th>
+                    <th className="px-3 py-2 text-right font-bold">
+                      {MEASURES[mc]}/day WoW
+                      <span className="block text-[10px] font-normal normal-case tracking-normal text-ink-faint">latest wk vs previous</span>
+                    </th>
+                    <th className="px-3 py-2 text-right font-bold">
+                      {MEASURES[mc]}/day MoM
+                      <span className="block text-[10px] font-normal normal-case tracking-normal text-ink-faint">this month vs last</span>
+                    </th>
                     <th className="px-3 py-2 text-right font-bold"
                       title={dc?.edgeWindows ? `Last 4 weeks (${span(dc.edgeWindows.last)}) vs first 4 weeks (${span(dc.edgeWindows.first)})` : 'Last 4 weeks vs first 4 weeks'}>
                       {dc?.window ? `Change since ${trendSince(dc.window.from)}` : 'Change since start'}
@@ -958,15 +1001,13 @@ export default function ChannelSalesPage() {
                         <span className="text-ink">{c.category}</span>
                         <span className="ml-1.5 text-xs text-ink-faint">{c.products}</span>
                       </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink">
-                        {mc === 'gmv' ? rupees(c.gmv) : u(c.units)}
+                      <RecentCell units={c.recent.units7} gmv={c.recent.gmv7} measure={mc} />
+                      <RecentCell units={c.recent.units30} gmv={c.recent.gmv30} measure={mc} />
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                        {pct1(share30(mc, c.recent, dc.recentTotals))}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                        {pct1(mc === 'gmv' ? c.gmvShare : c.unitsShare)}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(c.avgPrice)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                        {mc === 'gmv' ? rupees(c.gmvPerDay) : c.unitsPerDay.toFixed(1)}
+                        {c.recent.units30 ? rupees(c.recent.gmv30 / c.recent.units30) : '—'}
                       </td>
                       <GrowthCell pct={mc === 'gmv' ? c.gmvWowPct : c.wowPct} status={c.wowStatus}
                         lastSale="" period="week" measure={mc} />
@@ -1081,7 +1122,7 @@ export default function ChannelSalesPage() {
               <div>
                 <h2 className="text-sm font-bold text-ink">Products</h2>
                 <p className="text-xs text-ink-faint">
-                  {scopeText(dp, productScope.city)}{dp && <> · {products.length} grouped by name</>} · all time
+                  {scopeText(dp, productScope.city)}{dp && <> · {products.length} grouped by name</>} · sorted and shared on the last 30 days
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1100,18 +1141,19 @@ export default function ChannelSalesPage() {
                         the whole table, so the value, the share, the per-day rate and every city
                         column all read in the same unit. Avg price stays: it is the bridge between
                         the two views, and it explains any gap between a product's two shares. */}
-                    <SortHeader id="value" label={MEASURES[mp]} sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="share" label={`${MEASURES[mp]} share`} sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="wow" label="WoW" sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="mom" label="MoM" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="recent7" label="Last 7 days" sub={recentSpan(dp?.recentWindows?.d7)} sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="recent30" label="Last 30 days" sub={recentSpan(dp?.recentWindows?.d30)} sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="share30" label="Share" sub="of last 30 days" sort={sort} dir={dir} onSort={onSort} />
+                    {/* Named for the rate they compare — per day, so a part-week/month is fair. */}
+                    <SortHeader id="wow" label={`${MEASURES[mp]}/day WoW`} sub="latest wk vs previous" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="mom" label={`${MEASURES[mp]}/day MoM`} sub="this month vs last" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="trend" label={dp?.window ? `Change since ${trendSince(dp.window.from)}` : 'Change since start'} sort={sort} dir={dir} onSort={onSort} />
                     {/* Not sortable: a sparkline has no single value to sort by — the Trend column
                         beside it is that value. */}
                     <th className="px-3 py-2 text-left font-bold">Weekly</th>
-                    <SortHeader id="avgPrice" label="Avg price" sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="perActiveDay" label="Per active day" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="avgPrice" label="Avg price" sub="last 30 days" sort={sort} dir={dir} onSort={onSort} />
                     {productCities.map(c => (
-                      <SortHeader key={c} id={`city:${c}`} label={c} sort={sort} dir={dir} onSort={onSort} />
+                      <SortHeader key={c} id={`city:${c}`} label={c} sub="last 30 days" sort={sort} dir={dir} onSort={onSort} />
                     ))}
                   </tr>
                 </thead>
@@ -1134,20 +1176,19 @@ export default function ChannelSalesPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-right tabular-nums text-ink">
-                          {mp === 'gmv' ? rupees(p.gmv) : u(p.units)}
-                        </td>
+                        <RecentCell units={p.recent.units7} gmv={p.recent.gmv7} measure={mp} />
+                        <RecentCell units={p.recent.units30} gmv={p.recent.gmv30} measure={mp} />
                         <td className="px-3 py-2 text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             <span className="tabular-nums text-ink-soft">
-                              {pct1(mp === 'gmv' ? p.gmvShare : p.unitsShare)}
+                              {pct1(share30(mp, p.recent, dp.recentTotals))}
                             </span>
                             {/* The bar scales on the measure on screen, so it always agrees with the
                                 percentage beside it. */}
                             <span className="h-1.5 w-12 overflow-hidden rounded-full bg-line">
                               <span
                                 className="block h-full rounded-full"
-                                style={{ width: `${maxProduct ? (measureValue(mp, p.units, p.gmv) / maxProduct) * 100 : 0}%`, background: chart.series[0] }}
+                                style={{ width: `${maxProduct ? (measureValue(mp, p.recent.units30, p.recent.gmv30) / maxProduct) * 100 : 0}%`, background: chart.series[0] }}
                               />
                             </span>
                           </div>
@@ -1158,17 +1199,11 @@ export default function ChannelSalesPage() {
                           lastSale={p.lastSale} period="month" measure={mp} />
                         <SinceStartCell pct={mp === 'gmv' ? p.gmvSinceStartPct : p.sinceStartPct} edge={p.edgeTotals} windows={dp.edgeWindows} measure={mp} />
                         <Sparkline values={mp === 'gmv' ? p.weeklyGmvPerDay : p.weeklyPerDay} labels={dp.weekLabels} />
-                        <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                          {/* Divided by the product's OWN active days, not the window's — a product
-                              listed for five of thirty days is not selling at a sixth of the rate. */}
-                          {mp === 'gmv'
-                            ? rupees(p.activeDays ? p.gmv / p.activeDays : 0)
-                            : p.unitsPerActiveDay.toFixed(1)}
-                          <span className="ml-1 text-ink-faint">({p.activeDays}d)</span>
+                          {p.recent.units30 ? rupees(p.recent.gmv30 / p.recent.units30) : '—'}
                         </td>
                         {productCities.map(c => {
-                          const cs = p.cities.find(x => x.city === c)
+                          const cs = p.recent.cities30.find(x => x.city === c)
                           return (
                             <td key={c} className="px-3 py-2 text-right tabular-nums text-ink-soft">
                               {mp === 'gmv' ? rupees(cs?.gmv ?? 0) : u(cs?.units ?? 0)}

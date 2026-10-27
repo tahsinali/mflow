@@ -13,6 +13,7 @@ export interface PeriodPoint {
   complete: boolean
   changePct: number | null; gmvChangePct: number | null
 }
+export interface RecentTotals { units7: number; gmv7: number; units30: number; gmv30: number; cities30: CitySplit[] }
 export interface EdgeTotals { firstUnits: number; lastUnits: number; firstGmv: number; lastGmv: number }
 export interface CitySplit { city: string; units: number; gmv: number }
 export interface ProductStat {
@@ -30,6 +31,8 @@ export interface ProductStat {
   /** Last 28 days vs first 28 of the window, units — see backend ProductStat.sinceStartPct. */
   sinceStartPct: number | null
   edgeTotals: EdgeTotals | null
+  /** Plain totals for the last 7 / 30 days held — see Analytics.recentWindows. */
+  recent: RecentTotals
   weeklyPerDay: number[]
   // GMV/day twins of the four growth figures, for the page's GMV view. No gmv*Status — status is
   // about whether anything sold, which the units one already answers.
@@ -58,6 +61,8 @@ export interface CategoryStat {
   momStatus: GrowthStatus
   sinceStartPct: number | null
   edgeTotals: EdgeTotals | null
+  /** Plain totals for the last 7 / 30 days held — see Analytics.recentWindows. */
+  recent: RecentTotals
   weeklyPerDay: number[]
   gmvPerDay: number
   gmvWowPct: number | null
@@ -93,6 +98,9 @@ export interface Analytics {
   periodsAllTime: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
   weekLabels: string[]
   edgeWindows: { first: { from: string; to: string }; last: { from: string; to: string } } | null
+  recentWindows: { d7: { from: string; to: string }; d30: { from: string; to: string } } | null
+  /** Scope-wide last-7/30-day totals — the denominator for recent shares. */
+  recentTotals: RecentTotals
 }
 export interface Coverage {
   from: string | null; to: string | null; days: number; cities: string[]; rows: number
