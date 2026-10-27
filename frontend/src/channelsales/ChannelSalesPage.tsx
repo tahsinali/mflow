@@ -90,9 +90,10 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
   )
 }
 
-// Tooltip for a week/month bar. Always states the denominator: a clipped period's total is not
-// comparable to a whole one, and the per-day rate is what the change figure is actually built from.
-// recharts injects active/payload untyped; `measure` is ours and stays typed.
+// Tooltip for a week/month bar. The bar's label already carries the period total, so the tooltip
+// carries the rates: daily units AND daily GMV whichever measure is on screen, then the change on the
+// chosen measure. It still states the denominator — a clipped period's total is not comparable to a
+// whole one. recharts injects active/payload untyped; `measure` is ours and stays typed.
 function PeriodTooltip({ active, payload, measure }: {
   active?: boolean; payload?: any[]; measure: Measure
 }) {
@@ -102,7 +103,8 @@ function PeriodTooltip({ active, payload, measure }: {
     <div className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs shadow-sm">
       <p className="font-medium text-ink">{d.label}{!d.complete && <span className="text-warn"> · partial</span>}</p>
       <p className="text-ink-soft">{fmtMeasure(measure, d.value)} over {d.days} day{d.days === 1 ? '' : 's'}</p>
-      <p className="text-ink-soft">{fmtMeasure(measure, d.perDay)}/day</p>
+      <p className="text-ink-soft">{u(d.unitsPerDay)} units/day</p>
+      <p className="text-ink-soft">{rupees(d.gmvPerDay)} GMV/day</p>
       {d.changePct !== null && (
         <p className={growthTone(d.changePct)}>
           {signed(d.changePct)} vs previous, on {MEASURE_INLINE[measure]}/day
@@ -526,7 +528,8 @@ export default function ChannelSalesPage() {
       changePct: m === 'gmv' ? p.gmvChangePct : p.changePct,
       complete: p.complete,
       days: p.days,
-      perDay: measureValue(m, p.perDay, p.gmvPerDay),
+      unitsPerDay: p.perDay,
+      gmvPerDay: p.gmvPerDay,
     }))
   }, [data, g, m])
 
@@ -764,7 +767,7 @@ export default function ChannelSalesPage() {
 
           <Card className="mb-4 px-4 py-4">
             <h2 className="mb-3 text-sm font-bold text-ink">
-              {g === 'day' ? 'Daily' : g === 'week' ? 'Weekly' : 'Monthly'} {MEASURE_INLINE[m]}
+              {g === 'day' ? `Daily ${MEASURE_INLINE[m]}` : `Total ${MEASURE_INLINE[m]} sold per ${g}`}
             </h2>
             <div className="h-64 w-full">
              {g !== 'day' ? (
@@ -785,8 +788,9 @@ export default function ChannelSalesPage() {
                         fill={d.complete ? chart.series[0] : 'transparent'}
                         stroke={chart.series[0]} strokeWidth={d.complete ? 0 : 2} />
                     ))}
-                    <LabelList dataKey="changePct" position="top" fontSize={11}
-                      formatter={(v: any) => (v === null || v === undefined ? '' : signed(Number(v)))}
+                    {/* The period total is the headline; rates and change live in the tooltip. */}
+                    <LabelList dataKey="value" position="top" fontSize={11}
+                      formatter={(v: any) => (m === 'gmv' ? money(Number(v)) : u(Number(v)))}
                       fill={chart.ink} />
                   </Bar>
                 </BarChart>
@@ -826,7 +830,7 @@ export default function ChannelSalesPage() {
             <p className="mt-2 text-xs text-ink-faint">
               {g === 'day'
                 ? 'Every calendar day in the window is shown, including days with no sales.'
-                : `Change is measured on ${MEASURE_INLINE[m]} per day, so a part-week or part-month is not read as a fall. Hollow bars are partial periods.`}
+                : `Each bar shows the ${g}'s total ${MEASURE_INLINE[m]}; hover for daily rates and the change. Change is measured on ${MEASURE_INLINE[m]} per day, so a part-${g} is not read as a fall. Hollow bars are partial periods.`}
             </p>
           </Card>
 
