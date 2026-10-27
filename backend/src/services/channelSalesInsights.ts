@@ -1,7 +1,7 @@
 import crypto from 'crypto'
 import Anthropic from '@anthropic-ai/sdk'
 import ChannelSalesInsight from '../models/ChannelSalesInsight'
-import type { ChannelSalesAnalytics, SaleRowLite } from './channelSalesAnalytics'
+import type { ChannelSalesAnalytics, PeriodPoint, SaleRowLite } from './channelSalesAnalytics'
 
 // The AI narrative for the Channel Sales page.
 //
@@ -92,6 +92,45 @@ export interface InsightFacts {
   categories: CategoryFact[]
   packSizes: PackSizeFact[]
   cycles: CycleFacts
+  /**
+   * The periods behind every growth figure, worded in code so the note can quote them. A note once
+   * set "+12.2% month on month" beside "fallen 37.3% recently" with nothing saying the first was
+   * October-so-far vs September and the second the window's halves — both true, read as a
+   * contradiction (2026-10-27). null where the figure itself cannot exist.
+   */
+  comparing: {
+    /** product + category wowPctAllTime */
+    wowAllTime: string | null
+    /** product + category momPctAllTime */
+    momAllTime: string | null
+    /** growth.wowPct / growth.momPct (channel-wide) */
+    channelWeek: string | null
+    channelMonth: string | null
+    /** product + category trendPctInRange */
+    trendInRange: string | null
+    /** risers / fallers changePct */
+    risersFallers: string | null
+  }
+}
+
+// Spelled out rather than toLocaleDateString: ICU versions disagree ("Sep" vs "Sept").
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const shortDay = (iso: string) => {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00.000Z`)
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
+}
+// A period as a reader should see it: a partial month says which days it holds. "so far" only for
+// the month still running — a month clipped at the START of a window is not "so far" anything.
+function describePeriod(p: PeriodPoint, kind: 'week' | 'month', last: boolean): string {
+  const days = `${shortDay(p.from)} – ${shortDay(p.to)}`
+  if (kind === 'week') return days
+  if (p.complete) return p.label
+  return last ? `${p.label} so far (${days})` : `${p.label} (${days} only)`
+}
+function latestVsPrior(pts: PeriodPoint[], kind: 'week' | 'month', at?: PeriodPoint | null): string | null {
+  const i = at ? pts.indexOf(at) : pts.length - 1
+  if (i < 1) return null
+  return `${describePeriod(pts[i], kind, i === pts.length - 1)} vs ${describePeriod(pts[i - 1], kind, false)}, per day`
 }
 
 // Weekend/weekday and day-of-month indices. Both are computed against a like-for-like base:
@@ -214,6 +253,18 @@ export function buildInsightFacts(a: ChannelSalesAnalytics, rows: SaleRowLite[],
     packSizes: rollup(a, p => packSizeOf(p.productName))
       .map(([size, v]) => ({ size, units: v.units, unitsSharePct: round(v.units / (a.summary.units || 1) * 100) })),
     cycles: computeCycles(rows),
+    comparing: {
+      wowAllTime: latestVsPrior(a.periodsAllTime.weekly, 'week'),
+      momAllTime: latestVsPrior(a.periodsAllTime.monthly, 'month'),
+      channelWeek: w ? latestVsPrior(a.periods.weekly, 'week', w) : null,
+      channelMonth: mo ? latestVsPrior(a.periods.monthly, 'month', mo) : null,
+      trendInRange: a.weekLabels.length >= 2
+        ? `a straight line fitted through the weekly units-per-day figures from ${a.weekLabels[0]} to ${a.weekLabels[a.weekLabels.length - 1]}, start of the line to its end`
+        : null,
+      risersFallers: a.movers.split
+        ? `${shortDay(a.movers.split.recentFrom)} – ${shortDay(a.movers.split.recentTo)} vs ${shortDay(a.movers.split.priorFrom)} – ${shortDay(a.movers.split.priorTo)}, per day`
+        : null,
+    },
   }
 }
 
@@ -261,9 +312,19 @@ Hard rules:
   differing is normal and is driven by avgPriceRs, not by performance. A cheap 100g line MUST hold a
   larger share of units than of value — do not call that a problem in itself.
 - A product's wowPctAllTime / momPctAllTime compare the LATEST week/month against the one before,
-  across all history — they are NOT about the window in "window". trendPctInRange is the only
-  per-product growth figure that describes the selected window (its second half vs its first).
-  Never describe one as the other.
+  across all history — they are NOT about the window in "window". trendPctInRange is the change along
+  a straight line fitted through the window's weekly figures. A riser's or faller's changePct is the
+  window's second half against its first half. These are four DIFFERENT comparisons and can point in
+  different directions at once (a month can beat the last one while sliding inside itself). Never
+  describe one as another.
+- EVERY percentage change you quote MUST be followed, in brackets, by the periods it compares, taken
+  from "comparing": wowAllTime for any wowPctAllTime, momAllTime for any momPctAllTime, channelWeek /
+  channelMonth for growth.wowPct / growth.momPct, trendInRange for any trendPctInRange (shorten it to
+  e.g. "trend line, 28 Sep – 25 Oct"), risersFallers for a riser's or faller's changePct. Example:
+  "+12.2% (Oct 2026 so far vs Sep 2026)". A change quoted without its periods is wrong. Copy the
+  WORDS of the "comparing" value, never its field name: "(wowAllTime)" or "(risersFallers)" is wrong,
+  "(19 Oct – 25 Oct vs 12 Oct – 18 Oct)" is right. If two changes for the same product point opposite
+  ways, say in the same sentence why both hold.
 - NEVER assert a superlative — "the lowest price point", "the biggest category", "the fastest
   growing" — unless FACTS states that rank outright. Ranking a handful of numbers by eye is where
   this goes wrong: a note once called a Rs 144 category the lowest price point while a Rs 98 one sat
@@ -295,13 +356,13 @@ export function templateInsights(f: InsightFacts): string {
   const out: string[] = []
   out.push(`- ${f.totals.units.toLocaleString('en-IN')} units sold over ${f.window.days} days (${f.totals.unitsPerDay.toFixed(0)}/day), ₹${Math.round(f.totals.gmv).toLocaleString('en-IN')} GMV at retail.`)
   if (f.top[0]) out.push(`- ${f.top[0].name} leads with ${f.top[0].units.toLocaleString('en-IN')} units (${f.top[0].unitsSharePct}% of all units); the top 5 are ${f.top5UnitsSharePct}%.`)
-  if (f.growth.wowPct !== null) out.push(`- Week on week, units per day moved ${f.growth.wowPct > 0 ? 'up' : 'down'} ${Math.abs(f.growth.wowPct)}% (${f.growth.wowLabel}).`)
+  if (f.growth.wowPct !== null) out.push(`- Week on week, units per day moved ${f.growth.wowPct > 0 ? 'up' : 'down'} ${Math.abs(f.growth.wowPct)}% (${f.comparing.channelWeek ?? f.growth.wowLabel}).`)
   if (f.cycles.weekendIndex !== null) out.push(`- Weekends run at index ${f.cycles.weekendIndex} against an average day of 100, weekdays at ${f.cycles.weekdayIndex}.`)
   if (f.cycles.monthStart !== null && f.cycles.monthMid !== null) out.push(`- Days 1-3 of the month index ${f.cycles.monthStart} versus ${f.cycles.monthMid} for days 8-21.`)
   if (f.noSaleIn14Days[0]) out.push(`- ${f.noSaleIn14DaysTotal} product(s) have not sold in the last 14 days, the largest being ${f.noSaleIn14Days[0].name} (last sold ${f.noSaleIn14Days[0].lastSale}).`)
   for (const c of f.categories) {
     const move = c.trendPctInRange !== null
-      ? `trending ${c.trendPctInRange > 0 ? 'up' : 'down'} ${Math.abs(c.trendPctInRange)}% across the range`
+      ? `trending ${c.trendPctInRange > 0 ? 'up' : 'down'} ${Math.abs(c.trendPctInRange)}% across the range (trend line, ${f.window.from} to ${f.window.to})`
       : 'with too short a range to show a trend'
     out.push(`- ${c.category}: ${c.units.toLocaleString('en-IN')} units (${c.unitsSharePct}% of units, ${c.gmvSharePct}% of GMV) at Rs ${c.avgPriceRs} a unit, ${move}.`)
   }

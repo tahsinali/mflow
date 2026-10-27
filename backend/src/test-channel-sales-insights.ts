@@ -29,6 +29,18 @@ describe('channel sales insight facts', () => {
     expect(f.growth.momPct).toBeNull()
   })
 
+  it('names the periods behind every growth figure, so opposite-looking changes can be read', () => {
+    const rows: SaleRowLite[] = []
+    for (let d = 1; d <= 30; d++) rows.push(row(`2026-09-${String(d).padStart(2, '0')}`, 60))
+    for (let d = 1; d <= 25; d++) rows.push(row(`2026-10-${String(d).padStart(2, '0')}`, d <= 10 ? 100 : 50))
+    const win = rows.filter(r => r.saleDate >= new Date('2026-09-26T00:00:00.000Z'))
+    const f = buildInsightFacts(computeChannelSalesAnalytics(win, rows), win, '')!
+    expect(f.comparing.momAllTime).toBe('Oct 2026 so far (1 Oct – 25 Oct) vs Sep 2026, per day')
+    expect(f.comparing.risersFallers).toMatch(/^\d+ Oct – 25 Oct vs 26 Sep – \d+ Oct, per day$/)
+    expect(f.comparing.trendInRange).toMatch(/^a straight line fitted/)
+    expect(f.comparing.wowAllTime).toMatch(/ vs .*, per day$/)
+  })
+
   it('flags relisted products and products that stopped selling', () => {
     const rows = real()
     const f = buildInsightFacts(computeChannelSalesAnalytics(rows), rows, '')!
