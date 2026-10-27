@@ -42,8 +42,9 @@ export const SALES_RECEIPT_ROLES = ['plant_manager']
 const REASON_TEXT: Record<string, string> = {
   sender_not_allowed: 'it came from a sender that is not on the allowed list',
   no_csv_attachment: 'the email had no CSV attached',
-  forwarding_confirmation: 'it is Gmail\'s forwarding confirmation, not a report — the code is in the email body below',
+  forwarding_confirmation: 'it is a Gmail forwarding confirmation, not a report — the code is in the mflow-api service log',
   no_api_key: 'the server could not read the attachment (no email API key)',
+  unexpected_error: 'of an unexpected server error (details in the mflow-api log)',
 }
 function reasonText(reason: string): string {
   if (reason.startsWith('parse_failed:missing_columns:')) {
@@ -54,8 +55,11 @@ function reasonText(reason: string): string {
 }
 const day = (d: Date) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
+// Only our own words and the sender address go into the receipt. The subject is shown only for
+// allowed senders, and no email body is ever relayed: the From header is spoofable, and a receipt
+// sent from our domain must not carry an outsider's text to the plant managers.
 export function salesReceiptContent(
-  o: InboundSalesOutcome, evt: Pick<InboundEmailEvent, 'from' | 'subject'>, extra?: string,
+  o: InboundSalesOutcome, evt: Pick<InboundEmailEvent, 'from' | 'subject'>,
 ): { subject: string; html: string; text: string } {
   const channel = o.channel ?? 'channel'
   const loaded = o.status === 'committed'
@@ -69,20 +73,19 @@ export function salesReceiptContent(
         o.rowsSkipped ? `${o.rowsSkipped} rows could not be read and were left out.` : '',
       ]
     : [`Nothing was saved because ${reasonText(o.reason)}.`, o.status === 'error' ? 'The email service will retry it.' : '']
-  const meta = `From ${evt.from || '—'} · subject: ${evt.subject || '—'}`
+  const trusted = o.reason !== 'sender_not_allowed' && o.reason !== 'forwarding_confirmation'
+  const meta = `From ${extractEmail(evt.from) || '—'}${trusted ? ` · subject: ${evt.subject || '—'}` : ''}`
   const body = [...lines.filter(Boolean), meta]
-  const text = [...body, extra ?? ''].filter(Boolean).join('\n\n')
+  const text = body.join('\n\n')
   const html = `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:14px;color:#1b1b22">`
-    + body.map(l => `<p>${esc(l)}</p>`).join('')
-    + (extra ? `<pre style="white-space:pre-wrap;font-size:12px">${esc(extra)}</pre>` : '')
-    + `</div>`
+    + body.map(l => `<p>${esc(l)}</p>`).join('') + `</div>`
   return { subject, html, text }
 }
 
-async function sendSalesReceipt(orgId: string, o: InboundSalesOutcome, evt: InboundEmailEvent, extra?: string) {
+async function sendSalesReceipt(orgId: string, o: InboundSalesOutcome, evt: InboundEmailEvent) {
   try {
     const to = await resolveRoleRecipients(orgId, SALES_RECEIPT_ROLES)
-    const c = salesReceiptContent(o, evt, extra)
+    const c = salesReceiptContent(o, evt)
     await sendResendEmail(to, c.subject, c.html, c.text)
   } catch (err) {
     console.error('[inbound-sales] receipt email failed', err)   // never let the receipt fail the ingest
@@ -120,13 +123,12 @@ export async function resolveInboundSalesOrg(recipients: string[]) {
 export async function processInboundSales(evt: InboundEmailEvent): Promise<InboundSalesOutcome> {
   const org = await resolveInboundSalesOrg(evt.to ?? [])
   if (!org) return { status: 'ignored', reason: 'no_org_for_address' }
-  let extra: string | undefined
   try {
-    const outcome = await processForOrg(evt, org, body => { extra = body })
-    await sendSalesReceipt(org.orgId, outcome, evt, extra)
+    const outcome = await processForOrg(evt, org)
+    await sendSalesReceipt(org.orgId, outcome, evt)
     return outcome
   } catch (err) {
-    await sendSalesReceipt(org.orgId, { status: 'error', reason: (err as Error)?.message || 'unexpected_error', channel: org.channel }, evt)
+    await sendSalesReceipt(org.orgId, { status: 'error', reason: 'unexpected_error', channel: org.channel }, evt)
     throw err
   }
 }
@@ -134,7 +136,6 @@ export async function processInboundSales(evt: InboundEmailEvent): Promise<Inbou
 async function processForOrg(
   evt: InboundEmailEvent,
   org: NonNullable<Awaited<ReturnType<typeof resolveInboundSalesOrg>>>,
-  setExtra: (body: string) => void,
 ): Promise<InboundSalesOutcome> {
   const apiKey = process.env.RESEND_API_KEY
   if (!apiKey) return { status: 'error', reason: 'no_api_key', channel: org.channel }
@@ -144,7 +145,6 @@ async function processForOrg(
   // hunting for a mail that was silently dropped. Never ingested — always terminal.
   if (extractEmail(evt.from).toLowerCase() === FORWARDING_CONFIRMATION_SENDER) {
     const body = await fetchInboundEmailText(evt.emailId, apiKey).catch(() => '')
-    setExtra(body.slice(0, 2000))
     console.log(`[inbound-sales] Gmail forwarding confirmation for ${org.orgId} — subject: ${evt.subject ?? '—'}\n${body.slice(0, 2000)}`)
     return { status: 'skipped', reason: 'forwarding_confirmation', channel: org.channel }
   }

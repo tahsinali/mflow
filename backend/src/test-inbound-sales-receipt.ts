@@ -21,10 +21,17 @@ describe('channel-sales receipt email', () => {
     expect(c.text).toContain('chirag.jain@firstclub.co.in')
   })
 
-  it('explains a rejected sender and escapes the subject in HTML', () => {
+  it('never relays an unknown sender\'s subject — the From header is spoofable', () => {
     const c = salesReceiptContent({ status: 'rejected', reason: 'sender_not_allowed', channel: 'firstclub' },
-      { from: 'x@y.com', subject: '<b>hi</b>' })
+      { from: 'Evil <x@y.com>', subject: 'Click http://phish.example' })
     expect(c.text).toContain('not on the allowed list')
+    expect(c.text).toContain('x@y.com')
+    expect(c.text).not.toContain('phish')
+  })
+
+  it('escapes an allowed sender\'s subject in HTML', () => {
+    const c = salesReceiptContent({ status: 'skipped', reason: 'no_csv_attachment', channel: 'firstclub' },
+      { from: 'a@firstclub.co.in', subject: '<b>hi</b>' })
     expect(c.html).toContain('&lt;b&gt;hi&lt;/b&gt;')
   })
 })
