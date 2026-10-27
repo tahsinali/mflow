@@ -67,9 +67,11 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: React
 }
 
 // "+12% vs previous 7 days", or why there is no figure. Never 0% for "nothing to compare".
-function ChangeLine({ pct }: { pct: number | null }) {
-  if (pct === null) return <>no prior week to compare</>
-  return <><span className={growthTone(pct)}>{signed(pct)}</span> vs previous 7 days</>
+function ChangeLine({ pct, days }: { pct: number | null | undefined; days: number | null }) {
+  if (!days) return <>all time — nothing before to compare</>
+  if (pct === undefined) return <>comparing…</>
+  if (pct === null) return <>nothing sold in the previous {days} days</>
+  return <><span className={growthTone(pct)}>{signed(pct)}</span> vs previous {days} days</>
 }
 
 // Tooltip for a week/month bar. The bar's label already carries the period total, so the tooltip
@@ -478,16 +480,23 @@ export default function ChannelSalesPage() {
   const dp = productR.data?.window ? productR.data : null
   const dc = categoryR.data?.window ? categoryR.data : null
 
-  // Tiles: always the last 7 days we hold, all cities, against the 7 days before.
-  const covTo = coverage?.to
-  const tileScopes = useMemo(() => {
-    if (!covTo) return null
-    const end = new Date(`${covTo}T12:00:00Z`).getTime()
-    const day = (n: number) => iso(new Date(end - n * 86400000))
-    return { now: { from: day(6), to: day(0) }, before: { from: day(13), to: day(7) } }
-  }, [covTo])
-  const tileNow = useAnalytics(tileScopes?.now ?? null, version).data
-  const tileBefore = useAnalytics(tileScopes?.before ?? null, version).data
+  // Tiles: their own range + city (default last 7 days), each figure against the period of the SAME
+  // length just before it. "All time" has no before, so its change lines say so instead of a %.
+  const tileScope = useSectionScope('tiles', coverage, '7')
+  const tileDays = useMemo(() => {
+    const sc = tileScope.scope
+    if (!sc?.from || !sc.to) return null
+    return Math.round((new Date(`${sc.to}T12:00:00Z`).getTime() - new Date(`${sc.from}T12:00:00Z`).getTime()) / 86400000) + 1
+  }, [tileScope.scope])
+  const tileBeforeScope = useMemo((): Scope | null => {
+    const sc = tileScope.scope
+    if (!sc?.from || !tileDays) return null
+    const start = new Date(`${sc.from}T12:00:00Z`).getTime()
+    return { from: iso(new Date(start - tileDays * 86400000)), to: iso(new Date(start - 86400000)), city: sc.city }
+  }, [tileScope.scope, tileDays])
+  const tileR = useAnalytics(tileScope.scope, version)
+  const tileNow = tileR.data?.window ? tileR.data : null
+  const tileBefore = useAnalytics(tileBeforeScope, version).data
 
   // Units/GMV is chosen PER SECTION, beside the thing it changes — a single toggle at the top of the
   // page read as if it governed the whole page, which it never did (2026-10-27). The chart keeps the
@@ -685,7 +694,7 @@ export default function ChannelSalesPage() {
     return [...names].map(category => {
       const now = tileNow.categories.find(c => c.category === category)
       const gmv = now?.gmv ?? 0
-      return { category, gmv, units: now?.units ?? 0, change: tileBefore ? changePct(gmv, before.get(category) ?? 0) : null }
+      return { category, gmv, units: now?.units ?? 0, change: tileBefore ? changePct(gmv, before.get(category) ?? 0) : undefined }
     }).sort((a, b) => b.gmv - a.gmv)
   }, [tileNow, tileBefore])
   // Top-5 share by GMV ranks on GMV — the top five by GMV are not the top five by units.
@@ -779,33 +788,98 @@ export default function ChannelSalesPage() {
 
       {coverage && hasData && (
         <>
-          {/* Tiles have no filter: always the last 7 days we hold, all cities, vs the 7 before. */}
-          <p className="mb-2 text-xs text-ink-faint">
-            Last 7 days{tileNow?.window && <> · {fmtDay(tileNow.window.from)} – {fmtDay(tileNow.window.to)} · all cities</>}
-            {tileBefore?.window && <> · change vs {fmtDay(tileBefore.window.from)} – {fmtDay(tileBefore.window.to)}</>}
-          </p>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-ink-faint">
+              {scopeText(tileNow, tileScope.city)}
+              {tileBeforeScope && <> · change vs {fmtDay(tileBeforeScope.from!)} – {fmtDay(tileBeforeScope.to!)}</>}
+            </p>
+            <ScopeBar s={tileScope} cities={allCities} />
+          </div>
+          {!tileNow && <Card className="mb-4"><SectionState r={tileR} /></Card>}
+          {tileNow && (<>
           <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-3">
-            <Tile label="Units sold" value={tileNow ? u(tileNow.summary.units) : '…'}
-              sub={<ChangeLine pct={tileNow && tileBefore ? changePct(tileNow.summary.units, tileBefore.summary.units) : null} />} />
-            <Tile label="GMV (retail)" value={tileNow ? money(tileNow.summary.gmv) : '…'}
-              sub={<ChangeLine pct={tileNow && tileBefore ? changePct(tileNow.summary.gmv, tileBefore.summary.gmv) : null} />} />
-            <Tile label="Top 5 share · GMV" value={tileNow ? pct1(top5GmvShare) : '…'}
-              sub={tileNow ? `${pct1(tileNow.summary.top5UnitsShare)} of units` : undefined} />
+            <Tile label="Units sold" value={u(tileNow.summary.units)}
+              sub={<ChangeLine days={tileDays} pct={tileBefore ? changePct(tileNow.summary.units, tileBefore.summary.units) : undefined} />} />
+            <Tile label="GMV (retail)" value={money(tileNow.summary.gmv)}
+              sub={<ChangeLine days={tileDays} pct={tileBefore ? changePct(tileNow.summary.gmv, tileBefore.summary.gmv) : undefined} />} />
+            <Tile label="Top 5 share · GMV" value={pct1(top5GmvShare)}
+              sub={`${pct1(tileNow.summary.top5UnitsShare)} of units`} />
           </div>
           {categoryTiles.length > 0 && (
             <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
               {categoryTiles.map(c => (
                 <Tile key={c.category} label={c.category} value={money(c.gmv)}
-                  sub={<><ChangeLine pct={c.change} /><br />{u(c.units)} units</>} />
+                  sub={<><ChangeLine days={tileDays} pct={c.change} /><br />{u(c.units)} units</>} />
               ))}
             </div>
           )}
+          </>)}
 
-          <InsightCard
-            data={insights} busy={insightBusy} onRun={() => void runInsights()}
-            scopeBar={<ScopeBar s={insightScope} cities={allCities} />}
-            pdf={{ busy: pdfBusy, failed: pdfErr, onClick: () => { setPdfErr(false); void onPdf() } }}
-          />
+          <Card className="mb-4 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+              <div>
+                <h2 className="text-sm font-bold text-ink">Categories</h2>
+                <p className="text-xs text-ink-faint">
+                  {scopeText(dc, categoryScope.city)}{dc && <> · {dc.categories.length} groups, by listing name</>} · WoW/MoM are all-time, the rest cover these dates
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <ScopeBar s={categoryScope} cities={allCities} />
+                <MeasureToggle value={mc} onChange={setMeasureC} />
+              </div>
+            </div>
+            {!dc ? <SectionState r={categoryR} /> : (<>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
+                  <tr>
+                    <th className="px-4 py-2 text-left font-bold">Category</th>
+                    {/* Follows this table's own Units/GMV toggle. */}
+                    <th className="px-3 py-2 text-right font-bold">{MEASURES[mc]}</th>
+                    <th className="px-3 py-2 text-right font-bold">{MEASURES[mc]} share</th>
+                    <th className="px-3 py-2 text-right font-bold">Avg price</th>
+                    <th className="px-3 py-2 text-right font-bold">Per day</th>
+                    <th className="px-3 py-2 text-right font-bold">WoW</th>
+                    <th className="px-3 py-2 text-right font-bold">MoM</th>
+                    <th className="px-3 py-2 text-right font-bold">Trend</th>
+                    <th className="px-3 py-2 text-left font-bold">Weekly</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {categories.map(c => (
+                    <tr key={c.category} className="border-b border-line-soft last:border-0">
+                      <td className="px-4 py-2">
+                        <span className="text-ink">{c.category}</span>
+                        <span className="ml-1.5 text-xs text-ink-faint">{c.products}</span>
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink">
+                        {mc === 'gmv' ? rupees(c.gmv) : u(c.units)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                        {pct1(mc === 'gmv' ? c.gmvShare : c.unitsShare)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(c.avgPrice)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
+                        {mc === 'gmv' ? rupees(c.gmvPerDay) : c.unitsPerDay.toFixed(1)}
+                      </td>
+                      <GrowthCell pct={mc === 'gmv' ? c.gmvWowPct : c.wowPct} status={c.wowStatus}
+                        lastSale="" period="week" measure={mc} />
+                      <GrowthCell pct={mc === 'gmv' ? c.gmvMomPct : c.momPct} status={c.momStatus}
+                        lastSale="" period="month" measure={mc} />
+                      <CategoryTrendCell c={c} measure={mc} />
+                      <Sparkline values={mc === 'gmv' ? c.weeklyGmvPerDay : c.weeklyPerDay} labels={dc.weekLabels} />
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="px-4 py-2 text-[11px] text-ink-faint">
+              Categories are keyword rules on the channel's listing name — FirstClub sends no product
+              master. An unmatched listing reports as "Other" rather than being forced into a group.
+            </p>
+            </>)}
+          </Card>
+
 
           <Card className="mb-4 px-4 py-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -1047,70 +1121,19 @@ export default function ChannelSalesPage() {
             )}
           </Card>
 
-          <Card className="mb-4 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-              <div>
-                <h2 className="text-sm font-bold text-ink">Categories</h2>
-                <p className="text-xs text-ink-faint">
-                  {scopeText(dc, categoryScope.city)}{dc && <> · {dc.categories.length} groups, by listing name</>} · WoW/MoM are all-time, the rest cover these dates
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <ScopeBar s={categoryScope} cities={allCities} />
-                <MeasureToggle value={mc} onChange={setMeasureC} />
-              </div>
-            </div>
-            {!dc ? <SectionState r={categoryR} /> : (<>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
-                  <tr>
-                    <th className="px-4 py-2 text-left font-bold">Category</th>
-                    {/* Follows this table's own Units/GMV toggle. */}
-                    <th className="px-3 py-2 text-right font-bold">{MEASURES[mc]}</th>
-                    <th className="px-3 py-2 text-right font-bold">{MEASURES[mc]} share</th>
-                    <th className="px-3 py-2 text-right font-bold">Avg price</th>
-                    <th className="px-3 py-2 text-right font-bold">Per day</th>
-                    <th className="px-3 py-2 text-right font-bold">WoW</th>
-                    <th className="px-3 py-2 text-right font-bold">MoM</th>
-                    <th className="px-3 py-2 text-right font-bold">Trend</th>
-                    <th className="px-3 py-2 text-left font-bold">Weekly</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {categories.map(c => (
-                    <tr key={c.category} className="border-b border-line-soft last:border-0">
-                      <td className="px-4 py-2">
-                        <span className="text-ink">{c.category}</span>
-                        <span className="ml-1.5 text-xs text-ink-faint">{c.products}</span>
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink">
-                        {mc === 'gmv' ? rupees(c.gmv) : u(c.units)}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                        {pct1(mc === 'gmv' ? c.gmvShare : c.unitsShare)}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(c.avgPrice)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
-                        {mc === 'gmv' ? rupees(c.gmvPerDay) : c.unitsPerDay.toFixed(1)}
-                      </td>
-                      <GrowthCell pct={mc === 'gmv' ? c.gmvWowPct : c.wowPct} status={c.wowStatus}
-                        lastSale="" period="week" measure={mc} />
-                      <GrowthCell pct={mc === 'gmv' ? c.gmvMomPct : c.momPct} status={c.momStatus}
-                        lastSale="" period="month" measure={mc} />
-                      <CategoryTrendCell c={c} measure={mc} />
-                      <Sparkline values={mc === 'gmv' ? c.weeklyGmvPerDay : c.weeklyPerDay} labels={dc.weekLabels} />
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="px-4 py-2 text-[11px] text-ink-faint">
-              Categories are keyword rules on the channel's listing name — FirstClub sends no product
-              master. An unmatched listing reports as "Other" rather than being forced into a group.
-            </p>
-            </>)}
-          </Card>
+          {/* The AI note reads the numbers above; a labelled rule sets it apart from the data. */}
+          <div className="my-8 flex items-center gap-3" role="separator" aria-label="AI summary">
+            <div className="h-px flex-1 bg-gradient-to-r from-transparent via-line to-line" />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-ink-faint">
+              <Sparkles size={12} className="text-accent" />AI summary
+            </span>
+            <div className="h-px flex-1 bg-gradient-to-l from-transparent via-line to-line" />
+          </div>
+          <InsightCard
+            data={insights} busy={insightBusy} onRun={() => void runInsights()}
+            scopeBar={<ScopeBar s={insightScope} cities={allCities} />}
+            pdf={{ busy: pdfBusy, failed: pdfErr, onClick: () => { setPdfErr(false); void onPdf() } }}
+          />
 
           {openProduct && (
             <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-4" onClick={() => setOpenProduct(null)}>
