@@ -677,6 +677,17 @@ export default function ChannelSalesPage() {
   }
 
   const hasData = !!coverage?.rows
+  // One tile per category that sold in either week, biggest GMV first; change is on GMV.
+  const categoryTiles = useMemo(() => {
+    if (!tileNow) return []
+    const before = new Map((tileBefore?.categories ?? []).map(c => [c.category, c.gmv]))
+    const names = new Set([...tileNow.categories.map(c => c.category), ...before.keys()])
+    return [...names].map(category => {
+      const now = tileNow.categories.find(c => c.category === category)
+      const gmv = now?.gmv ?? 0
+      return { category, gmv, units: now?.units ?? 0, change: tileBefore ? changePct(gmv, before.get(category) ?? 0) : null }
+    }).sort((a, b) => b.gmv - a.gmv)
+  }, [tileNow, tileBefore])
   // Top-5 share by GMV ranks on GMV — the top five by GMV are not the top five by units.
   const top5GmvShare = useMemo(() => {
     if (!tileNow?.summary.gmv) return 0
@@ -773,16 +784,22 @@ export default function ChannelSalesPage() {
             Last 7 days{tileNow?.window && <> · {fmtDay(tileNow.window.from)} – {fmtDay(tileNow.window.to)} · all cities</>}
             {tileBefore?.window && <> · change vs {fmtDay(tileBefore.window.from)} – {fmtDay(tileBefore.window.to)}</>}
           </p>
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-3">
             <Tile label="Units sold" value={tileNow ? u(tileNow.summary.units) : '…'}
               sub={<ChangeLine pct={tileNow && tileBefore ? changePct(tileNow.summary.units, tileBefore.summary.units) : null} />} />
             <Tile label="GMV (retail)" value={tileNow ? money(tileNow.summary.gmv) : '…'}
               sub={<ChangeLine pct={tileNow && tileBefore ? changePct(tileNow.summary.gmv, tileBefore.summary.gmv) : null} />} />
-            <Tile label="Products sold" value={tileNow ? String(tileNow.summary.products) : '…'}
-              sub={tileNow ? `${tileNow.summary.channelSkus} listings` : undefined} />
             <Tile label="Top 5 share · GMV" value={tileNow ? pct1(top5GmvShare) : '…'}
               sub={tileNow ? `${pct1(tileNow.summary.top5UnitsShare)} of units` : undefined} />
           </div>
+          {categoryTiles.length > 0 && (
+            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              {categoryTiles.map(c => (
+                <Tile key={c.category} label={c.category} value={money(c.gmv)}
+                  sub={<><ChangeLine pct={c.change} /><br />{u(c.units)} units</>} />
+              ))}
+            </div>
+          )}
 
           <InsightCard
             data={insights} busy={insightBusy} onRun={() => void runInsights()}
