@@ -133,7 +133,7 @@ function GrowthCell({ pct, status, lastSale, period, measure }: {
   if (status === 'change' && pct !== null) {
     return (
       <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`}
-          title={`Latest ${period} vs the one before, on ${MEASURE_INLINE[measure]}/day — across all data, not the selected range`}>
+          title={`Latest ${period} vs the one before, on ${MEASURE_INLINE[measure]}/day — across all data`}>
         {signed(pct)}
       </td>
     )
@@ -160,7 +160,7 @@ function TrendCell({ p, measure }: { p: ProductStat; measure: Measure }) {
     return (
       <td className="px-3 py-2 text-right text-ink-faint"
           title={weeks < 2
-            ? 'The range covers less than two weeks — nothing to fit a line through'
+            ? 'Less than two weeks of sales — nothing to fit a line through'
             : 'The fitted line starts at zero — nothing to grow from'}>
         —
       </td>
@@ -179,7 +179,7 @@ function TrendCell({ p, measure }: { p: ProductStat; measure: Measure }) {
 function CategoryTrendCell({ c, measure }: { c: CategoryStat; measure: Measure }) {
   const pct = measure === 'gmv' ? c.gmvRangeTrendPct : c.rangeTrendPct
   if (pct === null) {
-    return <td className="px-3 py-2 text-right text-ink-faint" title="The range covers less than two weeks">—</td>
+    return <td className="px-3 py-2 text-right text-ink-faint" title="Less than two weeks of sales">—</td>
   }
   return (
     <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`}
@@ -384,26 +384,31 @@ interface SectionScope {
   from: string; setFrom: (v: string) => void
   to: string; setTo: (v: string) => void
   city: string; setCity: (v: string) => void
+  /** false = all time, city only — no date picker. */
+  withDates: boolean
   /** null until the dates can be worked out (a "last N days" preset waits for coverage). */
   scope: Scope | null
 }
 // A preset derives its dates from the newest day we HOLD, not from today — reports arrive weekly,
 // so "last 30 days" anchored on today would always include a week of nothing.
-function useSectionScope(key: string, coverage: Coverage | null, defaultPreset: string): SectionScope {
+// Only the tiles, Gaining/Slowing and the AI note pick dates (2026-10-27): the tables and charts are
+// read all-time, since WoW, MoM and the trend line already say what moved recently.
+function useSectionScope(key: string, coverage: Coverage | null, defaultPreset: string, withDates = true): SectionScope {
   const [preset, setPreset] = useStickyState(`channelSales.${key}.preset`, defaultPreset)
   const [from, setFrom] = useStickyState(`channelSales.${key}.from`, '')
   const [to, setTo] = useStickyState(`channelSales.${key}.to`, '')
   const [city, setCity] = useStickyState(`channelSales.${key}.city`, 'ALL')
   const scope = useMemo((): Scope | null => {
     const c = city === 'ALL' ? undefined : city
+    if (!withDates) return { city: c }
     if (preset === 'custom') return { from: from || undefined, to: to || undefined, city: c }
     const days = Number(preset)
     if (!days) return { city: c }                     // all time
     if (!coverage) return null
     const r = presetRange(days, coverage)
     return r ? { from: r.from, to: r.to, city: c } : null
-  }, [preset, from, to, city, coverage])
-  return { preset, setPreset, from, setFrom, to, setTo, city, setCity, scope }
+  }, [preset, from, to, city, coverage, withDates])
+  return { preset, setPreset, from, setFrom, to, setTo, city, setCity, withDates, scope }
 }
 
 // The section's own date + city picker. Sits in the section header.
@@ -416,13 +421,15 @@ function ScopeBar({ s, cities }: { s: SectionScope; cities: string[] }) {
           value={s.city} onChange={v => s.setCity(v)}
         />
       )}
+      {s.withDates && (
       <select
         value={s.preset} onChange={e => s.setPreset(e.target.value)}
         className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
       >
         {RANGE_PRESETS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
       </select>
-      {s.preset === 'custom' && (
+      )}
+      {s.withDates && s.preset === 'custom' && (
         <>
           <input
             type="date" value={s.from} max={s.to || undefined} onChange={e => s.setFrom(e.target.value)}
@@ -454,6 +461,9 @@ function SectionState({ r }: { r: { data: Analytics | null; failed: boolean } })
 
 const changePct = (now: number, before: number) => (before > 0 ? ((now - before) / before) * 100 : null)
 
+// "Jun" — the month the all-time trend line starts from, for the Trend column's label.
+const trendSince = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' })
+
 // Compact bar labels for the small category charts: "₹1.2L", "₹45k", "1.2k", "850".
 const compact = (m: Measure, v: number) => {
   if (m === 'gmv') return v >= 1e5 ? `₹${(v / 1e5).toFixed(1)}L` : v >= 1000 ? `₹${Math.round(v / 1000)}k` : `₹${Math.round(v)}`
@@ -467,7 +477,7 @@ const MAX_LABELLED_BARS = 10
 // hollow when partial, rates and change in the tooltip. Heights compare WITHIN a chart, never across.
 function CategoryTrends({ coverage, version, cities }: { coverage: Coverage | null; version: number; cities: string[] }) {
   const chart = useChartTheme()
-  const sc = useSectionScope('categoryTrends', coverage, '90')
+  const sc = useSectionScope('categoryTrends', coverage, 'all', false)
   const r = useAnalytics(sc.scope, version)
   const d = r.data?.window ? r.data : null
   const [measure, setMeasure] = useStickyState('channelSales.categoryTrends.measure', 'gmv')
@@ -480,7 +490,7 @@ function CategoryTrends({ coverage, version, cities }: { coverage: Coverage | nu
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-bold text-ink">Category trends — total {MEASURE_INLINE[m]} per {g}</h2>
-          <p className="text-xs text-ink-faint">{scopeText(d, sc.city)} · each chart has its own scale</p>
+          <p className="text-xs text-ink-faint">{scopeText(d, sc.city)} · all time · each chart has its own scale</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ScopeBar s={sc} cities={cities} />
@@ -511,7 +521,7 @@ function CategoryTrends({ coverage, version, cities }: { coverage: Coverage | nu
                   <p className="shrink-0 text-[11px] text-ink-soft">
                     {m === 'gmv' ? money(c.gmv) : `${u(c.units)} units`}
                     {trend !== null && (
-                      <span className={`ml-1.5 font-bold ${growthTone(trend)}`} title="Trend line across these dates, on per-day sales">
+                      <span className={`ml-1.5 font-bold ${growthTone(trend)}`} title="Trend line across all weeks held, on per-day sales">
                         {signed(trend)}
                       </span>
                     )}
@@ -549,7 +559,7 @@ function CategoryTrends({ coverage, version, cities }: { coverage: Coverage | nu
       )}
       <p className="mt-2 text-xs text-ink-faint">
         Bars are each {g}'s total; hover for daily rates and the change. The % beside each total is the
-        trend line across these dates. Hollow bars are partial {g}s.
+        trend line {d?.window ? `since ${trendSince(d.window.from)}` : 'across all weeks'}, on per-day sales. Hollow bars are partial {g}s.
         {g === 'week' && ' Totals print on the bars up to 10 weeks — over that, hover.'}
       </p>
     </Card>
@@ -568,11 +578,11 @@ export default function ChannelSalesPage() {
   useEffect(() => { void loadCoverage() }, [loadCoverage])
   const allCities = coverage?.cities ?? []
 
-  const chartScope = useSectionScope('chart', coverage, 'all')
+  const chartScope = useSectionScope('chart', coverage, 'all', false)
   const insightScope = useSectionScope('insights', coverage, '30')
   const moverScope = useSectionScope('movers', coverage, '30')
-  const productScope = useSectionScope('products', coverage, '30')
-  const categoryScope = useSectionScope('categories', coverage, '30')
+  const productScope = useSectionScope('products', coverage, 'all', false)
+  const categoryScope = useSectionScope('categories', coverage, 'all', false)
   const chartR = useAnalytics(chartScope.scope, version)
   const moverR = useAnalytics(moverScope.scope, version)
   const productR = useAnalytics(productScope.scope, version)
@@ -775,8 +785,8 @@ export default function ChannelSalesPage() {
       { header: 'MoM % (units/day)', value: r => (r.momPct ?? '') },
       { header: 'MoM % (GMV/day)', value: r => (r.gmvMomPct ?? '') },
       { header: 'MoM status', value: r => r.momStatus },
-      { header: 'Trend % in range (units/day)', value: r => (r.rangeTrendPct ?? '') },
-      { header: 'Trend % in range (GMV/day)', value: r => (r.gmvRangeTrendPct ?? '') },
+      { header: 'Trend % all time (units/day)', value: r => (r.rangeTrendPct ?? '') },
+      { header: 'Trend % all time (GMV/day)', value: r => (r.gmvRangeTrendPct ?? '') },
       { header: 'Units share', value: r => r.unitsShare },
       { header: 'GMV share', value: r => r.gmvShare },
       { header: 'Active days', value: r => r.activeDays },
@@ -922,7 +932,7 @@ export default function ChannelSalesPage() {
               <div>
                 <h2 className="text-sm font-bold text-ink">Categories</h2>
                 <p className="text-xs text-ink-faint">
-                  {scopeText(dc, categoryScope.city)}{dc && <> · {dc.categories.length} groups, by listing name</>} · WoW/MoM are all-time, the rest cover these dates
+                  {scopeText(dc, categoryScope.city)}{dc && <> · {dc.categories.length} groups, by listing name</>} · all time
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -943,7 +953,10 @@ export default function ChannelSalesPage() {
                     <th className="px-3 py-2 text-right font-bold">Per day</th>
                     <th className="px-3 py-2 text-right font-bold">WoW</th>
                     <th className="px-3 py-2 text-right font-bold">MoM</th>
-                    <th className="px-3 py-2 text-right font-bold">Trend</th>
+                    <th className="px-3 py-2 text-right font-bold"
+                      title="Straight line fitted through every week's per-day sales; % from its start to its end">
+                      {dc?.window ? `Trend since ${trendSince(dc.window.from)}` : 'Trend line'}
+                    </th>
                     <th className="px-3 py-2 text-left font-bold">Weekly</th>
                   </tr>
                 </thead>
@@ -1122,7 +1135,7 @@ export default function ChannelSalesPage() {
               <div>
                 <h2 className="text-sm font-bold text-ink">Products</h2>
                 <p className="text-xs text-ink-faint">
-                  {scopeText(dp, productScope.city)}{dp && <> · {products.length} grouped by name</>} · WoW/MoM are all-time, the rest cover these dates
+                  {scopeText(dp, productScope.city)}{dp && <> · {products.length} grouped by name</>} · all time
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1145,7 +1158,7 @@ export default function ChannelSalesPage() {
                     <SortHeader id="share" label={`${MEASURES[mp]} share`} sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="wow" label="WoW" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="mom" label="MoM" sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="trend" label="Trend" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="trend" label={dp?.window ? `Trend since ${trendSince(dp.window.from)}` : 'Trend line'} sort={sort} dir={dir} onSort={onSort} />
                     {/* Not sortable: a sparkline has no single value to sort by — the Trend column
                         beside it is that value. */}
                     <th className="px-3 py-2 text-left font-bold">Weekly</th>
