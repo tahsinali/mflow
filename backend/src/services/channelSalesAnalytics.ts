@@ -148,6 +148,9 @@ export interface CategoryStat {
   gmvMomPct: number | null
   gmvRangeTrendPct: number | null
   weeklyGmvPerDay: number[]
+  /** This category's own week and month totals across the window, for the category trend charts.
+   *  Same calendar buckets as the page's main chart, so a category bar lines up with the channel's. */
+  periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
 }
 
 export interface ChannelSalesAnalytics {
@@ -523,6 +526,7 @@ export function computeChannelSalesAnalytics(
       gmvMomPct: gmvMom.pct,
       gmvRangeTrendPct: trendPct(gmvSeries),
       weeklyGmvPerDay: gmvSeries,
+      periods: { weekly: bucketPeriods(a.rows, from, to, 'week'), monthly: bucketPeriods(a.rows, from, to, 'month') },
     }
   }).sort((x, y) => {
     const ix = CATEGORY_ORDER.indexOf(x.category), iy = CATEGORY_ORDER.indexOf(y.category)

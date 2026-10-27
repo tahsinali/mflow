@@ -454,6 +454,108 @@ function SectionState({ r }: { r: { data: Analytics | null; failed: boolean } })
 
 const changePct = (now: number, before: number) => (before > 0 ? ((now - before) / before) * 100 : null)
 
+// Compact bar labels for the small category charts: "₹1.2L", "₹45k", "1.2k", "850".
+const compact = (m: Measure, v: number) => {
+  if (m === 'gmv') return v >= 1e5 ? `₹${(v / 1e5).toFixed(1)}L` : v >= 1000 ? `₹${Math.round(v / 1000)}k` : `₹${Math.round(v)}`
+  return v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(Math.round(v))
+}
+// Above this many bars a total on every bar collides in a small chart; the tooltip still has it.
+const MAX_LABELLED_BARS = 10
+
+// Growth by category: one small bar chart per category, each on ITS OWN scale, so a 2%-of-sales
+// category's rise or fall is as visible as wheat flour's. Same bars as the main chart — period totals,
+// hollow when partial, rates and change in the tooltip. Heights compare WITHIN a chart, never across.
+function CategoryTrends({ coverage, version, cities }: { coverage: Coverage | null; version: number; cities: string[] }) {
+  const chart = useChartTheme()
+  const sc = useSectionScope('categoryTrends', coverage, '90')
+  const r = useAnalytics(sc.scope, version)
+  const d = r.data?.window ? r.data : null
+  const [measure, setMeasure] = useStickyState('channelSales.categoryTrends.measure', 'gmv')
+  const m = (measure === 'units' ? 'units' : 'gmv') as Measure
+  const [grain, setGrain] = useStickyState('channelSales.categoryTrends.grain', 'week')
+  const g = (grain === 'month' ? 'month' : 'week') as 'week' | 'month'
+  const cats = d?.categories ?? []
+  return (
+    <Card className="mb-4 px-4 py-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-bold text-ink">Category trends — total {MEASURE_INLINE[m]} per {g}</h2>
+          <p className="text-xs text-ink-faint">{scopeText(d, sc.city)} · each chart has its own scale</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <ScopeBar s={sc} cities={cities} />
+          <MeasureToggle value={m} onChange={setMeasure} />
+          <SegmentedControl
+            options={[{ value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }]}
+            value={g} onChange={v => setGrain(v)}
+          />
+        </div>
+      </div>
+      {!d ? <SectionState r={r} /> : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {cats.map(c => {
+            const pts = (g === 'week' ? c.periods.weekly : c.periods.monthly).map(p => ({
+              label: p.label,
+              value: measureValue(m, p.units, p.gmv),
+              changePct: m === 'gmv' ? p.gmvChangePct : p.changePct,
+              complete: p.complete,
+              days: p.days,
+              unitsPerDay: p.perDay,
+              gmvPerDay: p.gmvPerDay,
+            }))
+            const trend = m === 'gmv' ? c.gmvRangeTrendPct : c.rangeTrendPct
+            return (
+              <div key={c.category} className="min-w-0 rounded-xl border border-line px-3 py-2.5">
+                <div className="mb-1 flex items-baseline justify-between gap-2">
+                  <p className="min-w-0 truncate text-xs font-bold text-ink">{c.category}</p>
+                  <p className="shrink-0 text-[11px] text-ink-soft">
+                    {m === 'gmv' ? money(c.gmv) : `${u(c.units)} units`}
+                    {trend !== null && (
+                      <span className={`ml-1.5 font-bold ${growthTone(trend)}`} title="Trend line across these dates, on per-day sales">
+                        {signed(trend)}
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div className="h-36 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={pts} margin={{ top: 16, right: 2, left: 2, bottom: 0 }}>
+                      <XAxis dataKey="label" hide />
+                      <YAxis hide domain={[0, 'auto']} />
+                      <Tooltip cursor={{ fill: chart.grid }} content={<PeriodTooltip measure={m} />} />
+                      <Bar dataKey="value" radius={[3, 3, 0, 0]} maxBarSize={36}>
+                        {pts.map((p, i) => (
+                          <Cell key={i}
+                            fill={p.complete ? chart.series[0] : 'transparent'}
+                            stroke={chart.series[0]} strokeWidth={p.complete ? 0 : 1.5} />
+                        ))}
+                        {pts.length <= MAX_LABELLED_BARS && (
+                          <LabelList dataKey="value" position="top" fontSize={9} fill={chart.ink}
+                            formatter={(v: unknown) => compact(m, Number(v))} />
+                        )}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                {pts.length > 0 && (
+                  <p className="mt-1 flex justify-between text-[10px] text-ink-faint">
+                    <span>{pts[0].label}</span><span>{pts[pts.length - 1].label}</span>
+                  </p>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      <p className="mt-2 text-xs text-ink-faint">
+        Bars are each {g}'s total; hover for daily rates and the change. The % beside each total is the
+        trend line across these dates. Hollow bars are partial {g}s.
+        {g === 'week' && ' Totals print on the bars up to 10 weeks — over that, hover.'}
+      </p>
+    </Card>
+  )
+}
+
 export default function ChannelSalesPage() {
   const chart = useChartTheme()
   const [coverage, setCoverage] = useState<Coverage | null>(null)
@@ -964,6 +1066,8 @@ export default function ChannelSalesPage() {
             </p>
             </>)}
           </Card>
+
+          <CategoryTrends coverage={coverage} version={version} cities={allCities} />
 
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div>

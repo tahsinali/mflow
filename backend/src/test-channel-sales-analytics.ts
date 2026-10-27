@@ -40,6 +40,17 @@ describe('channel sales analytics', () => {
     expect(a.products.filter(p => p.productName.includes('Haldi'))).toHaveLength(1)
   })
 
+  it('each category carries its own week and month totals, reconciling to the category', () => {
+    const a = computeChannelSalesAnalytics(real())
+    expect(a.categories.length).toBeGreaterThan(1)
+    for (const c of a.categories) {
+      expect(c.periods.weekly.reduce((t, p) => t + p.units, 0)).toBe(c.units)
+      expect(c.periods.monthly.reduce((t, p) => t + p.units, 0)).toBe(c.units)
+      // Same calendar buckets as the channel's own chart, so bars line up.
+      expect(c.periods.weekly.map(p => p.key)).toEqual(a.periods.weekly.map(p => p.key))
+    }
+  })
+
   it('city split reconciles to the total', () => {
     const a = computeChannelSalesAnalytics(real())
     expect(a.cities.map(c => c.city)).toEqual(['BLR', 'HYD'])

@@ -62,6 +62,8 @@ export interface CategoryStat {
   gmvMomPct: number | null
   gmvRangeTrendPct: number | null
   weeklyGmvPerDay: number[]
+  /** This category's own week/month totals across the window — same buckets as the main chart. */
+  periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
 }
 export interface Mover {
   productName: string
