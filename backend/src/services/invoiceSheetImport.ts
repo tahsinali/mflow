@@ -9,7 +9,7 @@ import GrnDocument from '../models/GrnDocument'
 import PoDraft from '../models/PoDraft'
 import AccountEntry from '../models/AccountEntry'
 import Organization from '../models/Organization'
-import { looseInvoiceKey } from './grnParse'
+import { looseInvoiceKey, normInvoiceNo, invoiceSuffix, importJoinKey } from './grnParse'
 import { poNumbersMatch } from './grnMatch'
 import { resolveTermsDays, dueFrom } from './accountEntries'
 
@@ -120,13 +120,14 @@ export function paymentOf(r: Pick<SheetRow, 'total' | 'receivedOn' | 'receivedAm
 
 // ---- plan ---------------------------------------------------------------------------------------------------
 
-export type IssueCode = 'client_unresolved' | 'number_clash' | 'number_reused' | 'in_mflow' | 'already_imported' | 'duplicate_in_sheet' | 'grn_po_differs' | 'previously_removed'
+export type IssueCode = 'client_unresolved' | 'number_clash' | 'number_reused' | 'in_mflow' | 'already_imported' | 'duplicate_in_sheet' | 'grn_po_differs' | 'previously_removed' | 'separate_from_mflow'
 export interface PlanRow {
   sheetRow: number; sheetInvoiceNo: string; invoiceNo: string; invoiceDate: string; poNumber: string | null; total: number
   dispatchDate: string; dispatchDateSource: 'sheet' | 'invoice_date'
   clientGstin: string | null; clientName: string | null; clientSource: 'mflow' | 'suggested' | 'chosen' | null
   paid: boolean; receivedOn: string | null; receivedAmount: number | null; outstanding: number; arStatus: 'open' | 'settled'
   issues: { code: IssueCode; detail: string }[]
+  joinKey: string                       // ImportedInvoice.looseKey this row is filed under (importJoinKey)
   decision: 'import' | 'skip'
   renames: { invoiceId: string; challanId: string | null; from: string; to: string; clientName: string | null }[]
   raw: SheetRow
@@ -175,8 +176,10 @@ export async function buildPlan(orgId: string, sheet: SheetRow[], decisions: Dec
   const removed = new Map(importedRows.filter(i => i.removedAt).map(i => [`${i.clientGstin}|${i.looseKey}`, i]))
   const grnPos = new Map<string, Set<string>>()
   for (const d of grnDocs) for (const l of d.lines ?? []) if (l.invoiceNo) {
-    const k = `${d.clientGstin}|${looseInvoiceKey(l.invoiceNo)}`
-    const s = grnPos.get(k) ?? new Set<string>(); const p = d.poNumber ?? d.parsedPoNumber; if (p) s.add(p); grnPos.set(k, s)
+    for (const key of new Set([looseInvoiceKey(l.invoiceNo), normInvoiceNo(l.invoiceNo)])) {
+      const k = `${d.clientGstin}|${key}`
+      const s = grnPos.get(k) ?? new Set<string>(); const p = d.poNumber ?? d.parsedPoNumber; if (p) s.add(p); grnPos.set(k, s)
+    }
   }
 
   const valid = sheet.filter(r => r.invoiceDate && r.total != null && r.total > 0)
@@ -199,31 +202,48 @@ export async function buildPlan(orgId: string, sheet: SheetRow[], decisions: Dec
     return a[0] && a[0] !== b[0] ? a[0] : a.slice(0, 2) || 'X'
   }
 
-  const seen = new Map<string, number>()
-  for (const r of inScope) { const k = looseInvoiceKey(r.sheetInvoiceNo); seen.set(k, (seen.get(k) ?? 0) + 1) }
-
-  const rows: PlanRow[] = inScope.map(r => {
+  const clientOf = (r: SheetRow) => {
     const dec = decisions[String(r.sheetRow)] ?? {}
     const resolved = resolvePo(r.poNumber)
     const suggested = resolved ? null : suggest(r.poNumber)
     const chosen = dec.clientGstin && nameOf.has(dec.clientGstin) ? dec.clientGstin : null
-    const clientGstin = chosen ?? resolved ?? suggested
+    return { dec, resolved, suggested, chosen, clientGstin: chosen ?? resolved ?? suggested }
+  }
+  // Same client + same number is the same invoice only if the PO agrees too: the sheet and MFlow reused numbers
+  // even within one client (sheet MS1253 Hyperpure PO 41693910007796 vs MFlow MS001253 Hyperpure PO 36025110004292).
+  const sameNoOf = (r: SheetRow, clientGstin: string | null) => !clientGstin ? []
+    : (mflowByKey.get(looseInvoiceKey(r.sheetInvoiceNo)) ?? []).filter(i => i.clientGstin === clientGstin && (!r.poNumber || !i.poNumber || poMatch(i.poNumber, r.poNumber)))
+  // MS1245_FC on the PO MFlow invoiced as MS001245: an extra invoice raised outside MFlow, not a copy of MFlow's.
+  const separateOf = (r: SheetRow, clientGstin: string | null) => {
+    const sfx = invoiceSuffix(r.sheetInvoiceNo), sameNo = sameNoOf(r, clientGstin)
+    return !!sfx && sameNo.length > 0 && sameNo.every(i => invoiceSuffix(i.invoiceNo) !== sfx)
+  }
+  const keyOf = (r: SheetRow) => importJoinKey(r.sheetInvoiceNo, separateOf(r, clientOf(r).clientGstin))
+  const seen = new Map<string, number>()
+  for (const r of inScope) { const k = keyOf(r); seen.set(k, (seen.get(k) ?? 0) + 1) }
+
+  const rows: PlanRow[] = inScope.map(r => {
+    const { dec, resolved, suggested, chosen, clientGstin } = clientOf(r)
     const issues: PlanRow['issues'] = []
     let decision: PlanRow['decision'] = 'import'
     if (!resolved) issues.push({ code: 'client_unresolved', detail: suggested ? `PO ${r.poNumber ?? '—'} isn't in MFlow; looks like ${nameOf.get(suggested)}` : `PO ${r.poNumber ?? '—'} isn't in MFlow; pick the client` })
     if (!clientGstin) decision = 'skip'
     const key = looseInvoiceKey(r.sheetInvoiceNo)
-    if ((seen.get(key) ?? 0) > 1) { issues.push({ code: 'duplicate_in_sheet', detail: `${r.sheetInvoiceNo} appears more than once in the sheet` }); decision = 'skip' }
+    const joinKey = keyOf(r)
+    if ((seen.get(joinKey) ?? 0) > 1) { issues.push({ code: 'duplicate_in_sheet', detail: `${r.sheetInvoiceNo} appears more than once in the sheet` }); decision = 'skip' }
 
     let invoiceNo = r.sheetInvoiceNo
     const renames: PlanRow['renames'] = []
     if (clientGstin) {
       const mf = mflowByKey.get(key) ?? []
-      // Same client + same number is the same invoice only if the PO agrees too: the sheet and MFlow reused numbers
-      // even within one client (sheet MS1253 Hyperpure PO 41693910007796 vs MFlow MS001253 Hyperpure PO 36025110004292).
       const samePo = (i: any) => !r.poNumber || !i.poNumber || poMatch(i.poNumber, r.poNumber)
       const mine = mf.filter(i => i.clientGstin === clientGstin)
-      if (mine.some(samePo)) { issues.push({ code: 'in_mflow', detail: `MFlow already has ${mine.find(samePo).invoiceNo} for this client and PO` }); decision = 'skip' }
+      const sameNo = sameNoOf(r, clientGstin)
+      if (joinKey !== key) {
+        // MS1245_FC on the PO MFlow invoiced as MS001245: an extra invoice raised outside MFlow, not a copy of MFlow's.
+        issues.push({ code: 'separate_from_mflow', detail: `MFlow's ${sameNo.map(i => i.invoiceNo).join(', ')} is a different invoice on this PO — ${r.sheetInvoiceNo} gets its own row` })
+      }
+      else if (sameNo.length) { issues.push({ code: 'in_mflow', detail: `MFlow already has ${sameNo[0].invoiceNo} for this client and PO` }); decision = 'skip' }
       else if (mine.length) {
         // Same client, different PO: a different delivery under a reused number. The sheet's copy takes an `_S` suffix
         // (MFlow's own invoice keeps its number); the PO guard keeps their GRNs apart either way.
@@ -239,10 +259,10 @@ export async function buildPlan(orgId: string, sheet: SheetRow[], decisions: Dec
         }
         issues.push({ code: 'number_clash', detail: `MFlow's ${others.map(o => `${o.invoiceNo} (${nameOf.get(o.clientGstin) ?? o.clientGstin})`).join(', ')} uses the same number — this one becomes ${invoiceNo}${renames.length ? `, MFlow's becomes ${renames.map(x => x.to).join(', ')}` : ''}` })
       }
-      const gone = removed.get(`${clientGstin}|${key}`)
+      const gone = removed.get(`${clientGstin}|${joinKey}`)
       if (gone) { issues.push({ code: 'previously_removed', detail: `Removed from B2B Billing earlier${gone.removeReason ? ` ("${gone.removeReason}")` : ''} — restore it there to bring it back` }); decision = 'skip' }
-      else if (imported.has(`${clientGstin}|${key}`)) issues.push({ code: 'already_imported', detail: 'Imported before — payment details will be refreshed' })
-      const gp = grnPos.get(`${clientGstin}|${key}`)
+      else if (imported.has(`${clientGstin}|${joinKey}`)) issues.push({ code: 'already_imported', detail: 'Imported before — payment details will be refreshed' })
+      const gp = grnPos.get(`${clientGstin}|${joinKey}`)
       if (gp?.size && r.poNumber && ![...gp].some(p => poMatch(p, r.poNumber!))) issues.push({ code: 'grn_po_differs', detail: `The GRN citing this number is for PO ${[...gp].join(', ')}; the sheet says ${r.poNumber}` })
     }
     if (dec.skip === true) decision = 'skip'
@@ -255,7 +275,7 @@ export async function buildPlan(orgId: string, sheet: SheetRow[], decisions: Dec
       clientGstin, clientName: clientGstin ? nameOf.get(clientGstin) ?? null : null,
       clientSource: chosen ? 'chosen' : resolved ? 'mflow' : suggested ? 'suggested' : null,
       paid: pay.paid, receivedOn: r.receivedOn, receivedAmount: r.receivedAmount, outstanding: pay.outstanding, arStatus: pay.arStatus,
-      issues, decision, renames: decision === 'import' ? renames : [], raw: r,
+      issues, joinKey, decision, renames: decision === 'import' ? renames : [], raw: r,
     }
   })
 
@@ -294,7 +314,7 @@ export async function commitPlan(orgId: string, plan: Plan, dataBase64: string |
     }
     const ct = termsBy.get(r.clientGstin!)
     const clientName = ct?.clientName ?? r.clientName
-    const looseKey = looseInvoiceKey(r.invoiceNo)
+    const looseKey = r.joinKey
     const pdf = pdfs?.get(r.sheetRow)
     if (pdfs && !pdf) continue
     const prior = await ImportedInvoice.findOne({ orgId, clientGstin: r.clientGstin, looseKey }).select('_id').lean()

@@ -94,6 +94,20 @@ export function looseInvoiceKey(s: string | null | undefined): string {
   return normInvoiceNo(String(s ?? '').trim().replace(/_[A-Za-z]{1,3}$/, '')).replace(/^([A-Z]+)0+(?=\d)/, '$1')
 }
 
+// The client suffix on a number (MS1245_FC → 'FC'), or null.
+export function invoiceSuffix(s: string | null | undefined): string | null {
+  const m = String(s ?? '').trim().match(/_([A-Za-z]{1,3})$/)
+  return m ? m[1].toUpperCase() : null
+}
+
+// The join key an imported invoice is filed under. Normally the loose key, so the sheet's MS1233 meets MFlow's
+// MS001233. But a suffixed number (MS1245_FC) for a client and PO where MFlow already issued that number unsuffixed
+// (MS001245) is a separate invoice raised outside MFlow on top of MFlow's — it keeps its suffix in the key
+// (MS1245FC) so B2B Billing gives it its own row and its own GRN.
+export function importJoinKey(invoiceNo: string, separate: boolean): string {
+  return separate ? normInvoiceNo(invoiceNo) : looseInvoiceKey(invoiceNo)
+}
+
 // Every matching key an invoice-number FIELD answers to. Operators have typed a whole batch into one challan's
 // field ("ms0619 ms0620 ms0621", "Ms0652. MS0653.") when one truck carried several POs, so the field is split
 // on spaces/commas/semicolons/trailing dots into separate numbers (tokens without a digit dropped), plus the

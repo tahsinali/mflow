@@ -638,7 +638,7 @@ router.post('/invoice-pdf/commit', requireAuth, async (req, res) => {
     for (const r of plan.rows.filter(x => x.clientGstin && x.issues.some(i => i.code === 'already_imported'))) {
       const url = pdfs.get(r.sheetRow)?.fileUrl
       if (!url) continue
-      const u = await ImportedInvoice.updateOne({ orgId, clientGstin: r.clientGstin, looseKey: looseInvoiceKey(r.invoiceNo), fileUrl: null }, { $set: { fileUrl: url } })
+      const u = await ImportedInvoice.updateOne({ orgId, clientGstin: r.clientGstin, looseKey: r.joinKey, fileUrl: null }, { $set: { fileUrl: url } })
       linked += u.modifiedCount
     }
     res.json({ ok: true, ...result, linked })

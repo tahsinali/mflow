@@ -228,12 +228,18 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   }
 
   // ---- 4. Challans + imported invoices that can join a group by invoice key (any date near the window) ------
-  const groupLoose = (g: Group): string | null => g.invoiceKey ? `${g.gstin}|${looseInvoiceKey(g.invoiceNo ?? g.invoiceKey)}` : null
+  // An import filed under its suffixed number (importJoinKey: MS1245_FC beside MFlow's MS001245) is matched by the
+  // full number — a GRN citing MS1245_FC joins it, never MFlow's MS001245.
+  const strictImportKeys = new Set<string>()
+  const noteStrict = (i: any) => { if (i.looseKey !== looseInvoiceKey(i.invoiceNo)) strictImportKeys.add(`${i.clientGstin}|${i.looseKey}`) }
+  for (const i of imports.values()) noteStrict(i)
+  const groupLoose = (g: Group): string | null => !g.invoiceKey ? null
+    : strictImportKeys.has(`${g.gstin}|${g.invoiceKey}`) ? `${g.gstin}|${g.invoiceKey}`
+    : `${g.gstin}|${looseInvoiceKey(g.invoiceNo ?? g.invoiceKey)}`
   const groupGstins = [...new Set([...groups.values()].map(g => g.gstin))]
   if (groupGstins.length) {
     // Match on the invoice number alone first (a small read), then load the full dispatch only for the ones that match.
-    const wanted = new Set([...groups.values()].map(groupLoose).filter(Boolean))
-    const wantedKeys = [...new Set([...groups.values()].filter(g => g.invoiceKey).map(g => looseInvoiceKey(g.invoiceNo ?? g.invoiceKey!)))]
+    const wantedKeys = [...new Set([...groups.values()].filter(g => g.invoiceKey).flatMap(g => [looseInvoiceKey(g.invoiceNo ?? g.invoiceKey!), g.invoiceKey!]))]
     const [near, nearImports] = await Promise.all([
       Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, clientGstin: { $in: groupGstins },
         dispatchedAt: { $gte: new Date(from.getTime() - 120 * DAY), $lt: new Date(to.getTime() + 120 * DAY) } }).select('clientGstin externalInvoiceNo').lean() as Promise<any[]>,
@@ -241,6 +247,8 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
         ? ImportedInvoice.find({ orgId, ...notTest, ...live, clientGstin: { $in: groupGstins }, looseKey: { $in: wantedKeys } }).select(importSel).lean() as Promise<any[]>
         : Promise.resolve([] as any[]),
     ])
+    for (const i of nearImports) noteStrict(i)
+    const wanted = new Set([...groups.values()].map(groupLoose).filter(Boolean))
     const hits = near.filter(c => !challans.has(String(c._id)) && [...looseKeysOf(c.externalInvoiceNo)].some(k => wanted.has(`${c.clientGstin}|${k}`))).map(c => c._id)
     if (hits.length) for (const c of await Challan.find({ orgId, _id: { $in: hits } }).select(challanSel).lean() as any[]) challans.set(String(c._id), c)
     for (const i of nearImports) if (wanted.has(`${i.clientGstin}|${i.looseKey}`)) imports.set(String(i._id), i)

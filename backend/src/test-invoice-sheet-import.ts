@@ -249,3 +249,36 @@ describe('POST /api/billing/invoice-import', () => {
     expect((await as({ roles: ['ops_manager'], orgId: o }).post('/api/billing/invoice-import/preview').send({ dataBase64: data })).status).toBe(403)
   })
 })
+
+describe('a suffixed invoice raised outside MFlow on a PO MFlow invoiced under the same number', () => {
+  beforeAll(async () => { await connectDB() })
+
+  test('MS1245_FC beside MFlow\'s MS001245 (same client + PO) imports as its own row, with its own GRN; bare MS1245 is still MFlow\'s', async () => {
+    const o = await setup()
+    const PO = 'PO-196513-FRHBLRKKH01'
+    const ch = await challan(o, FC, PO, 'MS001245', '2026-10-15T10:00:00+05:30')
+    await Invoice.create({ orgId: o, invoiceNo: 'MS001245', invoiceDate: new Date('2026-10-15'), clientGstin: FC, poNumber: PO, issuedBy: 'u', challanId: ch._id })
+    await grn(o, FC, 'h1', 'MS001245', 1050, '15/10/2026')    // GRN for MFlow's invoice
+    await grn(o, FC, 'h2', 'MS1245_FC', 400, '15/10/2026')    // GRN for the extra invoice
+    const data = await sheet([
+      ['MS1245_FC', '15-10-2026', '196513', 420],
+      ['MS1245', '15-10-2026', '196513', 1050],                // the sheet's copy of MFlow's own invoice
+    ])
+    const prev = await as(pm(o)).post('/api/billing/invoice-import/preview').send({ fileName: 'x.xlsx', dataBase64: data })
+    const by = Object.fromEntries(prev.body.rows.map((r: any) => [r.sheetInvoiceNo, r]))
+    expect(by.MS1245_FC).toMatchObject({ decision: 'import', invoiceNo: 'MS1245_FC', joinKey: 'MS1245FC' })
+    expect(by.MS1245_FC.issues.map((i: any) => i.code)).toEqual(['separate_from_mflow'])
+    expect(by.MS1245).toMatchObject({ decision: 'skip' })
+    expect(by.MS1245.issues.map((i: any) => i.code)).toContain('in_mflow')
+
+    expect((await as(pm(o)).post('/api/billing/invoice-import/commit').send({ dataBase64: data })).body).toMatchObject({ ok: true, imported: 1 })
+    expect(await ImportedInvoice.findOne({ orgId: o }).lean()).toMatchObject({ invoiceNo: 'MS1245_FC', looseKey: 'MS1245FC' })
+
+    const rows = (await as(pm(o)).get(`/api/billing/register?${OCT}`)).body.rows as any[]
+    expect(rows.map(r => [r.invoiceNo, r.invoiceValue, r.grnValue]).sort()).toEqual([['MS001245', 1050, 1050], ['MS1245_FC', 420, 400]])
+
+    // Re-importing finds it as imported before, not a new row.
+    const again = await as(pm(o)).post('/api/billing/invoice-import/preview').send({ fileName: 'x.xlsx', dataBase64: data })
+    expect(again.body.rows.find((r: any) => r.sheetInvoiceNo === 'MS1245_FC').issues.map((i: any) => i.code)).toContain('already_imported')
+  })
+})
