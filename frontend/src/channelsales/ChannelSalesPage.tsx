@@ -411,6 +411,20 @@ function useSectionScope(key: string, coverage: Coverage | null, defaultPreset: 
   return { preset, setPreset, from, setFrom, to, setTo, city, setCity, withDates, scope }
 }
 
+// A labelled rule between sections. Each section's filters sit BELOW its rule, so a picker can never
+// read as governing the whole page (2026-10-27).
+function SectionDivider({ label, icon, first = false }: { label: string; icon?: React.ReactNode; first?: boolean }) {
+  return (
+    <div className={`${first ? 'mb-4 mt-1' : 'mb-4 mt-8'} flex items-center gap-3`} role="separator" aria-label={label}>
+      <div className="h-px flex-1 bg-gradient-to-r from-transparent via-line to-line" />
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-ink-faint">
+        {icon}{label}
+      </span>
+      <div className="h-px flex-1 bg-gradient-to-l from-transparent via-line to-line" />
+    </div>
+  )
+}
+
 // The section's own date + city picker. Sits in the section header.
 function ScopeBar({ s, cities }: { s: SectionScope; cities: string[] }) {
   return (
@@ -897,6 +911,7 @@ export default function ChannelSalesPage() {
 
       {coverage && hasData && (
         <>
+          <SectionDivider label="Snapshot" first />
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-ink-faint">
               {scopeText(tileNow, tileScope.city)}
@@ -924,6 +939,7 @@ export default function ChannelSalesPage() {
           )}
           </>)}
 
+          <SectionDivider label="Categories" />
           <Card className="mb-4 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
               <div>
@@ -993,6 +1009,7 @@ export default function ChannelSalesPage() {
           </Card>
 
 
+          <SectionDivider label="Sales over time" />
           <Card className="mb-4 px-4 py-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1077,8 +1094,10 @@ export default function ChannelSalesPage() {
             </>)}
           </Card>
 
+          <SectionDivider label="Category trends" />
           <CategoryTrends coverage={coverage} version={version} cities={allCities} />
 
+          <SectionDivider label="Products" />
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
               <div>
@@ -1187,14 +1206,7 @@ export default function ChannelSalesPage() {
             )}
           </Card>
 
-          {/* The AI note reads the numbers above; a labelled rule sets it apart from the data. */}
-          <div className="my-8 flex items-center gap-3" role="separator" aria-label="AI summary">
-            <div className="h-px flex-1 bg-gradient-to-r from-transparent via-line to-line" />
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-ink-faint">
-              <Sparkles size={12} className="text-accent" />AI summary
-            </span>
-            <div className="h-px flex-1 bg-gradient-to-l from-transparent via-line to-line" />
-          </div>
+          <SectionDivider label="AI summary" icon={<Sparkles size={12} className="text-accent" />} />
           <InsightCard
             data={insights} busy={insightBusy} onRun={() => void runInsights()}
             scopeBar={<ScopeBar s={insightScope} cities={allCities} />}
