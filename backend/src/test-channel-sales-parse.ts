@@ -91,6 +91,14 @@ describe('channel sales CSV parser', () => {
     expect(withCity.rows[0].city).toBe('HYD')
   })
 
+  it('reads the renamed "Sum of total_gmv" column as GMV (FirstClub, from 28 Sep 2026)', () => {
+    const p = parseChannelSalesCsv(
+      'sale_date,FCN,product_name,brand,city,Sum of units_sold,Sum of total_gmv\n01-10-2026,"FC1","P","MS","BLR","29","4321"')
+    expect(p.rows).toHaveLength(1)
+    expect(p.rows[0].units).toBe(29)
+    expect(p.rows[0].gmv).toBe(4321)
+  })
+
   it('fills a BLANK city cell in a file that does have the column', () => {
     const p = parseChannelSalesCsv(`${HEADER}\n01-08-2026,"FC1","P","MS","","5","100"`)
     expect(p.rows[0].city).toBe('BLR')

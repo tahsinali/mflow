@@ -66,7 +66,9 @@ const HEADER_MAP: Record<string, keyof ParsedSaleRow> = {
   'brand': 'brand',
   'city': 'city',
   'sum of units_sold': 'units', 'units_sold': 'units', 'units': 'units',
-  'sum of gmv': 'gmv', 'gmv': 'gmv',
+  // FirstClub renamed the GMV column to total_gmv from the 28 Sep 2026 report. Same measure — per-unit
+  // prices match the old column product for product.
+  'sum of gmv': 'gmv', 'gmv': 'gmv', 'sum of total_gmv': 'gmv', 'total_gmv': 'gmv',
 }
 
 export class ChannelSalesParseError extends Error {}
