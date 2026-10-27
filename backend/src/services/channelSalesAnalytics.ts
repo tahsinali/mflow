@@ -46,6 +46,10 @@ export interface DayPoint {
 }
 export interface CitySplit { city: string; units: number; gmv: number }
 
+/** Units and GMV in the window's first and last 28 days — the two stretches "change since" compares. */
+export interface EdgeTotals { firstUnits: number; lastUnits: number; firstGmv: number; lastGmv: number }
+export const EDGE_DAYS = 28
+
 export interface ProductStat {
   productName: string
   channelSkus: string[]      // every listing id seen for this name (>1 ⇒ the channel re-listed it)
@@ -76,21 +80,15 @@ export interface ProductStat {
   wowStatus: GrowthStatus
   momStatus: GrowthStatus
   /**
-   * Trend WITHIN the selected range: the growth implied by a least-squares line fitted through the
-   * WEEKLY units/day points, from where that line starts to where it ends. Weekly rather than daily
-   * so intra-week swing (this channel runs ~40% above average at weekends) cannot masquerade as a
-   * trend, and a fitted line rather than first-point-vs-last so one freak week at either edge does
-   * not set the whole figure.
-   *
-   * Unlike wow/mom this is deliberately window-dependent — "which way did this move over the period
-   * I am looking at" is a different question from "how did last week compare to the one before".
-   * null when the range holds fewer than 2 weekly points, or the fitted line starts at or below
-   * zero (nothing to grow from).
+   * "Change since <start>": the window's LAST 28 days against its FIRST 28, as plain totals — two
+   * equal stretches, so no per-day rate is needed, and four weeks a side so one odd week cannot set
+   * it. Replaced a fitted trend line (2026-10-27): a number the reader can check by hand beats a
+   * smoother one they cannot. null when the window is under 56 days (the stretches would overlap) or
+   * nothing sold in the first 28 days (nothing to grow from — a launch since then).
    */
-  rangeTrendPct: number | null
-  /** The fitted line's endpoints, in units/day — what the percentage is the change between. */
-  rangeFitStart: number
-  rangeFitEnd: number
+  sinceStartPct: number | null
+  /** The totals behind sinceStartPct / gmvSinceStartPct, for the hover. null when not computable. */
+  edgeTotals: EdgeTotals | null
   /**
    * Units/DAY for each calendar week of the selected window, oldest first — the shape behind the
    * numbers, for a sparkline. Weekly rather than daily because a daily line for a product selling
@@ -107,7 +105,7 @@ export interface ProductStat {
    */
   gmvWowPct: number | null
   gmvMomPct: number | null
-  gmvRangeTrendPct: number | null
+  gmvSinceStartPct: number | null
   weeklyGmvPerDay: number[]
 }
 
@@ -140,13 +138,15 @@ export interface CategoryStat {
   wowStatus: GrowthStatus
   momPct: number | null
   momStatus: GrowthStatus
-  rangeTrendPct: number | null
+  /** See ProductStat.sinceStartPct. */
+  sinceStartPct: number | null
+  edgeTotals: EdgeTotals | null
   weeklyPerDay: number[]
   /** The GMV twins of unitsPerDay and the three growth figures — see ProductStat.gmvWowPct. */
   gmvPerDay: number
   gmvWowPct: number | null
   gmvMomPct: number | null
-  gmvRangeTrendPct: number | null
+  gmvSinceStartPct: number | null
   weeklyGmvPerDay: number[]
   /** This category's own week and month totals across the window, for the category trend charts.
    *  Same calendar buckets as the page's main chart, so a category bar lines up with the channel's. */
@@ -170,6 +170,8 @@ export interface ChannelSalesAnalytics {
   periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
   /** Labels for the weekly buckets every product's `weeklyPerDay` is aligned to, oldest first. */
   weekLabels: string[]
+  /** The two 28-day stretches every sinceStartPct compares; null when the window is under 56 days. */
+  edgeWindows: { first: { from: string; to: string }; last: { from: string; to: string } } | null
   /**
    * The same series over ALL history (city filter still applies, date range does not). WoW/MoM are
    * absolute facts about the channel — "the last week vs the week before" — so they must not move
@@ -267,27 +269,6 @@ export function bucketPeriods(
   return out
 }
 
-/**
- * Least-squares fit through evenly spaced points, returned as the line's own endpoints. Evenly
- * spaced is the right model here because the points are calendar weeks — every gap is one week,
- * including the ones where a product sold nothing.
- */
-export function linearFitEnds(ys: number[]): { start: number; end: number } | null {
-  const n = ys.length
-  if (n < 2) return null
-  const meanX = (n - 1) / 2
-  const meanY = ys.reduce((s, y) => s + y, 0) / n
-  let num = 0, den = 0
-  for (let i = 0; i < n; i++) {
-    num += (i - meanX) * (ys[i] - meanY)
-    den += (i - meanX) ** 2
-  }
-  if (den === 0) return null
-  const slope = num / den
-  const intercept = meanY - slope * meanX
-  return { start: intercept, end: intercept + slope * (n - 1) }
-}
-
 export interface SaleRowLite {
   saleDate: Date; channelSku: string; productName: string; city: string; units: number; gmv: number
 }
@@ -304,6 +285,7 @@ export function computeChannelSalesAnalytics(
     periods: { weekly: [], monthly: [] },
     periodsAllTime: { weekly: [], monthly: [] },
     weekLabels: [],
+    edgeWindows: null,
   }
   if (!rows.length) return empty
 
@@ -431,12 +413,26 @@ export function computeChannelSalesAnalytics(
   }
   const seriesFor = (name: string, measure: 'units' | 'gmv' = 'units'): number[] =>
     seriesOf(byWindowProduct.get(name) ?? [], measure)
-  // A fitted line's growth, as a percentage of where the line starts. Shared by both measures and
-  // both tables so "Trend" always means the same computation.
-  const trendPct = (series: number[]): number | null => {
-    const fit = linearFitEnds(series)
-    return fit && fit.start > 0 ? round((Math.max(0, fit.end) - fit.start) / fit.start * 100, 1) : null
+  // "Change since start": last 28 days vs first 28, plain totals. Shared by products and categories
+  // so the column always means the same computation.
+  const DAY_MS = 86400000
+  const edgeWindows = days >= 2 * EDGE_DAYS ? {
+    first: { from: iso(from), to: iso(new Date(from.getTime() + (EDGE_DAYS - 1) * DAY_MS)) },
+    last: { from: iso(new Date(to.getTime() - (EDGE_DAYS - 1) * DAY_MS)), to: iso(to) },
+  } : null
+  const firstEnd = from.getTime() + EDGE_DAYS * DAY_MS
+  const lastStart = to.getTime() - (EDGE_DAYS - 1) * DAY_MS
+  const edgeOf = (own: SaleRowLite[]): EdgeTotals | null => {
+    if (!edgeWindows) return null
+    const t: EdgeTotals = { firstUnits: 0, lastUnits: 0, firstGmv: 0, lastGmv: 0 }
+    for (const r of own) {
+      const ms = new Date(r.saleDate).getTime()
+      if (ms < firstEnd) { t.firstUnits += r.units; t.firstGmv += r.gmv }
+      if (ms >= lastStart) { t.lastUnits += r.units; t.lastGmv += r.gmv }
+    }
+    return { firstUnits: t.firstUnits, lastUnits: t.lastUnits, firstGmv: round(t.firstGmv), lastGmv: round(t.lastGmv) }
   }
+  const changeOf = (first: number, last: number) => (first > 0 ? round((last - first) / first * 100, 1) : null)
 
   const products: ProductStat[] = [...prod.entries()].map(([productName, a]) => {
     // Bucketing is the expensive part; do it once per grain rather than once per field.
@@ -444,7 +440,7 @@ export function computeChannelSalesAnalytics(
     const wow = growthOf(own, 'week')
     const mom = growthOf(own, 'month')
     const series = seriesFor(productName)
-    const fit = linearFitEnds(series)
+    const edge = edgeOf(byWindowProduct.get(productName) ?? [])
     const gmvWow = growthOf(own, 'week', 'gmv')
     const gmvMom = growthOf(own, 'month', 'gmv')
     const gmvSeries = seriesFor(productName, 'gmv')
@@ -465,18 +461,14 @@ export function computeChannelSalesAnalytics(
     wowStatus: wow.status,
     momPct: mom.pct,
     momStatus: mom.status,
-    // A fitted line can run below zero at its end; units/day cannot. Clamping there floors the
-    // figure at -100% ("fitted to nothing") instead of printing a -114% that has no meaning.
-    rangeTrendPct: fit && fit.start > 0
-      ? round((Math.max(0, fit.end) - fit.start) / fit.start * 100, 1) : null,
-    rangeFitStart: round(Math.max(0, fit?.start ?? 0)),
-    rangeFitEnd: round(Math.max(0, fit?.end ?? 0)),
+    sinceStartPct: edge ? changeOf(edge.firstUnits, edge.lastUnits) : null,
+    edgeTotals: edge,
     weeklyPerDay: series,
     // The same four figures on GMV/day, so the page's Units/GMV toggle can switch the whole row.
     // Status stays shared (it is about selling at all, not about how much).
     gmvWowPct: gmvWow.pct,
     gmvMomPct: gmvMom.pct,
-    gmvRangeTrendPct: trendPct(gmvSeries),
+    gmvSinceStartPct: edge ? changeOf(edge.firstGmv, edge.lastGmv) : null,
     weeklyGmvPerDay: gmvSeries,
     }
   }).sort((x, y) => y.units - x.units)
@@ -500,7 +492,7 @@ export function computeChannelSalesAnalytics(
   }
   const categories: CategoryStat[] = [...catWindow.entries()].map(([category, a]) => {
     const series = seriesOf(a.rows)
-    const fit = linearFitEnds(series)
+    const edge = edgeOf(a.rows)
     const own = catRows.get(category) ?? []
     const wow = growthOf(own, 'week')
     const mom = growthOf(own, 'month')
@@ -518,13 +510,13 @@ export function computeChannelSalesAnalytics(
       unitsPerDay: round(a.units / days, 1),
       wowPct: wow.pct, wowStatus: wow.status,
       momPct: mom.pct, momStatus: mom.status,
-      rangeTrendPct: fit && fit.start > 0
-        ? round((Math.max(0, fit.end) - fit.start) / fit.start * 100, 1) : null,
+      sinceStartPct: edge ? changeOf(edge.firstUnits, edge.lastUnits) : null,
+      edgeTotals: edge,
       weeklyPerDay: series,
       gmvPerDay: round(a.gmv / days, 1),
       gmvWowPct: gmvWow.pct,
       gmvMomPct: gmvMom.pct,
-      gmvRangeTrendPct: trendPct(gmvSeries),
+      gmvSinceStartPct: edge ? changeOf(edge.firstGmv, edge.lastGmv) : null,
       weeklyGmvPerDay: gmvSeries,
       periods: { weekly: bucketPeriods(a.rows, from, to, 'week'), monthly: bucketPeriods(a.rows, from, to, 'month') },
     }
@@ -560,6 +552,7 @@ export function computeChannelSalesAnalytics(
       monthly: bucketPeriods(allRows, allFrom, allTo, 'month'),
     },
     weekLabels,
+    edgeWindows,
   }
 }
 

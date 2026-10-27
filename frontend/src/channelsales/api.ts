@@ -13,6 +13,7 @@ export interface PeriodPoint {
   complete: boolean
   changePct: number | null; gmvChangePct: number | null
 }
+export interface EdgeTotals { firstUnits: number; lastUnits: number; firstGmv: number; lastGmv: number }
 export interface CitySplit { city: string; units: number; gmv: number }
 export interface ProductStat {
   productName: string
@@ -26,15 +27,15 @@ export interface ProductStat {
   momPct: number | null
   wowStatus: GrowthStatus
   momStatus: GrowthStatus
-  rangeTrendPct: number | null
-  rangeFitStart: number
-  rangeFitEnd: number
+  /** Last 28 days vs first 28 of the window, units — see backend ProductStat.sinceStartPct. */
+  sinceStartPct: number | null
+  edgeTotals: EdgeTotals | null
   weeklyPerDay: number[]
   // GMV/day twins of the four growth figures, for the page's GMV view. No gmv*Status — status is
   // about whether anything sold, which the units one already answers.
   gmvWowPct: number | null
   gmvMomPct: number | null
-  gmvRangeTrendPct: number | null
+  gmvSinceStartPct: number | null
   weeklyGmvPerDay: number[]
   activeDays: number
   unitsPerActiveDay: number
@@ -55,12 +56,13 @@ export interface CategoryStat {
   wowStatus: GrowthStatus
   momPct: number | null
   momStatus: GrowthStatus
-  rangeTrendPct: number | null
+  sinceStartPct: number | null
+  edgeTotals: EdgeTotals | null
   weeklyPerDay: number[]
   gmvPerDay: number
   gmvWowPct: number | null
   gmvMomPct: number | null
-  gmvRangeTrendPct: number | null
+  gmvSinceStartPct: number | null
   weeklyGmvPerDay: number[]
   /** This category's own week/month totals across the window — same buckets as the main chart. */
   periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
@@ -90,6 +92,7 @@ export interface Analytics {
   periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
   periodsAllTime: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
   weekLabels: string[]
+  edgeWindows: { first: { from: string; to: string }; last: { from: string; to: string } } | null
 }
 export interface Coverage {
   from: string | null; to: string | null; days: number; cities: string[]; rows: number

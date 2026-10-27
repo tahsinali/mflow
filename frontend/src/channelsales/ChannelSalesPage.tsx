@@ -10,8 +10,8 @@ import { useStickyState } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import {
   downloadPdf, fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
-  type Analytics, type Coverage, type GrowthStatus, type Insights, type ProductStat,
-  type CategoryStat, type SaleRow, type UploadResult,
+  type Analytics, type Coverage, type GrowthStatus, type Insights, type ProductStat, type EdgeTotals,
+  type SaleRow, type UploadResult,
 } from './api'
 
 // Sell-through reported BY a sales channel (FirstClub today), analysed on its own terms — this page
@@ -149,44 +149,22 @@ function GrowthCell({ pct, status, lastSale, period, measure }: {
   )
 }
 
-// The in-range trend: the growth implied by a line fitted through the WEEKLY units/day points. It is
-// the one column that is SUPPOSED to move when you change the date filter — WoW/MoM deliberately do
-// not. Weekly points, because this channel runs ~40% above average at weekends and a daily fit would
-// read that swing as direction.
-function TrendCell({ p, measure }: { p: ProductStat; measure: Measure }) {
-  const weeks = p.weeklyPerDay.length
-  const pct = measure === 'gmv' ? p.gmvRangeTrendPct : p.rangeTrendPct
-  if (pct === null) {
-    return (
-      <td className="px-3 py-2 text-right text-ink-faint"
-          title={weeks < 2
-            ? 'Less than two weeks of sales — nothing to fit a line through'
-            : 'The fitted line starts at zero — nothing to grow from'}>
-        —
-      </td>
-    )
-  }
-  return (
-    <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`}
-        title={measure === 'gmv'
-          ? `Line fitted through ${weeks} weekly points of this product's GMV/day`
-          : `Line fitted through ${weeks} weekly points: ${p.rangeFitStart} → ${p.rangeFitEnd} units/day`}>
-      {signed(pct)}
-    </td>
-  )
-}
-
-function CategoryTrendCell({ c, measure }: { c: CategoryStat; measure: Measure }) {
-  const pct = measure === 'gmv' ? c.gmvRangeTrendPct : c.rangeTrendPct
-  if (pct === null) {
-    return <td className="px-3 py-2 text-right text-ink-faint" title="Less than two weeks of sales">—</td>
-  }
-  return (
-    <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`}
-        title={`Line fitted through ${c.weeklyPerDay.length} weekly points of this category's ${MEASURE_INLINE[measure]}/day`}>
-      {signed(pct)}
-    </td>
-  )
+// "Change since <start>": the last 4 weeks against the first 4, as plain totals. The hover shows both
+// totals and their dates, so the figure can be checked by hand — which is why it replaced a fitted
+// trend line (2026-10-27).
+type EdgeWindows = Analytics['edgeWindows']
+const span = (w: { from: string; to: string }) => `${fmtDay(w.from)} – ${fmtDay(w.to)}`
+function SinceStartCell({ pct, edge, windows, measure }: {
+  pct: number | null; edge: EdgeTotals | null; windows: EdgeWindows; measure: Measure
+}) {
+  const fmt = (v: number) => (measure === 'gmv' ? rupees(v) : `${u(v)} units`)
+  const title = !windows || !edge
+    ? 'Under 8 weeks of sales — no separate first and last 4 weeks to compare'
+    : `Last 4 weeks (${span(windows.last)}): ${fmt(measure === 'gmv' ? edge.lastGmv : edge.lastUnits)}`
+      + ` vs first 4 weeks (${span(windows.first)}): ${fmt(measure === 'gmv' ? edge.firstGmv : edge.firstUnits)}`
+      + (pct === null ? ' — nothing sold in the first 4 weeks, so no % (launched since)' : '')
+  if (pct === null) return <td className="px-3 py-2 text-right text-ink-faint" title={title}>—</td>
+  return <td className={`px-3 py-2 text-right tabular-nums font-medium ${growthTone(pct)}`} title={title}>{signed(pct)}</td>
 }
 
 // The shape behind that number. Scaled to the product's OWN maximum, so the line shows direction
@@ -224,7 +202,7 @@ const sortValue = (p: ProductStat, key: string, m: Measure): number | string | n
   if (key === 'value' || key === 'share') return own
   if (key === 'wow') return m === 'gmv' ? p.gmvWowPct : p.wowPct
   if (key === 'mom') return m === 'gmv' ? p.gmvMomPct : p.momPct
-  if (key === 'trend') return m === 'gmv' ? p.gmvRangeTrendPct : p.rangeTrendPct
+  if (key === 'trend') return m === 'gmv' ? p.gmvSinceStartPct : p.sinceStartPct
   if (key === 'avgPrice') return p.avgPrice
   if (key === 'perActiveDay') return p.activeDays ? own / p.activeDays : 0
   if (key.startsWith('city:')) {
@@ -475,7 +453,7 @@ function SectionState({ r }: { r: { data: Analytics | null; failed: boolean } })
 
 const changePct = (now: number, before: number) => (before > 0 ? ((now - before) / before) * 100 : null)
 
-// "Jun" — the month the all-time trend line starts from, for the Trend column's label.
+// "Jun" — the month the data starts, for the "Change since" column label.
 const trendSince = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' })
 
 // Compact bar labels for the small category charts: "₹1.2L", "₹45k", "1.2k", "850".
@@ -527,7 +505,7 @@ function CategoryTrends({ coverage, version, cities }: { coverage: Coverage | nu
               unitsPerDay: p.perDay,
               gmvPerDay: p.gmvPerDay,
             }))
-            const trend = m === 'gmv' ? c.gmvRangeTrendPct : c.rangeTrendPct
+            const trend = m === 'gmv' ? c.gmvSinceStartPct : c.sinceStartPct
             return (
               <div key={c.category} className="min-w-0 rounded-xl border border-line px-3 py-2.5">
                 <div className="mb-1 flex items-baseline justify-between gap-2">
@@ -535,7 +513,7 @@ function CategoryTrends({ coverage, version, cities }: { coverage: Coverage | nu
                   <p className="shrink-0 text-[11px] text-ink-soft">
                     {m === 'gmv' ? money(c.gmv) : `${u(c.units)} units`}
                     {trend !== null && (
-                      <span className={`ml-1.5 font-bold ${growthTone(trend)}`} title="Trend line across all weeks held, on per-day sales">
+                      <span className={`ml-1.5 font-bold ${growthTone(trend)}`} title={d.edgeWindows ? `Last 4 weeks (${span(d.edgeWindows.last)}) vs first 4 weeks (${span(d.edgeWindows.first)})` : 'Under 8 weeks of sales'}>
                         {signed(trend)}
                       </span>
                     )}
@@ -573,7 +551,7 @@ function CategoryTrends({ coverage, version, cities }: { coverage: Coverage | nu
       )}
       <p className="mt-2 text-xs text-ink-faint">
         Bars are each {g}'s total; hover for daily rates and the change. The % beside each total is the
-        trend line {d?.window ? `since ${trendSince(d.window.from)}` : 'across all weeks'}, on per-day sales. Hollow bars are partial {g}s.
+        change since {d?.window ? trendSince(d.window.from) : 'the start'}: the last 4 weeks against the first 4. Hollow bars are partial {g}s.
         {g === 'week' && ' Totals print on the bars up to 10 weeks — over that, hover.'}
       </p>
     </Card>
@@ -796,8 +774,8 @@ export default function ChannelSalesPage() {
       { header: 'MoM % (units/day)', value: r => (r.momPct ?? '') },
       { header: 'MoM % (GMV/day)', value: r => (r.gmvMomPct ?? '') },
       { header: 'MoM status', value: r => r.momStatus },
-      { header: 'Trend % all time (units/day)', value: r => (r.rangeTrendPct ?? '') },
-      { header: 'Trend % all time (GMV/day)', value: r => (r.gmvRangeTrendPct ?? '') },
+      { header: 'Change since start % — last 4 wks vs first 4 (units)', value: r => (r.sinceStartPct ?? '') },
+      { header: 'Change since start % — last 4 wks vs first 4 (GMV)', value: r => (r.gmvSinceStartPct ?? '') },
       { header: 'Units share', value: r => r.unitsShare },
       { header: 'GMV share', value: r => r.gmvShare },
       { header: 'Active days', value: r => r.activeDays },
@@ -967,8 +945,8 @@ export default function ChannelSalesPage() {
                     <th className="px-3 py-2 text-right font-bold">WoW</th>
                     <th className="px-3 py-2 text-right font-bold">MoM</th>
                     <th className="px-3 py-2 text-right font-bold"
-                      title="Straight line fitted through every week's per-day sales; % from its start to its end">
-                      {dc?.window ? `Trend since ${trendSince(dc.window.from)}` : 'Trend line'}
+                      title={dc?.edgeWindows ? `Last 4 weeks (${span(dc.edgeWindows.last)}) vs first 4 weeks (${span(dc.edgeWindows.first)})` : 'Last 4 weeks vs first 4 weeks'}>
+                      {dc?.window ? `Change since ${trendSince(dc.window.from)}` : 'Change since start'}
                     </th>
                     <th className="px-3 py-2 text-left font-bold">Weekly</th>
                   </tr>
@@ -994,7 +972,7 @@ export default function ChannelSalesPage() {
                         lastSale="" period="week" measure={mc} />
                       <GrowthCell pct={mc === 'gmv' ? c.gmvMomPct : c.momPct} status={c.momStatus}
                         lastSale="" period="month" measure={mc} />
-                      <CategoryTrendCell c={c} measure={mc} />
+                      <SinceStartCell pct={mc === 'gmv' ? c.gmvSinceStartPct : c.sinceStartPct} edge={c.edgeTotals} windows={dc.edgeWindows} measure={mc} />
                       <Sparkline values={mc === 'gmv' ? c.weeklyGmvPerDay : c.weeklyPerDay} labels={dc.weekLabels} />
                     </tr>
                   ))}
@@ -1008,6 +986,9 @@ export default function ChannelSalesPage() {
             </>)}
           </Card>
 
+
+          <SectionDivider label="Category trends" />
+          <CategoryTrends coverage={coverage} version={version} cities={allCities} />
 
           <SectionDivider label="Sales over time" />
           <Card className="mb-4 px-4 py-4">
@@ -1094,9 +1075,6 @@ export default function ChannelSalesPage() {
             </>)}
           </Card>
 
-          <SectionDivider label="Category trends" />
-          <CategoryTrends coverage={coverage} version={version} cities={allCities} />
-
           <SectionDivider label="Products" />
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
@@ -1126,7 +1104,7 @@ export default function ChannelSalesPage() {
                     <SortHeader id="share" label={`${MEASURES[mp]} share`} sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="wow" label="WoW" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="mom" label="MoM" sort={sort} dir={dir} onSort={onSort} />
-                    <SortHeader id="trend" label={dp?.window ? `Trend since ${trendSince(dp.window.from)}` : 'Trend line'} sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="trend" label={dp?.window ? `Change since ${trendSince(dp.window.from)}` : 'Change since start'} sort={sort} dir={dir} onSort={onSort} />
                     {/* Not sortable: a sparkline has no single value to sort by — the Trend column
                         beside it is that value. */}
                     <th className="px-3 py-2 text-left font-bold">Weekly</th>
@@ -1178,7 +1156,7 @@ export default function ChannelSalesPage() {
                           lastSale={p.lastSale} period="week" measure={mp} />
                         <GrowthCell pct={mp === 'gmv' ? p.gmvMomPct : p.momPct} status={p.momStatus}
                           lastSale={p.lastSale} period="month" measure={mp} />
-                        <TrendCell p={p} measure={mp} />
+                        <SinceStartCell pct={mp === 'gmv' ? p.gmvSinceStartPct : p.sinceStartPct} edge={p.edgeTotals} windows={dp.edgeWindows} measure={mp} />
                         <Sparkline values={mp === 'gmv' ? p.weeklyGmvPerDay : p.weeklyPerDay} labels={dp.weekLabels} />
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">

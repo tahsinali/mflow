@@ -232,7 +232,7 @@ export function streamChannelSalesPdf(
     { label: 'Share', width: 40 },
     { label: 'WoW', width: 46, color: (p: any) => p.wowStatus === 'change' ? toneOf(p.wowPct) : MUTED },
     { label: 'MoM', width: 46, color: (p: any) => p.momStatus === 'change' ? toneOf(p.momPct) : MUTED },
-    { label: 'Trend', width: 50, color: (p: any) => toneOf(p.rangeTrendPct) },
+    { label: 'Since start', width: 50, color: (p: any) => toneOf(p.sinceStartPct) },
     { label: 'Avg price', width: 52 },
     { label: 'Active/day', width: 58 },
   ]
@@ -249,7 +249,7 @@ export function streamChannelSalesPdf(
     shortName(p.productName),
     n0(p.units), inr(p.gmv), pct(p.unitsShare),
     growthText(p.wowPct, p.wowStatus), growthText(p.momPct, p.momStatus),
-    p.rangeTrendPct === null ? PH : signed(p.rangeTrendPct),
+    p.sinceStartPct === null ? PH : signed(p.sinceStartPct),
     inr(p.avgPrice), `${p.unitsPerActiveDay.toFixed(1)} (${p.activeDays}d)`,
     '',   // the sparkline column draws itself
     ...cityCols.map(c => n0(p.cities.find(x => x.city === c)?.units ?? 0)),
@@ -270,14 +270,14 @@ export function streamChannelSalesPdf(
     { label: 'Per day', width: 52 },
     { label: 'WoW', width: 48, color: (c: any) => c.wowStatus === 'change' ? toneOf(c.wowPct) : MUTED },
     { label: 'MoM', width: 48, color: (c: any) => c.momStatus === 'change' ? toneOf(c.momPct) : MUTED },
-    { label: 'Trend', width: 50, color: (c: any) => toneOf(c.rangeTrendPct) },
+    { label: 'Since start', width: 50, color: (c: any) => toneOf(c.sinceStartPct) },
     { label: 'Weekly', width: 74, align: 'left', indent: 10,
       draw: (doc2, c: any, x, y) => sparkline(doc2, c.weeklyPerDay, x + 10, y, 58) },
   ], a.categories, c => [
     c.category, String(c.products), n0(c.units), pct(c.unitsShare), inr(c.gmv), pct(c.gmvShare),
     inr(c.avgPrice), c.unitsPerDay.toFixed(1),
     growthText(c.wowPct, c.wowStatus), growthText(c.momPct, c.momStatus),
-    c.rangeTrendPct === null ? PH : signed(c.rangeTrendPct), '',
+    c.sinceStartPct === null ? PH : signed(c.sinceStartPct), '',
   ], L)
 
   // ── Cities ──

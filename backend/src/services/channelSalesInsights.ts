@@ -41,8 +41,8 @@ export interface CategoryFact {
   /** Latest week/month against the one before, across ALL history — like the product columns. */
   wowPctAllTime: number | null
   momPctAllTime: number | null
-  /** Growth implied by a line fitted through this window's weekly units/day points. */
-  trendPctInRange: number | null
+  /** The window's last 28 days against its first 28, on units (see ProductStat.sinceStartPct). */
+  changeSinceStartPct: number | null
 }
 
 export interface PackSizeFact { size: string; units: number; unitsSharePct: number }
@@ -64,12 +64,12 @@ export interface InsightFacts {
   totals: { units: number; gmv: number; unitsPerDay: number; avgPrice: number }
   products: number
   /** wow/mom are ALL-TIME (latest week/month vs the one before, whatever the filter);
-   *  trendPctInRange is the growth implied by a line fitted through this window's weekly units/day
+   *  changeSinceStartPct is the window's last 28 days against its first 28, on units
    *  points. Two different
    *  questions, so both are named for what they measure. */
   top: {
     name: string; units: number; unitsSharePct: number
-    wowPctAllTime: number | null; momPctAllTime: number | null; trendPctInRange: number | null
+    wowPctAllTime: number | null; momPctAllTime: number | null; changeSinceStartPct: number | null
   }[]
   top5UnitsSharePct: number
   growth: { wowPct: number | null; wowLabel: string | null; momPct: number | null; momLabel: string | null }
@@ -106,8 +106,8 @@ export interface InsightFacts {
     /** growth.wowPct / growth.momPct (channel-wide) */
     channelWeek: string | null
     channelMonth: string | null
-    /** product + category trendPctInRange */
-    trendInRange: string | null
+    /** product + category changeSinceStartPct */
+    sinceStart: string | null
     /** risers / fallers changePct */
     risersFallers: string | null
   }
@@ -214,7 +214,7 @@ export function buildInsightFacts(a: ChannelSalesAnalytics, rows: SaleRowLite[],
     top: a.products.slice(0, 6).map(p => ({
       name: p.productName, units: p.units,
       unitsSharePct: round(p.unitsShare * 100),
-      wowPctAllTime: p.wowPct, momPctAllTime: p.momPct, trendPctInRange: p.rangeTrendPct,
+      wowPctAllTime: p.wowPct, momPctAllTime: p.momPct, changeSinceStartPct: p.sinceStartPct,
     })),
     top5UnitsSharePct: round(a.summary.top5UnitsShare * 100),
     growth: {
@@ -248,7 +248,7 @@ export function buildInsightFacts(a: ChannelSalesAnalytics, rows: SaleRowLite[],
       unitsPerDay: c.unitsPerDay,
       wowPctAllTime: c.wowPct,
       momPctAllTime: c.momPct,
-      trendPctInRange: c.rangeTrendPct,
+      changeSinceStartPct: c.sinceStartPct,
     })),
     packSizes: rollup(a, p => packSizeOf(p.productName))
       .map(([size, v]) => ({ size, units: v.units, unitsSharePct: round(v.units / (a.summary.units || 1) * 100) })),
@@ -258,8 +258,8 @@ export function buildInsightFacts(a: ChannelSalesAnalytics, rows: SaleRowLite[],
       momAllTime: latestVsPrior(a.periodsAllTime.monthly, 'month'),
       channelWeek: w ? latestVsPrior(a.periods.weekly, 'week', w) : null,
       channelMonth: mo ? latestVsPrior(a.periods.monthly, 'month', mo) : null,
-      trendInRange: a.weekLabels.length >= 2
-        ? `a straight line fitted through the weekly units-per-day figures from ${a.weekLabels[0]} to ${a.weekLabels[a.weekLabels.length - 1]}, start of the line to its end`
+      sinceStart: a.edgeWindows
+        ? `last 4 weeks (${shortDay(a.edgeWindows.last.from)} – ${shortDay(a.edgeWindows.last.to)}) vs first 4 weeks (${shortDay(a.edgeWindows.first.from)} – ${shortDay(a.edgeWindows.first.to)}), units`
         : null,
       risersFallers: a.movers.split
         ? `${shortDay(a.movers.split.recentFrom)} – ${shortDay(a.movers.split.recentTo)} vs ${shortDay(a.movers.split.priorFrom)} – ${shortDay(a.movers.split.priorTo)}, per day`
@@ -312,15 +312,16 @@ Hard rules:
   differing is normal and is driven by avgPriceRs, not by performance. A cheap 100g line MUST hold a
   larger share of units than of value — do not call that a problem in itself.
 - A product's wowPctAllTime / momPctAllTime compare the LATEST week/month against the one before,
-  across all history — they are NOT about the window in "window". trendPctInRange is the change along
-  a straight line fitted through the window's weekly figures. A riser's or faller's changePct is the
+  across all history — they are NOT about the window in "window". changeSinceStartPct compares the
+  window's last 4 weeks with its first 4 weeks, on units (null when the window is under 8 weeks or the
+  product did not sell in its first 4 weeks). A riser's or faller's changePct is the
   window's second half against its first half. These are four DIFFERENT comparisons and can point in
   different directions at once (a month can beat the last one while sliding inside itself). Never
   describe one as another.
 - EVERY percentage change you quote MUST be followed, in brackets, by the periods it compares, taken
   from "comparing": wowAllTime for any wowPctAllTime, momAllTime for any momPctAllTime, channelWeek /
-  channelMonth for growth.wowPct / growth.momPct, trendInRange for any trendPctInRange (shorten it to
-  e.g. "trend line, 28 Sep – 25 Oct"), risersFallers for a riser's or faller's changePct. Example:
+  channelMonth for growth.wowPct / growth.momPct, sinceStart for any changeSinceStartPct (shorten it
+  to e.g. "last 4 weeks vs first 4 weeks"), risersFallers for a riser's or faller's changePct. Example:
   "+12.2% (Oct 2026 so far vs Sep 2026)". A change quoted without its periods is wrong. Copy the
   WORDS of the "comparing" value, never its field name: "(wowAllTime)" or "(risersFallers)" is wrong,
   "(19 Oct – 25 Oct vs 12 Oct – 18 Oct)" is right. If two changes for the same product point opposite
@@ -339,7 +340,7 @@ Structure, in this order:
    category name and a colon — e.g. "- Wheat flour: ...". Write a bullet for every category present,
    even a small one; if a category is small say so rather than skipping it. In each, say where the
    category stands (units, its share, its price point) AND which way it is moving, using that
-   category's own trendPctInRange or wowPctAllTime rather than the channel's.
+   category's own changeSinceStartPct or wowPctAllTime rather than the channel's.
 
 Every bullet starts "- " and is one sentence, plainly worded. Prefer a specific insight over a
 generic summary. Where the data shows a genuine operational implication — demand concentrated in a
@@ -361,9 +362,9 @@ export function templateInsights(f: InsightFacts): string {
   if (f.cycles.monthStart !== null && f.cycles.monthMid !== null) out.push(`- Days 1-3 of the month index ${f.cycles.monthStart} versus ${f.cycles.monthMid} for days 8-21.`)
   if (f.noSaleIn14Days[0]) out.push(`- ${f.noSaleIn14DaysTotal} product(s) have not sold in the last 14 days, the largest being ${f.noSaleIn14Days[0].name} (last sold ${f.noSaleIn14Days[0].lastSale}).`)
   for (const c of f.categories) {
-    const move = c.trendPctInRange !== null
-      ? `trending ${c.trendPctInRange > 0 ? 'up' : 'down'} ${Math.abs(c.trendPctInRange)}% across the range (trend line, ${f.window.from} to ${f.window.to})`
-      : 'with too short a range to show a trend'
+    const move = c.changeSinceStartPct !== null
+      ? `${c.changeSinceStartPct > 0 ? 'up' : 'down'} ${Math.abs(c.changeSinceStartPct)}% (${f.comparing.sinceStart})`
+      : 'with under 8 weeks of data to compare its first and last 4 weeks'
     out.push(`- ${c.category}: ${c.units.toLocaleString('en-IN')} units (${c.unitsSharePct}% of units, ${c.gmvSharePct}% of GMV) at Rs ${c.avgPriceRs} a unit, ${move}.`)
   }
   return out.join('\n')

@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { parseChannelSalesCsv } from './services/channelSalesParse'
 import {
-  computeChannelSalesAnalytics, bucketPeriods, linearFitEnds, type SaleRowLite,
+  computeChannelSalesAnalytics, bucketPeriods, type SaleRowLite,
 } from './services/channelSalesAnalytics'
 
 const real = () => parseChannelSalesCsv(
@@ -334,55 +334,46 @@ describe('growth is anchored on all history, trend on the window', () => {
     expect(wowOf(sliced)).toBe(100)
   })
 
-  it('the in-range trend describes the window, not all history', () => {
-    // Two weeks at 10/day then one at 20/day: the fitted line rises across the window.
-    const win = allRows.filter(x =>
-      x.productName === 'P' && x.saleDate >= new Date('2026-08-10T00:00:00.000Z'))
-    const a = computeChannelSalesAnalytics(win, allRows)
-    const p = a.products.find(x => x.productName === 'P')!
-    expect(p.wowPct).toBe(100)              // unchanged by the filter
-    expect(p.rangeTrendPct).toBeGreaterThan(0)
-    expect(p.rangeFitEnd).toBeGreaterThan(p.rangeFitStart)
-    expect(p.weeklyPerDay).toEqual([10, 10, 20])
-  })
-
-  it('the trend is a FIT, not the first point against the last', () => {
-    // A flat run with one freak week in the middle. First-vs-last would read 0%; the fit reads the
-    // level shift the middle week creates, and neither endpoint alone can set the figure.
-    const r2 = (day: string, units: number) => r(day, 'Q', units)
+  it('change since start = the window\'s last 28 days against its first 28, as plain totals', () => {
     const rows: SaleRowLite[] = []
-    for (let i = 0; i < 28; i++) {
-      const d = new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10)
-      rows.push(r2(d, i >= 7 && i < 14 ? 40 : 10))
+    for (let i = 0; i < 56; i++) {
+      const d = new Date(Date.UTC(2026, 5, 1) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(r(d, 'Q', i < 28 ? 10 : 15))
     }
     const a = computeChannelSalesAnalytics(rows, rows)
     const p = a.products.find(x => x.productName === 'Q')!
-    expect(p.weeklyPerDay).toEqual([10, 40, 10, 10])
-    expect(p.rangeTrendPct).toBeLessThan(0)   // the spike sits early, so the fitted line falls
+    expect(a.edgeWindows).toEqual({ first: { from: '2026-06-01', to: '2026-06-28' }, last: { from: '2026-06-29', to: '2026-07-26' } })
+    expect(p.edgeTotals).toMatchObject({ firstUnits: 280, lastUnits: 420 })
+    expect(p.sinceStartPct).toBe(50)
   })
 
-  it('a range with one weekly point cannot be fitted, so the trend is null not zero', () => {
+  it('ignores the middle — a spike between the two 4-week stretches does not move it', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 70; i++) {
+      const d = new Date(Date.UTC(2026, 5, 1) + i * 86400000).toISOString().slice(0, 10)
+      rows.push(r(d, 'Q', i >= 28 && i < 42 ? 100 : 10))
+    }
+    const p = computeChannelSalesAnalytics(rows, rows).products.find(x => x.productName === 'Q')!
+    expect(p.sinceStartPct).toBe(0)
+  })
+
+  it('is null, not zero, when the window is under 56 days — the two stretches would overlap', () => {
     const win = allRows.filter(x => x.saleDate >= new Date('2026-08-24T00:00:00.000Z'))
     const a = computeChannelSalesAnalytics(win, allRows)
-    expect(a.weekLabels).toHaveLength(1)
-    expect(a.products.every(p => p.rangeTrendPct === null)).toBe(true)
-  })
-})
-
-describe('linearFitEnds', () => {
-  it('returns the fitted line’s own endpoints, not the data’s', () => {
-    // Rising 0,10,20,30: the fit is the data.
-    expect(linearFitEnds([0, 10, 20, 30])).toEqual({ start: 0, end: 30 })
-    // A single outlier does not become an endpoint: the line through 10,10,10,50 starts BELOW 10.
-    const f = linearFitEnds([10, 10, 10, 50])!
-    expect(f.start).toBeLessThan(10)
-    expect(f.end).toBeGreaterThan(10)
+    expect(a.edgeWindows).toBeNull()
+    expect(a.products.every(p => p.sinceStartPct === null && p.edgeTotals === null)).toBe(true)
   })
 
-  it('needs two points, and a flat series has no direction', () => {
-    expect(linearFitEnds([])).toBeNull()
-    expect(linearFitEnds([5])).toBeNull()
-    expect(linearFitEnds([7, 7, 7])).toEqual({ start: 7, end: 7 })
+  it('a product that stopped reads -100%; one launched since the start has no figure', () => {
+    const rows: SaleRowLite[] = []
+    for (let i = 0; i < 56; i++) {
+      const d = new Date(Date.UTC(2026, 5, 1) + i * 86400000).toISOString().slice(0, 10)
+      if (i < 28) rows.push(r(d, 'Gone', 10))
+      if (i >= 28) rows.push(r(d, 'New', 10))
+    }
+    const a = computeChannelSalesAnalytics(rows, rows)
+    expect(a.products.find(p => p.productName === 'Gone')!.sinceStartPct).toBe(-100)
+    expect(a.products.find(p => p.productName === 'New')!.sinceStartPct).toBeNull()
   })
 })
 
@@ -408,17 +399,6 @@ describe('weekly series behind the sparkline', () => {
     expect(B.weeklyPerDay).toHaveLength(a.weekLabels.length)
   })
 
-  it('a fit that would end below zero is floored at -100%, not printed as -140%', () => {
-    const rows: SaleRowLite[] = []
-    for (let i = 0; i < 28; i++) {
-      const d = new Date(Date.UTC(2026, 7, 3) + i * 86400000).toISOString().slice(0, 10)
-      rows.push(r(d, 'C', i < 7 ? 40 : i < 14 ? 20 : 0))
-    }
-    const a = computeChannelSalesAnalytics(rows, rows)
-    const c = a.products.find(p => p.productName === 'C')!
-    expect(c.rangeTrendPct).toBe(-100)
-    expect(c.rangeFitEnd).toBe(0)
-  })
 })
 
 describe('category rollups', () => {
@@ -476,7 +456,6 @@ describe('weeks clipped by the window edge', () => {
     const p = a.products[0]
     expect(a.weekLabels).toHaveLength(4)          // the 2-day bucket is dropped
     expect(p.weeklyPerDay).toEqual([10, 10, 10, 10])
-    expect(p.rangeTrendPct).toBe(0)               // flat, as it actually was
   })
 })
 
@@ -555,7 +534,7 @@ describe('growth on GMV/day, alongside growth on units/day', () => {
     expect(p.weeklyPerDay).toEqual([10, 20])
     expect(p.weeklyGmvPerDay).toEqual([1000, 2000])
     expect(p.gmvWowPct).toBe(100)
-    expect(p.gmvRangeTrendPct).toBe(p.rangeTrendPct)   // same shape, different unit
+    expect(p.gmvSinceStartPct).toBe(p.sinceStartPct)   // same shape, different unit
 
     const c = a.categories[0]
     expect(c.weeklyGmvPerDay).toEqual([1000, 2000])

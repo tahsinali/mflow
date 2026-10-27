@@ -37,7 +37,7 @@ describe('channel sales insight facts', () => {
     const f = buildInsightFacts(computeChannelSalesAnalytics(win, rows), win, '')!
     expect(f.comparing.momAllTime).toBe('Oct 2026 so far (1 Oct – 25 Oct) vs Sep 2026, per day')
     expect(f.comparing.risersFallers).toMatch(/^\d+ Oct – 25 Oct vs 26 Sep – \d+ Oct, per day$/)
-    expect(f.comparing.trendInRange).toMatch(/^a straight line fitted/)
+    expect(f.comparing.sinceStart).toBeNull()      // a 30-day window has no separate first and last 4 weeks
     expect(f.comparing.wowAllTime).toMatch(/ vs .*, per day$/)
   })
 
