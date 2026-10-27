@@ -10,7 +10,7 @@ import { useStickyState } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import {
   downloadPdf, fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
-  type Analytics, type Coverage, type GrowthStatus, type Insights, type PeriodPoint, type ProductStat,
+  type Analytics, type Coverage, type GrowthStatus, type Insights, type ProductStat,
   type CategoryStat, type SaleRow, type UploadResult,
 } from './api'
 
@@ -50,37 +50,13 @@ const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(n <= -10 || n >= 1
 const growthTone = (n: number | null) =>
   n === null ? 'text-ink-faint' : n > 0 ? 'text-good' : n < 0 ? 'text-bad' : 'text-ink-soft'
 
-// Which period the WoW/MoM headline should speak for.
-//
-// Not simply the last one. August ends on a Monday, so its final "week" is a single day — and a
-// headline built on one day is noise dressed as a trend (it read "+9.1%" off 31 Aug alone). Nor
-// only complete periods: once September is running you do want the live month to count.
-//
-// The rule: take the most recent period covering at least HALF its span, else fall back to the most
-// recent complete one. A half-period is a thin but honest rate estimate; a one-day sliver is not.
-// The chart still draws every period, slivers included — this only governs the headline.
-const SPAN_DAYS = { week: 7, month: 30 }
-function latestChange(
-  points: PeriodPoint[], grain: 'week' | 'month', measure: Measure,
-): { pct: number | null; label: string; partial: boolean } | null {
-  if (!points.length) return null
-  const pctOf = (p: PeriodPoint) => (measure === 'gmv' ? p.gmvChangePct : p.changePct)
-  const half = SPAN_DAYS[grain] / 2
-  for (let i = points.length - 1; i >= 0; i--) {
-    if (points[i].days >= half) return { pct: pctOf(points[i]), label: points[i].label, partial: !points[i].complete }
-  }
-  for (let i = points.length - 1; i >= 0; i--) {
-    if (points[i].complete) return { pct: pctOf(points[i]), label: points[i].label, partial: false }
-  }
-  return null
-}
 const fmtMeasure = (m: Measure, v: number) => (m === 'units' ? `${u(v)} u` : rupees(v))
 
 // Product names carry a long brand prefix the channel repeats on every listing; strip it for display
 // so the table reads as products rather than as 32 rows starting with the same three words.
 const shortName = (s: string) => s.replace(/^Mill Story\s+(Mill Story\s+)?/i, '').trim() || s
 
-function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function Tile({ label, value, sub }: { label: string; value: string; sub?: React.ReactNode }) {
   return (
     <Card className="px-4 py-3">
       <p className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">{label}</p>
@@ -88,6 +64,12 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
       {sub && <p className="mt-0.5 text-xs text-ink-soft">{sub}</p>}
     </Card>
   )
+}
+
+// "+12% vs previous 7 days", or why there is no figure. Never 0% for "nothing to compare".
+function ChangeLine({ pct }: { pct: number | null }) {
+  if (pct === null) return <>no prior week to compare</>
+  return <><span className={growthTone(pct)}>{signed(pct)}</span> vs previous 7 days</>
 }
 
 // Tooltip for a week/month bar. The bar's label already carries the period total, so the tooltip
@@ -121,34 +103,6 @@ function MeasureToggle({ value, onChange }: { value: Measure; onChange: (v: Meas
       options={(['units', 'gmv'] as Measure[]).map(k => ({ value: k, label: MEASURES[k] }))}
       value={value} onChange={v => onChange(v as Measure)}
     />
-  )
-}
-
-// A growth headline. Deliberately shows "—" plus what is missing rather than 0% when there is no
-// comparable prior period: one month of data cannot have a month-over-month figure, and printing
-// 0% there would read as "flat" instead of "unknown".
-function GrowthTile({ label, change, units, need }: {
-  label: string
-  change: { pct: number | null; label: string; partial: boolean } | null
-  /** The same comparison on units, shown small under the GMV headline. */
-  units: { pct: number | null } | null
-  need: string
-}) {
-  const pct = change?.pct ?? null
-  const unitsPct = units?.pct ?? null
-  return (
-    <Card className="px-4 py-3">
-      <p className="text-[11px] font-bold uppercase tracking-wide text-ink-faint">{label}</p>
-      <p className={`mt-1 text-2xl font-bold tabular-nums ${growthTone(pct)}`}>
-        {pct === null ? '—' : signed(pct)}
-      </p>
-      <p className="mt-0.5 text-xs text-ink-soft">
-        {pct === null ? `needs ${need}` : <>{change!.label}{change!.partial && <span className="text-warn"> · partial</span>}</>}
-      </p>
-      {unitsPct !== null && (
-        <p className="text-xs text-ink-soft">units <span className={growthTone(unitsPct)}>{signed(unitsPct)}</span></p>
-      )}
-    </Card>
   )
 }
 
@@ -300,8 +254,11 @@ function SortHeader({ id, label, align = 'right', sort, dir, onSort }: {
 }
 
 // The AI note. Bullets come back as "- " lines; render them as a real list.
-function InsightCard({ data, busy, onRun }: { data: Insights | null; busy: boolean; onRun: () => void }) {
-  if (data?.empty) return null
+function InsightCard({ data, busy, onRun, scopeBar, pdf }: {
+  data: Insights | null; busy: boolean; onRun: () => void
+  scopeBar: React.ReactNode
+  pdf: { busy: boolean; failed: boolean; onClick: () => void }
+}) {
   const bullets = (data?.text ?? '').split('\n').map(l => l.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean)
   return (
     <Card className="mb-4 px-4 py-4">
@@ -309,15 +266,25 @@ function InsightCard({ data, busy, onRun }: { data: Insights | null; busy: boole
         <h2 className="flex items-center gap-1.5 text-sm font-bold text-ink">
           <Sparkles size={15} className="text-accent" />What this says
         </h2>
-        <button type="button" onClick={onRun} disabled={busy}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+        {scopeBar}
+        {/* The PDF is the full report for THIS section's dates and city, with this note in it. */}
+        <button type="button" onClick={pdf.onClick} disabled={pdf.busy || !!data?.empty}
+          className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-[11px] font-bold text-ink-soft hover:text-ink disabled:opacity-50">
+          <FileText size={12} /> {pdf.busy ? 'Building…' : 'PDF'}
+        </button>
+        <button type="button" onClick={onRun} disabled={busy || !!data?.empty}
           className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11px] font-bold text-ink-soft hover:text-ink disabled:opacity-50">
           <RefreshCw size={12} className={busy ? 'animate-spin' : ''} />
           {busy ? 'Thinking…' : data?.text ? 'Refresh' : 'Generate'}
         </button>
+        </div>
       </div>
+      {pdf.failed && <p className="mb-2 text-xs text-bad">Could not build the PDF.</p>}
+      {data?.empty && <p className="text-sm text-ink-soft">No sales in this range — widen the dates or pick another city.</p>}
 
       {busy && !bullets.length && <p className="text-sm text-ink-soft">Reading the numbers…</p>}
-      {!busy && !bullets.length && <p className="text-sm text-ink-soft">No note yet for this view.</p>}
+      {!busy && !bullets.length && !data?.empty && <p className="text-sm text-ink-soft">No note yet for this view.</p>}
       {!!bullets.length && (
         <ul className="list-disc space-y-1 pl-4 text-sm leading-snug text-ink">
           {bullets.map((b, i) => <li key={i}>{b}</li>)}
@@ -383,17 +350,145 @@ function presetRange(days: number, coverage: Coverage | null): { from: string; t
   return { from: covFrom && covFrom > startIso ? covFrom : startIso, to: anchor }
 }
 
+// ---- Per-section scope -------------------------------------------------------------------------
+// Every section carries its OWN date range and city, beside it (2026-10-27): one filter bar at the
+// top of a long page read as if it governed everything, and scrolling up to check it was useless.
+type Scope = { from?: string; to?: string; city?: string }
+
+// Sections that happen to share a scope share one request. Keyed by `version` too, so an upload
+// (which bumps it) refetches everything.
+const analyticsCache = new Map<string, Promise<Analytics>>()
+function useAnalytics(scope: Scope | null, version: number): { data: Analytics | null; failed: boolean } {
+  const key = scope ? `${version}|${scope.from ?? ''}|${scope.to ?? ''}|${scope.city ?? ''}` : ''
+  const [state, setState] = useState<{ key: string; data: Analytics | null; failed: boolean } | null>(null)
+  useEffect(() => {
+    if (!scope) return
+    let p = analyticsCache.get(key)
+    if (!p) {
+      p = fetchAnalytics(scope)
+      analyticsCache.set(key, p)
+      p.catch(() => analyticsCache.delete(key))
+    }
+    let cancelled = false
+    p.then(d => { if (!cancelled) setState({ key, data: d, failed: false }) })
+      .catch(() => { if (!cancelled) setState({ key, data: null, failed: true }) })
+    return () => { cancelled = true }
+  }, [key])   // eslint-disable-line react-hooks/exhaustive-deps -- `key` encodes the whole scope
+  return state?.key === key ? { data: state.data, failed: state.failed } : { data: null, failed: false }
+}
+
+interface SectionScope {
+  preset: string; setPreset: (v: string) => void
+  from: string; setFrom: (v: string) => void
+  to: string; setTo: (v: string) => void
+  city: string; setCity: (v: string) => void
+  /** null until the dates can be worked out (a "last N days" preset waits for coverage). */
+  scope: Scope | null
+}
+// A preset derives its dates from the newest day we HOLD, not from today — reports arrive weekly,
+// so "last 30 days" anchored on today would always include a week of nothing.
+function useSectionScope(key: string, coverage: Coverage | null, defaultPreset: string): SectionScope {
+  const [preset, setPreset] = useStickyState(`channelSales.${key}.preset`, defaultPreset)
+  const [from, setFrom] = useStickyState(`channelSales.${key}.from`, '')
+  const [to, setTo] = useStickyState(`channelSales.${key}.to`, '')
+  const [city, setCity] = useStickyState(`channelSales.${key}.city`, 'ALL')
+  const scope = useMemo((): Scope | null => {
+    const c = city === 'ALL' ? undefined : city
+    if (preset === 'custom') return { from: from || undefined, to: to || undefined, city: c }
+    const days = Number(preset)
+    if (!days) return { city: c }                     // all time
+    if (!coverage) return null
+    const r = presetRange(days, coverage)
+    return r ? { from: r.from, to: r.to, city: c } : null
+  }, [preset, from, to, city, coverage])
+  return { preset, setPreset, from, setFrom, to, setTo, city, setCity, scope }
+}
+
+// The section's own date + city picker. Sits in the section header.
+function ScopeBar({ s, cities }: { s: SectionScope; cities: string[] }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-soft">
+      {cities.length > 1 && (
+        <SegmentedControl
+          options={[{ value: 'ALL', label: 'All cities' }, ...cities.map(c => ({ value: c, label: c }))]}
+          value={s.city} onChange={v => s.setCity(v)}
+        />
+      )}
+      <select
+        value={s.preset} onChange={e => s.setPreset(e.target.value)}
+        className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
+      >
+        {RANGE_PRESETS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+      </select>
+      {s.preset === 'custom' && (
+        <>
+          <input
+            type="date" value={s.from} max={s.to || undefined} onChange={e => s.setFrom(e.target.value)}
+            className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
+          />
+          <span>→</span>
+          <input
+            type="date" value={s.to} min={s.from || undefined} onChange={e => s.setTo(e.target.value)}
+            className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+// "29 Jul – 25 Oct · 89 days · all cities" — what a section's numbers actually cover.
+const scopeText = (a: Analytics | null, city: string) =>
+  a?.window
+    ? `${fmtDay(a.window.from)} – ${fmtDay(a.window.to)} · ${a.window.days} day${a.window.days === 1 ? '' : 's'} · ${city === 'ALL' ? 'all cities' : city}`
+    : ''
+
+// What a section shows while its numbers load, fail, or come back empty for its scope.
+function SectionState({ r }: { r: { data: Analytics | null; failed: boolean } }) {
+  if (r.failed) return <p className="px-4 py-6 text-sm text-bad">Could not load these numbers.</p>
+  if (!r.data) return <p className="px-4 py-6 text-sm text-ink-soft">Loading…</p>
+  return <p className="px-4 py-6 text-sm text-ink-soft">No sales in this range — widen the dates or pick another city.</p>
+}
+
+const changePct = (now: number, before: number) => (before > 0 ? ((now - before) / before) * 100 : null)
+
 export default function ChannelSalesPage() {
   const chart = useChartTheme()
   const [coverage, setCoverage] = useState<Coverage | null>(null)
-  const [data, setData] = useState<Analytics | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [err, setErr] = useState<string | null>(null)
+  const [covErr, setCovErr] = useState(false)
+  // Bumped by an upload so every section refetches.
+  const [version, setVersion] = useState(0)
+  const loadCoverage = useCallback(async () => {
+    try { setCoverage(await fetchCoverage()); setCovErr(false) } catch { setCovErr(true) }
+  }, [])
+  useEffect(() => { void loadCoverage() }, [loadCoverage])
+  const allCities = coverage?.cities ?? []
 
-  const [from, setFrom] = useStickyState('channelSales.from', '')
-  const [to, setTo] = useStickyState('channelSales.to', '')
-  const [rangePreset, setRangePreset] = useStickyState('channelSales.rangePreset', 'all')
-  const [city, setCity] = useStickyState('channelSales.city', 'ALL')
+  const chartScope = useSectionScope('chart', coverage, 'all')
+  const insightScope = useSectionScope('insights', coverage, '30')
+  const moverScope = useSectionScope('movers', coverage, '30')
+  const productScope = useSectionScope('products', coverage, '30')
+  const categoryScope = useSectionScope('categories', coverage, '30')
+  const chartR = useAnalytics(chartScope.scope, version)
+  const moverR = useAnalytics(moverScope.scope, version)
+  const productR = useAnalytics(productScope.scope, version)
+  const categoryR = useAnalytics(categoryScope.scope, version)
+  const dChart = chartR.data?.window ? chartR.data : null
+  const dm = moverR.data?.window ? moverR.data : null
+  const dp = productR.data?.window ? productR.data : null
+  const dc = categoryR.data?.window ? categoryR.data : null
+
+  // Tiles: always the last 7 days we hold, all cities, against the 7 days before.
+  const covTo = coverage?.to
+  const tileScopes = useMemo(() => {
+    if (!covTo) return null
+    const end = new Date(`${covTo}T12:00:00Z`).getTime()
+    const day = (n: number) => iso(new Date(end - n * 86400000))
+    return { now: { from: day(6), to: day(0) }, before: { from: day(13), to: day(7) } }
+  }, [covTo])
+  const tileNow = useAnalytics(tileScopes?.now ?? null, version).data
+  const tileBefore = useAnalytics(tileScopes?.before ?? null, version).data
+
   // Units/GMV is chosen PER SECTION, beside the thing it changes — a single toggle at the top of the
   // page read as if it governed the whole page, which it never did (2026-10-27). The chart keeps the
   // old storage key so a saved choice carries over.
@@ -430,58 +525,26 @@ export default function ChannelSalesPage() {
   const autoGen = useRef(false)
 
   const [pdfBusy, setPdfBusy] = useState(false)
+  const [pdfErr, setPdfErr] = useState(false)
   const [openProduct, setOpenProduct] = useState<string | null>(null)
   const [productRows, setProductRows] = useState<SaleRow[] | null>(null)
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    setErr(null)
-    try {
-      const [cov, a] = await Promise.all([
-        fetchCoverage(),
-        fetchAnalytics({ from: from || undefined, to: to || undefined, city: city === 'ALL' ? undefined : city }),
-      ])
-      setCoverage(cov)
-      setData(a)
-    } catch {
-      setErr('Could not load channel sales.')
-    } finally {
-      setLoading(false)
-    }
-  }, [from, to, city])
-
-  useEffect(() => { void load() }, [load])
-
-  // The preset owns from/to while it's active: re-derive on pick, and again when fresh data moves
-  // the coverage anchor, so a saved "Last 30 days" keeps meaning the last 30 days.
-  useEffect(() => {
-    if (rangePreset === 'custom') return
-    if (rangePreset === 'all') { setFrom(''); setTo(''); return }
-    const days = Number(rangePreset)
-    if (!days) return
-    const r = presetRange(days, coverage)
-    if (!r) return
-    setFrom(r.from); setTo(r.to)
-  }, [rangePreset, coverage?.from, coverage?.to])
-
-  const scope = useMemo(
-    () => ({ from: from || undefined, to: to || undefined, city: city === 'ALL' ? undefined : city }),
-    [from, to, city])
 
   // Read the cached note whenever the filters change. This never calls the model, so switching
   // filters is free; generation is a separate, explicit step.
   useEffect(() => {
     let cancelled = false
     setInsights(null)
-    fetchInsights(scope).then(r => { if (!cancelled) setInsights(r) }).catch(() => {})
+    if (!insightScope.scope) return
+    fetchInsights(insightScope.scope).then(r => { if (!cancelled) setInsights(r) }).catch(() => {})
     return () => { cancelled = true }
-  }, [scope])
+  }, [insightScope.scope, version])
 
   const runInsights = useCallback(async () => {
     setInsightBusy(true)
-    try { setInsights(await makeInsights(scope)) } catch { /* leave the previous note in place */ }
+    if (!insightScope.scope) return
+    try { setInsights(await makeInsights(insightScope.scope)) } catch { /* leave the previous note in place */ }
     finally { setInsightBusy(false) }
-  }, [scope])
+  }, [insightScope.scope])
 
   // Generate once, unprompted, on the first visit that has data but no note — so the section is
   // useful on arrival instead of showing an empty box with a button. Only once per page load, and
@@ -497,7 +560,8 @@ export default function ChannelSalesPage() {
     try {
       const text = await file.text()
       setUploadResult(await uploadCsv(text, file.name))
-      await load()
+      await loadCoverage()
+      setVersion(v => v + 1)
     } catch (e: any) {
       // The API names a bad header explicitly (wrong file / changed export); anything else is opaque.
       const msg = String(e?.message ?? '')
@@ -515,36 +579,38 @@ export default function ChannelSalesPage() {
   // one here would hang a download click on an LLM call.
   const onPdf = async () => {
     setPdfBusy(true)
-    try { await downloadPdf(scope) } catch { setErr('Could not build the PDF.') } finally { setPdfBusy(false) }
+    if (!insightScope.scope) return
+    try { await downloadPdf(insightScope.scope) } catch { setPdfErr(true) } finally { setPdfBusy(false) }
   }
 
   const openRows = async (productName: string) => {
     setOpenProduct(productName); setProductRows(null)
     try {
-      const r = await fetchProductRows(productName, scope)
+      const r = await fetchProductRows(productName, productScope.scope ?? {})
       setProductRows(r.rows)
     } catch { setProductRows([]) }
   }
 
-  const cities = useMemo(() => data?.cities.map(c => c.city) ?? [], [data])
+  const cities = useMemo(() => dChart?.cities.map(c => c.city) ?? [], [dChart])
+  const productCities = useMemo(() => dp?.cities.map(c => c.city) ?? [], [dp])
 
   // One bar per calendar day, segmented by city. No dual axis — the Units/GMV toggle switches the
   // single scale rather than stacking two of them on one plot.
   const dailyData = useMemo(() => {
-    if (!data) return []
-    return data.daily.map(d => {
+    if (!dChart) return []
+    return dChart.daily.map(d => {
       const row: Record<string, any> = { date: d.date }
       for (const c of cities) row[c] = measureValue(m, d.byCity[c]?.units ?? 0, d.byCity[c]?.gmv ?? 0)
       return row
     })
-  }, [data, m, cities])
+  }, [dChart, m, cities])
 
   // The API ranks products by units; the table re-ranks by whichever column is active AND by the
   // measure on screen — otherwise the GMV view shows GMV numbers in units order.
   // Week/month bars. One series (periods carry no city split), so no legend — the title names it.
   const periodData = useMemo(() => {
-    if (!data || g === 'day') return []
-    const pts = g === 'week' ? data.periods.weekly : data.periods.monthly
+    if (!dChart || g === 'day') return []
+    const pts = g === 'week' ? dChart.periods.weekly : dChart.periods.monthly
     return pts.map(p => ({
       label: p.label,
       value: measureValue(m, p.units, p.gmv),
@@ -554,31 +620,10 @@ export default function ChannelSalesPage() {
       unitsPerDay: p.perDay,
       gmvPerDay: p.gmvPerDay,
     }))
-  }, [data, g, m])
-
-  // Headline growth follows the selected range (and city, and measure) like every other tile: it is
-  // the last week/month INSIDE the window vs the one before. Tahsin asked for tiles that move with
-  // the filters (2026-10-27); the table's WoW/MoM columns still read the all-time series.
-  // The tiles answer for the whole page, so they carry no toggle: GMV leads and units ride along.
-  const weekChange = useMemo(() => (data ? {
-    gmv: latestChange(data.periods.weekly, 'week', 'gmv'), units: latestChange(data.periods.weekly, 'week', 'units'),
-  } : null), [data])
-  const monthChange = useMemo(() => (data ? {
-    gmv: latestChange(data.periods.monthly, 'month', 'gmv'), units: latestChange(data.periods.monthly, 'month', 'units'),
-  } : null), [data])
-  // The top five by GMV are not the top five by units, so each share ranks on its own measure.
-  const top5GmvShare = useMemo(() => {
-    if (!data) return 0
-    const top = [...data.products].sort((a, b) => b.gmv - a.gmv).slice(0, 5).reduce((t, p) => t + p.gmv, 0)
-    return data.summary.gmv ? top / data.summary.gmv : 0
-  }, [data])
-  // What a section covers, stated on the section itself — the filters sit at the top of a long page.
-  const scopeLabel = data?.window
-    ? `${fmtDay(data.window.from)} – ${fmtDay(data.window.to)} · ${city === 'ALL' ? 'all cities' : city}`
-    : ''
+  }, [dChart, g, m])
 
   const products = useMemo(() => {
-    const rows = [...(data?.products ?? [])]
+    const rows = [...(dp?.products ?? [])]
     const sign = dir === 'asc' ? 1 : -1
     return rows.sort((a, b) => {
       const av = sortValue(a, sort, mp), bv = sortValue(b, sort, mp)
@@ -590,24 +635,24 @@ export default function ChannelSalesPage() {
       if (typeof av === 'string' || typeof bv === 'string') return sign * String(av).localeCompare(String(bv))
       return sign * (av - bv)
     })
-  }, [data, sort, dir, mp])
+  }, [dp, sort, dir, mp])
 
   // Scale for the share bars: the largest value in the table, NOT the first row — the first row is
   // only the maximum while the table happens to be sorted by that column.
   // The API ranks categories by units. The table has no sort headers, so in the GMV view that left
   // the biggest number in the middle of the list — re-rank on whichever measure is showing.
   const categories = useMemo(
-    () => [...(data?.categories ?? [])]
+    () => [...(dc?.categories ?? [])]
       .sort((a, b) => measureValue(mc, b.units, b.gmv) - measureValue(mc, a.units, a.gmv)),
-    [data, mc])
+    [dc, mc])
 
   const maxProduct = useMemo(
-    () => (data?.products ?? []).reduce((mx, p) => Math.max(mx, measureValue(mp, p.units, p.gmv)), 0),
-    [data, mp])
+    () => (dp?.products ?? []).reduce((mx, p) => Math.max(mx, measureValue(mp, p.units, p.gmv)), 0),
+    [dp, mp])
 
   const exportCsv = () => {
-    if (!data) return
-    downloadCsv(`channel-sales-${csvStamp()}.csv`, toCsv(data.products, [
+    if (!dp) return
+    downloadCsv(`channel-sales-${csvStamp()}.csv`, toCsv(dp.products, [
       { header: 'Product', value: r => r.productName },
       { header: 'Listing IDs', value: r => r.channelSkus.join(' | ') },
       { header: 'Units', value: r => r.units },
@@ -627,11 +672,17 @@ export default function ChannelSalesPage() {
       { header: 'Units per active day', value: r => r.unitsPerActiveDay },
       { header: 'First sale', value: r => r.firstSale },
       { header: 'Last sale', value: r => r.lastSale },
-      ...(cities.map(c => ({ header: `${c} units`, value: (r: ProductStat) => r.cities.find(x => x.city === c)?.units ?? 0 }))),
+      ...(productCities.map(c => ({ header: `${c} units`, value: (r: ProductStat) => r.cities.find(x => x.city === c)?.units ?? 0 }))),
     ]))
   }
 
-  const hasData = !!data?.window
+  const hasData = !!coverage?.rows
+  // Top-5 share by GMV ranks on GMV — the top five by GMV are not the top five by units.
+  const top5GmvShare = useMemo(() => {
+    if (!tileNow?.summary.gmv) return 0
+    const top = [...tileNow.products].sort((a, b) => b.gmv - a.gmv).slice(0, 5).reduce((t, p) => t + p.gmv, 0)
+    return top / tileNow.summary.gmv
+  }, [tileNow])
 
   return (
     <div className="mx-auto max-w-6xl p-4 pb-24">
@@ -655,15 +706,6 @@ export default function ChannelSalesPage() {
             >
               <Upload size={14} />{uploading ? 'Reading…' : 'Upload report'}
             </button>
-            {hasData && <CsvButton onClick={exportCsv} />}
-            {hasData && (
-              <button
-                type="button" onClick={() => void onPdf()} disabled={pdfBusy}
-                className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-ink-soft hover:bg-surface-alt disabled:opacity-40"
-              >
-                <FileText size={13} /> {pdfBusy ? 'Building…' : 'Download PDF'}
-              </button>
-            )}
           </div>
         </div>
 
@@ -709,29 +751,10 @@ export default function ChannelSalesPage() {
       )}
       {uploadErr && <Card className="mb-4 border-bad/40 px-4 py-3 text-sm text-bad">{uploadErr}</Card>}
 
-      {loading && <p className="text-sm text-ink-soft">Loading…</p>}
-      {err && <Card className="px-4 py-3 text-sm text-bad">{err}</Card>}
+      {!coverage && !covErr && <p className="text-sm text-ink-soft">Loading…</p>}
+      {covErr && <Card className="px-4 py-3 text-sm text-bad">Could not load channel sales.</Card>}
 
-      {/* An empty page has two quite different causes, and saying "no channel sales yet" when the
-          filters simply excluded everything sent the reader off to re-upload data we already hold. */}
-      {!loading && !err && !hasData && !!coverage?.rows && (
-        <Card className="px-5 py-8 text-center">
-          <p className="text-sm font-medium text-ink">No sales in this range</p>
-          <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
-            We hold {u(coverage.rows)} rows from {fmtDay(coverage.from!)} to {fmtDay(coverage.to!)}
-            {city !== 'ALL' && <> for {city}</>} — the current filters just don't cover any of them.
-          </p>
-          <button
-            type="button"
-            onClick={() => { setRangePreset('all'); setCity('ALL') }}
-            className="mt-3 rounded-full bg-ink px-3.5 py-2 text-xs font-bold text-canvas"
-          >
-            Show all time
-          </button>
-        </Card>
-      )}
-
-      {!loading && !err && !hasData && !coverage?.rows && (
+      {coverage && !hasData && (
         <Card className="px-5 py-8 text-center">
           <p className="text-sm font-medium text-ink">No channel sales yet</p>
           <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
@@ -743,58 +766,29 @@ export default function ChannelSalesPage() {
         </Card>
       )}
 
-      {!loading && !err && hasData && data && (
+      {coverage && hasData && (
         <>
-          <div className="mb-4 flex flex-wrap items-center gap-2">
-            {coverage && coverage.cities.length > 1 && (
-              <SegmentedControl
-                options={[{ value: 'ALL', label: 'All cities' }, ...coverage.cities.map(c => ({ value: c, label: c }))]}
-                value={city} onChange={setCity}
-              />
-            )}
-            <div className="flex items-center gap-1.5 text-xs text-ink-soft">
-              <select
-                value={rangePreset} onChange={e => setRangePreset(e.target.value)}
-                className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
-              >
-                {RANGE_PRESETS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
-              </select>
-              {rangePreset === 'custom' && (
-                <>
-                  <input
-                    type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)}
-                    className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
-                  />
-                  <span>→</span>
-                  <input
-                    type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)}
-                    className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
-                  />
-                  {(from || to) && (
-                    <button type="button" onClick={() => { setFrom(''); setTo('') }} className="text-ink-faint underline hover:text-ink">
-                      clear
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-            {data.window && (
-              <span className="text-xs text-ink-faint">
-                Showing {fmtDay(data.window.from)} – {fmtDay(data.window.to)} · {data.window.days} days
-              </span>
-            )}
+          {/* Tiles have no filter: always the last 7 days we hold, all cities, vs the 7 before. */}
+          <p className="mb-2 text-xs text-ink-faint">
+            Last 7 days{tileNow?.window && <> · {fmtDay(tileNow.window.from)} – {fmtDay(tileNow.window.to)} · all cities</>}
+            {tileBefore?.window && <> · change vs {fmtDay(tileBefore.window.from)} – {fmtDay(tileBefore.window.to)}</>}
+          </p>
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Tile label="Units sold" value={tileNow ? u(tileNow.summary.units) : '…'}
+              sub={<ChangeLine pct={tileNow && tileBefore ? changePct(tileNow.summary.units, tileBefore.summary.units) : null} />} />
+            <Tile label="GMV (retail)" value={tileNow ? money(tileNow.summary.gmv) : '…'}
+              sub={<ChangeLine pct={tileNow && tileBefore ? changePct(tileNow.summary.gmv, tileBefore.summary.gmv) : null} />} />
+            <Tile label="Products sold" value={tileNow ? String(tileNow.summary.products) : '…'}
+              sub={tileNow ? `${tileNow.summary.channelSkus} listings` : undefined} />
+            <Tile label="Top 5 share · GMV" value={tileNow ? pct1(top5GmvShare) : '…'}
+              sub={tileNow ? `${pct1(tileNow.summary.top5UnitsShare)} of units` : undefined} />
           </div>
 
-          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <Tile label="Units sold" value={u(data.summary.units)} sub={`${data.summary.unitsPerDay.toFixed(0)}/day avg`} />
-            <Tile label="GMV (retail)" value={money(data.summary.gmv)} sub={`${rupees(data.summary.avgPrice)} avg/unit`} />
-            <GrowthTile label="Week on week · GMV" change={weekChange?.gmv ?? null} units={weekChange?.units ?? null} need="a second week" />
-            <GrowthTile label="Month on month · GMV" change={monthChange?.gmv ?? null} units={monthChange?.units ?? null} need="a second month" />
-            <Tile label="Products" value={String(data.summary.products)} sub={`${data.summary.channelSkus} listings`} />
-            <Tile label="Top 5 share · GMV" value={pct1(top5GmvShare)} sub={`${pct1(data.summary.top5UnitsShare)} of units`} />
-          </div>
-
-          <InsightCard data={insights} busy={insightBusy} onRun={() => void runInsights()} />
+          <InsightCard
+            data={insights} busy={insightBusy} onRun={() => void runInsights()}
+            scopeBar={<ScopeBar s={insightScope} cities={allCities} />}
+            pdf={{ busy: pdfBusy, failed: pdfErr, onClick: () => { setPdfErr(false); void onPdf() } }}
+          />
 
           <Card className="mb-4 px-4 py-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -802,9 +796,10 @@ export default function ChannelSalesPage() {
                 <h2 className="text-sm font-bold text-ink">
                   {g === 'day' ? `Daily ${MEASURE_INLINE[m]}` : `Total ${MEASURE_INLINE[m]} sold per ${g}`}
                 </h2>
-                <p className="text-xs text-ink-faint">{scopeLabel}</p>
+                <p className="text-xs text-ink-faint">{scopeText(dChart, chartScope.city)}</p>
               </div>
               <div className="flex flex-wrap gap-2">
+                <ScopeBar s={chartScope} cities={allCities} />
                 <MeasureToggle value={m} onChange={setMeasure} />
                 <SegmentedControl
                   options={(['day', 'week', 'month'] as Grain[]).map(k => ({ value: k, label: GRAINS[k] }))}
@@ -812,6 +807,7 @@ export default function ChannelSalesPage() {
                 />
               </div>
             </div>
+            {!dChart ? <SectionState r={chartR} /> : (<>
             <div className="h-64 w-full">
              {g !== 'day' ? (
               <ResponsiveContainer width="100%" height="100%">
@@ -875,25 +871,37 @@ export default function ChannelSalesPage() {
                 ? 'Every calendar day in the window is shown, including days with no sales.'
                 : `Each bar shows the ${g}'s total ${MEASURE_INLINE[m]}; hover for daily rates and the change. Change is measured on ${MEASURE_INLINE[m]} per day, so a part-${g} is not read as a fall. Hollow bars are partial periods.`}
             </p>
+            </>)}
           </Card>
 
-          {data.movers.split && (data.movers.risers.length > 0 || data.movers.fallers.length > 0) && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-ink">Gaining and slowing</h2>
+              <p className="text-xs text-ink-faint">{scopeText(dm, moverScope.city)} · second half of the range vs the first</p>
+            </div>
+            <ScopeBar s={moverScope} cities={allCities} />
+          </div>
+          {!dm && <Card className="mb-4"><SectionState r={moverR} /></Card>}
+          {dm && !dm.movers.split && (
+            <Card className="mb-4 px-4 py-6 text-sm text-ink-soft">Too few days to compare — pick at least 4 days.</Card>
+          )}
+          {dm?.movers.split && (
             <div className="mb-4 grid gap-3 md:grid-cols-2">
               {/* min-w-0 twice below — on the grid item (the Card) and on the truncating span. A
                   grid item's and a flex item's default min-width is their content, so `truncate`
                   alone never shrinks: the long product names pushed these cards past the viewport
                   and the whole PAGE scrolled sideways on a phone. */}
               {([
-                ['Gaining', data.movers.risers, TrendingUp, 'text-good'],
-                ['Slowing', data.movers.fallers, TrendingDown, 'text-bad'],
+                ['Gaining', dm.movers.risers, TrendingUp, 'text-good'],
+                ['Slowing', dm.movers.fallers, TrendingDown, 'text-bad'],
               ] as const).map(([title, list, Icon, tone]) => (
                 <Card key={title} className="min-w-0 px-4 py-4">
                   <h2 className={`mb-1 flex items-center gap-1.5 text-sm font-bold ${tone}`}>
                     <Icon size={15} />{title}
                   </h2>
                   <p className="mb-3 text-[11px] text-ink-faint">
-                    {fmtDay(data.movers.split!.recentFrom)}–{fmtDay(data.movers.split!.recentTo)} vs{' '}
-                    {fmtDay(data.movers.split!.priorFrom)}–{fmtDay(data.movers.split!.priorTo)}, units per day
+                    {fmtDay(dm.movers.split!.recentFrom)}–{fmtDay(dm.movers.split!.recentTo)} vs{' '}
+                    {fmtDay(dm.movers.split!.priorFrom)}–{fmtDay(dm.movers.split!.priorTo)}, units per day
                   </p>
                   {list.length === 0 && <p className="text-xs text-ink-soft">Nothing moved materially.</p>}
                   <ul className="space-y-1.5">
@@ -919,11 +927,16 @@ export default function ChannelSalesPage() {
               <div>
                 <h2 className="text-sm font-bold text-ink">Products</h2>
                 <p className="text-xs text-ink-faint">
-                  {scopeLabel} · {products.length} grouped by name · WoW/MoM are all-time, the rest cover these dates
+                  {scopeText(dp, productScope.city)}{dp && <> · {products.length} grouped by name</>} · WoW/MoM are all-time, the rest cover these dates
                 </p>
               </div>
-              <MeasureToggle value={mp} onChange={setMeasureP} />
+              <div className="flex flex-wrap items-center gap-2">
+                <ScopeBar s={productScope} cities={allCities} />
+                <MeasureToggle value={mp} onChange={setMeasureP} />
+                {dp && <CsvButton onClick={exportCsv} />}
+              </div>
             </div>
+            {!dp ? <SectionState r={productR} /> : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
@@ -943,7 +956,7 @@ export default function ChannelSalesPage() {
                     <th className="px-3 py-2 text-left font-bold">Weekly</th>
                     <SortHeader id="avgPrice" label="Avg price" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="perActiveDay" label="Per active day" sort={sort} dir={dir} onSort={onSort} />
-                    {cities.map(c => (
+                    {productCities.map(c => (
                       <SortHeader key={c} id={`city:${c}`} label={c} sort={sort} dir={dir} onSort={onSort} />
                     ))}
                   </tr>
@@ -990,7 +1003,7 @@ export default function ChannelSalesPage() {
                         <GrowthCell pct={mp === 'gmv' ? p.gmvMomPct : p.momPct} status={p.momStatus}
                           lastSale={p.lastSale} period="month" measure={mp} />
                         <TrendCell p={p} measure={mp} />
-                        <Sparkline values={mp === 'gmv' ? p.weeklyGmvPerDay : p.weeklyPerDay} labels={data.weekLabels} />
+                        <Sparkline values={mp === 'gmv' ? p.weeklyGmvPerDay : p.weeklyPerDay} labels={dp.weekLabels} />
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">{rupees(p.avgPrice)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-soft">
                           {/* Divided by the product's OWN active days, not the window's — a product
@@ -1000,7 +1013,7 @@ export default function ChannelSalesPage() {
                             : p.unitsPerActiveDay.toFixed(1)}
                           <span className="ml-1 text-ink-faint">({p.activeDays}d)</span>
                         </td>
-                        {cities.map(c => {
+                        {productCities.map(c => {
                           const cs = p.cities.find(x => x.city === c)
                           return (
                             <td key={c} className="px-3 py-2 text-right tabular-nums text-ink-soft">
@@ -1014,6 +1027,7 @@ export default function ChannelSalesPage() {
                 </tbody>
               </table>
             </div>
+            )}
           </Card>
 
           <Card className="mb-4 overflow-hidden">
@@ -1021,17 +1035,21 @@ export default function ChannelSalesPage() {
               <div>
                 <h2 className="text-sm font-bold text-ink">Categories</h2>
                 <p className="text-xs text-ink-faint">
-                  {scopeLabel} · {data.categories.length} groups, by listing name · WoW/MoM are all-time, the rest cover these dates
+                  {scopeText(dc, categoryScope.city)}{dc && <> · {dc.categories.length} groups, by listing name</>} · WoW/MoM are all-time, the rest cover these dates
                 </p>
               </div>
-              <MeasureToggle value={mc} onChange={setMeasureC} />
+              <div className="flex flex-wrap items-center gap-2">
+                <ScopeBar s={categoryScope} cities={allCities} />
+                <MeasureToggle value={mc} onChange={setMeasureC} />
+              </div>
             </div>
+            {!dc ? <SectionState r={categoryR} /> : (<>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="border-y border-line bg-surface-alt text-[11px] uppercase tracking-wide text-ink-faint">
                   <tr>
                     <th className="px-4 py-2 text-left font-bold">Category</th>
-                    {/* Follows the same page-level Units/GMV toggle as the products table. */}
+                    {/* Follows this table's own Units/GMV toggle. */}
                     <th className="px-3 py-2 text-right font-bold">{MEASURES[mc]}</th>
                     <th className="px-3 py-2 text-right font-bold">{MEASURES[mc]} share</th>
                     <th className="px-3 py-2 text-right font-bold">Avg price</th>
@@ -1064,7 +1082,7 @@ export default function ChannelSalesPage() {
                       <GrowthCell pct={mc === 'gmv' ? c.gmvMomPct : c.momPct} status={c.momStatus}
                         lastSale="" period="month" measure={mc} />
                       <CategoryTrendCell c={c} measure={mc} />
-                      <Sparkline values={mc === 'gmv' ? c.weeklyGmvPerDay : c.weeklyPerDay} labels={data.weekLabels} />
+                      <Sparkline values={mc === 'gmv' ? c.weeklyGmvPerDay : c.weeklyPerDay} labels={dc.weekLabels} />
                     </tr>
                   ))}
                 </tbody>
@@ -1074,6 +1092,7 @@ export default function ChannelSalesPage() {
               Categories are keyword rules on the channel's listing name — FirstClub sends no product
               master. An unmatched listing reports as "Other" rather than being forced into a group.
             </p>
+            </>)}
           </Card>
 
           {openProduct && (
@@ -1087,8 +1106,8 @@ export default function ChannelSalesPage() {
                     <h3 className="text-sm font-bold text-ink">{shortName(openProduct)}</h3>
                     <p className="text-xs text-ink-faint">
                       Every reported row behind this product
-                      {data?.window && <> · {fmtDay(data.window.from)} – {fmtDay(data.window.to)}</>}
-                      {city !== 'ALL' && <> · {city}</>}
+                      {dp?.window && <> · {fmtDay(dp.window.from)} – {fmtDay(dp.window.to)}</>}
+                      {productScope.city !== 'ALL' && <> · {productScope.city}</>}
                     </p>
                   </div>
                   <button type="button" onClick={() => setOpenProduct(null)} className="text-ink-faint hover:text-ink">
