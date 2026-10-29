@@ -77,6 +77,14 @@ describe('decideAttribution (pure)', () => {
       .toEqual({ kind: 'attach', challanIds: ['a', 'b'], matchedBy: 'qty_fit' })
   })
 
+  test('PO lines received 0 (never delivered) don\'t rule a dispatch out (Blinkit PO 49990010133782)', () => {
+    const cands = [cand('a', 'MS001349', { '10268013': 20, '10322834': 12 }), cand('b', 'MS001350', { '10268131': 17 })]
+    expect(decideAttribution(up([], { '10268013': 20, '10322834': 12, '10268131': 17, '10323575': 0, '10226881': 0 }), cands, new Set()))
+      .toEqual({ kind: 'attach', challanIds: ['a', 'b'], matchedBy: 'qty_fit' })
+    expect(decideAttribution(up([], { '10268131': 17, '10323575': 0 }), cands, new Set()))
+      .toEqual({ kind: 'attach', challanIds: ['b'], matchedBy: 'qty_fit' })
+  })
+
   test('nothing dispatched yet → no_dispatch', () => {
     expect(decideAttribution(up(['MS/1'], { S1: 5 }), [], new Set())).toEqual({ kind: 'unallocated', note: 'no_dispatch' })
   })

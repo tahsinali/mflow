@@ -40,9 +40,11 @@ export type Decision =
   | { kind: 'attach'; challanIds: string[]; matchedBy: 'invoice_no' | 'qty_fit'; writeBack?: { challanId: string; from: string | null; to: string } }
   | { kind: 'unallocated'; note: 'invoice_mismatch' | 'ambiguous' | 'no_dispatch' }
 
+// SKUs the GRN actually received. A line received 0 is a PO line that never came (Blinkit's GRN lists the whole PO) —
+// it says nothing about which dispatch this is, so it mustn't rule a dispatch out.
 const recvBySku = (u: UploadLite) => {
   const m = new Map<string, number>()
-  for (const l of u.lines) m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.receivedQty) || 0))
+  for (const l of u.lines) if ((Number(l.receivedQty) || 0) > 0) m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + Number(l.receivedQty))
   return m
 }
 

@@ -7,7 +7,7 @@ import PoDraft from '../models/PoDraft'
 import { lineValue } from './grnReconcile'
 import { invoiceNoKeys, normInvoiceNo, looseInvoiceKey } from './grnParse'
 import { poNumbersMatch } from './grnMatch'
-import { candidateChallans, isPlaceholderInvoiceNo } from './invoiceAttribution'
+import { candidateChallans, isPlaceholderInvoiceNo, allocateReceived } from './invoiceAttribution'
 import Invoice from '../models/Invoice'
 import ImportedInvoice from '../models/ImportedInvoice'
 
@@ -91,7 +91,7 @@ const invoiceValueOf = (lines: any[], mode: 'intra' | 'inter') =>
 // Excel GRN lists every PO SKU and leaves the rate blank on the ones not delivered, which aren't 'unpriced'.
 const valueOf = (l: any): number | null => l.value ?? (!(Number(l.qty) > 0) ? 0 : null)
 interface GLine { docId: string; clientSku: string; qty: number; value: number | null; amountMismatch: boolean; date: string; dateSource: 'invoice' | 'grn' | 'dispatch' }
-interface Group { key: string; gstin: string; invoiceKey: string | null; invoiceNo: string | null; lines: GLine[]; docs: Map<string, any> }
+interface Group { key: string; gstin: string; invoiceKey: string | null; invoiceNo: string | null; lines: GLine[]; docs: Map<string, any>; challanId?: string }
 
 // Tiny union-find over string node ids.
 function unionFind() {
@@ -227,6 +227,42 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     })
   }
 
+  // ---- 3b. A GRN printing no invoice number, pinned to several dispatches (Blinkit's consolidated Excel receipting two
+  // invoices on one PO): split its lines across them by SKU — each dispatch takes up to what it shipped, oldest first,
+  // the rest lands on the last one carrying the SKU (allocateReceived, as reconciliation splits it) — so each invoice
+  // row gets its own share instead of one row taking the whole GRN. Value follows the units.
+  for (const g of [...groups.values()]) {
+    if (g.invoiceKey || g.docs.size !== 1) continue
+    const d = [...g.docs.values()][0]
+    const pins = (docPins(d).length ? docPins(d) : ((uploadByHash.get(d.fileHash)?.upload.challanIds ?? []) as any[]).map(String))
+    const chs = [...new Set(pins)].map(id => challans.get(id)).filter(Boolean)
+      .sort((a, b) => new Date(a.dispatchedAt ?? 0).getTime() - new Date(b.dispatchedAt ?? 0).getTime())
+    if (chs.length < 2 || chs.length !== new Set(pins).size || chs.some(c => isPlaceholderInvoiceNo(c.externalInvoiceNo))) continue
+    const units = chs.map(c => {
+      const m = new Map<string, number>()
+      for (const l of c.lines ?? []) m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.dispatchedUnits) || 0))
+      return { challanId: String(c._id), units: m }
+    })
+    const alloc = allocateReceived(g.lines.map(l => ({ clientSku: l.clientSku, receivedQty: l.qty })), units)
+    const left = new Map<string, Map<string, number>>([...alloc].map(([id, m]) => [id, new Map(m)]))
+    const parts = new Map<string, GLine[]>(units.map(u => [u.challanId, []]))
+    for (const l of g.lines) {
+      const takes = units.map(u => { const t = Math.min(l.qty, left.get(u.challanId)!.get(l.clientSku) ?? 0); return [u.challanId, t] as const }).filter(([, t]) => t > 0)
+      if (!takes.length) { parts.get((units.find(u => u.units.has(l.clientSku)) ?? units[units.length - 1]).challanId)!.push(l); continue }
+      let rest = l.qty
+      for (const [id, t] of takes) {
+        const q = Math.min(t, rest); if (!q) continue
+        left.get(id)!.set(l.clientSku, (left.get(id)!.get(l.clientSku) ?? 0) - q); rest -= q
+        parts.get(id)!.push({ ...l, qty: q, value: l.value == null ? null : r2(l.value * q / l.qty) })
+      }
+    }
+    groups.delete(g.key)
+    for (const [id, ls] of parts) if (ls.length) {
+      const key = `${g.key}|c:${id}`
+      groups.set(key, { ...g, key, lines: ls, challanId: id })
+    }
+  }
+
   // ---- 4. Challans + imported invoices that can join a group by invoice key (any date near the window) ------
   // An import filed under its suffixed number (importJoinKey: MS1245_FC beside MFlow's MS001245) is matched by the
   // full number — a GRN citing MS1245_FC joins it, never MFlow's MS001245.
@@ -286,6 +322,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   for (const g of groups.values()) {
     const node = `g:${g.key}`
     uf.find(node)
+    if (g.challanId) { uf.union(node, `c:${g.challanId}`); continue }   // a share of a split GRN (3b)
     // An invoice number joins only when the POs agree too (when both sides name one). The old sheet and MFlow reused
     // the same numbers — even for one client (sheet MS1253, Hyperpure PO 41693910007796 vs MFlow MS001253, Hyperpure
     // PO 36025110004292) — so a number alone can name two different invoices.
