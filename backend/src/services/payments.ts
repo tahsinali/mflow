@@ -9,7 +9,7 @@ import { buildBillingRegister, type RegisterRow } from './billingRegister'
 import { looseInvoiceKey } from './grnParse'
 import { pdfHash } from './poDedup'
 import { IMPORT_CUTOFF, parseSheetDate } from './invoiceSheetImport'
-import { parsePaymentAdvicePdf, adviceParkReason, normUtr, type ParsedAdvice } from './paymentAdviceParse'
+import { parsePaymentAdvicePdf, adviceParkReason, normUtr, deductedOf, type ParsedAdvice } from './paymentAdviceParse'
 import {
   paySummary, isSettled, matchAdviceLine, matchBankCredit, tdsOn, basisValue, utrFromText, payTolerance,
   type PayTarget, type PaySummary, type PaymentBasis,
@@ -225,9 +225,10 @@ export async function ingestAdvice(
     orgId, isTest, source: tpl === 'eternal' ? 'eternal_advice' : 'zoho_advice',
     status: reason ? 'parked' : 'awaiting', parkReason: reason,
     payerName: parsed.payerName ?? payer?.label ?? null, clientGstins: gstins, channel: payer?.channel ?? null,
-    utr, paymentNo: parsed.paymentNo, paidOn: parsed.paidOn, amount: parsed.amount ?? r2(parsed.lines.reduce((s, l) => s + l.paid, 0)),
+    utr, paymentNo: parsed.paymentNo, paidOn: parsed.paidOn, amount: parsed.amount ?? r2(parsed.lines.reduce((s, l) => s + l.paid, 0) - deductedOf(parsed)),
     fileHash, pdf: Buffer.from(input.base64, 'base64'), emailId: input.emailId ?? null, emailSubject: input.subject ?? null,
-    lines, createdBy: input.uid ?? null,
+    lines, deductions: parsed.deductions, deductionTotal: parsed.deductions.length || parsed.deductionTotal != null ? deductedOf(parsed) : null,
+    createdBy: input.uid ?? null,
   }
   try {
     // A parked row for the same email / UTR / the row being re-read is superseded, never duplicated. Parked only.

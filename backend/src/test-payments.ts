@@ -69,6 +69,28 @@ describe('reading an advice', () => {
     expect(adviceParkReason(e, OURS)).toBeNull()   // our truncated name still counts as us
   })
 
+  test('Eternal sets a debit note off against the payment: lines less the printed CN/DN total = final amount (UTR HDFCH01359829401)', () => {
+    const raw = {
+      ...ETERNAL_1102, paymentDate: 'Oct 28, 2026', utrs: [{ utr: 'HDFCH01359829401', amount: 22371.87 }], amount: 22371.84,
+      lines: [
+        { invoiceRef: 'MS1257', invoiceDate: 'Oct 15, 2026', baseValue: 18870.74, gst: 943.54, billAmount: 19814.28, tds: 18.87, paid: 19795.41 },
+        { invoiceRef: 'MS1242', invoiceDate: 'Oct 14, 2026', baseValue: 2482.77, gst: 124.14, billAmount: 2606.91, tds: 2.48, paid: 2604.43 },
+        { invoiceRef: 'Total', baseValue: 21353.51, gst: 1067.68, billAmount: 22421.19, tds: 21.35, paid: 22399.84 },
+      ],
+      deductions: [{ ref: 'ZHHR27000000389', invoiceRef: 'ZHHR27000000389', date: 'Oct 12, 2026', description: null, amount: 27.97 }, { ref: 'Total', amount: 28 }],
+      deductionTotal: 28,
+    }
+    const e = normalizeParsedAdvice(raw)
+    expect(e.deductions).toEqual([{ ref: 'ZHHR27000000389', invoiceRef: 'ZHHR27000000389', date: '2026-10-12', description: null, amount: 27.97 }])
+    expect(e.deductionTotal).toBe(28)
+    expect(adviceArithmeticErrors(e)).toEqual([])
+    expect(adviceParkReason(e, OURS)).toBeNull()
+    // Without the deduction section read, it is (rightly) parked.
+    expect(adviceArithmeticErrors(normalizeParsedAdvice({ ...raw, deductions: [], deductionTotal: null }))).toEqual(['lines_vs_amount'])
+    // A deduction whose rows don't add to its total is a misread.
+    expect(adviceArithmeticErrors(normalizeParsedAdvice({ ...raw, deductions: [{ ref: 'X', amount: 127.97 }] }))).toEqual(['deductions_vs_total'])
+  })
+
   test('a misread digit, someone else\'s advice, or a non-advice is parked', () => {
     const bad = normalizeParsedAdvice({ ...ZOHO_348227, amount: 141665.75 })
     expect(adviceParkReason(bad, OURS)).toMatch(/^arithmetic:lines_vs_amount/)
@@ -355,5 +377,21 @@ describe('email intake', () => {
 
     await mongoose.model('Organization').updateOne({ slug: o }, { $set: { 'settings.inboundPayment.enabled': false } })
     expect(await processInboundPayment(evt('sap@zomato.com', 'Payment advice from Eternal'), deps)).toMatchObject({ status: 'ignored', reason: 'no_matching_org' })
+  })
+})
+
+describe('an advice with a note set off against it', () => {
+  test('goes to the confirm queue with the deduction recorded; the payment amount is the money that moved', async () => {
+    const o = await setup()
+    const org = { slug: o, company: { legalName: OURS.legalName, gstin: US.gstin }, settings: {} }
+    const r = await ingestAdvice(org, { base64: Buffer.from('eternal-dn').toString('base64'), source: 'upload' }, async () => normalizeParsedAdvice({
+      ...ETERNAL_1102, utrs: [{ utr: 'HDFCH01359829401', amount: null }], amount: 22371.84,
+      lines: [{ invoiceRef: 'MS1257', billAmount: 19814.28, tds: 18.87, paid: 19795.41 }, { invoiceRef: 'MS1242', billAmount: 2606.91, tds: 2.48, paid: 2604.43 }],
+      deductions: [{ ref: 'ZHHR27000000389', date: 'Oct 12, 2026', amount: 27.97 }], deductionTotal: 28,
+    }))
+    expect(r).toMatchObject({ status: 'awaiting' })
+    const p = await Payment.findById(r.id).lean() as any
+    expect(p).toMatchObject({ amount: 22371.84, deductionTotal: 28, deductions: [{ ref: 'ZHHR27000000389', date: '2026-10-12', amount: 27.97 }] })
+    expect(p.lines.map((l: any) => l.amount)).toEqual([19795.41, 2604.43])
   })
 })

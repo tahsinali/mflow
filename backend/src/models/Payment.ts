@@ -64,6 +64,13 @@ const PaymentSchema = new Schema({
     amount: { type: Number, default: null },
   },
   lines: { type: [LineSchema], default: [] },
+  // Notes the client set off against this payment (Eternal's "Credit Note/Debit Note Adjusted"): the lines are paid in
+  // full and these came off the total, so Σ lines − deductionTotal = amount.
+  deductions: { type: [new Schema({
+    ref: { type: String, default: null }, invoiceRef: { type: String, default: null }, date: { type: String, default: null },
+    description: { type: String, default: null }, amount: { type: Number, required: true },
+  }, { _id: false })], default: [] },
+  deductionTotal: { type: Number, default: null },
   confirmedBy: { type: String, default: null },
   confirmedByName: { type: String, default: null },
   confirmedAt: { type: Date, default: null },

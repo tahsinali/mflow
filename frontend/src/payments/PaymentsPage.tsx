@@ -21,6 +21,7 @@ interface Payment {
   _id: string; source: 'zoho_advice' | 'eternal_advice' | 'bank' | 'manual' | 'sheet'; status: Status; parkReason: string | null
   payerName: string | null; channel: string | null; clientGstins: string[]; utr: string | null; paymentNo: string | null
   paidOn: string | null; amount: number; emailSubject: string | null; lines: PayLine[]
+  deductions?: { ref: string | null; date: string | null; description: string | null; amount: number }[]; deductionTotal?: number | null
   confirmedByName: string | null; confirmedAt: string | null; dismissedReason: string | null; createdAt: string
   seenInBank?: { date: string; description: string } | null
   bankLine?: { description: string | null } | null
@@ -331,6 +332,18 @@ function PaymentDetail({ id, onDone, onErr }: { id: string; onDone: () => void; 
           </table>
         </div>
       )}
+      {p.status !== 'parked' && (p.deductions?.length || p.deductionTotal) ? (
+        <div className="rounded-lg border border-line bg-surface-alt px-3 py-2 text-xs text-ink-soft">
+          <p className="font-semibold text-ink">The client set {p.deductions && p.deductions.length > 1 ? 'these notes' : 'a note'} off against this payment</p>
+          {(p.deductions ?? []).map((d, i) => (
+            <p key={i} className="tabular-nums">{d.ref ?? 'Note'}{d.date ? ` (${day(d.date)})` : ''}{d.description ? ` — ${d.description}` : ''}: −{inr(d.amount)}</p>
+          ))}
+          <p className="mt-1 tabular-nums">
+            Invoices {inr(p.lines.reduce((s, l) => s + l.amount, 0))} − notes {inr(p.deductionTotal ?? (p.deductions ?? []).reduce((s, d) => s + d.amount, 0))} = paid {inr(p.amount)}.
+            {' '}The invoices count as paid in full; the note is the client's deduction, kept here for the record.
+          </p>
+        </div>
+      ) : null}
       {lineErr && <p className="text-xs text-bad">{lineErr}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {p.status === 'awaiting' && <button type="button" disabled={busy || !allPicked} onClick={confirm}
