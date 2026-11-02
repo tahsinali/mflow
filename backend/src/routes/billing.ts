@@ -1,3 +1,4 @@
+import { attachNotes } from '../services/billingNotes'
 import { Router } from 'express'
 import mongoose from 'mongoose'
 import { requireAuth, hasRole } from '../middleware/auth'
@@ -38,6 +39,7 @@ router.get('/register', requireAuth, async (req, res) => {
   try {
     const out = await buildBillingRegister(res.locals.orgId, from, to)
     await attachPayments(res.locals.orgId, out.rows)   // Paid / Gap / payment status per invoice (B2B payments spec)
+    await attachNotes(res.locals.orgId, out.rows)      // debit notes received / credit notes issued per invoice
     res.json(out)
   } catch (err) {
     console.error('[billing register]', err)

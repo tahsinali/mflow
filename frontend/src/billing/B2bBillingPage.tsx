@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost, apiPostLong, apiGetBlob } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import { Link } from 'react-router-dom'
 import { uploadGrnPdf, uploadPhoto } from '../photos/uploadPhoto'
 import { toBase64 } from '../lib/fileBase64'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
@@ -39,7 +40,35 @@ interface Row {
   // What the client paid (B2B payments spec): null when the row has no invoice behind it. Expected = what it pays on
   // (invoice for Noice, GRN for Eternal/Firstclub) − 0.1% TDS − credit notes; remaining = expected − paid.
   payment?: Pay | null
+  // Debit notes the client sent against this invoice and the credit notes we issued (Credit Notes page).
+  // noteState is the furthest any of them has got.
+  notes?: RowNote[]; noteState?: NoteState
 }
+type NoteStatus = 'parked' | 'awaiting_confirmation' | 'confirmed' | 'exported' | 'rejected'
+interface RowNote {
+  id: string; status: NoteStatus; via: 'invoice' | 'po'
+  debitNoteNo: string | null; debitNoteDate: string | null; amount: number | null
+  creditNoteNo: string | null; creditNoteDate: string | null
+}
+type NoteState = 'credit_note' | 'awaiting' | 'parked' | 'dismissed' | 'none'
+const noteBadge: Record<Exclude<NoteState, 'none'>, { tone: BadgeTone; label: string }> = {
+  credit_note: { tone: 'good', label: 'CN issued' },
+  awaiting: { tone: 'warn', label: 'DN to confirm' },
+  parked: { tone: 'warn', label: 'DN parked' },
+  dismissed: { tone: 'neutral', label: 'DN dismissed' },
+}
+const NOTE_STATUS_LABEL: Record<NoteStatus, string> = {
+  parked: 'parked — could not be read', awaiting_confirmation: 'received, waiting for you to confirm',
+  confirmed: 'credit note issued', exported: 'credit note issued and exported', rejected: 'dismissed',
+}
+const noteTitle = (r: Row) => (r.notes ?? []).map(n => [
+  `Debit note ${n.debitNoteNo ?? '(unread)'}${n.debitNoteDate ? ` of ${n.debitNoteDate}` : ''}${n.amount != null ? ` · ${inr(n.amount)}` : ''}: ${NOTE_STATUS_LABEL[n.status]}`,
+  n.creditNoteNo ? `Credit note ${n.creditNoteNo}${n.creditNoteDate ? ` of ${n.creditNoteDate}` : ''}` : '',
+  n.via === 'po' ? '(matched by PO — it names no invoice, so it shows on every invoice of that PO)' : '',
+].filter(Boolean).join('\n')).join('\n\n')
+// A GRN shortfall on a client that pays on INVOICE value comes back as a debit note we answer with a credit note.
+// Clients paying on GRN value (Eternal, Firstclub) simply pay less — no debit note is expected.
+const awaitsDebitNote = (r: Row) => r.status === 'short' && r.payment?.basis === 'invoice' && (r.noteState ?? 'none') === 'none'
 type PayStatus = 'unpaid' | 'overdue' | 'part_paid' | 'short' | 'paid'
 interface Pay {
   basis: 'invoice' | 'grn'; basisValue: number; tds: number; creditNotes: number; grnShort: number; expected: number
@@ -90,11 +119,12 @@ const CHANNELS = [
 const channelLabel = (c: string | null) => CHANNELS.find(x => x.key === c)?.label ?? 'Untagged'
 
 type Period = 'this_month' | 'last_month' | 'custom'
-type StatusFilter = 'all' | RowStatus | 'no_grn_dispatch' | 'check'
+type StatusFilter = 'all' | RowStatus | 'no_grn_dispatch' | 'check' | 'short_no_dn'
 const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'received', label: 'Received' },
   { key: 'short', label: 'Short' },
+  { key: 'short_no_dn', label: 'Short, no debit note' },
   { key: 'excess', label: 'Excess' },
   { key: 'awaiting', label: 'Awaiting GRN' },
   { key: 'no_grn_dispatch', label: 'GRN, no dispatch' },
@@ -181,6 +211,7 @@ export default function B2bBillingPage() {
     (statusFilter === 'all' ? true
       : statusFilter === 'no_grn_dispatch' ? r.status === 'no_dispatch' || r.status === 'no_po'
       : statusFilter === 'check' ? r.amountMismatch || r.unpricedLines > 0
+      : statusFilter === 'short_no_dn' ? awaitsDebitNote(r)
       : r.status === statusFilter)
 
   const filtered = useMemo(() => rows.filter(r => channelOk(r.channel) && otherOk(r)),
@@ -306,6 +337,9 @@ export default function B2bBillingPage() {
     { header: 'Client pays on', value: r => r.payment?.basis ?? '' },
     { header: 'TDS (0.1%)', value: r => r.payment?.tds ?? null },
     { header: 'Credit notes', value: r => r.payment?.creditNotes ?? null },
+    { header: 'Debit / credit note', value: r => r.noteState && r.noteState !== 'none' ? noteBadge[r.noteState].label : awaitsDebitNote(r) ? 'no debit note' : '' },
+    { header: 'Debit note no', value: r => (r.notes ?? []).map(n => n.debitNoteNo).filter(Boolean).join(' / ') },
+    { header: 'Credit note no', value: r => (r.notes ?? []).map(n => n.creditNoteNo).filter(Boolean).join(' / ') },
     { header: 'Expected payment', value: r => r.payment?.expected ?? null },
     { header: 'Paid', value: r => r.payment?.paid ?? null },
     { header: 'Paid on', value: r => r.payment?.paidOn ?? '' },
@@ -495,6 +529,10 @@ export default function B2bBillingPage() {
                 <td className={tdNum} title="Units this invoice's GRN acknowledges ÷ units ordered on its PO">{fill == null ? '—' : `${Math.round(fill * 100)}%`}</td>
                 <td className={`${td} whitespace-nowrap`}>
                   <span title={statusBadge[r.status].title}><Badge tone={statusBadge[r.status].tone}>{statusBadge[r.status].label}</Badge></span>
+                  {r.noteState && r.noteState !== 'none' && (
+                    <Link to="/credit-notes" className="ml-1.5" title={noteTitle(r)}><Badge tone={noteBadge[r.noteState].tone}>{noteBadge[r.noteState].label}</Badge></Link>
+                  )}
+                  {awaitsDebitNote(r) && <span className="ml-1.5 text-[10px] font-semibold text-warn" title="Received short, and this client pays on invoice value — the shortfall should come back as a debit note, and none has reached the Credit Notes page yet">no debit note yet</span>}
                   {r.matchedByQty && <span className="ml-1.5 text-[10px] text-ink-faint" title="Pinned to this invoice by quantities — the GRN copy had no readable invoice number">by qty</span>}
                   {r.amountMismatch && <span className="ml-1.5 text-[10px] font-bold text-warn" title="A line's printed total doesn't match qty × rate + GST. The printed total is counted; check the GRN for a misread digit.">check</span>}
                   {r.unpricedLines > 0 && <span className="ml-1.5 text-[10px] font-bold text-warn" title="Lines with no rate on the GRN or the PO — counted as ₹0">{r.unpricedLines} unpriced</span>}
