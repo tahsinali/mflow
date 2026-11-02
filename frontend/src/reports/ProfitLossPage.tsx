@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { useReadOnly } from '../auth/AuthContext'
 import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
@@ -14,6 +15,7 @@ const REV = '__revenue__'
 type Scenario = { id: string; name: string; rev: number; cm1: number; cm2: number; ebitda: number; edits: Edits; added: { key: string; name: string }[] }
 
 export default function ProfitLossPage() {
+  const ro = useReadOnly()
   const [month, setMonth] = useState(thisMonth())
   const [compare, setCompare] = useState(prevMonthOf(thisMonth()))
   const [report, setReport] = useState<PnlReport | null>(null)
@@ -123,7 +125,7 @@ export default function ProfitLossPage() {
   }
 
   const dirty = Object.keys(edits).length > 0
-  const canEdit = (manual: boolean) => mode === 'whatif' || manual
+  const canEdit = (manual: boolean) => !ro && (mode === 'whatif' || manual)
 
   // what-if scenario: current EBITDA vs the actuals baseline (report, before edits)
   const scenario = useMemo(() => {
@@ -257,18 +259,18 @@ export default function ProfitLossPage() {
           <input type="month" value={month} onChange={e => { setMonth(e.target.value); setCompare(prevMonthOf(e.target.value)) }} className="border rounded px-2 py-1" /></label>
         <label className="text-sm text-ink-soft flex items-center gap-1">Compare
           <input type="month" value={compare} onChange={e => setCompare(e.target.value)} className="border rounded px-2 py-1" /></label>
-        <div className="inline-flex bg-surface-alt rounded-lg p-0.5">
+        {!ro && <div className="inline-flex bg-surface-alt rounded-lg p-0.5">
           {(['actuals', 'whatif'] as Mode[]).map(m => (
             <button key={m} onClick={() => switchMode(m)}
               className={`text-sm font-medium px-3 py-1 rounded-md ${mode === m ? 'bg-good text-white' : 'text-ink-soft'}`}>
               {m === 'actuals' ? 'Actuals' : 'What-if analysis'}
             </button>
           ))}
-        </div>
+        </div>}
         <div className="ml-auto flex items-center gap-2">
           <button onClick={exportCsv} className="text-sm border rounded px-3 py-1">Export CSV</button>
-          <button onClick={addChannel} className="text-sm border border-dashed border-good text-good rounded px-3 py-1">+ Add channel</button>
-          {mode === 'actuals' ? (
+          {!ro && <button onClick={addChannel} className="text-sm border border-dashed border-good text-good rounded px-3 py-1">+ Add channel</button>}
+          {ro ? null : mode === 'actuals' ? (
             <>
               <button onClick={() => { setEdits({}); setAddedChannels([]) }} disabled={!dirty} className="text-sm border rounded px-3 py-1 disabled:opacity-40">Revert</button>
               <button onClick={save} disabled={!dirty || saving} className="text-sm bg-good text-white rounded px-3 py-1 disabled:opacity-40">{savedFlash ? 'Saved ✓' : 'Save figures'}</button>
@@ -612,7 +614,7 @@ export default function ProfitLossPage() {
                 </table>
               </div>
               <div className="mt-3 flex items-center gap-3">
-                <button
+                {!ro && <button
                   onClick={() => toggleUnlogged(!report.unlogged!.applied)}
                   disabled={unloggedBusy}
                   className={`px-3 py-1.5 rounded text-sm font-medium disabled:opacity-50 ${
@@ -621,7 +623,7 @@ export default function ProfitLossPage() {
                   {unloggedBusy ? 'Working…'
                     : report.unlogged!.applied ? 'Remove from MIS'
                     : `Add unlogged expenses from bank statement (${report.unlogged!.total > 0 ? '+' : ''}${rupees(report.unlogged!.total)})`}
-                </button>
+                </button>}
                 {report.unlogged!.applied && <span className="text-xs text-good">Included in the figures above.</span>}
               </div>
             </>

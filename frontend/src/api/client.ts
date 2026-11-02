@@ -15,6 +15,18 @@ export const BASE_URL = import.meta.env.VITE_API_URL || (isLocalhost ? 'http://l
 export const LONG_BASE_URL = import.meta.env.VITE_LONG_API_URL ||
   (isLocalhost ? 'http://localhost:4000' : 'https://mflow-api-a6h3stkuaq-el.a.run.app')
 
+// The CA's view-only login (auditor). The backend refuses its writes regardless; this stops them
+// before they leave, so a button a screen forgot to hide says "view-only" instead of failing oddly.
+// Mirrors READ_ONLY_WRITES in backend/src/middleware/auth.ts.
+let readOnlySession = false
+export function setReadOnlySession(on: boolean) { readOnlySession = on }
+const READ_ONLY_WRITES = [/^\/users\/me\/password$/, /^\/notifications\/[^/]+\/(acknowledge|dismiss)$/, /^\/credit-notes\/export$/]
+function guardWrite(path: string) {
+  if (readOnlySession && !READ_ONLY_WRITES.some(r => r.test(path.split('?')[0]))) {
+    throw new Error(JSON.stringify({ error: 'read_only' }))
+  }
+}
+
 async function getToken(): Promise<string> {
   const user = auth.currentUser
   if (!user) throw new Error('Not authenticated')
@@ -53,6 +65,7 @@ export async function apiPostPublic<T>(path: string, body?: unknown): Promise<T>
 }
 
 export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
+  guardWrite(path)
   const token = await getToken()
   const res = await fetch(`${BASE_URL}/api${path}`, {
     method: 'POST',
@@ -66,6 +79,7 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
 // Like apiPost but targets Cloud Run directly (see LONG_BASE_URL) so the request isn't killed by
 // Firebase Hosting's 60s rewrite cap. Use only for endpoints that can run longer than that.
 export async function apiPostLong<T>(path: string, body?: unknown): Promise<T> {
+  guardWrite(path)
   const token = await getToken()
   let res: Response
   try {
@@ -84,6 +98,7 @@ export async function apiPostLong<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
+  guardWrite(path)
   const token = await getToken()
   const res = await fetch(`${BASE_URL}/api${path}`, {
     method: 'PATCH',
@@ -95,6 +110,7 @@ export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
+  guardWrite(path)
   const token = await getToken()
   const res = await fetch(`${BASE_URL}/api${path}`, {
     method: 'PUT',
@@ -106,6 +122,7 @@ export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export async function apiDelete<T>(path: string): Promise<T> {
+  guardWrite(path)
   const token = await getToken()
   const res = await fetch(`${BASE_URL}/api${path}`, {
     method: 'DELETE',
@@ -118,6 +135,7 @@ export async function apiDelete<T>(path: string): Promise<T> {
 // The api* helpers throw Error(responseBody); the backend sends opaque codes like {"error":"forbidden"}.
 // Turn that into a short operator-facing sentence so save failures aren't swallowed into silence.
 const ERR_MESSAGES: Record<string, string> = {
+  read_only: 'This login is view-only — it can see and export, but not change anything.',
   forbidden: "You don't have permission to do this for this job — check you're logged in with the right role.",
   invalid_value: 'Enter a weight greater than 0.',
   job_not_found: 'This job could not be found — try reloading.',
@@ -221,6 +239,7 @@ export async function apiDownloadFile(path: string, fallbackName: string): Promi
 // POST variant of apiDownloadFile, for a download that carries a body (e.g. the credit-note export's selected
 // ids). Throws Error(responseBody) on a non-2xx like the other helpers, so callers can apiErrorCode() it.
 export async function apiPostDownloadFile(path: string, body: unknown, fallbackName: string): Promise<void> {
+  guardWrite(path)
   const token = await getToken()
   const res = await fetch(`${BASE_URL}/api${path}`, {
     method: 'POST',

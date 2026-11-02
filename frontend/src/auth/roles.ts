@@ -4,7 +4,7 @@
 // below drives landing. A role missing here is un-assignable in the UI and lands its holder on the
 // fallback screen, which is exactly how npd_manager shipped broken on 2026-08-30.
 export const ROLE_PRIORITY = [
-  'plant_manager', 'ops_manager', 'hr', 'accountant', 'analyst', 'quality_manager', 'inventory_manager',
+  'plant_manager', 'ops_manager', 'hr', 'accountant', 'auditor', 'analyst', 'quality_manager', 'inventory_manager',
   'npd_manager', 'supervisor', 'miller', 'siever', 'packer', 'housekeeping',
 ] as const
 

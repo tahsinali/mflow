@@ -11,6 +11,7 @@ export const ROLE_LANDING: Record<Role, string> = {
   supervisor: '/task-planner',
   // The books role lives in the money surface — land them on the cash-flow overview.
   accountant: '/accounts',
+  auditor: '/accounts',
   analyst: '/tasks',
   quality_manager: '/tasks',
   inventory_manager: '/stock',

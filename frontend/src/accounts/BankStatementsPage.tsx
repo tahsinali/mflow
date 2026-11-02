@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { apiGetBlob, apiErrorMessage } from '../api/client'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth, useReadOnly } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
 import {
   resolveStatement, commitStatement, fetchMonthAggregate, fetchStatement, retagStatement, updateBalances, fetchCategories, fetchBankAccounts, runHandshake, exportUrl,
@@ -47,6 +47,7 @@ async function toBase64(file: File): Promise<string> {
 
 export default function BankStatementsPage() {
   const { user } = useAuth()
+  const ro = useReadOnly()
   const orgId = user?.orgId ?? ''
   const isMoney = (user?.roles ?? []).some(r => MONEY_ROLES.includes(r))
 
@@ -94,14 +95,14 @@ export default function BankStatementsPage() {
         </p>
       )}
 
-      <UploadReview
+      {!ro && <UploadReview
         orgId={orgId}
         declaredAccounts={declaredAccounts}
         onCommitted={(months) => {
           if (months.length) setViewMonth(months[months.length - 1])
           setRefreshKey(k => k + 1)
         }}
-      />
+      />}
 
       <MonthView
         month={viewMonth}
@@ -136,6 +137,7 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   onTag: (indices: number[], categoryKey: string | null) => void
   incomeCats: Category[]; expenseCats: Category[]
 }) {
+  const ro = useReadOnly()
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [untaggedOnly, setUntaggedOnly] = useState(false)
@@ -223,7 +225,7 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
           <input type="checkbox" checked={untaggedOnly} onChange={e => { setUntaggedOnly(e.target.checked); setPage(0); setSelected(new Set()) }} />
           Show untagged only{untaggedCount > 0 ? ` (${untaggedCount})` : ''}
         </label>
-        {selected.size > 0 && (
+        {!ro && selected.size > 0 && (
           <div className="inline-flex items-center gap-2">
             <span className="text-ink-soft">{selected.size} selected — tag as</span>
             <select value="" onChange={e => applyToSelected(e.target.value)} className="border border-line rounded-lg px-2 py-1 text-xs bg-surface">
@@ -285,16 +287,16 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
                 <td className={`px-2 py-1.5 text-right tabular-nums font-medium whitespace-nowrap ${l.direction === 'in' ? 'text-good' : 'text-bad'}`}>
                   {l.direction === 'in' ? '+' : '−'}{rupees(l.amount)}</td>
                 <td className="px-2 py-1.5">
-                  <select value={l.categoryKey ?? ''} onChange={e => onTag([l.index], e.target.value || null)} className="border border-line rounded-lg px-2 py-1 text-xs bg-surface">
+                  <select disabled={ro} value={l.categoryKey ?? ''} onChange={e => onTag([l.index], e.target.value || null)} className="border border-line rounded-lg px-2 py-1 text-xs bg-surface">
                     <option value="">— untagged —</option>
                     {catsFor(l.direction).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
                   </select></td>
                 <td className="px-2 py-1.5 whitespace-nowrap">
-                  {groupKeyOf(l) && l.categoryKey && (
+                  {!ro && groupKeyOf(l) && l.categoryKey && (
                     <button type="button" onClick={() => tagAllFromCounterparty(l)} className="text-[11px] text-accent hover:text-accent">tag all "{groupLabelOf(l)}"</button>)}
                   {(() => {
                     const s = suggestedTagFor(l)
-                    return s && (
+                    return !ro && s && (
                       <button type="button" onClick={() => tagAllAsSuggested(l, s.key)} className="text-[11px] text-accent hover:text-accent">
                         tag all "{groupLabelOf(l)}" as {s.label}</button>
                     )
@@ -559,6 +561,7 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
   month: string; onMonthChange: (m: string) => void; refreshKey: number
   incomeCats: Category[]; expenseCats: Category[]
 }) {
+  const ro = useReadOnly()
   const [agg, setAgg] = useState<MonthAggregate | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
@@ -696,11 +699,11 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button onClick={handshake} disabled={handshakeBusy || agg.accounts.length === 0}
+            {!ro && <><button onClick={handshake} disabled={handshakeBusy || agg.accounts.length === 0}
               className="border border-line text-ink-soft rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-40">
               {handshakeBusy ? 'Re-zeroing…' : 'Re-zero cash on hand'}
             </button>
-            <span className="text-ink-faint hidden sm:inline">|</span>
+            <span className="text-ink-faint hidden sm:inline">|</span></>}
             {(['summary', 'ledger'] as const).flatMap(kind =>
               (['csv', 'pdf'] as const).map(format => {
                 const key = `${kind}-${format}`
@@ -730,6 +733,7 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
 function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
   id: string; incomeCats: Category[]; expenseCats: Category[]; onSaved: () => void
 }) {
+  const ro = useReadOnly()
   const [lines, setLines] = useState<GridLine[] | null>(null)
   const [err, setErr] = useState('')
   const [saving, setSaving] = useState(false)
@@ -823,7 +827,7 @@ function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
         <div className="flex items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
           <span className="text-ink-soft">Opening <span className="font-semibold text-ink tabular-nums">{rupees(balBase.opening)}</span></span>
           <span className="text-ink-soft">Closing <span className="font-semibold text-ink tabular-nums">{rupees(balBase.closing)}</span></span>
-          <button type="button" onClick={() => setEditingBal(true)} className="ml-auto text-xs text-accent hover:text-accent">Correct this</button>
+          {!ro && <button type="button" onClick={() => setEditingBal(true)} className="ml-auto text-xs text-accent hover:text-accent">Correct this</button>}
           {balMsg && <span className="text-xs text-good">{balMsg}</span>}
         </div>
       )}
@@ -832,10 +836,10 @@ function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
         <span className="text-xs text-ink-faint">{untagged > 0 ? `${untagged} untagged` : 'All rows tagged'}</span>
         {msg && <span className="text-xs text-good">{msg}</span>}
         {err && <span className="text-xs text-bad">{err}</span>}
-        <button type="button" onClick={save} disabled={!dirty || saving}
+        {!ro && <button type="button" onClick={save} disabled={!dirty || saving}
           className="ml-auto bg-good text-white rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-40">
           {saving ? 'Saving…' : 'Save changes'}
-        </button>
+        </button>}
       </div>
     </div>
   )

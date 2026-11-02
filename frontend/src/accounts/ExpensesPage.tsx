@@ -69,7 +69,9 @@ export default function ExpensesPage() {
   const isMoney = roles.some(r => MONEY_ROLES.includes(r))
   const isAnalyst = roles.includes('analyst')
   const canLog = roles.some(r => LOGGER_ROLES.includes(r))
-  if (isMoney || isAnalyst) return <VerifyQueueView canManage={isMoney} canAdd={canLog} />
+  // The CA's view-only login (auditor) reads the queue like analyst: no verify/pay power, nothing to add.
+  const ro = !!user?.readOnly
+  if (isMoney || isAnalyst) return <VerifyQueueView canManage={isMoney && !ro} canAdd={canLog && !ro} />
   return <MyExpensesView />
 }
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useReadOnly } from '../auth/AuthContext'
 import {
   fetchCashflow, fetchReceivables, fetchPayables, settleEntry, unsettleEntry, setOpeningBalance,
   type Cashflow, type CashflowWeek, type AccountEntryRow,
@@ -124,6 +125,7 @@ function singleRow(e: AccountEntryRow, startOfToday: Date, invoiceNo?: string): 
 // Plant-manager cash-flow view: weekly money-in/out timeline with a projected running balance, plus
 // filterable receivables/payables (by due window + party) with mark-paid. Pure ₹ — API 403s otherwise.
 export default function CashFlowPage() {
+  const ro = useReadOnly()
   const [cf, setCf] = useState<Cashflow | null>(null)
   const [receivables, setReceivables] = useState<AccountEntryRow[]>([])
   const [payables, setPayables] = useState<AccountEntryRow[]>([])
@@ -181,11 +183,11 @@ export default function CashFlowPage() {
         <p className="text-xs text-ink-faint mb-2">As of {cf ? fmtDate(cf.asOf) : '—'} — resets to today each time you save. Enter your actual bank + cash total now; expenses logged afterward are subtracted below automatically, so don't deduct them yourself.</p>
         <div className="flex gap-2 items-center">
           <span className="text-ink-soft">₹</span>
-          <input type="number" value={balInput} onChange={e => setBalInput(e.target.value)}
+          <input type="number" value={balInput} onChange={e => setBalInput(e.target.value)} disabled={ro}
             className="w-40 border border-line rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
-          <button onClick={saveBalance} disabled={savingBal}
+          {!ro && <button onClick={saveBalance} disabled={savingBal}
             className="bg-ink text-canvas rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-40">
-            {savingBal ? 'Saving…' : 'Save'}</button>
+            {savingBal ? 'Saving…' : 'Save'}</button>}
         </div>
         {cf && cf.expenseSpentSinceAnchor > 0 && (
           <div className="mt-3 pt-3 border-t border-line-soft text-sm space-y-0.5">
@@ -399,6 +401,7 @@ function Row({ r, tab, busy, expanded, onExpand, onToggle }: {
   r: DisplayRow; tab: 'receivable' | 'payable'; busy: string | null
   expanded: boolean; onExpand: () => void; onToggle: () => void
 }) {
+  const ro = useReadOnly()
   const dueText = r.hasCommitted ? 'committed (awaiting receipt)'
     : r.dueDate ? `due ${fmtDate(r.dueDate)}` : ''
   const settleLabel = r.fullySettled ? 'Undo'
@@ -428,7 +431,7 @@ function Row({ r, tab, busy, expanded, onExpand, onToggle }: {
             {r.fullySettled ? ' · settled' : ''}
           </p>
         </div>
-        {!r.hasCommitted && (
+        {!ro && !r.hasCommitted && (
           <button onClick={onToggle} disabled={busy === r.key}
             className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-40 ${r.fullySettled ? 'border border-line text-ink-soft' : 'bg-good text-white'}`}>
             {busy === r.key ? '…' : settleLabel}</button>

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { Receipt, Plus, Trash2, ChevronLeft } from 'lucide-react'
 import { apiGet, apiPost, apiPatch, apiErrorMessage } from '../api/client'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth, useReadOnly } from '../auth/AuthContext'
 import LocalPhotoPicker from '../photos/LocalPhotoPicker'
 import { uploadPhoto } from '../photos/uploadPhoto'
 
@@ -401,6 +401,7 @@ function ClaimEditor({ claim, onClose, onSaved }: { claim: Claim | null; onClose
 // Plant-manager view — approval queue + history
 // ─────────────────────────────────────────────────────────────────────────────
 function ApprovalQueueView({ canApprove, canPay }: { canApprove: boolean; canPay: boolean }) {
+  const ro = useReadOnly()
   const [claims, setClaims] = useState<Claim[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -423,7 +424,7 @@ function ApprovalQueueView({ canApprove, canPay }: { canApprove: boolean; canPay
     <div className="max-w-2xl mx-auto px-4 py-5">
       <div className="flex items-baseline justify-between">
         <h1 className="text-xl font-bold mb-1">Reimbursements</h1>
-        <button onClick={() => setAdding(true)} className="text-sm font-medium text-accent hover:text-accent">+ Add a reimbursement</button>
+        {!ro && <button onClick={() => setAdding(true)} className="text-sm font-medium text-accent hover:text-accent">+ Add a reimbursement</button>}
       </div>
       <p className="text-sm text-ink-soft mb-5">{canApprove
         ? 'Approve staff out-of-pocket claims. Approved claims post to payables and appear in Cash Flow.'

@@ -11,7 +11,9 @@ const router = Router()
 const money = (res: Response) => hasMoneyAccess(res)
 // Cash Flow Statement only (not MIS/SKU-profit): analyst reads it with income redacted server-side
 // (redactIncome) — 2026-08-19, Tahsin's income/expense split.
-const canCashFlow = (res: Response) => money(res) || hasRole(res, 'analyst')
+// The CA's view-only login (auditor) is kept off both Cash Flow Statement and Profit Opportunity
+// (Shobhit, 2026-11-02) — it reads as accountant everywhere else, so these two refuse it by name.
+const canCashFlow = (res: Response) => (money(res) || hasRole(res, 'analyst')) && !res.locals.readOnly
 const monthOf = (q: unknown): string => (typeof q === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(q) ? q : istMonth(new Date()))
 const monthOrNull = (q: unknown): string | null => (typeof q === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(q) ? q : null)
 
@@ -65,7 +67,7 @@ router.get('/cash-flow', requireAuth, async (req, res) => {
 
 // ── SKU profit opportunity (demand-based, per-SKU ranked) ────────────────────
 router.get('/sku-profit', requireAuth, async (req, res) => {
-  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!money(res) || res.locals.readOnly) return res.status(403).json({ error: 'forbidden' })
   try {
     const { range, from, to } = resolveRange(String(req.query.range ?? 'last7'), req.query.from, req.query.to, new Date())
     const clientGstin = typeof req.query.clientGstin === 'string' && req.query.clientGstin ? req.query.clientGstin : undefined

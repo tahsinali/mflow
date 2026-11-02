@@ -21,6 +21,10 @@ function withoutSections(state: Record<string, boolean>): Record<string, boolean
   return next
 }
 
+// The CA's view-only login reads as accountant, but its menu is just the books — no to-dos, punch-in or
+// upkeep queues, and no Cash Flow Statement or Profit Opportunity (Shobhit, 2026-11-02).
+const READ_ONLY_PATHS = ['/accounts', '/bank-statements', '/payments', '/credit-notes', '/reimbursements', '/expenses', '/reports/mis', '/materials-analytics']
+
 // Slide-out drawer + dimmed overlay. Top-level sections collapse/expand, as do
 // nested material groups. Only entries whose roles intersect the user's roles
 // show. The section (and group) holding the current route auto-expands. Closes
@@ -32,7 +36,8 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
   const badge = useComplianceBadge()
 
   const roles = user?.roles ?? []
-  const canSee = (item: NavItem) => item.roles.some(r => roles.includes(r))
+  const canSee = (item: NavItem) => item.roles.some(r => roles.includes(r)) &&
+    (!user?.readOnly || READ_ONLY_PATHS.includes(item.path))
 
   // section name (as `section:<name>`) or group label -> expanded?
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})

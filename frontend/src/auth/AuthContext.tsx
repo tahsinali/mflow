@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { onAuthStateChanged, signInWithEmailAndPassword, signInWithCustomToken, signOut } from 'firebase/auth'
 import { auth } from '../firebase'
-import { apiPostPublic } from '../api/client'
+import { apiPostPublic, setReadOnlySession } from '../api/client'
 import { primaryRole } from './roles'
 
 export type Role = 'plant_manager' | 'ops_manager' | 'accountant' | 'analyst' | 'quality_manager' | 'supervisor' |
-            'inventory_manager' | 'miller' | 'siever' | 'packer' | 'housekeeping' | 'hr' | 'npd_manager'
+            'inventory_manager' | 'miller' | 'siever' | 'packer' | 'housekeeping' | 'hr' | 'npd_manager' | 'auditor'
 
 interface AuthUser {
   uid: string
@@ -14,6 +14,10 @@ interface AuthUser {
   primaryRole: Role
   orgId: string
   displayName: string
+  // `auditor` — the external CA's view-only login. It reads as accountant (so every accountant screen
+  // opens), the backend refuses its writes (middleware/auth.ts READ_ONLY_ROLE), and screens hide their
+  // action buttons on this flag.
+  readOnly: boolean
 }
 
 interface AuthContextType {
@@ -34,15 +38,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         const token = await firebaseUser.getIdTokenResult()
+        const granted = (token.claims.roles as Role[] | undefined) ?? (token.claims.role ? [token.claims.role as Role] : [])
+        const readOnly = granted.includes('auditor')
+        setReadOnlySession(readOnly)
         setUser({
           uid: firebaseUser.uid,
           email: firebaseUser.email,
-          roles: ((token.claims.roles as Role[] | undefined) ?? (token.claims.role ? [token.claims.role as Role] : [])),
-          primaryRole: (primaryRole((token.claims.roles as string[] | undefined) ?? (token.claims.role ? [token.claims.role as string] : [])) as Role),
+          roles: readOnly && !granted.includes('accountant') ? [...granted, 'accountant'] : granted,
+          primaryRole: primaryRole(granted) as Role,
+          readOnly,
           orgId: token.claims.orgId as string,
           displayName: token.claims.displayName as string || firebaseUser.email || '',
         })
       } else {
+        setReadOnlySession(false)
         setUser(null)
       }
       setLoading(false)
@@ -76,4 +85,9 @@ export function useAuth() {
   const ctx = useContext(AuthContext)
   if (!ctx) throw new Error('useAuth must be used within AuthProvider')
   return ctx
+}
+
+// True for the CA's view-only login (auditor): screens hide their action buttons on it.
+export function useReadOnly(): boolean {
+  return !!useContext(AuthContext)?.user?.readOnly
 }

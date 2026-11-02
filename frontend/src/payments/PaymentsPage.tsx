@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiGet, apiPost, apiGetBlob, apiErrorCode } from '../api/client'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth, useReadOnly } from '../auth/AuthContext'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import Card from '../ui/Card'
 import Badge, { type BadgeTone } from '../ui/Badge'
@@ -97,6 +97,7 @@ type Tab = 'todo' | 'bank' | 'confirmed' | 'tds'
 
 export default function PaymentsPage() {
   const { user } = useAuth()
+  const ro = useReadOnly()
   const allowed = !!user?.roles.some(r => r === 'plant_manager' || r === 'accountant')
   const [tab, setTab] = useState<Tab>('todo')
   const [rows, setRows] = useState<Payment[]>([])
@@ -148,9 +149,9 @@ export default function PaymentsPage() {
         </div>
         <div className="flex items-center gap-2">
           <input ref={fileRef} type="file" multiple accept="application/pdf,.pdf" className="hidden" onChange={e => onUpload(e.target.files)} />
-          <button type="button" disabled={uploading} onClick={() => fileRef.current?.click()}
+          {!ro && <button type="button" disabled={uploading} onClick={() => fileRef.current?.click()}
             className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:bg-surface-alt disabled:opacity-50"
-            title="A Noice (Zoho) or Eternal payment advice that didn't come by email — several at once is fine">{uploading ? 'Reading…' : 'Upload advices'}</button>
+            title="A Noice (Zoho) or Eternal payment advice that didn't come by email — several at once is fine">{uploading ? 'Reading…' : 'Upload advices'}</button>}
         </div>
       </div>
       {msg && <p className="text-xs text-ink-soft">{msg}</p>}
@@ -220,6 +221,7 @@ export default function PaymentsPage() {
 // ---- one advice: check each line's invoice, then confirm -------------------------------------------------
 
 function PaymentDetail({ id, onDone, onErr }: { id: string; onDone: () => void; onErr: (m: string) => void }) {
+  const ro = useReadOnly()
   const [p, setP] = useState<Payment | null>(null)
   const [targets, setTargets] = useState<Target[]>([])
   const [cns, setCns] = useState<CreditNoteRef[]>([])
@@ -298,7 +300,7 @@ function PaymentDetail({ id, onDone, onErr }: { id: string; onDone: () => void; 
                     <td className="px-2 py-1.5 text-right tabular-nums text-ink-soft">{inr(l.rawBillAmount)}{l.rawTds != null && <span className="block text-[10px]">TDS {inr(l.rawTds)}</span>}</td>
                     <td className="px-2 py-1.5 text-right tabular-nums font-semibold">{inr(l.amount)}</td>
                     <td className="px-2 py-1.5">
-                      <select value={pick[l._id] ?? ''} onChange={e => setPick(s => ({ ...s, [l._id]: e.target.value }))}
+                      <select disabled={ro} value={pick[l._id] ?? ''} onChange={e => setPick(s => ({ ...s, [l._id]: e.target.value }))}
                         className="max-w-[22rem] rounded-lg border border-line bg-surface px-2 py-1 text-xs">
                         <option value="">— pick the invoice —</option>
                         {sorted(l).map(t => <option key={t.id} value={t.id}>{targetLabel(t)}</option>)}
@@ -314,7 +316,7 @@ function PaymentDetail({ id, onDone, onErr }: { id: string; onDone: () => void; 
                       {(offer.length > 0 || cnPick[l._id]) && (
                         <label className="mt-1 flex items-center gap-1 text-[11px] text-ink-soft">
                           Deduction is credit note
-                          <select value={cnPick[l._id] ?? ''} onChange={e => setCnPick(s => ({ ...s, [l._id]: e.target.value }))} className="rounded border border-line bg-surface px-1 py-0.5 text-[11px]">
+                          <select disabled={ro} value={cnPick[l._id] ?? ''} onChange={e => setCnPick(s => ({ ...s, [l._id]: e.target.value }))} className="rounded border border-line bg-surface px-1 py-0.5 text-[11px]">
                             <option value="">—</option>
                             {(offer.length ? offer : cns.filter(c => c.id === cnPick[l._id])).map(c => <option key={c.id} value={c.id}>{c.number ?? 'CN'} {inr(c.amount)} (cites {c.appliesTo ?? '—'})</option>)}
                           </select>
@@ -346,13 +348,13 @@ function PaymentDetail({ id, onDone, onErr }: { id: string; onDone: () => void; 
       ) : null}
       {lineErr && <p className="text-xs text-bad">{lineErr}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        {p.status === 'awaiting' && <button type="button" disabled={busy || !allPicked} onClick={confirm}
+        {!ro && p.status === 'awaiting' && <button type="button" disabled={busy || !allPicked} onClick={confirm}
           className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Confirm payment'}</button>}
-        {p.status === 'parked' && <button type="button" disabled={busy} onClick={reparse} className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:bg-surface-alt">Read again</button>}
+        {!ro && p.status === 'parked' && <button type="button" disabled={busy} onClick={reparse} className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:bg-surface-alt">Read again</button>}
         <button type="button" onClick={() => openPdf(p._id, onErr)} className="rounded-lg border border-line px-3 py-1.5 text-xs hover:bg-surface-alt">Open advice</button>
-        <button type="button" onClick={dismiss} className="ml-auto text-xs text-ink-faint hover:text-bad hover:underline">Dismiss…</button>
+        {!ro && <button type="button" onClick={dismiss} className="ml-auto text-xs text-ink-faint hover:text-bad hover:underline">Dismiss…</button>}
       </div>
-      {!allPicked && p.status === 'awaiting' && <p className="text-[11px] text-ink-faint">Pick an invoice for every line to confirm.</p>}
+      {!ro && !allPicked && p.status === 'awaiting' && <p className="text-[11px] text-ink-faint">Pick an invoice for every line to confirm.</p>}
     </div>
   )
 }
@@ -360,6 +362,7 @@ function PaymentDetail({ id, onDone, onErr }: { id: string; onDone: () => void; 
 // ---- Firstclub credits off the bank statement (D11) --------------------------------------------------------
 
 function BankCredits({ credits, loaded, onDone, onErr }: { credits: BankCredit[]; loaded: boolean; onDone: () => void; onErr: (m: string) => void }) {
+  const ro = useReadOnly()
   const [targets, setTargets] = useState<Target[]>([])
   const [open, setOpen] = useState<string | null>(null)
   const [parts, setParts] = useState<{ target: string; amount: string }[]>([])
@@ -405,10 +408,10 @@ function BankCredits({ credits, loaded, onDone, onErr }: { credits: BankCredit[]
                       : <span className="text-xs text-warn">No open invoice fits this amount — split it by hand</span>}
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap text-right">
-                    {c.suggestion && <button type="button" disabled={busy === k} onClick={() => send(c, [{ target: c.suggestion!.id, amount: c.amount }])}
+                    {!ro && <>{c.suggestion && <button type="button" disabled={busy === k} onClick={() => send(c, [{ target: c.suggestion!.id, amount: c.amount }])}
                       className="rounded-lg bg-accent px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50">Confirm</button>}
                     <button type="button" onClick={() => { setOpen(o => o === k ? null : k); setParts([{ target: c.suggestion?.id ?? '', amount: String(c.amount) }]); setLineErr('') }}
-                      className="ml-2 text-xs text-accent hover:underline">{open === k ? 'Close' : 'Pick / split'}</button>
+                      className="ml-2 text-xs text-accent hover:underline">{open === k ? 'Close' : 'Pick / split'}</button></>}
                   </td>
                 </tr>
                 {open === k && (
@@ -447,6 +450,7 @@ const FragmentRow = ({ children }: { children: React.ReactNode }) => <>{children
 // ---- confirmed payments (undo re-opens the receivables it settled) ----------------------------------------
 
 function Confirmed({ rows, loaded, onDone, onErr }: { rows: Payment[]; loaded: boolean; onDone: () => void; onErr: (m: string) => void }) {
+  const ro = useReadOnly()
   const [q, setQ] = useState('')
   const shown = rows.filter(p => !q.trim() || [p.utr, p.payerName, ...p.lines.map(l => l.invoice?.invoiceNo ?? l.rawInvoiceNo)].some(x => (x ?? '').toLowerCase().includes(q.trim().toLowerCase())))
   const undo = async (p: Payment) => {
@@ -472,7 +476,7 @@ function Confirmed({ rows, loaded, onDone, onErr }: { rows: Payment[]; loaded: b
               <td className="px-3 py-2 text-xs text-ink-soft whitespace-nowrap">{p.confirmedByName ?? '—'}{p.confirmedAt ? ` · ${day(p.confirmedAt)}` : ''}</td>
               <td className="px-3 py-2 text-right whitespace-nowrap">
                 {(p.source === 'zoho_advice' || p.source === 'eternal_advice') && <button type="button" onClick={() => openPdf(p._id, onErr)} className="text-xs text-accent hover:underline">Advice</button>}
-                {p.source !== 'sheet' && <button type="button" onClick={() => undo(p)} className="ml-2 text-xs text-ink-faint hover:text-bad hover:underline">Undo</button>}
+                {!ro && p.source !== 'sheet' && <button type="button" onClick={() => undo(p)} className="ml-2 text-xs text-ink-faint hover:text-bad hover:underline">Undo</button>}
               </td>
             </tr>
           ))}

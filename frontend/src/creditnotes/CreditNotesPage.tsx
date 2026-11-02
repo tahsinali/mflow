@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiGet, apiPost, apiDownload, apiDownloadFile, apiPostDownloadFile, apiErrorCode } from '../api/client'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth, useReadOnly } from '../auth/AuthContext'
 import Card from '../ui/Card'
 import Badge from '../ui/Badge'
 import SegmentedControl from '../ui/SegmentedControl'
@@ -88,6 +88,7 @@ function readBase64(file: File): Promise<string> {
 
 export default function CreditNotesPage() {
   const { user } = useAuth()
+  const ro = useReadOnly()
   const isPm = !!user?.roles.includes('plant_manager')
   const [tab, setTab] = useState<Tab>('todo')
   const [rows, setRows] = useState<Row[]>([])
@@ -134,10 +135,10 @@ export default function CreditNotesPage() {
         </div>
         <div className="flex items-center gap-2">
           <input ref={fileRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={e => onUpload(e.target.files?.[0])} />
-          <button onClick={() => fileRef.current?.click()} disabled={uploading}
+          {!ro && <button onClick={() => fileRef.current?.click()} disabled={uploading}
             className="rounded-lg border border-accent bg-accent-soft px-3 py-1.5 text-sm text-accent disabled:opacity-40">
             {uploading ? 'Reading…' : 'Upload a debit note'}
-          </button>
+          </button>}
         </div>
       </div>
       {uploadMsg && <p className="text-sm text-ink-soft">{uploadMsg}</p>}
@@ -190,6 +191,7 @@ export default function CreditNotesPage() {
 }
 
 function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: () => Promise<void> }) {
+  const ro = useReadOnly()
   const [d, setD] = useState<Detail | null>(null)
   const [extra, setExtra] = useState<Candidate[] | null>(null)
   const [pick, setPick] = useState<string | null>(null)
@@ -255,10 +257,10 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
       {row.status === 'parked' ? (
         <div className="space-y-2">
           <p className="text-warn">Parked because {parkText(row.parkReason)}. Check the PDF; if it is a genuine debit note to us, re-read it, or upload a corrected copy from the top of the page.</p>
-          <div className="flex gap-2">
+          {!ro && <div className="flex gap-2">
             <button onClick={reparse} disabled={busy} className="rounded-lg border border-accent bg-accent-soft px-3 py-1.5 text-accent disabled:opacity-40">Re-read it</button>
             {isPm && <button onClick={dismiss} disabled={busy} className="rounded-lg border border-line px-3 py-1.5 text-ink-soft disabled:opacity-40">Dismiss…</button>}
-          </div>
+          </div>}
         </div>
       ) : (
         <>
@@ -274,7 +276,7 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
                   <span className="text-ink-soft">{istDay(c.invoiceDate)}</span>
                   <span className="text-xs text-ink-faint">{viaLabel(c, dn.poNo)}</span>
                   {c.challanId === d.suggestion.challanId && <Badge tone="good">suggested</Badge>}
-                  {!c.invoiceNo && (
+                  {!ro && !c.invoiceNo && (
                     <span className="flex items-center gap-1">
                       <input value={typed[c.challanId] ?? ''} onChange={e => setTyped(t => ({ ...t, [c.challanId]: e.target.value }))}
                         placeholder="Invoice no., e.g. MS0750" maxLength={32} aria-label="Invoice number for this dispatch"
@@ -320,16 +322,16 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
 
           <div>
             <label className="mb-1 block text-xs text-ink-soft">{row.clientName}'s registered address (printed on the credit note — correct it if needed)</label>
-            <textarea value={address} onChange={e => setAddress(e.target.value)} rows={2} className="w-full rounded-lg border border-line px-3 py-1.5 text-sm" />
+            <textarea value={address} onChange={e => setAddress(e.target.value)} readOnly={ro} rows={2} className="w-full rounded-lg border border-line px-3 py-1.5 text-sm" />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {!ro && <div className="flex flex-wrap items-center gap-2">
             <button onClick={confirm} disabled={busy || !canConfirm} className="rounded-lg bg-accent px-4 py-1.5 font-semibold text-white disabled:opacity-40">
               {busy ? 'Working…' : `Confirm & issue credit note${chosen?.invoiceNo ? ` against ${chosen.invoiceNo}` : ''}`}
             </button>
             {isPm && <button onClick={dismiss} disabled={busy} className="rounded-lg border border-line px-3 py-1.5 text-ink-soft disabled:opacity-40">Dismiss…</button>}
             {!canConfirm && <span className="text-xs text-ink-faint">{!chosen ? 'Pick an invoice.' : !chosen.invoiceNo ? 'Enter and save that dispatch\'s invoice number first.' : 'Every item must be on the chosen invoice.'}</span>}
-          </div>
+          </div>}
         </>
       )}
       {msg && <p className="text-bad">{msg}</p>}

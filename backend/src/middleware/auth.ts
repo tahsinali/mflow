@@ -9,10 +9,28 @@ if (!getApps().length) {
 
 // Derive locals from a decoded token's claims. Old single-role tokens (only `role`)
 // still work until they refresh; new tokens carry `roles[]`.
+// `auditor` (2026-11-02) is the external CA's login: it sees what `accountant` sees and changes nothing.
+// It is implemented as accountant + read-only rather than added to every money gate, so a gate is never
+// missed: the role reads as accountant everywhere, and requireAuth refuses every write it makes.
+// Don't grant auditor alongside a working role — the whole login becomes read-only.
+export const READ_ONLY_ROLE = 'auditor'
 export function makeLocals(claims: { roles?: string[]; role?: string; orgId?: string; displayName?: string }) {
-  const roles = claims.roles ?? (claims.role ? [claims.role] : [])
-  return { roles, role: primaryRole(roles), orgId: claims.orgId, displayName: claims.displayName || '' }
+  const granted = claims.roles ?? (claims.role ? [claims.role] : [])
+  const readOnly = granted.includes(READ_ONLY_ROLE)
+  const roles = readOnly && !granted.includes('accountant') ? [...granted, 'accountant'] : granted
+  return { roles, role: primaryRole(granted), orgId: claims.orgId, displayName: claims.displayName || '', readOnly }
 }
+
+// The writes a read-only login may still make: its own password, notification housekeeping, and the
+// credit-note export (a POST only because it carries the selection — the CA hand-off it exists for).
+const READ_ONLY_WRITES = [
+  /^\/api\/users\/me\/password$/,
+  /^\/api\/notifications\/[^/]+\/(acknowledge|dismiss)$/,
+  /^\/api\/credit-notes\/export$/,
+]
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+export const isReadOnlyBlocked = (method: string, path: string): boolean =>
+  !READ_METHODS.has(method) && !READ_ONLY_WRITES.some(r => r.test(path))
 
 // Membership gate: passes if `role` is any of the caller's roles.
 export const hasRole = (res: Response, role: string): boolean =>
@@ -46,6 +64,11 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     res.locals.role = locals.role
     res.locals.orgId = locals.orgId
     res.locals.displayName = locals.displayName
+    res.locals.readOnly = locals.readOnly
+    if (locals.readOnly && isReadOnlyBlocked(req.method, req.originalUrl.split('?')[0])) {
+      res.status(403).json({ error: 'read_only' })
+      return
+    }
     next()
   } catch {
     res.status(401).json({ error: 'Invalid token' })

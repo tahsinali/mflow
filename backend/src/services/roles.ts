@@ -16,6 +16,9 @@ export const ROLES = [
   // launch tracker has an owner to notify (due-date nudges + the weekly digest) without handing that
   // person the rest of the app.
   'npd_manager',
+  // The external CA's view-only seat (2026-11-02): reads as accountant, writes nothing — see
+  // READ_ONLY_ROLE in middleware/auth.ts. No Cash Flow Statement or Profit Opportunity.
+  'auditor',
 ] as const
 
 // Landing/display precedence (high → low). A multi-role user lands on the
@@ -23,7 +26,7 @@ export const ROLES = [
 export const ROLE_PRIORITY = [
   // npd_manager sits below the plant/ops seats on purpose: Tahsin holds both, and a plant_manager
   // must still land on the plant screen. Someone holding ONLY npd_manager lands on Product Launches.
-  'plant_manager', 'ops_manager', 'hr', 'accountant', 'analyst', 'quality_manager', 'inventory_manager',
+  'plant_manager', 'ops_manager', 'hr', 'accountant', 'auditor', 'analyst', 'quality_manager', 'inventory_manager',
   'npd_manager', 'supervisor', 'miller', 'siever', 'packer', 'housekeeping',
 ]
 
