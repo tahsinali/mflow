@@ -15,6 +15,9 @@ import { isPlaceholderInvoiceNo, writeBackInvoiceNo } from '../services/invoiceA
 // The intake pipeline (services/inboundDebitNote.ts) fills the queue; a human confirms every one (D2).
 // Access is deliberately wider than hasMoneyAccess (D18): ops_manager runs this workflow. Dismissing — saying
 // "no credit note will be raised" — is plant_manager only (D24).
+// What finding a sheet invoice for a debit note needs: the bills it was set off against, and its lines.
+const sheetArgs = (dn: any) => ({ billInvoiceNos: (dn.appliedBills ?? []).map((b: any) => String(b.invoiceNo ?? '')), dnLines: dn.lines ?? [] })
+
 const router = Router()
 const canView = (res: any) => CREDIT_NOTE_ROLES.some(r => hasRole(res, r))
 const STATUSES = ['parked', 'awaiting_confirmation', 'confirmed', 'exported', 'rejected']
@@ -110,7 +113,7 @@ router.get('/:id', requireAuth, async (req, res) => {
     if (!row) return res.status(404).json({ error: 'not_found' })
     const dn = row.debitNote ?? {}
     const canMatch = row.status === 'awaiting_confirmation' && row.clientGstin
-    const candidates = canMatch ? await findCandidates(orgId, row.clientGstin, dn.poNo ?? null, dn.claimedInvoiceNo ?? null) : []
+    const candidates = canMatch ? await findCandidates(orgId, row.clientGstin, dn.poNo ?? null, dn.claimedInvoiceNo ?? null, sheetArgs(dn)) : []
     const suggestion = canMatch ? rankCandidates(dn.claimedInvoiceNo ?? null, dn.lines ?? [], candidates) : { challanId: null, suggestedBy: null }
     const shortage = row.clientGstin ? await poShortage(orgId, row.clientGstin, dn.poNo ?? null) : null
     const terms = row.clientGstin ? await ClientTerms.findOne({ orgId, clientGstin: row.clientGstin }).select('address').lean() as any : null
@@ -131,7 +134,7 @@ router.get('/:id/invoices', requireAuth, async (req, res) => {
   try {
     const row = await CreditNote.findOne({ _id: req.params.id, orgId: res.locals.orgId }).select('clientGstin debitNote.lines').lean() as any
     if (!row?.clientGstin) return res.status(404).json({ error: 'not_found' })
-    const cands = await manualCandidates(res.locals.orgId, row.clientGstin)
+    const cands = await manualCandidates(res.locals.orgId, row.clientGstin, 365, row.debitNote?.lines ?? [])
     res.json({ candidates: cands.map(c => ({ ...c, checks: checkLines(row.debitNote?.lines ?? [], c) })) })
   } catch (err) {
     console.error('[credit-notes] invoices failed', err)
@@ -168,12 +171,14 @@ router.post('/:id/invoice-no', requireAuth, async (req, res) => {
   }
 })
 
-// POST /api/credit-notes/:id/confirm { challanId, partyAddress? } — number, date and snapshot it (D3/D13).
+// POST /api/credit-notes/:id/confirm { challanId | importedInvoiceId, partyAddress? } — number, date and snapshot it
+// (D3/D13). importedInvoiceId: the original is an invoice made outside MFlow (the old invoice sheet).
 // partyAddress, when sent, is the human's correction of the client's registered address (D19) — saved to
 // ClientTerms so the next credit note prints it too.
 router.post('/:id/confirm', requireAuth, async (req, res) => {
   if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
-  const challanId = String(req.body?.challanId ?? '')
+  const imported = req.body?.importedInvoiceId != null
+  const challanId = String((imported ? req.body?.importedInvoiceId : req.body?.challanId) ?? '')
   if (!/^[0-9a-f]{24}$/i.test(challanId)) return res.status(400).json({ error: 'invoice_required' })
   try {
     const orgId = res.locals.orgId
@@ -187,14 +192,14 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
       ).catch((e: any) => { if (e?.code !== 11000) throw e })   // concurrent first insert — the other writer won
     }
     // Record whether the confirmer took the suggestion or overrode it — the audit of how hard anyone looked.
-    const row = await CreditNote.findOne({ _id: req.params.id, orgId }).select('clientGstin status debitNote.poNo debitNote.claimedInvoiceNo debitNote.lines').lean() as any
+    const row = await CreditNote.findOne({ _id: req.params.id, orgId }).select('clientGstin status debitNote.poNo debitNote.claimedInvoiceNo debitNote.lines debitNote.appliedBills').lean() as any
     let suggestedBy: 'invoice_no' | 'po_no' | null = null
     if (row?.status === 'awaiting_confirmation' && row.clientGstin) {
       const dn = row.debitNote ?? {}
-      const s = rankCandidates(dn.claimedInvoiceNo ?? null, dn.lines ?? [], await findCandidates(orgId, row.clientGstin, dn.poNo ?? null, dn.claimedInvoiceNo ?? null))
+      const s = rankCandidates(dn.claimedInvoiceNo ?? null, dn.lines ?? [], await findCandidates(orgId, row.clientGstin, dn.poNo ?? null, dn.claimedInvoiceNo ?? null, sheetArgs(dn)))
       if (s.challanId === challanId) suggestedBy = s.suggestedBy
     }
-    const out = await confirmCreditNote(orgId, String(req.params.id), challanId, { uid: res.locals.uid, name: res.locals.displayName || '' }, new Date(), suggestedBy)
+    const out = await confirmCreditNote(orgId, String(req.params.id), { kind: imported ? 'imported' : 'challan', id: challanId }, { uid: res.locals.uid, name: res.locals.displayName || '' }, new Date(), suggestedBy)
     if (!out.ok) return res.status(out.error === 'not_found' ? 404 : 409).json({ error: out.error })
     res.json(out)
   } catch (err) {

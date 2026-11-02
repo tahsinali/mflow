@@ -35,7 +35,7 @@ const DN = normalizeParsedDebitNote({
 // ---- pure: matching + ranking --------------------------------------------------------------------------
 
 const cand = (id: string, via: Candidate['via'], lines: [number, number, number][]): Candidate => ({
-  challanId: id, invoiceNo: `MS${id}`, invoiceDate: null, poNumbers: [], via,
+  kind: 'challan', challanId: id, invoiceNo: `MS${id}`, invoiceDate: null, poNumbers: [], via,
   lines: lines.map(([g, units, price]) => ({ clientSku: `S${g}`, productLabel: `${g}g`, hsn: '11010000', packSizeGrams: g, units, unitSellPrice: price, gstRate: 5 })),
 })
 const dnLines: DnLineLite[] = DN.lines.map(l => ({ ...l, clientSku: null }))

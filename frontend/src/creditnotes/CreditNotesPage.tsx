@@ -26,7 +26,8 @@ interface Row {
 }
 interface CandLine { clientSku: string | null; productLabel: string | null; hsn: string | null; units: number; unitSellPrice: number | null }
 interface Check { dnIndex: number; challanLine: CandLine | null; rateOk: boolean | null; unitsOk: boolean | null }
-interface Candidate { challanId: string; invoiceNo: string | null; invoiceDate: string | null; poNumbers: string[]; via: ('invoice_no' | 'po_no' | 'manual')[]; checks: Check[] }
+// kind 'imported': an invoice made outside MFlow (the old invoice sheet) — `challanId` then holds its id.
+interface Candidate { kind: 'challan' | 'imported'; challanId: string; invoiceNo: string | null; invoiceDate: string | null; poNumbers: string[]; via: ('invoice_no' | 'po_no' | 'manual')[]; checks: Check[] }
 interface Detail {
   row: Row; candidates: Candidate[]; partyAddress: string | null
   suggestion: { challanId: string | null; suggestedBy: 'invoice_no' | 'po_no' | null }
@@ -58,7 +59,7 @@ const parkText = (r: string | null) => !r ? '' : PARK_TEXT[r]
 const CONFIRM_ERR: Record<string, string> = {
   invoice_no_missing: 'That dispatch has no invoice number yet — a credit note must cite the original invoice.',
   line_not_on_invoice: 'Not every debit-note item is on that invoice. Pick the invoice that carried them.',
-  hsn_missing: 'An invoice line has no HSN code.',
+  hsn_missing: 'An invoice line has no HSN code. For a sheet invoice, MFlow takes it from our last dispatch of that product to this client — there is none yet.',
   mixed_gst_rates: 'The debit note mixes tax rates — raise this one by hand.',
   no_tax: 'No tax rows were read from the debit note.',
   company_profile_incomplete: 'Company Profile needs legal name, GSTIN and billing address before a credit note can be issued.',
@@ -73,7 +74,9 @@ const INVOICE_NO_ERR: Record<string, string> = {
   stale: 'That dispatch just changed — reload.',
   not_awaiting: 'Someone else just acted on this — reload.',
 }
-const viaLabel = (c: Candidate, po: string | null) => c.via.includes('invoice_no') ? 'printed on the debit note' : c.via.includes('po_no') ? `dispatch on ${po ?? 'the PO'}` : 'picked by hand'
+const viaLabel = (c: Candidate, po: string | null) => (c.via.includes('invoice_no') ? 'printed on the debit note'
+  : c.via.includes('po_no') ? `${c.kind === 'imported' ? 'invoice' : 'dispatch'} on ${po ?? 'the PO'}` : 'picked by hand')
+  + (c.kind === 'imported' ? ' · invoice sheet' : '')
 
 type Tab = 'todo' | 'issued' | 'dismissed'
 
@@ -227,7 +230,8 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
     catch (e) { const c = apiErrorCode(e); setMsg(CONFIRM_ERR[c] ?? `Failed (${c || 'error'}).`) }
     finally { setBusy(false) }
   }
-  const confirm = () => act(() => apiPost(`/credit-notes/${id}/confirm`, { challanId: pick, partyAddress: address.trim() || undefined }))
+  const confirm = () => act(() => apiPost(`/credit-notes/${id}/confirm`, {
+    ...(chosen?.kind === 'imported' ? { importedInvoiceId: pick } : { challanId: pick }), partyAddress: address.trim() || undefined }))
   const dismiss = () => {
     const reason = window.prompt('Dismiss — no credit note will be raised against this debit note. Why?')
     if (reason?.trim()) act(() => apiPost(`/credit-notes/${id}/dismiss`, { reason: reason.trim() }))
@@ -317,6 +321,7 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
               Taxable {inr(dn.taxable)} · credit total {inr(dn.total)} ·{' '}
               {ourValue == null ? 'no GRN on file to compare against' : valueOk ? <span className="text-good">matches our shortage ✓</span> : <span className="text-warn">our shortage values at {inr(ourValue)} — differs</span>}
             </p>
+            {chosen?.kind === 'imported' && <p className="mt-1 text-xs text-ink-soft">{chosen.invoiceNo} was made outside MFlow (invoice sheet), so there are no invoice lines to check their rate and units against — check them on the invoice. Product names and HSN come from our last dispatch of each product.</p>}
             {rateBad && <p className="mt-1 font-semibold text-bad">Their rate differs from this invoice's price. The debit note rate always equals the invoice price — this is probably the wrong invoice.</p>}
           </div>
 

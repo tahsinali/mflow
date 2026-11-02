@@ -79,6 +79,8 @@ const CreditNoteSchema = new Schema({
 
   // ---- set at confirmation (slice 2) ----
   challanId: { type: Schema.Types.ObjectId, ref: 'Challan', default: null },  // D7: the GST reference
+  // …or, for an invoice made outside MFlow (the old invoice sheet), that ImportedInvoice. Exactly one of the two.
+  importedInvoiceId: { type: Schema.Types.ObjectId, ref: 'ImportedInvoice', default: null },
   invoiceNo: { type: String, default: null },
   invoiceDate: { type: Date, default: null },
   suggestedBy: { type: String, enum: ['invoice_no', 'po_no', 'amount_fit', null], default: null },

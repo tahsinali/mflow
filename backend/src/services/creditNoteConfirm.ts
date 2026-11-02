@@ -4,7 +4,7 @@ import CreditNote from '../models/CreditNote'
 import Organization from '../models/Organization'
 import { assignCreditNoteNo } from './challanNumber'
 import { upsertReceivableForCreditNote } from './accountEntries'
-import { checkLines, type Candidate } from './creditNoteMatch'
+import { checkLines, importedCandidate, type Candidate } from './creditNoteMatch'
 import { invoiceNoKeys } from './grnParse'
 import { isPlaceholderInvoiceNo } from './invoiceAttribution'
 
@@ -48,28 +48,42 @@ export function allocateTax(taxables: number[], total: number): number[] {
   return out.map(p => p / 100)
 }
 
+// `target`: a dispatch id (string, or { kind: 'challan' }), or { kind: 'imported' } — an invoice made outside MFlow
+// (the old invoice sheet). A sheet invoice has no lines, so the credit note's identity (label, HSN) comes from the
+// debit note's SKUs via the SKU master and our last dispatch of each (creditNoteMatch.sheetInvoiceLines).
 export async function confirmCreditNote(
-  orgId: string, id: string, challanId: string, actor: { uid: string; name: string }, now: Date = new Date(),
+  orgId: string, id: string, target: string | { kind: 'challan' | 'imported'; id: string }, actor: { uid: string; name: string }, now: Date = new Date(),
   suggestedBy: 'invoice_no' | 'po_no' | null = null,   // what pre-selected this invoice; null = a human picked it
 ): Promise<{ ok: true; creditNoteNo: string } | { ok: false; error: ConfirmError }> {
   const row = await CreditNote.findOne({ _id: id, orgId }).lean() as any
   if (!row) return { ok: false, error: 'not_found' }
   if (row.status !== 'awaiting_confirmation') return { ok: false, error: 'not_awaiting' }
 
-  const challan = await Challan.findOne({ _id: challanId, orgId, clientGstin: row.clientGstin, status: { $in: DISPATCHED_STATUSES } }).lean() as any
-  if (!challan) return { ok: false, error: 'invoice_not_found' }
-  // D23: a credit note must cite the original invoice — no real number, no credit note.
-  const invoiceNo = challan.externalInvoiceNo && !isPlaceholderInvoiceNo(challan.externalInvoiceNo) ? String(challan.externalInvoiceNo) : null
-  if (!invoiceNo) return { ok: false, error: 'invoice_no_missing' }
-
+  const t = typeof target === 'string' ? { kind: 'challan' as const, id: target } : target
   const dn = row.debitNote
-  const cand: Candidate = {
-    challanId: String(challan._id), invoiceNo, invoiceDate: null, poNumbers: challan.poNumbers ?? [], via: ['manual'],
-    lines: (challan.lines ?? []).map((l: any) => ({
-      clientSku: l.clientSku ?? null, productLabel: l.productLabel ?? null, hsn: l.hsn ?? null, packSizeGrams: l.packSizeGrams ?? null,
-      units: Number(l.dispatchedUnits) || 0, unitSellPrice: l.unitSellPrice ?? null, gstRate: l.gstRate ?? null,
-    })),
+  let cand: Candidate
+  let invoiceDate: Date | null
+  if (t.kind === 'imported') {
+    const c = await importedCandidate(orgId, row.clientGstin, t.id, dn.lines ?? [])
+    if (!c) return { ok: false, error: 'invoice_not_found' }
+    cand = c
+    invoiceDate = c.invoiceDate ? new Date(c.invoiceDate) : null
+  } else {
+    const challan = await Challan.findOne({ _id: t.id, orgId, clientGstin: row.clientGstin, status: { $in: DISPATCHED_STATUSES } }).lean() as any
+    if (!challan) return { ok: false, error: 'invoice_not_found' }
+    cand = {
+      kind: 'challan', challanId: String(challan._id), invoiceDate: null, poNumbers: challan.poNumbers ?? [], via: ['manual'],
+      // D23: a credit note must cite the original invoice — no real number, no credit note.
+      invoiceNo: challan.externalInvoiceNo && !isPlaceholderInvoiceNo(challan.externalInvoiceNo) ? String(challan.externalInvoiceNo) : null,
+      lines: (challan.lines ?? []).map((l: any) => ({
+        clientSku: l.clientSku ?? null, productLabel: l.productLabel ?? null, hsn: l.hsn ?? null, packSizeGrams: l.packSizeGrams ?? null,
+        units: Number(l.dispatchedUnits) || 0, unitSellPrice: l.unitSellPrice ?? null, gstRate: l.gstRate ?? null,
+      })),
+    }
+    invoiceDate = challan.dispatchedAt ?? null
   }
+  const invoiceNo = cand.invoiceNo
+  if (!invoiceNo) return { ok: false, error: 'invoice_no_missing' }
   const checks = checkLines(dn.lines, cand)
   if (checks.some(c => !c.challanLine)) return { ok: false, error: 'line_not_on_invoice' }
   if (checks.some(c => !c.challanLine!.hsn)) return { ok: false, error: 'hsn_missing' }
@@ -121,7 +135,9 @@ export async function confirmCreditNote(
   await CreditNote.updateOne({ _id: id, confirmingAt: now }, {
     $set: {
       status: 'confirmed', creditNoteNo, creditNoteDate: now,
-      challanId: challan._id, invoiceNo, invoiceDate: challan.dispatchedAt ?? null, suggestedBy,
+      challanId: t.kind === 'challan' ? cand.challanId : null,
+      importedInvoiceId: t.kind === 'imported' ? cand.challanId : null,
+      invoiceNo, invoiceDate, suggestedBy,
       seller: { legalName: co.legalName, gstin: co.gstin, address: co.billingAddress },
       party: { name: dn.issuer?.name ?? row.clientName, gstin: row.clientGstin, address: terms?.address ?? null },
       gstMode: shape.mode, lines, totals,

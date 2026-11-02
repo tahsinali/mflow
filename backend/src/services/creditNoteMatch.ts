@@ -1,7 +1,9 @@
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
+import ClientSkuMapping from '../models/ClientSkuMapping'
 import GrnReceipt from '../models/GrnReceipt'
+import ImportedInvoice from '../models/ImportedInvoice'
 import { attributedDispatchLines } from './dispatchAttribution'
-import { invoiceNoKeys, normInvoiceNo } from './grnParse'
+import { invoiceNoKeys, looseInvoiceKey, normInvoiceNo } from './grnParse'
 import { isPlaceholderInvoiceNo } from './invoiceAttribution'
 
 // Which of OUR invoices a debit note is about (spec §2, D21, D23). Suggests; never decides — a human confirms
@@ -14,6 +16,9 @@ export interface CandidateLine {
   packSizeGrams: number | null; units: number; unitSellPrice: number | null; gstRate: number | null
 }
 export interface Candidate {
+  // 'imported' ⇒ an invoice made outside MFlow (the old invoice sheet, ImportedInvoice): `challanId` then holds the
+  // ImportedInvoice id, and its lines are built from the debit note's SKUs (the sheet keeps totals, not lines).
+  kind: 'challan' | 'imported'
   challanId: string
   invoiceNo: string | null          // externalInvoiceNo; null when blank or a placeholder — cannot be confirmed (D23)
   invoiceDate: string | null        // dispatchedAt
@@ -45,6 +50,8 @@ export function checkLines(dnLines: DnLineLite[], cand: Candidate): LineCheck[] 
   return dnLines.map((dn, dnIndex) => {
     const challanLine = matchLine(dn, cand.lines)
     if (!challanLine) return { dnIndex, challanLine: null, rateOk: null, unitsOk: null }
+    // A sheet invoice has no lines of its own: nothing to check the rate or units against.
+    if (cand.kind === 'imported') return { dnIndex, challanLine, rateOk: null, unitsOk: null }
     // Units on that invoice for the same SKU across all its lines (two batches of one SKU are two lines).
     const shipped = cand.lines.filter(l => l.clientSku === challanLine.clientSku).reduce((s, l) => s + l.units, 0)
     return {
@@ -60,8 +67,10 @@ export type SuggestedBy = 'invoice_no' | 'po_no' | null
 // the one where every line is found AND every price matches; a sole dispatch with every line found is still
 // suggested (its rate mismatch is shown loudly, D21). Two equally good dispatches ⇒ no suggestion.
 export function rankCandidates(claimedInvoiceNo: string | null, dnLines: DnLineLite[], cands: Candidate[]): { challanId: string | null; suggestedBy: SuggestedBy } {
+  // claimedInvoiceNo is rarely printed; a sheet invoice is usually found by the bill the client set the note off
+  // against — either way an invoice-number hit is the strongest evidence there is.
   const byInvoice = cands.filter(c => c.via.includes('invoice_no'))
-  if (claimedInvoiceNo && byInvoice.length === 1) return { challanId: byInvoice[0].challanId, suggestedBy: 'invoice_no' }
+  if (byInvoice.length === 1) return { challanId: byInvoice[0].challanId, suggestedBy: 'invoice_no' }
   const byPo = cands.filter(c => c.via.includes('po_no'))
   const scored = byPo.map(c => {
     const checks = checkLines(dnLines, c)
@@ -75,6 +84,7 @@ export function rankCandidates(claimedInvoiceNo: string | null, dnLines: DnLineL
 
 const realInvoiceNo = (s: string | null | undefined) => (s && !isPlaceholderInvoiceNo(s) ? s : null)
 const toCandidate = (c: any, via: Candidate['via'], onlyLines?: (l: any) => boolean): Candidate => ({
+  kind: 'challan',
   challanId: String(c._id),
   invoiceNo: realInvoiceNo(c.externalInvoiceNo),
   invoiceDate: c.dispatchedAt ? new Date(c.dispatchedAt).toISOString() : null,
@@ -87,9 +97,58 @@ const toCandidate = (c: any, via: Candidate['via'], onlyLines?: (l: any) => bool
   })),
 })
 
+// The lines a credit note against a SHEET invoice cites. The sheet kept only totals, so identity comes from the
+// debit note's own SKUs: label from the SKU master, HSN from the latest MFlow dispatch of that SKU to this client
+// (the master holds no HSN). A SKU with neither is left out, so the confirm refuses it rather than inventing one.
+export async function sheetInvoiceLines(orgId: string, clientGstin: string, dnLines: DnLineLite[]): Promise<CandidateLine[]> {
+  const maps = await ClientSkuMapping.find({ orgId, clientGstin }).select('clientSku productLabel packSizeGrams gstRate').lean() as any[]
+  const out: CandidateLine[] = []
+  for (const dn of dnLines) {
+    const m = dn.clientSku ? maps.find(x => x.clientSku === dn.clientSku)
+      : dn.packSizeGrams ? (maps.filter(x => x.packSizeGrams === dn.packSizeGrams).length === 1 ? maps.find(x => x.packSizeGrams === dn.packSizeGrams) : null) : null
+    if (!m || out.some(l => l.clientSku === m.clientSku)) continue
+    const last = await Challan.findOne({ orgId, clientGstin, status: { $in: DISPATCHED_STATUSES }, lines: { $elemMatch: { clientSku: m.clientSku, hsn: { $nin: [null, ''] } } } })
+      .sort({ dispatchedAt: -1 }).select('lines.clientSku lines.hsn').lean() as any
+    const hsn = (last?.lines ?? []).find((l: any) => l.clientSku === m.clientSku && l.hsn)?.hsn ?? null
+    out.push({ clientSku: m.clientSku, productLabel: m.productLabel ?? null, hsn, packSizeGrams: m.packSizeGrams ?? null, units: 0, unitSellPrice: null, gstRate: m.gstRate ?? null })
+  }
+  return out
+}
+
+const toImported = (i: any, via: Candidate['via'], lines: CandidateLine[]): Candidate => ({
+  kind: 'imported', challanId: String(i._id), invoiceNo: i.sheetInvoiceNo || i.invoiceNo,
+  invoiceDate: i.invoiceDate ? new Date(`${i.invoiceDate}T00:00:00+05:30`).toISOString() : null,
+  poNumbers: i.poNumber ? [i.poNumber] : [], via, lines,
+})
+
+// Sheet invoices (made outside MFlow) a debit note may be about: by the invoice numbers it names — printed, or the
+// bill the client set it off against — else by its PO.
+async function importedCandidates(orgId: string, clientGstin: string, poNo: string | null, invoiceNos: string[], dnLines: DnLineLite[]): Promise<Candidate[]> {
+  const keys = [...new Set(invoiceNos.filter(Boolean).map(n => looseInvoiceKey(n)))]
+  const or: any[] = []
+  if (keys.length) or.push({ looseKey: { $in: keys } })
+  if (poNo) or.push({ poNumber: poNo })
+  if (!or.length) return []
+  const docs = await ImportedInvoice.find({ orgId, clientGstin, removedAt: null, $or: or }).sort({ invoiceDate: 1 }).lean() as any[]
+  if (!docs.length) return []
+  const lines = await sheetInvoiceLines(orgId, clientGstin, dnLines)
+  return docs.map(d => toImported(d, [
+    ...(keys.includes(d.looseKey) ? ['invoice_no' as const] : []),
+    ...(poNo && d.poNumber === poNo ? ['po_no' as const] : []),
+  ], lines))
+}
+
+export async function importedCandidate(orgId: string, clientGstin: string, id: string, dnLines: DnLineLite[]): Promise<Candidate | null> {
+  const d = await ImportedInvoice.findOne({ _id: id, orgId, clientGstin, removedAt: null }).lean() as any
+  return d ? toImported(d, ['manual'], await sheetInvoiceLines(orgId, clientGstin, dnLines)) : null
+}
+
 // Candidates for one debit note: dispatches whose invoice number is the one printed on it, plus the PO's
-// dispatches for this client. A challan found both ways carries both `via`s.
-export async function findCandidates(orgId: string, clientGstin: string, poNo: string | null, claimedInvoiceNo: string | null): Promise<Candidate[]> {
+// dispatches for this client, plus sheet invoices found the same two ways. A challan found both ways carries both
+// `via`s. `sheet` passes what finding a sheet invoice needs (the debit note's bills and lines); omit it for
+// dispatches only.
+export async function findCandidates(orgId: string, clientGstin: string, poNo: string | null, claimedInvoiceNo: string | null,
+  sheet?: { billInvoiceNos: string[]; dnLines: DnLineLite[] }): Promise<Candidate[]> {
   const out = new Map<string, Candidate>()
   if (claimedInvoiceNo) {
     const want = normInvoiceNo(claimedInvoiceNo)
@@ -111,15 +170,28 @@ export async function findCandidates(orgId: string, clientGstin: string, poNo: s
       }
     }
   }
-  return [...out.values()]
+  const dispatches = [...out.values()]
+  if (!sheet) return dispatches
+  // A sheet invoice whose number is also an MFlow dispatch's is the same invoice — the dispatch wins.
+  const have = new Set(dispatches.map(c => c.invoiceNo && looseInvoiceKey(c.invoiceNo)).filter(Boolean))
+  const imported = (await importedCandidates(orgId, clientGstin, poNo, [claimedInvoiceNo ?? '', ...sheet.billInvoiceNos], sheet.dnLines))
+    .filter(c => !have.has(looseInvoiceKey(c.invoiceNo)))
+  return [...dispatches, ...imported]
 }
 
 // "Change invoice": every recent dispatch to this client with a real invoice number, newest first.
-export async function manualCandidates(orgId: string, clientGstin: string, sinceDays = 365): Promise<Candidate[]> {
+export async function manualCandidates(orgId: string, clientGstin: string, sinceDays = 365, dnLines: DnLineLite[] = []): Promise<Candidate[]> {
   const since = new Date(Date.now() - sinceDays * 86_400_000)
   const docs = await Challan.find({ orgId, clientGstin, status: { $in: DISPATCHED_STATUSES }, dispatchedAt: { $gte: since } })
     .select('externalInvoiceNo dispatchedAt poNumbers lines').sort({ dispatchedAt: -1 }).limit(300).lean() as any[]
-  return docs.map(d => toCandidate(d, ['manual'])).filter(c => c.invoiceNo)
+  const dispatches = docs.map(d => toCandidate(d, ['manual'])).filter(c => c.invoiceNo)
+  // …and the sheet invoices of the same period, newest first, after the dispatches.
+  const sinceDay = since.toISOString().slice(0, 10)
+  const sheet = await ImportedInvoice.find({ orgId, clientGstin, removedAt: null, invoiceDate: { $gte: sinceDay } }).sort({ invoiceDate: -1 }).limit(300).lean() as any[]
+  if (!sheet.length) return dispatches
+  const have = new Set(dispatches.map(c => looseInvoiceKey(c.invoiceNo)))
+  const lines = await sheetInvoiceLines(orgId, clientGstin, dnLines)
+  return [...dispatches, ...sheet.filter(d => !have.has(d.looseKey)).map(d => toImported(d, ['manual'], lines))]
 }
 
 // Our own view of the gap on this PO (D8 sanity check): per SKU, dispatched − accepted, where accepted =
