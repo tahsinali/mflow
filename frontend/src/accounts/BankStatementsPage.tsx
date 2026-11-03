@@ -15,8 +15,11 @@ import {
 
 const MONEY_ROLES = ['plant_manager', 'accountant']
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
+// Bank-line dates are stored as the bank's own (IST) wall-clock digits labelled UTC — the server
+// runs in UTC and the parser emits zone-less times. Format in UTC so the screen shows the bank's
+// date, matching month filing + exports. Converting to Asia/Kolkata pushed rows after 18:30 a day on.
 const fmtDate = (iso?: string | null) =>
-  iso ? new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: '2-digit' }) : '—'
+  iso ? new Date(iso).toLocaleDateString('en-IN', { timeZone: 'UTC', day: '2-digit', month: 'short', year: '2-digit' }) : '—'
 const currentMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
 
 // Parse an amount filter box into rupees. Accepts plain numbers ("100000") and Indian shorthand
