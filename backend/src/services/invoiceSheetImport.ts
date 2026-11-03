@@ -12,6 +12,7 @@ import Organization from '../models/Organization'
 import { looseInvoiceKey, normInvoiceNo, invoiceSuffix, importJoinKey } from './grnParse'
 import { poNumbersMatch } from './grnMatch'
 import { resolveTermsDays, dueFrom } from './accountEntries'
+import { redateGrnDispatchesForInvoices } from './grnDispatchDate'
 
 // Import pre-MFlow invoices from the Google Sheet's "B2B Summary" tab (spec 2026-10-18-imported-invoices-from-sheet.md).
 // preview() and commit() share one pure-ish plan so the person approves exactly what gets written; commit re-parses the
@@ -356,5 +357,10 @@ export async function commitPlan(orgId: string, plan: Plan, dataBase64: string |
     )
     if (settled) out.receivablesSettled++; else out.receivablesOpen++
   }
+  // GRN-recorded dispatches under these numbers take the sheet's invoice date (grnDispatchDate). Never fails the import.
+  try {
+    const rows = plan.rows.filter(x => x.decision === 'import' && x.clientGstin).map(x => ({ clientGstin: x.clientGstin!, invoiceNo: x.invoiceNo }))
+    await redateGrnDispatchesForInvoices(orgId, rows)
+  } catch (e) { console.error('[sheet import redate]', e) }
   return out
 }

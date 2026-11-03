@@ -3,6 +3,7 @@ import Challan from '../models/Challan'
 import SystemFlag from '../models/SystemFlag'
 import { attributedDispatchLines } from './dispatchAttribution'
 import { invoiceNoKeys, normInvoiceNo } from './grnParse'
+import { redateGrnDispatch } from './grnDispatchDate'
 import { emitFlag } from './flags'
 
 // Per-invoice GRN attribution — the B2B Billing register's backbone (spec
@@ -173,7 +174,10 @@ export async function writeBackInvoiceNo(
     { _id: challanId, orgId, externalInvoiceNo: fromFilter },
     { $set: { externalInvoiceNo: to, invoiceNoSource: source, invoiceNoFromGrnAt: new Date(), invoiceNoSetBy: setBy } },
   ).select('_id').lean()
-  return r ? 'ok' : 'stale'
+  if (!r) return 'stale'
+  // A GRN-recorded dispatch that now has its invoice number takes that invoice's date (grnDispatchDate).
+  try { await redateGrnDispatch(orgId, challanId) } catch (e) { console.error('[write-back redate]', e) }
+  return 'ok'
 }
 
 export async function resolveMismatchFlags(orgId: string, fileHash: string, by: string): Promise<void> {
