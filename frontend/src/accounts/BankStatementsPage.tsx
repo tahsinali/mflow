@@ -186,6 +186,8 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   const handle = (c: GridCol) => <ResizeHandle onPointerDown={startResize(c)} onReset={() => resetCol(c)} />
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [lastClicked, setLastClicked] = useState<number | null>(null)
+  const [bulkMsg, setBulkMsg] = useState('')
   const [untaggedOnly, setUntaggedOnly] = useState(false)
   const [cpSearch, setCpSearch] = useState('')
   const [catSearch, setCatSearch] = useState('')
@@ -245,14 +247,40 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   const safePage = Math.min(page, pageCount - 1)
   const visibleLines = displayLines.slice(safePage * GRID_PAGE_SIZE, safePage * GRID_PAGE_SIZE + GRID_PAGE_SIZE)
 
-  const toggleRow = (index: number) => setSelected(s => { const n = new Set(s); n.has(index) ? n.delete(index) : n.add(index); return n })
+  // Shift-click a row's checkbox to select (or clear) every row between it and the last one clicked.
+  const toggleRow = (index: number, shift: boolean) => {
+    const pos = visibleLines.findIndex(l => l.index === index)
+    const anchor = lastClicked !== null ? visibleLines.findIndex(l => l.index === lastClicked) : -1
+    setSelected(s => {
+      const n = new Set(s)
+      const on = !n.has(index)
+      if (shift && anchor >= 0 && pos >= 0) {
+        const [a, b] = anchor < pos ? [anchor, pos] : [pos, anchor]
+        for (const l of visibleLines.slice(a, b + 1)) on ? n.add(l.index) : n.delete(l.index)
+      } else on ? n.add(index) : n.delete(index)
+      return n
+    })
+    setLastClicked(index); setBulkMsg('')
+  }
   const pageAllSelected = visibleLines.length > 0 && visibleLines.every(l => selected.has(l.index))
-  const togglePage = () => setSelected(s => { const n = new Set(s); if (pageAllSelected) visibleLines.forEach(l => n.delete(l.index)); else visibleLines.forEach(l => n.add(l.index)); return n })
+  const togglePage = () => { setBulkMsg(''); setSelected(s => { const n = new Set(s); if (pageAllSelected) visibleLines.forEach(l => n.delete(l.index)); else visibleLines.forEach(l => n.add(l.index)); return n }) }
+  const allMatchingSelected = displayLines.length > 0 && displayLines.every(l => selected.has(l.index))
+  const selectAllMatching = () => { setBulkMsg(''); setSelected(new Set(displayLines.map(l => l.index))) }
+  const selIn = lines.filter(l => selected.has(l.index) && l.direction === 'in').length
+  const selOut = selected.size - selIn
+  // A category is either Money in or Money out, so it can only go on rows of that direction. Tag
+  // those, and leave the other-direction rows ticked so they can be given a category of their own.
   const applyToSelected = (categoryKey: string) => {
     if (!categoryKey) return
     const dir: 'in' | 'out' = incomeCats.some(c => c.key === categoryKey) ? 'in' : 'out'
-    onTag(lines.filter(l => selected.has(l.index) && l.direction === dir).map(l => l.index), categoryKey)
-    setSelected(new Set())
+    const label = catsFor(dir).find(c => c.key === categoryKey)?.label ?? categoryKey
+    const hit = lines.filter(l => selected.has(l.index) && l.direction === dir).map(l => l.index)
+    const left = selected.size - hit.length
+    onTag(hit, categoryKey)
+    setSelected(s => { const n = new Set(s); hit.forEach(i => n.delete(i)); return n })
+    setBulkMsg(`Tagged ${hit.length} row${hit.length === 1 ? '' : 's'} as ${label}.` + (left
+      ? ` ${left} money-${dir === 'in' ? 'out' : 'in'} row${left === 1 ? ' is' : 's are'} still ticked — ${label} only applies to money ${dir}.`
+      : ' Press Save changes to keep it.'))
   }
   // Group by counterparty when there is one; many rows (generic bank charges, fees) have a blank
   // counterparty but a distinctive, repeated description — fall back to that instead of losing the
@@ -286,17 +314,24 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
           <input type="checkbox" checked={untaggedOnly} onChange={e => { setUntaggedOnly(e.target.checked); setPage(0); setSelected(new Set()) }} />
           Show untagged only{untaggedCount > 0 ? ` (${untaggedCount})` : ''}
         </label>
+        {!ro && selected.size === 0 && (
+          <span className="text-xs text-ink-faint">Tick rows to tag several at once (shift-click ticks a range).</span>
+        )}
         {!ro && selected.size > 0 && (
-          <div className="inline-flex items-center gap-2">
-            <span className="text-ink-soft">{selected.size} selected — tag as</span>
+          <div className="inline-flex flex-wrap items-center gap-2 rounded-lg bg-accent-soft px-2 py-1">
+            <span className="text-ink-soft">{selected.size} selected{selIn && selOut ? ` (${selIn} in, ${selOut} out)` : ''} — tag as</span>
             <select value="" onChange={e => applyToSelected(e.target.value)} className="border border-line rounded-lg px-2 py-1 text-xs bg-surface">
               <option value="">choose…</option>
               <optgroup label="Money in">{byLabel(incomeCats).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}</optgroup>
               <optgroup label="Money out">{byLabel(expenseCats).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}</optgroup>
             </select>
-            <button type="button" onClick={() => setSelected(new Set())} className="text-xs text-ink-faint hover:text-ink-soft">clear</button>
+            <button type="button" onClick={() => { setSelected(new Set()); setBulkMsg('') }} className="text-xs text-ink-faint hover:text-ink-soft">clear</button>
+            {pageAllSelected && !allMatchingSelected && (
+              <button type="button" onClick={selectAllMatching} className="text-xs text-accent underline">Select all {displayLines.length} matching rows</button>
+            )}
           </div>
         )}
+        {bulkMsg && <span className="basis-full text-xs text-good">{bulkMsg}</span>}
       </div>
 
       <div className="flex flex-wrap items-end gap-2">
@@ -347,7 +382,7 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
           <tbody>
             {visibleLines.map(l => (
               <tr key={l.index} className={`border-t border-line-soft align-top ${selected.has(l.index) ? 'bg-accent-soft/50' : ''}`}>
-                <td className="px-2 py-1.5"><input type="checkbox" aria-label="Select row" checked={selected.has(l.index)} onChange={() => toggleRow(l.index)} /></td>
+                <td className="px-2 py-1.5"><input type="checkbox" aria-label="Select row" checked={selected.has(l.index)} onClick={e => toggleRow(l.index, e.shiftKey)} onChange={() => {}} /></td>
                 <td className="px-2 py-1.5 truncate text-ink-soft">{fmtDate(l.date)}</td>
                 <td className="px-2 py-1.5 text-ink-soft truncate" title={l.description}>{l.description}</td>
                 <td className="px-2 py-1.5 text-ink-soft truncate" title={l.counterparty ?? ''}>{l.counterparty ?? '—'}</td>
