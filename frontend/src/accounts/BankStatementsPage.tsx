@@ -132,6 +132,9 @@ interface GridLine {
 // drives both a fresh upload AND an already-committed statement (edit-after-the-fact). It owns only
 // view state (filters/selection/page); the line data + tag changes live in the parent via onTag.
 const GRID_PAGE_SIZE = 50
+// Tag dropdowns list categories A–Z (Tahsin 2026-11-03); the reports keep the chart's own order.
+const byLabel = (cats: Category[]) => [...cats].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }))
+
 function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   lines: GridLine[]
   onTag: (indices: number[], categoryKey: string | null) => void
@@ -230,8 +233,8 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
             <span className="text-ink-soft">{selected.size} selected — tag as</span>
             <select value="" onChange={e => applyToSelected(e.target.value)} className="border border-line rounded-lg px-2 py-1 text-xs bg-surface">
               <option value="">choose…</option>
-              <optgroup label="Money in">{incomeCats.map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}</optgroup>
-              <optgroup label="Money out">{expenseCats.map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}</optgroup>
+              <optgroup label="Money in">{byLabel(incomeCats).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}</optgroup>
+              <optgroup label="Money out">{byLabel(expenseCats).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}</optgroup>
             </select>
             <button type="button" onClick={() => setSelected(new Set())} className="text-xs text-ink-faint hover:text-ink-soft">clear</button>
           </div>
@@ -289,7 +292,7 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
                 <td className="px-2 py-1.5">
                   <select disabled={ro} value={l.categoryKey ?? ''} onChange={e => onTag([l.index], e.target.value || null)} className="border border-line rounded-lg px-2 py-1 text-xs bg-surface">
                     <option value="">— untagged —</option>
-                    {catsFor(l.direction).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
+                    {byLabel(catsFor(l.direction)).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
                   </select></td>
                 <td className="px-2 py-1.5 whitespace-nowrap">
                   {!ro && groupKeyOf(l) && l.categoryKey && (
