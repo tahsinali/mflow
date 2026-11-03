@@ -49,6 +49,16 @@ export async function invoiceDateForGrnDispatch(orgId: string, c: any, hintHash?
     const gr = await GrnReceipt.findOne({ orgId, poNumber: pos[0], clientGstin: c.clientGstin, 'grns.challanIds': c._id }).select('grns.fileHash grns.challanIds').lean() as any
     hash = (gr?.grns ?? []).find((g: any) => (g.challanIds ?? []).some((id: any) => String(id) === String(c._id)))?.fileHash ?? null
   }
+  // …or a GRN a person attached it to on B2B Billing (GrnDocument.challanIds).
+  if (!hash) hash = ((await GrnDocument.findOne({ orgId, challanIds: c._id }).select('fileHash').lean()) as any)?.fileHash ?? null
+  // …or, last, the PO's GRNs when they all name ONE invoice (a delivery recorded as two dispatches, the second never
+  // pinned). Several invoices on the PO ⇒ ambiguous ⇒ no date.
+  if (!hash && pos.length) {
+    const docs = await GrnDocument.find({ orgId, clientGstin: c.clientGstin, removedAt: null, $or: [{ poNumber: { $in: pos } }, { parsedPoNumber: { $in: pos } }] })
+      .select('fileHash lines.invoiceKey').lean() as any[]
+    const keys = new Set(docs.flatMap(d => ((d.lines ?? []) as any[]).map(l => l.invoiceKey).filter(Boolean)))
+    if (keys.size === 1) hash = docs[0].fileHash
+  }
   if (!hash) return null
   const doc = await GrnDocument.findOne({ orgId, fileHash: hash }).select('lines.invoiceNo lines.invoiceDate').lean() as any
   const nos = [...new Set(((doc?.lines ?? []) as any[]).map(l => l.invoiceNo).filter(Boolean))] as string[]
