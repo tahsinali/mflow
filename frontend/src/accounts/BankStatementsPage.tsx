@@ -139,12 +139,51 @@ const GRID_PAGE_SIZE = 50
 // Tag dropdowns list categories A–Z (Tahsin 2026-11-03); the reports keep the chart's own order.
 const byLabel = (cats: Category[]) => [...cats].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }))
 
+// Drag-resizable grid columns (Tahsin 2026-11-03). Widths are a per-viewer convenience kept in
+// localStorage; drag a header's right edge, double-click it to reset that column.
+const GRID_COLS = ['date', 'description', 'counterparty', 'amount', 'category', 'actions'] as const
+type GridCol = typeof GRID_COLS[number]
+const GRID_COL_DEFAULTS: Record<GridCol, number> = { date: 96, description: 240, counterparty: 160, amount: 112, category: 190, actions: 210 }
+const GRID_COL_MIN = 56
+const GRID_COL_KEY = 'bankGridColWidths'
+function useColumnWidths() {
+  const [widths, setWidths] = useState<Record<GridCol, number>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(GRID_COL_KEY) ?? '{}')
+      const w = { ...GRID_COL_DEFAULTS }
+      for (const c of GRID_COLS) if (Number.isFinite(saved?.[c]) && saved[c] >= GRID_COL_MIN) w[c] = saved[c]
+      return w
+    } catch { return { ...GRID_COL_DEFAULTS } }
+  })
+  useEffect(() => { try { localStorage.setItem(GRID_COL_KEY, JSON.stringify(widths)) } catch { /* non-fatal */ } }, [widths])
+  const startResize = (col: GridCol) => (e: React.PointerEvent) => {
+    e.preventDefault(); e.stopPropagation()
+    const startX = e.clientX, startW = widths[col]
+    const move = (ev: PointerEvent) => setWidths(w => ({ ...w, [col]: Math.max(GRID_COL_MIN, Math.round(startW + ev.clientX - startX)) }))
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); document.body.style.cursor = '' }
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up)
+    document.body.style.cursor = 'col-resize'
+  }
+  const resetCol = (col: GridCol) => setWidths(w => ({ ...w, [col]: GRID_COL_DEFAULTS[col] }))
+  return { widths, startResize, resetCol }
+}
+function ResizeHandle({ onPointerDown, onReset }: { onPointerDown: (e: React.PointerEvent) => void; onReset: () => void }) {
+  return (
+    <span role="separator" aria-orientation="vertical" title="Drag to resize · double-click to reset"
+      onPointerDown={onPointerDown} onDoubleClick={onReset} onClick={e => e.stopPropagation()}
+      className="absolute right-0 top-0 h-full w-2 cursor-col-resize select-none touch-none border-r-2 border-transparent hover:border-accent" />
+  )
+}
+
 function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   lines: GridLine[]
   onTag: (indices: number[], categoryKey: string | null) => void
   incomeCats: Category[]; expenseCats: Category[]
 }) {
   const ro = useReadOnly()
+  const { widths, startResize, resetCol } = useColumnWidths()
+  const th = 'relative text-xs font-medium text-ink-soft px-2 py-2'
+  const handle = (c: GridCol) => <ResizeHandle onPointerDown={startResize(c)} onReset={() => resetCol(c)} />
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [untaggedOnly, setUntaggedOnly] = useState(false)
@@ -285,37 +324,41 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
       </div>
 
       <div className="overflow-x-auto border border-line-soft rounded-lg">
-        <table className="w-full text-sm">
+        <table className="text-sm table-fixed" style={{ width: 32 + GRID_COLS.reduce((n, c) => n + widths[c], 0) }}>
+          <colgroup>
+            <col style={{ width: 32 }} />
+            {GRID_COLS.map(c => <col key={c} style={{ width: widths[c] }} />)}
+          </colgroup>
           <thead className="bg-surface-alt">
             <tr>
-              <th className="px-2 py-2 w-8"><input type="checkbox" aria-label="Select all on page" checked={pageAllSelected} onChange={togglePage} /></th>
-              <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">
+              <th className="px-2 py-2"><input type="checkbox" aria-label="Select all on page" checked={pageAllSelected} onChange={togglePage} /></th>
+              <th className={`${th} text-left`}>
                 <button type="button" onClick={() => cycleSort('date')} className="inline-flex items-center gap-1 hover:text-ink" title="Sort by date">
-                  Date{sortMark('date')}</button></th>
-              <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Description</th>
-              <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Counterparty</th>
-              <th className="text-right text-xs font-medium text-ink-soft px-2 py-2">
+                  Date{sortMark('date')}</button>{handle('date')}</th>
+              <th className={`${th} text-left`}>Description{handle('description')}</th>
+              <th className={`${th} text-left`}>Counterparty{handle('counterparty')}</th>
+              <th className={`${th} text-right`}>
                 <button type="button" onClick={() => cycleSort('amount')} className="inline-flex items-center gap-1 hover:text-ink" title="Sort by amount">
-                  Amount{sortMark('amount')}</button></th>
-              <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Category</th>
-              <th className="px-2 py-2"></th>
+                  Amount{sortMark('amount')}</button>{handle('amount')}</th>
+              <th className={`${th} text-left`}>Category{handle('category')}</th>
+              <th className={th}>{handle('actions')}</th>
             </tr>
           </thead>
           <tbody>
             {visibleLines.map(l => (
               <tr key={l.index} className={`border-t border-line-soft align-top ${selected.has(l.index) ? 'bg-accent-soft/50' : ''}`}>
                 <td className="px-2 py-1.5"><input type="checkbox" aria-label="Select row" checked={selected.has(l.index)} onChange={() => toggleRow(l.index)} /></td>
-                <td className="px-2 py-1.5 whitespace-nowrap text-ink-soft">{fmtDate(l.date)}</td>
-                <td className="px-2 py-1.5 text-ink-soft max-w-[220px] truncate" title={l.description}>{l.description}</td>
-                <td className="px-2 py-1.5 text-ink-soft max-w-[140px] truncate" title={l.counterparty ?? ''}>{l.counterparty ?? '—'}</td>
-                <td className={`px-2 py-1.5 text-right tabular-nums font-medium whitespace-nowrap ${l.direction === 'in' ? 'text-good' : 'text-bad'}`}>
+                <td className="px-2 py-1.5 truncate text-ink-soft">{fmtDate(l.date)}</td>
+                <td className="px-2 py-1.5 text-ink-soft truncate" title={l.description}>{l.description}</td>
+                <td className="px-2 py-1.5 text-ink-soft truncate" title={l.counterparty ?? ''}>{l.counterparty ?? '—'}</td>
+                <td className={`px-2 py-1.5 text-right tabular-nums font-medium truncate ${l.direction === 'in' ? 'text-good' : 'text-bad'}`}>
                   {l.direction === 'in' ? '+' : '−'}{rupees(l.amount)}</td>
                 <td className="px-2 py-1.5">
-                  <select disabled={ro} value={l.categoryKey ?? ''} onChange={e => onTag([l.index], e.target.value || null)} className="border border-line rounded-lg px-2 py-1 text-xs bg-surface">
+                  <select disabled={ro} value={l.categoryKey ?? ''} onChange={e => onTag([l.index], e.target.value || null)} className="w-full border border-line rounded-lg px-2 py-1 text-xs bg-surface">
                     <option value="">— untagged —</option>
                     {byLabel(catsFor(l.direction)).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
                   </select></td>
-                <td className="px-2 py-1.5 whitespace-nowrap">
+                <td className="px-2 py-1.5 break-words">
                   {!ro && groupKeyOf(l) && l.categoryKey && (
                     <button type="button" onClick={() => tagAllFromCounterparty(l)} className="text-[11px] text-accent hover:text-accent">tag all "{groupLabelOf(l)}"</button>)}
                   {(() => {
