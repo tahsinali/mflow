@@ -23,10 +23,10 @@ test('monthElapsed pro-rates the current month and returns full for past/future'
 })
 
 // ── Task 2: taxonomy + role buckets ──────────────────────────────────────────
-test('PNL_LINES has the expected 21 line keys in tier order', () => {
+test('PNL_LINES has the expected 22 line keys in tier order', () => {
   const keys = PNL_LINES.map(l => l.key)
   expect(keys).toEqual([
-    'by_product_sales', 'raw_material', 'raw_wastage', 'packing', 'contract_wages', 'contract_labour', 'electricity', 'inward_logistics',
+    'by_product_sales', 'raw_material', 'raw_wastage', 'packing', 'contract_wages', 'contract_labour', 'contract_mfg', 'electricity', 'inward_logistics',
     'outward_logistics', 'marketplace_ads', 'perf_marketing', 'free_samples',
     'supervisor_qa', 'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'consulting', 'office_expenses', 'testing_analysis', 'sga_others',
   ])

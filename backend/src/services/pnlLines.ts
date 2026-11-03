@@ -61,6 +61,9 @@ export const PNL_LINES: PnlLineDef[] = [
   // such payments were logged under `wages` (misLine=excluded, to avoid double-counting payroll) and
   // therefore vanished from the P&L entirely — captured by neither pool.
   L('contract_labour',   'Contract Labour (ad-hoc)',  'cm1', { kind: 'expense' }),
+  // Paying an outside manufacturer to make product for us (Tahsin 2026-11-03): an operating cost above CM1, its own
+  // line so it is not lost inside labour. Fed by the 'Contract manufacturing' expense category.
+  L('contract_mfg',      'Contract Manufacturing',    'cm1', { kind: 'expense' }),
   L('electricity',       'Electric Bill',             'cm1', { kind: 'expense' }),
   L('inward_logistics',  'Logistics (Inward)',        'cm1', { kind: 'expense' }),
   // ── CM2 · variable selling / channel costs ──

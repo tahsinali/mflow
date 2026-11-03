@@ -7,6 +7,7 @@ import { getPositionSafe } from '../attendance/api'
 // Detailed-P&L line a category feeds (mirrors backend services/pnlLines.ts MIS_LINE_KEYS).
 const MIS_LINE_OPTIONS: { key: string; label: string }[] = [
   { key: 'contract_labour', label: 'Contract Labour (ad-hoc)' },
+  { key: 'contract_mfg', label: 'Contract Manufacturing' },
   { key: 'inward_logistics', label: 'Logistics (Inward)' },
   { key: 'electricity', label: 'Electric Bill' },
   { key: 'rent_utilities', label: 'Rent & Utilities' },
