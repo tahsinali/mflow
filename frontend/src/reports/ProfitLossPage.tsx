@@ -16,8 +16,9 @@ type Scenario = { id: string; name: string; rev: number; cm1: number; cm2: numbe
 
 export default function ProfitLossPage() {
   const ro = useReadOnly()
-  const [month, setMonth] = useState(thisMonth())
-  const [compare, setCompare] = useState(prevMonthOf(thisMonth()))
+  // Opens on last month — the latest complete one; the running month is a pick away.
+  const [month, setMonth] = useState(prevMonthOf(thisMonth()))
+  const [compare, setCompare] = useState(prevMonthOf(prevMonthOf(thisMonth())))
   const [report, setReport] = useState<PnlReport | null>(null)
   const [err, setErr] = useState('')
   const [mode, setMode] = useState<Mode>('actuals')
