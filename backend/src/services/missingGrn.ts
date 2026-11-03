@@ -7,8 +7,8 @@
 // month is the run's dispatchTargetDate (the date that drives scheduling + display), in IST. Runs still
 // in review/buffering or discarded aren't confirmed orders; a PO marked "Will not fulfill" expects no GRN.
 // "Has a GRN" = any GRN upload on its GrnReceipt, or any live GRN document filed against it.
-// Each PO carries the reason it was closed (PoCloseout.closeNote). A PO closed as client-cancelled or a duplicate
-// that never shipped expects no GRN either, so it leaves the list (counted in `excluded`), like "Will not fulfill".
+// Each PO carries the reason it was closed (PoCloseout.closeNote) — a client-cancelled PO stays listed, but says so,
+// so it doesn't read as an order we failed to fulfil.
 
 import PoDraft from '../models/PoDraft'
 import GrnReceipt from '../models/GrnReceipt'
@@ -31,13 +31,10 @@ export interface MissingGrnPo {
   closedAt: string | null           // YYYY-MM-DD (IST)
 }
 
-// Close reasons that mean no delivery was ever expected — a PO closed this way with nothing shipped isn't a gap.
-export const NO_DELIVERY_REASONS = ['Client cancelled', 'Duplicate / entered by mistake']
-
 const LIVE_RUN = ['created', 'completed', 'expired'] as const
 const istDay = (d: Date) => new Date(+new Date(d) + 5.5 * 3600e3).toISOString().slice(0, 10)
 
-export async function missingGrnPos(orgId: string, month: string): Promise<{ pos: MissingGrnPo[]; excluded: { reason: string; count: number }[] }> {
+export async function missingGrnPos(orgId: string, month: string): Promise<MissingGrnPo[]> {
   const { start, end } = istMonthRange(month)
   const runs = await PoDraft.find({ orgId, status: { $in: [...LIVE_RUN] }, dispatchTargetDate: { $gte: start, $lt: end } })
     .select('poNumber clientGstin clientName sourcePos dispatchTargetDate status wontFulfill').lean() as any[]
@@ -56,7 +53,7 @@ export async function missingGrnPos(orgId: string, month: string): Promise<{ pos
         runStatus: r.status, dispatches: 0, dispatchedValue: 0, sharedChallan: false, lastDispatchedAt: null, closeNote: null, closedAt: null })
     }
   }
-  if (!pos.size) return { pos: [], excluded: [] }
+  if (!pos.size) return []
   const poNumbers = [...new Set([...pos.values()].map(p => p.poNumber))]
 
   const withGrn = new Set<string>()
@@ -67,7 +64,7 @@ export async function missingGrnPos(orgId: string, month: string): Promise<{ pos
     .select('poNumber clientGstin').lean() as any[]
   for (const d of docs) withGrn.add(`${d.clientGstin}::${d.poNumber}`)
   for (const k of withGrn) pos.delete(k)
-  if (!pos.size) return { pos: [], excluded: [] }
+  if (!pos.size) return []
 
   const challans = await Challan.find({ orgId, status: { $in: [...DISPATCHED_STATUSES] }, poNumbers: { $in: [...new Set([...pos.values()].map(p => p.poNumber))] } })
     .select('clientGstin poNumbers dispatchedAt lines.dispatchedUnits lines.unitSellPrice').lean() as any[]
@@ -91,14 +88,7 @@ export async function missingGrnPos(orgId: string, month: string): Promise<{ pos
     p.closeNote = c.closeNote ?? null
     p.closedAt = c.closedAt ? istDay(c.closedAt) : null
   }
-  const excluded = new Map<string, number>()
-  for (const [k, p] of pos) {
-    if (p.dispatches > 0 || !p.closeNote || !NO_DELIVERY_REASONS.includes(p.closeNote)) continue
-    excluded.set(p.closeNote, (excluded.get(p.closeNote) ?? 0) + 1)
-    pos.delete(k)
-  }
   // Dispatched first (revenue already booked, nothing confirming it), biggest ₹ first; then by target date.
-  const list = [...pos.values()].sort((a, b) =>
+  return [...pos.values()].sort((a, b) =>
     (b.dispatches > 0 ? 1 : 0) - (a.dispatches > 0 ? 1 : 0) || b.dispatchedValue - a.dispatchedValue || a.dispatchTargetDate.localeCompare(b.dispatchTargetDate))
-  return { pos: list, excluded: [...excluded].map(([reason, count]) => ({ reason, count })) }
 }

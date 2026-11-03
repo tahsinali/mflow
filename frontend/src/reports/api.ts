@@ -57,7 +57,7 @@ export interface MissingGrnPo {
   closeNote?: string | null; closedAt?: string | null   // why / when it was closed
 }
 export const fetchMissingGrn = (month: string) =>
-  apiGet<{ month: string; pos: MissingGrnPo[]; excluded?: { reason: string; count: number }[] }>(`/reports/pnl/missing-grn?month=${month}`)
+  apiGet<{ month: string; pos: MissingGrnPo[] }>(`/reports/pnl/missing-grn?month=${month}`)
 
 export const fetchPnl = (month: string, compare?: string | null) =>
   apiGet<PnlReport>(`/reports/pnl?month=${month}` + (compare === undefined ? '' : `&compare=${compare ?? ''}`))

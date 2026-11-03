@@ -38,12 +38,10 @@ export default function ProfitLossPage() {
   const [unloggedBusy, setUnloggedBusy] = useState(false)
   // POs due this month with no GRN — loaded separately so the P&L never waits on it.
   const [missingGrn, setMissingGrn] = useState<MissingGrnPo[] | null>(null)
-  // POs left off the list because they were closed as client-cancelled / duplicate before anything shipped.
-  const [grnExcluded, setGrnExcluded] = useState<{ reason: string; count: number }[]>([])
   useEffect(() => {
     let live = true
     setMissingGrn(null)
-    fetchMissingGrn(month).then(r => { if (live) { setMissingGrn(r.pos); setGrnExcluded(r.excluded ?? []) } }).catch(() => { if (live) setMissingGrn(null) })
+    fetchMissingGrn(month).then(r => { if (live) setMissingGrn(r.pos) }).catch(() => { if (live) setMissingGrn(null) })
     return () => { live = false }
   }, [month])
 
@@ -453,6 +451,11 @@ export default function ProfitLossPage() {
       {missingGrn && missingGrn.length > 0 && (() => {
         const shipped = missingGrn.filter(p => p.dispatches > 0)
         const atRisk = shipped.reduce((s, p) => s + p.dispatchedValue, 0)
+        // Never-dispatched POs counted by why they closed (client cancelled, expired, …), so the headline reads right.
+        const byReason = [...missingGrn.filter(p => p.dispatches === 0).reduce((m, p) => {
+          const r = p.closeNote ? closeReasonLabel(p.closeNote) : p.runStatus === 'expired' ? 'expired' : p.runStatus === 'completed' ? 'closed, no reason given' : 'still open'
+          return m.set(r, (m.get(r) ?? 0) + 1)
+        }, new Map<string, number>())].sort((a, b) => b[1] - a[1])
         const fmtDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' })
         return (
           <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">
@@ -462,9 +465,7 @@ export default function ProfitLossPage() {
                 ? <> — {shipped.length} already dispatched ({rupees(atRisk)} not in revenue until the GRN arrives)</>
                 : <> — none of them dispatched</>}.
             </p>
-            {grnExcluded.length > 0 && (
-              <p className="text-xs mt-0.5">Not listed: {grnExcluded.map(e => `${e.count} closed as “${e.reason}”`).join(', ')} — no delivery was expected.</p>
-            )}
+            {byReason.length > 0 && <p className="text-xs mt-0.5">{byReason.map(([r, n]) => `${n} ${r}`).join(' · ')}</p>}
             <div className="overflow-x-auto mt-2">
               <table className="min-w-full text-sm">
                 <thead>

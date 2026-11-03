@@ -38,7 +38,7 @@ router.get('/pnl', requireAuth, async (req, res) => {
 router.get('/pnl/missing-grn', requireAuth, async (req, res) => {
   if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   try {
-    res.json({ month: monthOf(req.query.month), ...(await missingGrnPos(res.locals.orgId, monthOf(req.query.month))) })
+    res.json({ month: monthOf(req.query.month), pos: await missingGrnPos(res.locals.orgId, monthOf(req.query.month)) })
   } catch (err) { console.error('[reports.pnl.missing-grn]', err); res.status(400).json({ error: 'missing_grn_failed' }) }
 })
 
