@@ -600,16 +600,20 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
   // Which committed account is expanded to show its stored transaction rows (one at a time).
   const [expandedId, setExpandedId] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
-    setLoading(true); setErr('')
+  // `quiet`: refresh the totals in place without the "Loading…" swap. A save from the open
+  // statement editor uses it — swapping the table out unmounted the editor and threw away the
+  // operator's filters, sort, page and scroll (Tahsin 2026-11-03).
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true)
+    setErr('')
     try {
       const a = await fetchMonthAggregate(month)
       setAgg(a)
     } catch (e) {
       setErr(apiErrorMessage(e))
-      setAgg(null)
+      if (!quiet) setAgg(null)
     } finally {
-      setLoading(false)
+      if (!quiet) setLoading(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month])
@@ -702,7 +706,7 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
                         {open && (
                           <tr>
                             <td colSpan={3} className="p-0">
-                              <CommittedStatementEditor id={a.id} incomeCats={incomeCats} expenseCats={expenseCats} onSaved={load} />
+                              <CommittedStatementEditor id={a.id} incomeCats={incomeCats} expenseCats={expenseCats} onSaved={() => load(true)} />
                             </td>
                           </tr>
                         )}
