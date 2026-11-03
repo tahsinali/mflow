@@ -1,5 +1,6 @@
 import BankStatement from '../models/BankStatement'
 import AccountEntry from '../models/AccountEntry'
+import { monthCoverage } from './bankStatementCoverage'
 
 const r2 = (n: number) => Math.round(n * 100) / 100
 
@@ -15,7 +16,9 @@ export async function computeMonthAggregate(orgId: string, month: string) {
   // Include the statement id + row count so the month view can expand an account and fetch its
   // committed transaction rows on demand (GET /bank-statements/:id) — the rows aren't inlined here
   // because a busy month runs to hundreds per account.
-  const accounts = stmts.map(s => ({ id: String(s._id), accountLabel: s.accountLabel, openingBalance: s.openingBalance, closingBalance: s.closingBalance, lineCount: (s.lines ?? []).length }))
+  const accounts = stmts.map(s => ({ id: String(s._id), accountLabel: s.accountLabel, openingBalance: s.openingBalance, closingBalance: s.closingBalance, lineCount: (s.lines ?? []).length,
+    // Which days have rows + where the running balance breaks (= transactions missing) — the month view's coverage strip.
+    coverage: monthCoverage(s.lines ?? [], s.openingBalance ?? null) }))
   for (const s of stmts) {
     closingSum += Number(s.closingBalance) || 0
     for (const l of (s.lines ?? [])) {

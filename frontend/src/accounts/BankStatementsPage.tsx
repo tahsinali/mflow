@@ -4,7 +4,7 @@ import { useAuth, useReadOnly } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
 import {
   resolveStatement, commitStatement, fetchMonthAggregate, fetchStatement, retagStatement, updateBalances, fetchCategories, fetchBankAccounts, runHandshake, exportUrl,
-  type ResolveResult, type ResolvedLine, type MonthAggregate,
+  type ResolveResult, type ResolvedLine, type MonthAggregate, type MonthCoverage,
 } from './bankStatementApi'
 
 // Monthly bank statement → upload/parse → tag each line against the org's income/expense category
@@ -111,6 +111,7 @@ export default function BankStatementsPage() {
         month={viewMonth}
         onMonthChange={setViewMonth}
         refreshKey={refreshKey}
+        declaredAccounts={declaredAccounts}
         incomeCats={incomeCats}
         expenseCats={expenseCats}
       />
@@ -604,8 +605,8 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
 // Region 3: month view — per-account balances, category totals, sanity check,
 // cash-on-hand handshake, exports.
 // ─────────────────────────────────────────────────────────────────────────────
-function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }: {
-  month: string; onMonthChange: (m: string) => void; refreshKey: number
+function MonthView({ month, onMonthChange, refreshKey, declaredAccounts, incomeCats, expenseCats }: {
+  month: string; onMonthChange: (m: string) => void; refreshKey: number; declaredAccounts: string[]
   incomeCats: Category[]; expenseCats: Category[]
 }) {
   const ro = useReadOnly()
@@ -694,7 +695,7 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
       {!loading && !err && agg && (
         <>
           {agg.accounts.length === 0 ? (
-            <p className="text-sm text-ink-faint">No committed statements for this month yet.</p>
+            <p className="text-sm text-ink-faint">No committed statements for this month yet{declaredAccounts.length ? ` — nothing uploaded for ${declaredAccounts.join(', ')}` : ''}.</p>
           ) : (
             <div className="border border-line-soft rounded-lg">
               <table className="w-full text-sm">
@@ -720,6 +721,13 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
                           <td className="px-3 py-1.5 text-right tabular-nums">{rupees(a.openingBalance)}</td>
                           <td className="px-3 py-1.5 text-right tabular-nums">{rupees(a.closingBalance)}</td>
                         </tr>
+                        {a.coverage && (
+                          <tr>
+                            <td colSpan={3} className="px-3 pb-2 pt-0">
+                              <CoverageStrip month={month} coverage={a.coverage} />
+                            </td>
+                          </tr>
+                        )}
                         {open && (
                           <tr>
                             <td colSpan={3} className="p-0">
@@ -730,6 +738,15 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
                       </Fragment>
                     )
                   })}
+                  {/* Declared accounts with nothing uploaded for this month at all. */}
+                  {declaredAccounts.filter(l => !agg.accounts.some(a => a.accountLabel.toLowerCase() === l.toLowerCase())).map(l => (
+                    <tr key={`missing-${l}`} className="border-t border-line-soft">
+                      <td colSpan={3} className="px-3 py-1.5">
+                        <span className="mr-1.5 inline-block w-3" />{l}
+                        <span className="ml-2 text-xs text-warn">No statement uploaded for this month</span>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -772,6 +789,49 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
           </p>
         </>
       )}
+    </div>
+  )
+}
+
+// One square per day of the month for an account, so it's visible at a glance which days are in.
+// Green = has rows. Red = the bank's running balance jumps just before this day → transactions are
+// definitely missing. Amber = not covered by any upload yet (after the last uploaded day, or before
+// the first one when the opening balance doesn't connect). Grey = inside the uploaded span with no
+// rows — a quiet day, not a gap (the balance proves nothing went missing). Future days are blank.
+function CoverageStrip({ month, coverage }: { month: string; coverage: MonthCoverage }) {
+  const [y, m] = month.split('-').map(Number)
+  const nDays = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  const breakOn = new Map(coverage.breaks.map(b => [b.day, b]))
+  const short = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' })
+  // Days before the first upload count as covered only if the opening balance provably connects.
+  const headConnected = coverage.balanceChecked && !!coverage.firstDay && !breakOn.has(coverage.firstDay)
+  const cells = Array.from({ length: nDays }, (_, i) => {
+    const day = `${month}-${String(i + 1).padStart(2, '0')}`
+    const rows = coverage.days[day] ?? 0
+    const br = breakOn.get(day)
+    let tone: string, title: string
+    if (day > today) { tone = 'bg-transparent border border-line-soft'; title = `${short(day)} — not yet` }
+    else if (br) { tone = 'bg-bad'; title = `${short(day)}: ${rows} row${rows === 1 ? '' : 's'} — but the balance jumps from ${rupees(br.expected)} to ${rupees(br.found)} just before this day. Transactions are missing${br.after ? ` between ${short(br.after)} and ${short(day)}` : ' before this day'}.` }
+    else if (rows) { tone = 'bg-good'; title = `${short(day)}: ${rows} row${rows === 1 ? '' : 's'}` }
+    else if (!coverage.firstDay || (coverage.lastDay && day > coverage.lastDay) || (day < coverage.firstDay && !headConnected)) { tone = 'bg-warn'; title = `${short(day)} — not in any upload yet` }
+    else { tone = 'bg-line'; title = `${short(day)} — no transactions${coverage.balanceChecked ? ' (balance connects, nothing missing)' : ''}` }
+    return { day, tone, title }
+  })
+  const lastCovered = coverage.lastDay
+  const endOfData = today < `${month}-${String(nDays).padStart(2, '0')}` ? today : `${month}-${String(nDays).padStart(2, '0')}`
+  const tailMissing = !!lastCovered && lastCovered < endOfData
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap gap-[3px]">
+        {cells.map(c => <span key={c.day} title={c.title} className={`inline-block h-3.5 w-3.5 rounded-sm ${c.tone}`} />)}
+      </div>
+      <p className="text-[11px] text-ink-faint">
+        {coverage.firstDay && lastCovered ? <>Uploaded {short(coverage.firstDay)} – {short(lastCovered)}</> : 'No dated rows'}
+        {tailMissing && <span className="text-warn"> · nothing after {short(lastCovered!)} yet</span>}
+        {coverage.breaks.length > 0 && <span className="text-bad"> · {coverage.breaks.length} gap{coverage.breaks.length === 1 ? '' : 's'} — the balance jumps, transactions missing (hover red days)</span>}
+        {!coverage.balanceChecked && <span> · no running balance in this file, so gaps can't be detected — only empty days</span>}
+      </p>
     </div>
   )
 }

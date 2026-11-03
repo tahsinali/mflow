@@ -13,9 +13,15 @@ export interface ResolveResult {
   // True when this parse was served from the cache (identical re-upload) — no AI call was made.
   cached?: boolean
 }
+// Days with rows + running-balance breaks (break = transactions provably missing before that day).
+export interface MonthCoverage {
+  days: Record<string, number>; firstDay: string | null; lastDay: string | null
+  breaks: { day: string; after: string | null; expected: number; found: number }[]
+  balanceChecked: boolean
+}
 export interface MonthAggregate {
   month: string
-  accounts: { id: string; accountLabel: string; openingBalance: number; closingBalance: number; lineCount: number }[]
+  accounts: { id: string; accountLabel: string; openingBalance: number; closingBalance: number; lineCount: number; coverage?: MonthCoverage }[]
   byCategory: { in: Record<string, { label: string; amount: number }>; out: Record<string, { label: string; amount: number }> }
   untagged: { in: { count: number; amount: number }; out: { count: number; amount: number } }
   inSum: number; outSum: number; bankNet: number; mflowNet: number; delta: number; match: boolean; closingSum: number
