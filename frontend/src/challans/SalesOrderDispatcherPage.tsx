@@ -28,6 +28,7 @@ interface OverviewRow {
   mlotTotal: number | null; mlotProvisional: boolean
   dispatchedAt: string | null; dispatchTargetDate: string
   poFileUrl: string | null; poFileRemoved: boolean   // the client's PO PDF, kept 30 days
+  invoiceNos?: string[]   // every invoice number on the PO (MFlow, imported, external) — searchable; optional: older backend
 }
 interface Counts { all: number; awaiting_dispatch: number; awaiting_grn: number; discrepancy: number; reconciled: number }
 interface ParsedLine { clientSku: string; productName: string | null; batchCode: string | null; receivedQty: number; damagedQty: number | null; rejectedQty: number | null }
@@ -318,7 +319,8 @@ export default function SalesOrderDispatcherPage() {
     return overview
       .filter(r => !closedOnly || r.poStatus === 'closed')
       .filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
-      .filter(r => !needle || r.poNumber.toLowerCase().includes(needle) || (r.clientName ?? '').toLowerCase().includes(needle) || r.clientGstin.toLowerCase().includes(needle))
+      .filter(r => !needle || r.poNumber.toLowerCase().includes(needle) || (r.clientName ?? '').toLowerCase().includes(needle) || r.clientGstin.toLowerCase().includes(needle)
+        || (r.invoiceNos ?? []).some(i => i.toLowerCase().includes(needle)))
   }, [overview, closedOnly, clientFilter, q])
 
   // Sort for the table.
@@ -457,8 +459,8 @@ export default function SalesOrderDispatcherPage() {
         )}
         <label className="flex items-center gap-1 text-xs text-ink-faint">
           Search
-          <input value={q} onChange={e => { setQ(e.target.value); setPage(1) }} placeholder="PO / client"
-            className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg w-40" />
+          <input value={q} onChange={e => { setQ(e.target.value); setPage(1) }} placeholder="PO / client / invoice" title="Find a PO by its number, client or invoice number (within the period shown)"
+            className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg w-44" />
         </label>
         <label className="flex items-center gap-1.5 text-xs text-ink-faint cursor-pointer" title="Only fully-closed POs — a truer fill rate (excludes orders still in progress)">
           <input type="checkbox" checked={!!closedOnly} onChange={e => { setClosedOnly(e.target.checked ? '1' : ''); setPage(1) }} />

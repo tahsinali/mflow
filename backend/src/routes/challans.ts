@@ -12,6 +12,7 @@ import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from '../s
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 import { maybeCompletePoByNumber } from '../services/poExpiry'
 import Invoice from '../models/Invoice'
+import ImportedInvoice from '../models/ImportedInvoice'
 import { issueInvoice, snapshotOf } from '../services/invoiceIssue'
 import { renderInvoicePdf, renderInvoicesPdf } from '../services/invoicePdf'
 import { preparePoDispatch, commitPoDispatch, prepareAmend, commitAmend, DispatchError, orgGstinOf, parseDispatchedAt } from '../services/poInvoiceDispatch'
@@ -142,15 +143,28 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   // org-wide fetch — and the four independent ones fire together instead of one-at-a-time (each extra
   // sequential round trip to Atlas is real added latency; the window filter shrinks allPos but that
   // saving was previously being spent again on a serial query chain).
-  const [receipts, drafts, skus, jobPoRows] = allPos.length
+  const [receipts, drafts, skus, jobPoRows, invoices, imported, challanInv] = allPos.length
     ? await Promise.all([
         GrnReceipt.find({ orgId, poNumber: { $in: allPos } }).select('poNumber clientGstin status grns').lean(),
         PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
           .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.fileUrl sourcePos.fileRemovedAt sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.packSizeGrams').lean(),
         ClientSkuMapping.find({ orgId }).select('clientGstin clientSku packSizeGrams').lean(),
         ProductionJob.find({ orgId, poNumber: { $in: allPos } }).select('_id poNumber').lean(),
+        // Invoice numbers per PO, so the search box finds a PO by its invoice (Tahsin 2026-11-03): MFlow's own
+        // (MS…), the old sheet's imported ones, and any external number keyed on the challan.
+        Invoice.find({ orgId, poNumber: { $in: allPos } }).select('invoiceNo poNumber clientGstin').lean(),
+        ImportedInvoice.find({ orgId, poNumber: { $in: allPos } }).select('invoiceNo poNumber clientGstin').lean(),
+        Challan.find({ orgId, poNumbers: { $in: allPos } }).select('invoiceNo externalInvoiceNo poNumbers clientGstin').lean(),
       ])
-    : [[], [], [], []]
+    : [[], [], [], [], [], [], []]
+  const invoiceNos = new Map<string, Set<string>>()
+  const addInv = (po: string | null | undefined, gstin: string | null | undefined, no: string | null | undefined) => {
+    if (!po || !no) return
+    const k = key(po, String(gstin ?? '')), set = invoiceNos.get(k) ?? new Set<string>()
+    set.add(String(no)); invoiceNos.set(k, set)
+  }
+  for (const i of [...(invoices as any[]), ...(imported as any[])]) addInv(i.poNumber, i.clientGstin, i.invoiceNo)
+  for (const c of challanInv as any[]) for (const po of (c.poNumbers as string[] ?? [])) { addInv(po, c.clientGstin, c.invoiceNo); addInv(po, c.clientGstin, c.externalInvoiceNo) }
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
   // The PO's own PDF (kept 30 days), by PO number — what the client sent, to cross-check against.
   const poFile = new Map<string, { url: string | null; removed: boolean }>()
@@ -293,6 +307,7 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
       mlotTotal: h.mlotTotal, mlotProvisional: h.mlotProvisional,
       dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
       poFileUrl: poFile.get(h.poNumber)?.url ?? null, poFileRemoved: poFile.get(h.poNumber)?.removed ?? false,
+      invoiceNos: [...(invoiceNos.get(key(h.poNumber, h.clientGstin)) ?? [])].sort(),
     }
   })
   const counts = {

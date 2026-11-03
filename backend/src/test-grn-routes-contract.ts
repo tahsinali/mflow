@@ -5,6 +5,8 @@ import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
+import Invoice from './models/Invoice'
+import ImportedInvoice from './models/ImportedInvoice'
 import GrnParseCache from './models/GrnParseCache'
 import { pdfHash } from './services/poDedup'
 import GrnDocument from './models/GrnDocument'
@@ -133,4 +135,19 @@ test('billing-only commit: a GRN whose PO is not in MFlow is counted on B2B Bill
   expect(await GrnParseCache.countDocuments({ orgId: 'A', fileHash })).toBe(0)
   // Second commit of the same file: the cache is gone.
   expect((await as(OP).post('/api/grn/commit').send({ items: [{ fileHash, billingOnly: true }] })).body.results[0]).toMatchObject({ ok: false, error: 'parse_expired' })
+})
+
+test('grn-overview lists each PO\'s invoice numbers (MFlow, imported, external on the challan), for the search box', async () => {
+  await connectDB()
+  const O = { roles: ['ops_manager'], orgId: 'C2' }
+  await Promise.all([PoDraft.deleteMany({ orgId: 'C2' }), Challan.deleteMany({ orgId: 'C2' }), Invoice.deleteMany({ orgId: 'C2' }), ImportedInvoice.deleteMany({ orgId: 'C2' })])
+  await PoDraft.create({ orgId: 'C2', poNumber: 'POY', clientName: 'Cli', clientGstin: 'GY', createdBy: 's', status: 'created', dispatchTargetDate: new Date('2026-07-04'),
+    sourcePos: [{ poNumber: 'POY', clientGstin: 'GY', lines: [{ clientSku: 'S1', qty: 20, unitPrice: 100, gstRate: 5 }] }] })
+  await Challan.create({ orgId: 'C2', clientGstin: 'GY', clientName: 'Cli', poNumbers: ['POY'], status: 'dispatched', gstMode: 'inter', createdBy: 's', dispatchedAt: new Date('2026-07-04'),
+    externalInvoiceNo: 'EXT-77', lines: [{ clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+  await Invoice.collection.insertOne({ orgId: 'C2', invoiceNo: 'MS000123', poNumber: 'POY', clientGstin: 'GY' })
+  await ImportedInvoice.collection.insertOne({ orgId: 'C2', invoiceNo: 'MS1233_F', poNumber: 'POY', clientGstin: 'GY' })
+  await Invoice.collection.insertOne({ orgId: 'C2', invoiceNo: 'MS000999', poNumber: 'POY', clientGstin: 'OTHER' })   // same PO number, another client
+  const row = (await as(O).get('/api/challans/grn-overview')).body.rows.find((r: any) => r.poNumber === 'POY')
+  expect(row.invoiceNos).toEqual(['EXT-77', 'MS000123', 'MS1233_F'])
 })
