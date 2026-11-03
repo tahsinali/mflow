@@ -350,6 +350,11 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
   const [err, setErr] = useState('')
   const [restored, setRestored] = useState(!!initialDraft)
   const [resolved, setResolved] = useState<ResolveResult | null>(initialDraft?.resolved ?? null)
+  // Upload and parse are separate steps: picking a file only stores it (seconds); the slow AI read
+  // (~60–120s) runs when the operator presses "Parse and Commit". `pending` is the uploaded,
+  // not-yet-parsed file. Not persisted across a refresh (it can be large) — re-uploading is fast.
+  const [pending, setPending] = useState<{ name: string; dataBase64: string; mediaType: string; fileUrl: string | null } | null>(null)
+  const [uploading, setUploading] = useState(false)
 
   // The parse is a single ~60–120s request with no incremental signal, so a true progress bar isn't
   // possible — instead tick an elapsed-seconds counter so the operator can see it's working, not stuck.
@@ -380,29 +385,23 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
 
   const discardDraft = () => {
     if (!confirm('Discard this upload and its tagging? Anything you already committed stays saved — this only clears the in-progress upload.')) return
-    setResolved(null); setLines([]); setAccountLabel(''); setDetectedLabel(''); setRestored(false); setCommitMsg(''); setCommitted(false)
+    setResolved(null); setPending(null); setLines([]); setAccountLabel(''); setDetectedLabel(''); setRestored(false); setCommitMsg(''); setCommitted(false)
     try { localStorage.removeItem(draftKey) } catch { /* noop */ }
   }
 
   async function onFile(f: File | null) {
     if (!f) return
-    setBusy(true); setErr(''); setCommitMsg(''); setResolved(null); setLines([]); setRestored(false); setCommitted(false)
+    setUploading(true); setErr(''); setCommitMsg(''); setResolved(null); setPending(null); setLines([]); setDetectedLabel(''); setRestored(false); setCommitted(false)
     try {
       const [fileUrl, dataBase64] = await Promise.all([
         uploadBankStatementFile(f, orgId),
         toBase64(f),
       ])
-      const r = await resolveStatement(dataBase64, f.type || 'text/csv', fileUrl)
-      setResolved(r)
-      // Show the account name read off the statement only as a hint — we deliberately do NOT
-      // auto-select it. The operator must pick the declared account by hand so the CSV lands in
-      // the right bank account (a wrong auto-match caused same-month double-counting before).
-      setDetectedLabel(r.accountLabel ?? '')
-      setLines(r.lines)
+      setPending({ name: f.name, dataBase64, mediaType: f.type || 'text/csv', fileUrl })
     } catch (e) {
       setErr(apiErrorMessage(e))
     } finally {
-      setBusy(false)
+      setUploading(false)
     }
   }
 
@@ -418,16 +417,39 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   })()
 
-  const canCommit = !!resolved && !!accountLabel.trim() && !committing && !committed
+  const canCommit = !!(resolved || pending) && !!accountLabel.trim() && !busy && !committing && !committed
 
+  // "Parse and Commit": parse first if this file hasn't been read yet, then commit. If the parse
+  // succeeds but the commit fails, the parse is kept — the retry is a plain Commit, no re-read.
   async function commit() {
-    if (!resolved) return
-    setCommitting(true); setErr(''); setCommitMsg('')
+    let res = resolved
+    let ls = lines
+    setErr(''); setCommitMsg('')
+    if (!res) {
+      if (!pending) return
+      setBusy(true)
+      try {
+        res = await resolveStatement(pending.dataBase64, pending.mediaType, pending.fileUrl)
+        ls = res.lines
+        setResolved(res); setLines(res.lines)
+        // Show the account name read off the statement only as a hint — we deliberately do NOT
+        // auto-select it. The operator must pick the declared account by hand so the CSV lands in
+        // the right bank account (a wrong auto-match caused same-month double-counting before).
+        setDetectedLabel(res.accountLabel ?? '')
+        setPending(null)
+      } catch (e) {
+        setErr(apiErrorMessage(e))
+        return
+      } finally {
+        setBusy(false)
+      }
+    }
+    setCommitting(true)
     try {
       const r = await commitStatement({
-        fileHash: resolved.fileHash,
+        fileHash: res.fileHash,
         accountLabel: accountLabel.trim(),
-        lines: lines.map(l => ({ index: l.index, categoryKey: l.categoryKey ?? '' })),
+        lines: ls.map(l => ({ index: l.index, categoryKey: l.categoryKey ?? '' })),
       })
       setRestored(false); setCommitted(true)
       const months = r.statements.map(s => s.month)
@@ -473,18 +495,13 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
         )}
       </label>
 
-      <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-ink text-canvas text-sm font-medium ${busy ? 'opacity-60' : 'cursor-pointer'}`}>
-        {busy ? `Reading… ${elapsed}s` : 'Upload CSV'}
+      <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-ink text-canvas text-sm font-medium ${uploading || busy || committing ? 'opacity-60' : 'cursor-pointer'}`}>
+        {uploading ? 'Uploading…' : 'Upload CSV'}
         <input
-          type="file" accept=".csv,text/csv" className="hidden" disabled={busy}
+          type="file" accept=".csv,text/csv" className="hidden" disabled={uploading || busy || committing}
           onChange={e => { const f = e.target.files?.[0] ?? null; e.target.value = ''; onFile(f) }}
         />
       </label>
-      {busy && (
-        <p className="text-sm text-ink-soft">
-          Reading the statement with AI — a full month can take up to ~90 seconds. Please keep this tab open.
-        </p>
-      )}
       {err && <p className="text-sm text-bad">{err}</p>}
 
       {restored && resolved && (
@@ -494,14 +511,19 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
         </div>
       )}
 
-      {resolved && (
+      {(resolved || pending) && (
         <div className="space-y-3 pt-3 border-t border-line-soft">
-          {resolved.cached && (
+          {pending && !resolved && (
+            <p className="text-sm text-ink-soft">
+              Uploaded <span className="font-medium text-ink">{pending.name}</span> — not read yet. Pick the account and press Parse and Commit.
+            </p>
+          )}
+          {resolved?.cached && (
             <p className="text-xs text-ink-soft bg-surface-alt border border-line-soft rounded-lg px-3 py-1.5">
               Recognised this file — reused its saved data, so no AI re-read (and no cost). If it's already committed, Commit again to update it, or just tag it in View and Tag Records below.
             </p>
           )}
-          <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+          {resolved && <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
             <div>
               <span className="text-ink-soft">Rows parsed</span>
               <div className="mt-1 font-semibold tabular-nums">{lines.length}</div>
@@ -514,7 +536,7 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
               <span className="text-ink-soft">Closing balance</span>
               <div className="mt-1 font-semibold tabular-nums">{rupees(resolved.closingBalance ?? 0)}</div>
             </div>
-          </div>
+          </div>}
 
           {monthCounts.length > 0 && (
             <div className="text-xs">
@@ -526,7 +548,7 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
               ))}
               {monthCounts.length > 1 && (
                 <span className="block mt-0.5 text-warn">
-                  ⚠ This file spans multiple months — each row is filed under its own month automatically. If a month here looks wrong, check the file before committing.
+                  ⚠ This file spans multiple months — each row is filed under its own month automatically. If a month here looks wrong, check the file.
                 </span>
               )}
             </div>
@@ -540,12 +562,14 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
                 {committed
                   ? <span className="text-good font-medium">Committed — upload a new file or Discard to start another</span>
                   : !accountLabel.trim()
-                    ? <span className="text-warn font-medium">Pick Bank account above to enable Commit</span>
-                    : <span className="text-ink-faint">{lines.length === 0 ? 'No lines parsed.' : 'Commit to save, then tag below.'}</span>}
+                    ? <span className="text-warn font-medium">Pick Bank account above to enable {resolved ? 'Commit' : 'Parse and Commit'}</span>
+                    : busy
+                      ? <span className="text-ink-soft">Reading the statement with AI — a full month can take up to ~90 seconds. Keep this tab open.</span>
+                      : <span className="text-ink-faint">{resolved && lines.length === 0 ? 'No lines parsed.' : `${resolved ? 'Commit' : 'Parse and Commit'} to save, then tag below.`}</span>}
               </span>
               <button onClick={commit} disabled={!canCommit}
                 className="bg-good text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40 whitespace-nowrap">
-                {committing ? 'Committing…' : committed ? 'Committed ✓' : 'Commit'}
+                {busy ? `Parsing… ${elapsed}s` : committing ? 'Committing…' : committed ? 'Committed ✓' : resolved ? 'Commit' : 'Parse and Commit'}
               </button>
             </div>
           </div>
