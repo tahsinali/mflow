@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { cellKey, dispatchToday, dispatchTotals, narrowToStep, parseCellKey, stepTotals, withPatches } from './view'
+import { cellKey, channelsOf, dispatchToday, poTarget, visibleProducts, dispatchTotals, narrowToStep, parseCellKey, stepTotals, withPatches } from './view'
 import type { PlannerResponse, PlannerRow } from './types'
 import { addDays, fmtDay } from './dates'
 import { cellTone } from './cellTone'
@@ -88,4 +88,29 @@ test('step filter: only products that do the step, each with just that row; tota
 test('clientCode: two letters per client', async () => {
   const { clientCode } = await import('./PlanGrid')
   expect(['Blinkit Hyderabad', 'Zomato Hyperpure', 'FirstClub', 'NOICE', 'Moksh', 'Blinkit Bangalore'].map(clientCode)).toEqual(['BH', 'ZH', 'FC', 'NO', 'MO', 'BB'])
+})
+
+test('channel filter: none ticked shows every product; ticked shows products with an order (open or closed) from them', () => {
+  const so = (brand: string) => ({ key: brand, brand, soCode: 'S', poNumbers: [], units: 5, target: '2026-10-17', missed: false })
+  const row = (ourSku: string, open: string[], closed: string[] = []): PlannerRow => ({
+    ourSku, displayName: ourSku, inCatalog: true, packSizeGrams: null, requiredUnits: 0, requiredKg: null, shortSteps: [],
+    sos: open.map(so), closedSos: closed.map(so), firstTarget: null, lastTarget: null, behind: false, familyId: null, onRolls: false, steps: [],
+  })
+  const data = { today: '2026-10-17', products: [row('A', ['Blinkit']), row('B', ['FirstClub', 'Blinkit']), row('C', [], ['FirstClub']), row('D', [])] } as unknown as PlannerResponse
+  const show = (channels: string[]) => visibleProducts(data, { query: '', filter: 'all', only: null, condensed: false, channels: new Set(channels) }).map(r => r.ourSku)
+  expect(channelsOf(data)).toEqual(['Blinkit', 'FirstClub'])
+  expect(show([])).toEqual(['A', 'B', 'C', 'D'])
+  expect(show(['FirstClub'])).toEqual(['B', 'C'])
+  expect(show(['Blinkit', 'FirstClub'])).toEqual(['A', 'B', 'C'])
+  expect(show(['Moksh'])).toEqual([])
+})
+
+test('day target from the POs: orders due that day, else the next due date; after the last, the missed ones', () => {
+  const so = (key: string, brand: string, target: string, units: number) => ({ key, brand, soCode: 'S', poNumbers: [], units, target, missed: false })
+  const row = { sos: [so('a', 'Blinkit', '2026-10-23', 120), so('b', 'FirstClub', '2026-10-23', 80), so('c', 'Blinkit', '2026-10-23', 30), so('d', 'Moksh', '2026-10-25', 50)] } as unknown as PlannerRow
+  expect(poTarget(row, '2026-10-23')).toEqual({ units: 230, due: '2026-10-23', parts: [{ brand: 'Blinkit', units: 150 }, { brand: 'FirstClub', units: 80 }] })
+  expect(poTarget(row, '2026-10-21')?.units).toBe(230)    // filling ahead: the next due date's orders
+  expect(poTarget(row, '2026-10-24')).toMatchObject({ units: 50, due: '2026-10-25' })
+  expect(poTarget(row, '2026-10-26')).toMatchObject({ units: 280, due: '2026-10-23' })   // past them all: everything still open
+  expect(poTarget({ sos: [] } as unknown as PlannerRow, '2026-10-23')).toBeNull()
 })

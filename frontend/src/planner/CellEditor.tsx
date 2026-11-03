@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { STEP_LABEL, type Person, type PlannerRow, type Share, type Step } from './types'
 import { fmtDay, fmtDayMonth, moveDays } from './dates'
-import { cellOf, personName } from './view'
+import { cellOf, personName, poTarget, poTargetNote } from './view'
 import { btn, btnPrimary, eyebrow, numField, popover } from './ui'
 import PersonPicker from './PersonPicker'
 
@@ -17,7 +17,9 @@ const digits = (s: string) => s.replace(/\D/g, '')
 
 export default function CellEditor({ row, step, date, today, people, guests, anchor, seed, onSave, onMove, onClose }: Props) {
   const c = cellOf(row, step, date)
-  const [planned, setPlanned] = useState(seed ?? (c?.plannedUnits ? String(c.plannedUnits) : ''))
+  // No plan yet: start from what the POs need (editable). A typed digit or an existing plan wins.
+  const po = seed == null && !c?.plannedUnits ? poTarget(row, date) : null
+  const [planned, setPlanned] = useState(seed ?? (c?.plannedUnits ? String(c.plannedUnits) : po ? String(po.units) : ''))
   const [done, setDone] = useState(c?.doneUnits == null ? '' : String(c.doneUnits))
   const [who, setWho] = useState<string[]>(c?.assignees ?? [])
   // Split by person (Tahsin 2026-10-18): each person's own target and count. null = one shared line.
@@ -108,6 +110,7 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
       <label className={`flex flex-col gap-1 ${eyebrow}`}>Planned (units)
         <input className={numField} inputMode="numeric" placeholder="0" value={planned} onChange={e => setPlanned(digits(e.target.value))} />
       </label>
+      {po && planned === String(po.units) && <span className="-mt-1.5 text-xs text-ink-soft">{poTargetNote(po, fmtDayMonth)}</span>}
       {date <= today && (c?.shipped ? (
         // Recorded dispatches are the actual; a typed count would never show, so there is none to type.
         <div className="flex flex-col gap-1">

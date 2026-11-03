@@ -18,7 +18,7 @@ import { clearProgressCache, defaultWeekStart, getProgress } from './progressFet
 import { STEPS, STEP_LABEL, WEEKDAY, type Cell, type PlannerResponse, type PlanTask, type Share, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
 import { assignPatches, clearPatches, copyBlock, parseTsv, pastePatches, dispatchForFill, offRhythm, prepForDispatch, rectKeys, type OffRhythm, stepKey, undoPatches, type BatchPatch, type Block } from './bulk'
-import { byFamily, cellKey, cellOf, errorText, gridRows, hasWork, narrowToStep, parseCellKey, personName, stepTotals, visibleProducts, withPatches, type Filter, type LocalPatch, type StepFilter } from './view'
+import { byFamily, cellKey, cellOf, channelsOf, errorText, gridRows, hasWork, narrowToStep, parseCellKey, personName, stepTotals, visibleProducts, withPatches, type Filter, type LocalPatch, type StepFilter } from './view'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import { readPersisted, usePersisted, usePersistedSet, writePersisted } from './persist'
 import './planner.css'
@@ -63,6 +63,7 @@ export default function TaskPlannerPage() {
   const [open, setOpen] = usePersistedSet('open')        // products start collapsed
   const [query, setQuery] = usePersisted('query', '')
   const [filter, setFilter] = usePersisted<Filter>('filter', 'all')
+  const [channels, setChannels] = usePersistedSet('channels')   // ticked channels; none = all (Tahsin 2026-11-03)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<string | null>(null)
   const [toastUndo, setToastUndo] = useState(false)
@@ -163,7 +164,7 @@ export default function TaskPlannerPage() {
     if (s === 'all') next.delete('step'); else next.set('step', s)
     setParams(next, { replace: true })
   }
-  const rows = useMemo(() => (data ? byFamily(narrowToStep(visibleProducts(data, { query, filter, only: null, condensed }), step), data.families.map(f => f.id)) : []), [data, query, filter, condensed, step])
+  const rows = useMemo(() => (data ? byFamily(narrowToStep(visibleProducts(data, { query, filter, only: null, condensed, channels }), step), data.families.map(f => f.id)) : []), [data, query, filter, condensed, step, channels])
   const totalsStep: Step = step === 'all' ? 'dispatch' : step
   const totals = useMemo(() => (data ? stepTotals(data.products, data.dates, totalsStep) : undefined), [data, totalsStep])
   const isOpen = useCallback((s: string) => condensed || step !== 'all' || open.has(s), [open, condensed, step])
@@ -618,6 +619,24 @@ export default function TaskPlannerPage() {
               <select className={field} aria-label="Show" value={filter} onChange={e => setFilter(e.target.value as Filter)}>
                 {FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
+              {/* Channels (Tahsin 2026-11-03): tick clients to see only the products they have orders for in these days.
+                  A ticked channel with no orders this week stays listed, so it can be unticked. */}
+              <details className="relative">
+                <summary className={`${field} cursor-pointer list-none ${channels.size ? 'border-accent font-bold text-accent-ink' : ''}`} aria-label="Channels" title={channels.size ? `Showing products with orders from: ${[...channels].sort().join(', ')}` : 'Show only the products a channel has orders for'}>
+                  {channels.size === 1 ? [...channels][0] : channels.size ? `${channels.size} channels` : 'All channels'} ▾
+                </summary>
+                <div className={`${popover} absolute left-0 top-[calc(100%+6px)] z-50 flex max-h-80 w-60 flex-col gap-1 overflow-y-auto p-2 text-sm`}>
+                  {[...new Set([...channelsOf(data), ...channels])].sort((a, b) => a.localeCompare(b)).map(c => (
+                    <label key={c} className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-surface-alt">
+                      <input type="checkbox" className="accent-accent" checked={channels.has(c)}
+                        onChange={e => setChannels(s => { const x = new Set(s); if (e.target.checked) x.add(c); else x.delete(c); return x })} />
+                      <span>{c}</span>
+                    </label>
+                  ))}
+                  {!channelsOf(data).length && !channels.size && <span className="px-1 text-xs text-ink-faint">No orders in these days.</span>}
+                  {channels.size > 0 && <button type="button" className="mt-1 self-start text-xs font-bold text-accent-ink underline" onClick={() => setChannels(new Set())}>Show all channels</button>}
+                </div>
+              </details>
               <select className={`${field} ${step !== 'all' ? 'border-accent font-bold text-accent-ink' : ''}`} aria-label="Step" value={step} onChange={e => setStep(e.target.value as StepFilter)}>
                 <option value="all">All steps</option>
                 {STEPS.map(s => <option key={s} value={s}>{STEP_LABEL[s]} only</option>)}

@@ -21,6 +21,21 @@ export const hasWork = (c?: Cell) => !!c && (c.plannedUnits > 0 || c.assignees.l
 export const cellOf = (row: PlannerRow, step: Step, date: string): Cell | undefined =>
   row.steps.find(s => s.step === step)?.cells.find(c => c.date === date)
 
+/** A day's target from the POs (Tahsin 2026-11-03: typing it in was unnecessary): what is still to ship on the open
+ *  orders due that day — or, none due that day, on the next date orders are due; after the last one, the missed ones.
+ *  Only a suggestion for a line with no plan yet; the box stays editable. */
+export function poTarget(row: PlannerRow, date: string): { units: number; due: string; parts: { brand: string; units: number }[] } | null {
+  const open = row.sos.filter(s => s.target && s.units > 0)
+  const next = open.filter(s => s.target! >= date).map(s => s.target!).sort()[0]
+  const pick = next ? open.filter(s => s.target === next) : open
+  if (!pick.length) return null
+  const parts = new Map<string, number>()
+  for (const s of pick) parts.set(s.brand, (parts.get(s.brand) ?? 0) + s.units)
+  return { units: pick.reduce((a, s) => a + s.units, 0), due: next ?? pick.map(s => s.target!).sort()[0], parts: [...parts].map(([brand, units]) => ({ brand, units })) }
+}
+export const poTargetNote = (t: NonNullable<ReturnType<typeof poTarget>>, fmt: (d: string) => string) =>
+  `From the POs due ${fmt(t.due)}: ${t.parts.map(p => `${p.brand} ${p.units.toLocaleString('en-IN')}`).join(' + ')}. Change it if needed.`
+
 /** Print drops days nobody has work on. */
 export const shownDates = (rows: PlannerRow[], dates: string[], condensed: boolean): string[] =>
   condensed ? dates.filter(d => rows.some(r => r.steps.some(s => s.on && hasWork(s.cells.find(c => c.date === d))))) : dates
@@ -37,13 +52,21 @@ export function shownSteps(row: PlannerRow, open: boolean, condensed: boolean, d
 export const gridRows = (rows: PlannerRow[], isOpen: (ourSku: string) => boolean, condensed: boolean, dates: string[]) =>
   rows.flatMap(r => shownSteps(r, isOpen(r.ourSku), condensed, dates).map(s => ({ ourSku: r.ourSku, step: s.step })))
 
-export function visibleProducts(data: PlannerResponse, o: { query: string; filter: Filter; only: Set<string> | null; condensed: boolean }): PlannerRow[] {
+/** The channels (clients, as their order flags name them) with an order in this window, A–Z. */
+export const channelsOf = (data: PlannerResponse): string[] =>
+  [...new Set(data.products.flatMap(r => [...r.sos, ...(r.closedSos ?? [])].map(s => s.brand)))].sort((a, b) => a.localeCompare(b))
+
+/** A product with an order from any of these channels in the window (Tahsin 2026-11-03); none ticked = every product. */
+export const inChannels = (r: PlannerRow, channels: Set<string> | undefined): boolean =>
+  !channels?.size || [...r.sos, ...(r.closedSos ?? [])].some(s => channels.has(s.brand))
+
+export function visibleProducts(data: PlannerResponse, o: { query: string; filter: Filter; only: Set<string> | null; condensed: boolean; channels?: Set<string> }): PlannerRow[] {
   // Server order (required units desc, then name) is kept as-is: the grid never re-sorts while editing.
-  if (o.condensed) return data.products.filter(r => r.steps.some(s => s.on && s.cells.some(c => c.assignees.length > 0)))
+  if (o.condensed) return data.products.filter(r => inChannels(r, o.channels) && r.steps.some(s => s.on && s.cells.some(c => c.assignees.length > 0)))
   if (o.only) return data.products.filter(r => o.only!.has(r.ourSku))
   const q = o.query.trim().toLowerCase()
   const soonBy = addDays(data.today, 2)
-  return data.products.filter(r =>
+  return data.products.filter(r => inChannels(r, o.channels) &&
     (!q || r.displayName.toLowerCase().includes(q) || r.ourSku.toLowerCase().includes(q)) &&
     (o.filter !== 'short' || r.shortSteps.length > 0) &&
     (o.filter !== 'soon' || (!!r.firstTarget && r.firstTarget <= soonBy)) &&

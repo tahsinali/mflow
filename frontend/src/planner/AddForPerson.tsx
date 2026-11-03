@@ -3,7 +3,7 @@ import { STEP_LABEL, type PlannerResponse, type Step } from './types'
 import { fmtDayMonth } from './dates'
 import NumberField from './NumberField'
 import PersonPicker from './PersonPicker'
-import { personName } from './view'
+import { personName, poTarget, poTargetNote } from './view'
 import { btn, btnPrimary, eyebrow, field, popover, withPack } from './ui'
 
 // From the week board: give one person's day a target, add what they tell you at the end of it — packs of a
@@ -50,7 +50,9 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
   const myShare = cell?.shares?.find(x => x.person === person)
   const myLine = myShare ? { planned: myShare.plannedUnits, done: myShare.doneUnits } : cell?.assignees.includes(person) ? { planned: cell.plannedUnits, done: cell.doneUnits } : null
   const base = crew ? (cell?.plannedUnits ?? 0) : (myLine?.planned ?? 0)
-  const tgt = target?.key === cellKey ? target.n : (base || null)
+  // A line with no plan yet starts from what the POs need (Tahsin 2026-11-03); still editable.
+  const po = row && st && !cell?.plannedUnits ? poTarget(row, date) : null
+  const tgt = target?.key === cellKey ? target.n : (base || (po?.units ?? null))
   const names = new Map(data.people.map(p => [p.userId, p.name]))
 
   // 0 is a real answer: planned but did none (Tahsin 2026-10-17) — it counts the line as not done.
@@ -105,6 +107,7 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
               <label className={`flex w-28 flex-col gap-1 ${eyebrow}`}>Target
                 <NumberField integer min={0} className={field} value={tgt} onValue={n => setTarget({ key: cellKey, n })} aria-label="Target packs" />
               </label>
+              {po && tgt === po.units && <span className="basis-full text-xs text-ink-soft">{poTargetNote(po, fmtDayMonth)}</span>}
               {canCount && (
                 <label className={`flex w-28 flex-col gap-1 ${eyebrow}`}>Packs done
                   <NumberField integer min={0} className={field} value={units} onValue={setUnits} aria-label="Packs done" />
