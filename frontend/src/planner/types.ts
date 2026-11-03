@@ -40,6 +40,7 @@ export interface PrepShort { ourSku: string; displayName: string; familyId: stri
 export interface Short { ourSku: string; displayName: string; familyId: string | null; target: string; units: number; brand: string; poNumbers: string[] }
 export interface PlannerResponse {
   today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRow[]; lastWeekHasPlan: boolean
+  others?: PlannerRow[]   // catalog products with no order and no work this week: offered in Add for a person only (optional: older backend)
   families: FamilyLite[]; teams: Team[]; buffers: { teamId: string; weekday: number; hours: number }[]; hasRhythm: boolean
   rhythmWork?: { weekday: number; familyId: string; step: Step; packSizes?: number[] }[]   // optional: absent from a backend deployed before it
   hours: { people: PersonHours[]; ffs: { hours: number[]; runs: number[]; changeovers: number[] }; small: { hours: number[]; units: number[]; dailyMax: number } }

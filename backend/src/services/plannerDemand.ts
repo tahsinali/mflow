@@ -179,6 +179,17 @@ export function mostCommon<T extends string | number>(xs: (T | null | undefined)
   return [...n.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))[0]?.[0] ?? null
 }
 
+// Every catalog code the planner can plan, with or without an order: each mapped client SKU's code ('~roll' when packed
+// from rolls, as demandOf keys it) and every product the planner already has. Work can start before the PO arrives
+// (Tahsin 2026-11-03: Thekua, order known to be coming).
+export async function catalogKeys(orgId: string): Promise<string[]> {
+  const [maps, known] = await Promise.all([
+    ClientSkuMapping.find({ orgId, ourSku: { $ne: null } }).select('ourSku onRolls').lean(),
+    PlannerProduct.find({ orgId }).select('ourSku').lean(),
+  ])
+  return [...new Set([...(maps as any[]).map(m => `${m.ourSku}${m.onRolls ? ROLL_SUFFIX : ''}`), ...(known as any[]).map(p => p.ourSku as string)])]
+}
+
 // Lazily create a PlannerProduct the first time a catalog code shows up with demand. $setOnInsert only:
 // a display name someone corrected, or remembered ticks, are never overwritten.
 export async function ensurePlannerProducts(orgId: string, rows: ProductDemand[]) {

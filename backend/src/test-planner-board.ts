@@ -7,6 +7,7 @@ import PlanCell from './models/PlanCell'
 import WorkerWage from './models/WorkerWage'
 import { makeUser } from './test/http'
 import { buildPlanner, buildDaySheet, plannerToday } from './services/plannerBoard'
+import { applyPatches } from './services/plannerCells'
 
 const ORG = 'planner-board'
 const NOW = new Date('2026-10-15T06:00:00Z')   // 11:30 IST, Thu 15 Oct
@@ -119,4 +120,18 @@ test('an order due today that is already completed shows as a closed flag on tod
   const p = (await buildPlanner(ORG, undefined, NOW)).products.find(r => r.ourSku === 'MS-A')!
   expect(p.closedSos).toMatchObject([{ target: '2026-10-15', units: 25, poNumbers: ['PO-DONE'] }])
   expect(p.sos.map(s => s.poNumbers[0]).sort()).toEqual(['PO-1', 'PO-OPEN'])
+})
+
+test('a catalog product with no order is offered, and gets a row once it has work (Thekua before its PO)', async () => {
+  const { ramesh } = await seed()
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'G2', clientSku: 'T1', ourSku: 'MS-THEKUA', productLabel: 'Thekua 200g', packSizeGrams: 200, status: 'confirmed' })
+  const before = await buildPlanner(ORG, undefined, NOW)
+  expect(before.products.map(r => r.ourSku)).toEqual(['MS-A'])
+  expect(before.others.map(r => r.ourSku)).toEqual(['MS-THEKUA'])
+  expect(before.others[0]).toMatchObject({ displayName: 'Thekua 200g', requiredUnits: 0, sos: [] })
+  const saved = await applyPatches(ORG, 'seed', [{ ourSku: 'MS-THEKUA', step: 'filling_casing', date: '2026-10-15', plannedUnits: 50, assignees: [ramesh] }], NOW)
+  expect(saved.skipped).toEqual([])
+  const after = await buildPlanner(ORG, undefined, NOW)
+  expect(after.products.map(r => r.ourSku).sort()).toEqual(['MS-A', 'MS-THEKUA'])
+  expect(after.others).toEqual([])
 })

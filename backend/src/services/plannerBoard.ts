@@ -9,7 +9,7 @@ import { loadPlannerConfig, hrHours, capOn, type FamilyCfg, type TeamCfg } from 
 import { planHours, hoursKey, prepShortfalls } from './plannerHours'
 import { STEPS, stepOn, weekdayOf, stepCoverage, atRiskKeys, behindUnits, missingActuals, windowDates, isGuest, guestName, type Step } from './plannerMath'
 import { shippedLines, allocateShipped } from './plannerShipped'
-import { openDemand, closedDemand, ensurePlannerProducts, mostCommon, type ProductDemand } from './plannerDemand'
+import { openDemand, closedDemand, ensurePlannerProducts, catalogKeys, mostCommon, type ProductDemand } from './plannerDemand'
 
 export interface Person { userId: string; name: string }
 // hours: per person for hand work, machine hours for a machine fill. A small-machine fill over the daily max
@@ -37,6 +37,8 @@ export interface ShortDto { ourSku: string; displayName: string; familyId: strin
 export interface PrepShortDto { ourSku: string; displayName: string; familyId: string | null; step: Step; units: number; by: string }
 export interface PlannerResponse {
   today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRowDto[]; lastWeekHasPlan: boolean
+  // Catalog products with no order and no work this week: not on the grid, but offered when adding work for a person.
+  others: PlannerRowDto[]
   families: Pick<FamilyCfg, 'id' | 'name' | 'teamId' | 'filling' | 'steps' | 'buyers'>[]; teams: TeamCfg[]
   buffers: { teamId: string; weekday: number; hours: number }[]; buffer: { teamId: string | null; weekday: number; hours: number }; hasRhythm: boolean
   // Which family steps the rhythm runs on which weekday (familyId 'all' = pouch prep for every family).
@@ -86,14 +88,17 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   const { tz, today } = await plannerToday(orgId, now)
   const from = start ?? today
   const dates = windowDates(from)
-  const [open, closed, shipped] = await slowParts(orgId, tz, now, from, dates[dates.length - 1], today)
+  const [[open, closed, shipped], catalog] = await Promise.all([slowParts(orgId, tz, now, from, dates[dates.length - 1], today), catalogKeys(orgId)])
   // A product whose only orders this window are past their date still gets its row, for the closed flag
   // and the work already done for it. No open orders = nothing to cover, so it is never short.
   const demand = [...open, ...closed.filter(c => !open.some(o => o.ourSku === c.ourSku)).map(c => ({ ...c, sos: [] }))]
   // An order past its target but still open (its PO not expired) is planned, not "closed": one flag, the red one.
   const openKeys = new Set(open.flatMap(r => r.sos.map(s => s.key)))
   const closedOf = new Map(closed.map(c => [c.ourSku, c.sos.filter(s => !openKeys.has(s.key))]))
-  const products = new Map((await ensurePlannerProducts(orgId, demand)).map((p: any) => [p.ourSku as string, p]))
+  // Every other catalog product, orderless: it can be planned before its PO comes (Tahsin 2026-11-03). It gets a grid
+  // row only once it has work this week; until then it is only offered in Add for a person (others).
+  const idle: ProductDemand[] = catalog.filter(k => !demand.some(r => r.ourSku === k)).map(k => ({ ourSku: k, inCatalog: true, labels: [], packSizeGrams: null, sos: [] }))
+  const products = new Map((await ensurePlannerProducts(orgId, [...demand, ...idle])).map((p: any) => [p.ourSku as string, p]))
   const cfg = await loadPlannerConfig(orgId)
   const fams = new Map(cfg.families.map(f => [f.id, f]))
   const skus = [...products.keys()]
@@ -166,7 +171,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   for (const list of cellsOf.values()) list.sort((a, b) => a.date.localeCompare(b.date))
   const inWindow = (c: CellDto) => c.date >= dates[0] && c.date <= dates[dates.length - 1]
 
-  const rows: PlannerRowDto[] = demand.map(r => {
+  const allRows: PlannerRowDto[] = [...demand, ...idle].map(r => {
     const p = products.get(r.ourSku)
     const packSizeGrams: number | null = p?.packSizeGrams ?? r.packSizeGrams
     const requiredUnits = r.sos.reduce((a, s) => a + s.remainingUnits, 0)
@@ -198,7 +203,10 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
       familyId: p?.familyId && fams.has(String(p.familyId)) ? String(p.familyId) : null, onRolls: !!p?.onRolls,
     }
   })
-  rows.sort((a, b) => b.requiredUnits - a.requiredUnits || a.displayName.localeCompare(b.displayName))
+  const idleSkus = new Set(idle.map(r => r.ourSku))
+  const busy = (r: PlannerRowDto) => !idleSkus.has(r.ourSku) || r.steps.some(s => s.cells.length > 0)
+  const rows = allRows.filter(busy).sort((a, b) => b.requiredUnits - a.requiredUnits || a.displayName.localeCompare(b.displayName))
+  const others = allRows.filter(r => !busy(r) && r.steps.some(s => s.on)).sort((a, b) => a.displayName.localeCompare(b.displayName))
 
   // Filling short of an order's date, per order line (cumulative shortfall, attributed to the order it first hits).
   const short: ShortDto[] = []
@@ -231,7 +239,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   })
 
   return {
-    today, start: from, dates, people, guests, products: rows, lastWeekHasPlan: !!lastWeek,
+    today, start: from, dates, people, guests, products: rows, others, lastWeekHasPlan: !!lastWeek,
     families: cfg.families.map(f => ({ id: f.id, name: f.name, teamId: f.teamId, filling: f.filling, steps: f.steps, buyers: f.buyers })),
     teams: cfg.teams, buffers: cfg.teams.filter(t => t.buffer).map(t => ({ teamId: t.id, ...t.buffer! })),
     // Old single-buffer shape, only so a page loaded before this deploy keeps working until it reloads.

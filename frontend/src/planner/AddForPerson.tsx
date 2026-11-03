@@ -22,9 +22,10 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
   const canCount = date <= data.today
   const [mode, setMode] = useState<'work' | 'task'>('work')
   const [find, setFind] = useState('')
-  const products = useMemo(() => data.products
+  // Any catalog product, ordered or not: work can start before the PO comes (Tahsin 2026-11-03).
+  const products = useMemo(() => [...data.products, ...(data.others ?? [])]
     .filter(r => r.inCatalog && r.steps.some(s => s.on))
-    .sort((a, b) => a.displayName.localeCompare(b.displayName) || (a.packSizeGrams ?? 0) - (b.packSizeGrams ?? 0)), [data.products])
+    .sort((a, b) => a.displayName.localeCompare(b.displayName) || (a.packSizeGrams ?? 0) - (b.packSizeGrams ?? 0)), [data.products, data.others])
   // The person's own lines that day first: what they were planned on is the likeliest answer.
   const mine = new Set(data.products.filter(r => r.steps.some(s => s.cells.some(c => c.date === date && c.assignees.includes(person)))).map(r => r.ourSku))
   const shown = products
