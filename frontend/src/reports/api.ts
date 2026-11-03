@@ -54,9 +54,10 @@ export type PnlOverrides = Record<string, Record<string, number>>   // lineKey -
 export interface MissingGrnPo {
   poNumber: string; clientGstin: string; clientName: string; dispatchTargetDate: string; runStatus: string
   dispatches: number; dispatchedValue: number; sharedChallan: boolean; lastDispatchedAt: string | null
+  closeNote?: string | null; closedAt?: string | null   // why / when it was closed
 }
 export const fetchMissingGrn = (month: string) =>
-  apiGet<{ month: string; pos: MissingGrnPo[] }>(`/reports/pnl/missing-grn?month=${month}`)
+  apiGet<{ month: string; pos: MissingGrnPo[]; excluded?: { reason: string; count: number }[] }>(`/reports/pnl/missing-grn?month=${month}`)
 
 export const fetchPnl = (month: string, compare?: string | null) =>
   apiGet<PnlReport>(`/reports/pnl?month=${month}` + (compare === undefined ? '' : `&compare=${compare ?? ''}`))

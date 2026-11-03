@@ -6,6 +6,8 @@ const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('e
 const lakh = (n: number) => `₹${(Math.round(Number(n) || 0) / 100000).toFixed(2)}L`
 const thisMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
 const prevMonthOf = (m: string) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}` }
+// A close reason as picked at close; a bulk close carries a free-text note, shortened to say so.
+const closeReasonLabel = (note: string) => /^bulk close/i.test(note) ? 'bulk-closed by age, no reason given' : note
 const monthLabel = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }) }
 
 type Mode = 'actuals' | 'whatif'
@@ -36,10 +38,12 @@ export default function ProfitLossPage() {
   const [unloggedBusy, setUnloggedBusy] = useState(false)
   // POs due this month with no GRN — loaded separately so the P&L never waits on it.
   const [missingGrn, setMissingGrn] = useState<MissingGrnPo[] | null>(null)
+  // POs left off the list because they were closed as client-cancelled / duplicate before anything shipped.
+  const [grnExcluded, setGrnExcluded] = useState<{ reason: string; count: number }[]>([])
   useEffect(() => {
     let live = true
     setMissingGrn(null)
-    fetchMissingGrn(month).then(r => { if (live) setMissingGrn(r.pos) }).catch(() => { if (live) setMissingGrn(null) })
+    fetchMissingGrn(month).then(r => { if (live) { setMissingGrn(r.pos); setGrnExcluded(r.excluded ?? []) } }).catch(() => { if (live) setMissingGrn(null) })
     return () => { live = false }
   }, [month])
 
@@ -458,6 +462,9 @@ export default function ProfitLossPage() {
                 ? <> — {shipped.length} already dispatched ({rupees(atRisk)} not in revenue until the GRN arrives)</>
                 : <> — none of them dispatched</>}.
             </p>
+            {grnExcluded.length > 0 && (
+              <p className="text-xs mt-0.5">Not listed: {grnExcluded.map(e => `${e.count} closed as “${e.reason}”`).join(', ')} — no delivery was expected.</p>
+            )}
             <div className="overflow-x-auto mt-2">
               <table className="min-w-full text-sm">
                 <thead>
@@ -477,7 +484,8 @@ export default function ProfitLossPage() {
                       <td className="p-1 pr-4 tabular-nums">{fmtDay(p.dispatchTargetDate)}</td>
                       <td className="p-1 pr-4">{p.dispatches > 0
                         ? <b>Dispatched{p.lastDispatchedAt ? ` ${fmtDay(p.lastDispatchedAt)}` : ''} — GRN awaited</b>
-                        : p.runStatus === 'completed' ? 'Closed, never dispatched'
+                        : p.closeNote ? <span title={p.closeNote}>Closed{p.closedAt ? ` ${fmtDay(p.closedAt)}` : ''}, never dispatched — {closeReasonLabel(p.closeNote)}</span>
+                        : p.runStatus === 'completed' ? 'Closed, never dispatched — no reason given'
                         : p.runStatus === 'expired' ? 'Expired, never dispatched'
                         : 'Open, not dispatched yet'}</td>
                       <td className="p-1 pr-4 text-right tabular-nums">{p.dispatches > 0 ? <>{rupees(p.dispatchedValue)}{p.sharedChallan && <span title="A challan also carried other POs — this includes their lines"> *</span>}</> : '—'}</td>
