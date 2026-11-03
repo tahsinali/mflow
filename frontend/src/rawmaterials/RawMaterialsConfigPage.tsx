@@ -87,8 +87,13 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
         leadTimeDays: Number(form.leadTimeDays),
         shelfLifeDays: form.shelfLifeDays === '' ? undefined : Number(form.shelfLifeDays),
       })
-      setForm({ ...EMPTY }); await load()
-    } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to save.') } finally { setSaving(false) }
+      // Keep the category just used: resetting to EMPTY's 'grain' on the Intermediate page silently filed every
+      // item after the first as grain, and this page hides grain — they "vanished" (Tahsin 2026-11-03).
+      setForm(f => ({ ...EMPTY, category: f.category })); await load()
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : ''
+      setErr(msg.includes('variety_key_exists') ? `Variety key "${varietyKey}" already exists (it may be on the ${isInt ? 'Raw Materials' : 'Intermediate Materials'} page).` : msg || 'Failed to save.')
+    } finally { setSaving(false) }
   }
 
   const saveEdit = async (id: string) => {

@@ -76,6 +76,10 @@ router.post('/', requireAuth, async (req, res) => {
     const b = req.body ?? {}
     if (!String(b.name || '').trim() || !String(b.varietyKey || '').trim())
       return res.status(400).json({ error: 'invalid_value' })
+    // One material per variety key across ALL categories — the Raw and Intermediate pages each only see their
+    // own half, so the page's own duplicate check can't catch a key already filed on the other page.
+    if (await RawMaterial.exists({ orgId: res.locals.orgId, varietyKey: String(b.varietyKey).trim() }))
+      return res.status(409).json({ error: 'variety_key_exists' })
     const m = await RawMaterial.create({
       orgId: res.locals.orgId, createdBy: res.locals.uid,
       name: String(b.name).trim(), varietyKey: String(b.varietyKey).trim(),
