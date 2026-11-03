@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useReadOnly } from '../auth/AuthContext'
-import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense } from './api'
+import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense, fetchMissingGrn, type MissingGrnPo } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const lakh = (n: number) => `₹${(Math.round(Number(n) || 0) / 100000).toFixed(2)}L`
@@ -33,6 +33,14 @@ export default function ProfitLossPage() {
   const [buffer, setBuffer] = useState('')
   const [scenarios, setScenarios] = useState<Scenario[]>([])
   const [unloggedBusy, setUnloggedBusy] = useState(false)
+  // POs due this month with no GRN — loaded separately so the P&L never waits on it.
+  const [missingGrn, setMissingGrn] = useState<MissingGrnPo[] | null>(null)
+  useEffect(() => {
+    let live = true
+    setMissingGrn(null)
+    fetchMissingGrn(month).then(r => { if (live) setMissingGrn(r.pos) }).catch(() => { if (live) setMissingGrn(null) })
+    return () => { live = false }
+  }, [month])
 
   const load = useCallback(async () => {
     try {
@@ -430,6 +438,51 @@ export default function ProfitLossPage() {
           </div>
         </div>
       )}
+
+      {missingGrn && missingGrn.length > 0 && (() => {
+        const shipped = missingGrn.filter(p => p.dispatches > 0)
+        const atRisk = shipped.reduce((s, p) => s + p.dispatchedValue, 0)
+        const fmtDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' })
+        return (
+          <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">
+            <p className="font-semibold">
+              ⚠ {missingGrn.length} PO{missingGrn.length === 1 ? '' : 's'} due to dispatch in {monthLabel(month)} have no GRN yet
+              {shipped.length > 0
+                ? <> — {shipped.length} already dispatched ({rupees(atRisk)} booked as revenue with nothing confirming what the client accepted)</>
+                : <> — none of them dispatched</>}.
+            </p>
+            <div className="overflow-x-auto mt-2">
+              <table className="min-w-full text-sm">
+                <thead>
+                  <tr className="text-left text-warn">
+                    <th className="p-1 pr-4">Client</th>
+                    <th className="p-1 pr-4">PO</th>
+                    <th className="p-1 pr-4">Dispatch target</th>
+                    <th className="p-1 pr-4">Status</th>
+                    <th className="p-1 pr-4 text-right">Dispatched value</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {missingGrn.map(p => (
+                    <tr key={`${p.clientGstin}-${p.poNumber}`}>
+                      <td className="p-1 pr-4">{p.clientName}</td>
+                      <td className="p-1 pr-4 tabular-nums">{p.poNumber}</td>
+                      <td className="p-1 pr-4 tabular-nums">{fmtDay(p.dispatchTargetDate)}</td>
+                      <td className="p-1 pr-4">{p.dispatches > 0
+                        ? <b>Dispatched{p.lastDispatchedAt ? ` ${fmtDay(p.lastDispatchedAt)}` : ''} — GRN awaited</b>
+                        : p.runStatus === 'completed' ? 'Closed, never dispatched'
+                        : p.runStatus === 'expired' ? 'Expired, never dispatched'
+                        : 'Open, not dispatched yet'}</td>
+                      <td className="p-1 pr-4 text-right tabular-nums">{p.dispatches > 0 ? <>{rupees(p.dispatchedValue)}{p.sharedChallan && <span title="A challan also carried other POs — this includes their lines"> *</span>}</> : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {missingGrn.some(p => p.sharedChallan) && <p className="mt-1 text-[11px]">* includes other POs shipped on the same challan.</p>}
+          </div>
+        )
+      })()}
 
       {report?.unmappedExpenses && report.unmappedExpenses.length > 0 && (
         <div className="text-bad bg-bad-soft border border-bad rounded p-3 mb-3">

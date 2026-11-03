@@ -5,6 +5,7 @@ import { sanitizeOverrides, setOverrides, setUnloggedApplied } from '../services
 import { computeCashFlowStatement, redactIncome } from '../services/cashFlowStatement'
 import { istMonth } from '../services/recurringExpenses'
 import { computeSkuProfitReport } from '../services/skuProfit'
+import { missingGrnPos } from '../services/missingGrn'
 import { resolveRange, istDay } from './demand'
 
 const router = Router()
@@ -30,6 +31,15 @@ router.get('/pnl', requireAuth, async (req, res) => {
     const report = await computePnlReport(res.locals.orgId, month, compare)
     res.json(report)
   } catch (err) { console.error('[reports.pnl]', err); res.status(400).json({ error: 'pnl_failed' }) }
+})
+
+// MIS callout: POs due to dispatch this month with no GRN on file. Separate call so the P&L itself
+// stays fast and unchanged.
+router.get('/pnl/missing-grn', requireAuth, async (req, res) => {
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    res.json({ month: monthOf(req.query.month), pos: await missingGrnPos(res.locals.orgId, monthOf(req.query.month)) })
+  } catch (err) { console.error('[reports.pnl.missing-grn]', err); res.status(400).json({ error: 'missing_grn_failed' }) }
 })
 
 router.put('/pnl/overrides', requireAuth, async (req, res) => {
