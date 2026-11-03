@@ -445,7 +445,7 @@ export default function B2bBillingPage() {
         <table className="w-full">
           <thead><tr>
             <th className={th}>Invoice date</th><th className={th}>Invoice no.</th><th className={th}>PO no.</th>
-            <th className={th}>Channel</th><th className={th}>Customer</th>
+            <th className={th}>Channel</th>
             <th className={thNum} title="Full ordered value of the invoice's PO, incl GST — repeats on each invoice of the PO; the total counts each PO once">Ordered ₹</th><th className={thNum}>Invoice ₹</th><th className={thNum}>GRN ₹</th><th className={thNum}>Var ₹</th>
             <th className={thNum} title="Units this invoice's GRN acknowledges ÷ units ordered on its PO. A PO's invoices add up to its fill — filter by PO no. to see the PO summary">Fill %</th>
             <th className={th}>Status</th>
@@ -460,8 +460,7 @@ export default function B2bBillingPage() {
                   {g.dispatches} dispatch{g.dispatches === 1 ? '' : 'es'}{g.outside > 0 && <span title="Dispatches of this PO dated outside the selected period"> ({g.outside} outside this period)</span>}
                 </td>
                 <td className={`${td} whitespace-nowrap font-semibold`}>{g.po}</td>
-                <td className={`${td} whitespace-nowrap ${g.channel ? '' : 'text-warn'}`}>{channelLabel(g.channel)}</td>
-                <td className={`${td} max-w-[14rem] truncate`} title={g.clientName ?? undefined}>{g.customer}</td>
+                <td className={`${td} whitespace-nowrap ${g.channel ? '' : 'text-warn'}`} title={g.clientName ?? g.customer}>{channelLabel(g.channel)}</td>
                 <td className={`${tdNum} font-semibold`}>{inr(g.ordered)}</td>
                 <td className={`${tdNum} font-semibold`}>{inr(g.invoiced)}</td>
                 <td className={`${tdNum} font-semibold`}>{g.anyGrn ? inr(g.grn) : '—'}</td>
@@ -510,8 +509,7 @@ export default function B2bBillingPage() {
                       ? r.poNumbers[0]
                       : <span title={r.poNumbers.join(', ')}>{r.poNumbers[0]} <span className="text-ink-faint">+{r.poNumbers.length - 1}</span></span>}
                 </td>
-                <td className={`${td} whitespace-nowrap ${r.channel ? '' : 'text-warn'}`}>{channelLabel(r.channel)}</td>
-                <td className={`${td} max-w-[14rem] truncate`} title={r.clientName ?? r.clientGstin}>{r.customer}</td>
+                <td className={`${td} whitespace-nowrap ${r.channel ? '' : 'text-warn'}`} title={r.clientName ?? r.customer}>{channelLabel(r.channel)}</td>
                 <td className={tdNum} title="Full ordered value of this invoice's PO, incl GST — repeats on each invoice of the PO; the total counts each PO once">{inr(r.orderedValue)}</td>
                 <td className={tdNum}>
                   {r.invoiceIds.length
@@ -563,17 +561,17 @@ export default function B2bBillingPage() {
                 </td>
               </tr>
               {r.pin && openPin === r.rowId && (
-                <tr><td colSpan={13} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
+                <tr><td colSpan={12} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
                   <PinCard row={r} pin={r.pin} onDone={() => { setOpenPin(null); load() }} />
                 </td></tr>
               )}
               {openUpload === r.rowId && (
-                <tr><td colSpan={13} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
+                <tr><td colSpan={12} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
                   <UploadGrnCard row={r} onDone={() => { setOpenUpload(null); load() }} onCancel={() => setOpenUpload(null)} />
                 </td></tr>
               )}
               {openRemove === r.rowId && (
-                <tr><td colSpan={13} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
+                <tr><td colSpan={12} className="px-3 pb-3 border-t border-line bg-surface-alt/50">
                   <RemoveCard row={r} onDone={() => { setOpenRemove(null); load() }} onCancel={() => setOpenRemove(null)} />
                 </td></tr>
               )}
@@ -581,12 +579,12 @@ export default function B2bBillingPage() {
               )
             })}
             {loaded && !filtered.length && (
-              <tr><td colSpan={13} className={`${td} text-center text-ink-faint py-6`}>No invoices match.</td></tr>
+              <tr><td colSpan={12} className={`${td} text-center text-ink-faint py-6`}>No invoices match.</td></tr>
             )}
           </tbody>
           {filtered.length > 0 && (
             <tfoot><tr className="font-bold">
-              <td className={td} colSpan={5}>Total ({filtered.length} invoice{filtered.length === 1 ? '' : 's'}, {totals.pos} PO{totals.pos === 1 ? '' : 's'})</td>
+              <td className={td} colSpan={4}>Total ({filtered.length} invoice{filtered.length === 1 ? '' : 's'}, {totals.pos} PO{totals.pos === 1 ? '' : 's'})</td>
               <td className={tdNum} title="Each PO counted once">{inr(totals.ordered)}</td>
               <td className={tdNum}>{inr(totals.invoiced)}</td>
               <td className={tdNum}>{inr(totals.grn)}</td>
