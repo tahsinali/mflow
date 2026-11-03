@@ -56,6 +56,9 @@ export interface RegisterRow {
   dispatchDate: string | null         // YYYY-MM-DD — the MFlow dispatch, else the sheet invoice's dispatch date
   dispatchDateAssumed: boolean        // true ⇒ the sheet gave no dispatch date, so it's the invoice date
   dispatchInMflow: boolean            // false ⇒ goods shipped (GRN / sheet invoice) but MFlow has no dispatch record
+  // A sheet invoice whose PO's GRNs were recorded as one lumped dispatch (GRNDISP-*) under ANOTHER of the PO's invoice
+  // numbers: the goods are dispatched in MFlow, just not on this row. The invoice numbers that dispatch carries.
+  dispatchedUnder: string[]
   grnDocs: { id: string; fileUrl: string | null; fileRemoved: boolean; grnNumber: string | null; value: number; source: string | null; uploadedAt: string | null }[]   // value: this GRN's lines on THIS row
   importedInvoices: { id: string; invoiceNo: string; total: number; source: 'sheet' | 'pdf'; fileUrl: string | null }[]
   matchedByQty: boolean
@@ -457,7 +460,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       unpricedLines: gLines.filter(l => l.value == null).length,
       amountMismatch: gLines.some(l => l.amountMismatch),
       challanIds: chs.map(c => String(c._id)), invoiceIds: [],
-      importedInvoiceIds: imps.map(i => String(i._id)), dispatchInMflow: chs.length > 0,
+      importedInvoiceIds: imps.map(i => String(i._id)), dispatchInMflow: chs.length > 0, dispatchedUnder: [],
       dispatchDate: realChs[0]?.dispatchedAt ? istDay(realChs[0].dispatchedAt) : imps[0]?.dispatchDate ?? (chs[0]?.dispatchedAt ? istDay(chs[0].dispatchedAt) : null),
       dispatchDateAssumed: !realChs.length && !!imps.length && imps[0].dispatchDateSource !== 'sheet',
       grnDocs: groupDocs.map(d => ({ id: String(d._id), fileUrl: d.fileUrl ?? null, fileRemoved: !!d.fileRemovedAt, grnNumber: d.grnNumber ?? null,
@@ -503,6 +506,24 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     const canon = [...new Set(r.poNumbers.map(p => orderedByPo.resolve(p)).filter((p): p is string => !!p))]
     r.orderedPos = canon.map(p => ({ poNumber: p, value: orderedByPo.value.get(p) ?? 0 }))
     r.orderedValue = canon.length ? r2(r.orderedPos.reduce((s, x) => s + x.value, 0)) : null
+  }
+  // FirstClub bills one PO over several sheet invoices, while MFlow recorded the PO's GRNs as one dispatch (GRNDISP-*)
+  // carrying a single invoice number — so the PO's other invoices showed "dispatch not in MFlow" for goods MFlow had
+  // already dispatched. Count those as dispatched, naming the invoice number the dispatch sits under. Display only.
+  // The PO is the sheet's (a FirstClub GRN can print another PO, or its own number), matched loosely: the sheet writes
+  // "PO-186692" for MFlow's PO-186692-FRHBLRKKH01.
+  const lumpRows = rows.filter(r => !r.dispatchInMflow && r.importedInvoiceIds.length)
+  if (lumpRows.length) {
+    const lumps = await Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, challanNo: /^GRNDISP-/,
+      clientGstin: { $in: [...new Set(lumpRows.map(r => r.clientGstin))] } }).select('clientGstin poNumbers externalInvoiceNo').lean() as any[]
+    for (const r of lumpRows) {
+      const sheetPos = r.importedInvoiceIds.map(id => imports.get(id)?.poNumber).filter(Boolean) as string[]
+      const rowPos = sheetPos.length ? sheetPos : r.poNumbers
+      const under = lumps.filter(c => c.clientGstin === r.clientGstin && (c.poNumbers ?? []).some((p: string) => rowPos.some(q => samePo(p, q))))
+      if (!under.length) continue
+      r.dispatchInMflow = true
+      r.dispatchedUnder = [...new Set(under.map(c => c.externalInvoiceNo).filter((n: any) => n && !isPlaceholderInvoiceNo(n)) as string[])]
+    }
   }
 
   rows.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || (b.invoiceNo ?? '').localeCompare(a.invoiceNo ?? ''))

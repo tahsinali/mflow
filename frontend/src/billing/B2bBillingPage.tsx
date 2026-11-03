@@ -33,6 +33,8 @@ interface Row {
   // importedInvoiceIds: invoices made outside MFlow (the old sheet). dispatchDate: MFlow's dispatch, else the sheet's
   // dispatch date — or the invoice date when the sheet gave none (dispatchDateAssumed).
   importedInvoiceIds: string[]; dispatchInMflow: boolean; dispatchDate: string | null; dispatchDateAssumed: boolean
+  // dispatchedUnder: the PO's GRN-recorded dispatch carries another of its invoice numbers (FirstClub) — shipped, not on this row.
+  dispatchedUnder?: string[]
   // grnDocs[].value: that GRN's lines on THIS row. importedInvoices: the sheet invoice(s) behind it.
   challanIds: string[]; invoiceIds: string[]; grnDocs: { id: string; fileUrl: string | null; fileRemoved: boolean; grnNumber: string | null; value: number; source: string | null; uploadedAt: string | null }[]
   importedInvoices: { id: string; invoiceNo: string; total: number; source: 'sheet' | 'pdf'; fileUrl: string | null }[]
@@ -536,6 +538,7 @@ export default function B2bBillingPage() {
                   {r.unpricedLines > 0 && <span className="ml-1.5 text-[10px] font-bold text-warn" title="Lines with no rate on the GRN or the PO — counted as ₹0">{r.unpricedLines} unpriced</span>}
                   {r.pin && <button type="button" onClick={() => setOpenPin(p => p === r.rowId ? null : r.rowId)} className="ml-1.5 text-[11px] text-accent hover:underline">match dispatch</button>}
                   {!r.dispatchInMflow && r.importedInvoiceIds.length > 0 && <span className="ml-1.5 text-[10px] text-ink-faint" title="The goods shipped (there is an invoice, and a GRN if received) but MFlow has no dispatch record for it">dispatch not in MFlow</span>}
+                  {!!r.dispatchedUnder?.length && <span className="ml-1.5 text-[10px] text-ink-faint" title="MFlow recorded this PO's dispatch from its GRNs as one dispatch, under another of the PO's invoice numbers">dispatched under {r.dispatchedUnder.join(', ')}</span>}
                   {(r.grnDocs.length > 0 || r.importedInvoices.length > 0) && (
                     <button type="button" onClick={() => setOpenRemove(p => p === r.rowId ? null : r.rowId)}
                       className="ml-1.5 text-[11px] text-ink-faint hover:text-bad hover:underline" title="Remove a duplicate GRN or sheet invoice from this row">Remove…</button>
