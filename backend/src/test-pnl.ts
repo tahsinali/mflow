@@ -421,6 +421,34 @@ describe('computePnlReport', () => {
     expect(line(rep, 'raw_material').cells.G1).toBe((100 + 20) * 40)             // PRICED direct + INT pooled
   })
 
+  // Dispatch-only (productionMode 'outsourced') SKUs arrive packed: costed per UNIT from the latest
+  // white-label receipt by month end — weight-free, never via a bulk material, no packing BOM expected.
+  test('dispatch-only SKU is costed per unit from its latest white-label receipt by month end', async () => {
+    const ClientSkuMapping = (await import('./models/ClientSkuMapping')).default
+    const FinishedGoodsLot = (await import('./models/FinishedGoodsLot')).default
+    const Challan = (await import('./models/Challan')).default
+    for (const sku of ['OIL-1KG', 'NOCOST-1KG'])
+      await ClientSkuMapping.create({ orgId, clientGstin: 'G1', clientSku: sku, productLabel: sku, gstRate: 0.05, status: 'confirmed', productionMode: 'outsourced' })
+    const lot = (unitCost: number | undefined, receivedAt: string) => FinishedGoodsLot.create({ orgId, source: 'white_label', clientSku: 'OIL-1KG', productLabel: 'Oil', producedQty: 50, unitCost, receivedAt: new Date(receivedAt), createdBy: 'u' })
+    await lot(100, '2026-07-20')
+    await lot(120, '2026-08-05')          // latest by month end → used
+    await lot(undefined, '2026-08-20')    // no cost typed → skipped
+    await lot(999, '2026-09-02')          // after month end → must not restate August
+    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+      lines: [
+        { clientSku: 'OIL-1KG', dispatchedUnits: 10, gstRate: 0.05, unitSellPrice: 200 },      // no weight on purpose
+        { clientSku: 'NOCOST-1KG', dispatchedUnits: 5, gstRate: 0.05, unitSellPrice: 200 },    // no receipt at all
+      ] })
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null)
+    expect(line(rep, 'raw_material').cells.G1).toBe(10 * 120)
+    expect(rep.revenue.cells.G1).toBe(10 * 200)                       // NOCOST excluded
+    const flagged = rep.costGapFlags ?? []
+    expect(flagged.find(f => f.sku === 'OIL-1KG')).toBeUndefined()
+    expect(flagged.find(f => f.sku === 'NOCOST-1KG')?.reason).toBe('uncosted')
+    expect((rep.costWarnings ?? []).find((w: any) => w.sku === 'OIL-1KG')).toBeUndefined()   // no zero_packing noise
+  })
+
   // ── Unlogged bank spend → MIS adjustment ───────────────────────────────────
   // The team pays porters/couriers by UPI but doesn't always log an Expense, so the P&L understates
   // cost. The committed statement is ground truth; the shortfall is netted PER CATEGORY (never per

@@ -28,7 +28,7 @@ import { istMonthRange } from './misMonth'
 import { labourByRole } from './payroll'
 import { getOverrides, getUnloggedApplied } from './misOverride'
 import {
-  getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit,
+  getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, outsourcedCostForUnits,
   CostGapFlag, CostWarning, UnmappedExpense,
 } from './mis'
 import { PNL_LINES, PnlTier } from './pnlLines'
@@ -140,12 +140,16 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       const job = jobById.get(String(l.jobId))
       const variety = job?.grainVariety ?? map?.grainVariety
       const cfg = await getConfigByVariety(orgId, variety, cfgCache)
-      const isRepack = map?.productionMode === 'repack' || map?.productionMode === 'outsourced'
+      // Dispatch-only (outsourced) SKUs arrive packed: costed per unit from their white-label receipt.
+      const isOutsourced = map?.productionMode === 'outsourced'
+      const isRepack = map?.productionMode === 'repack'
       const isAssemblyBlend = !isRepack && (cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length))
       const finishedKg = l.dispatchedWeightKg || 0
       // Grain is priced as at the END of the month being reported, never "now" — so a later purchase
       // can't reach back and restate a closed month. See latestGrainCost.
-      const rawResult = isRepack
+      const rawResult = isOutsourced
+        ? await outsourcedCostForUnits(orgId, l.clientSku, units, costCache, end)
+        : isRepack
         ? await repackCostForKg(orgId, cfg, costCache, finishedKg, end)
         : isAssemblyBlend
           ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, end)
@@ -158,8 +162,9 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       //  uncosted      — weight shipped but NO raw cost master found (COGS would silently book ₹0).
       //  zero_raw_cost — a cost master was found but priced ₹0 (a shipped good is never truly ₹0 raw).
       const unpriced = !!gstin && units > 0 && price === 0
-      const uncosted = finishedKg > 0 && !rawResult.found
-      const zeroRaw = finishedKg > 0 && rawResult.found && rawResult.cost === 0
+      const costed = isOutsourced ? units > 0 : finishedKg > 0   // outsourced cost is per unit, weight-free
+      const uncosted = costed && !rawResult.found
+      const zeroRaw = costed && rawResult.found && rawResult.cost === 0
       if (unpriced || uncosted || zeroRaw) {
         const reason: CostGapFlag['reason'] = unpriced ? 'unpriced' : uncosted ? 'uncosted' : 'zero_raw_cost'
         const key = `${gstin || '__untagged__'}::${l.clientSku}`
@@ -180,7 +185,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       }
       // Non-excluding: zero packing cost (missing BOM / unpriced packing materials) — the line still
       // counts (packing is small vs raw), this just flags the gap so someone wires up the SKU's BOM.
-      if (units > 0 && packPerUnit === 0) {
+      if (units > 0 && packPerUnit === 0 && !isOutsourced) {   // arrives packed — no BOM expected
         const key = `${gstin || '__untagged__'}::${l.clientSku}`
         const existing = costWarnByKey.get(key)
         if (existing) existing.units += units

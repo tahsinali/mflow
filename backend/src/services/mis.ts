@@ -9,6 +9,7 @@ import RawMaterial from '../models/RawMaterial'
 import GrainLot from '../models/GrainLot'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
 
 // Data-gap disclosure taxonomy (consumed by services/pnl.ts). A CostGapFlag EXCLUDES a dispatch line
 // from the waterfall (revenue AND cost) because price/raw-cost is missing and booking ₹0 would distort
@@ -135,6 +136,26 @@ export async function rawCostForKg(
   if (!rawMaterialId && !variety) return { cost: 0, found: false }
   const { cost, found } = await latestGrainCost(orgId, { rawMaterialId, varietyKey: variety }, costCache, asOf)
   return { cost: finishedKg * grossUp(cfg?.yieldPct) * cost, found }
+}
+
+// Cost of `units` of a DISPATCH-ONLY (productionMode 'outsourced') SKU — bought already packed &
+// labelled, so its cost is what we paid per unit, not a bulk material per kg. Source: the per-unit cost
+// typed on the latest white-label receipt (FinishedGoodsLot source 'white_label') for this clientSku
+// received by `asOf` (month end — a later receipt can't restate a closed month). `found:false` when no
+// receipt carries a cost → caller flags 'uncosted' (never a silent ₹0). Weight plays no part.
+export async function outsourcedCostForUnits(
+  orgId: string, clientSku: string, units: number,
+  cache: Map<string, { cost: number; found: boolean }>, asOf: Date,
+): Promise<{ cost: number; found: boolean }> {
+  const cacheKey = `wl:${clientSku}@${asOf.getTime()}`
+  let per = cache.get(cacheKey)
+  if (!per) {
+    const lot = await FinishedGoodsLot.findOne({ orgId, source: 'white_label', clientSku, unitCost: { $ne: null }, receivedAt: { $lte: asOf } })
+      .sort({ receivedAt: -1, createdAt: -1 }).select('unitCost').lean() as any
+    per = { cost: Number(lot?.unitCost) || 0, found: !!lot }
+    cache.set(cacheKey, per)
+  }
+  return { cost: units * per.cost, found: per.found }
 }
 
 // raw-material ₹ for `finishedKg` of a REPACK / OUTSOURCED product — a procured intermediate good

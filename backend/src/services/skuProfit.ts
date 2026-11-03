@@ -14,7 +14,7 @@
 
 import PoDraft from '../models/PoDraft'
 import {
-  getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, CostGapFlag, CostWarning,
+  getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, outsourcedCostForUnits, CostGapFlag, CostWarning,
 } from './mis'
 import { shortNameMap } from './clientShortNames'
 
@@ -71,11 +71,15 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
       if (units <= 0) continue
       const price: number | null = l.unitPrice ?? null
       const cfg = await getConfigByVariety(orgId, l.grainVariety, cfgCache)
-      const isRepack = l.productionMode === 'repack' || l.productionMode === 'outsourced'
+      // Dispatch-only (outsourced) SKUs arrive packed: costed per unit from their white-label receipt.
+      const isOutsourced = l.productionMode === 'outsourced'
+      const isRepack = l.productionMode === 'repack'
       const isAssemblyBlend = !isRepack && (cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length))
       const finishedKg = units * ((l.packSizeGrams || 0) / 1000)
-      const rawResult = isRepack
-        // Priced as at the end of the reported window, not "now" — see latestGrainCost.
+      // Priced as at the end of the reported window, not "now" — see latestGrainCost.
+      const rawResult = isOutsourced
+        ? await outsourcedCostForUnits(orgId, l.clientSku, units, costCache, to)
+        : isRepack
         ? await repackCostForKg(orgId, cfg, costCache, finishedKg, to)
         : isAssemblyBlend
           ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, to)
@@ -83,9 +87,10 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
       const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache)
 
       const unpriced = price === null || price === 0
-      const zeroWeight = units > 0 && finishedKg <= 0
-      const uncosted = zeroWeight || (finishedKg > 0 && !rawResult.found)
-      const zeroRaw = finishedKg > 0 && rawResult.found && rawResult.cost === 0
+      const zeroWeight = !isOutsourced && units > 0 && finishedKg <= 0
+      const costed = isOutsourced ? units > 0 : finishedKg > 0   // outsourced cost is per unit, weight-free
+      const uncosted = zeroWeight || (costed && !rawResult.found)
+      const zeroRaw = costed && rawResult.found && rawResult.cost === 0
       const key = `${gstin}::${l.clientSku}`
       if (unpriced || uncosted || zeroRaw) {
         const reason: CostGapFlag['reason'] = unpriced ? 'unpriced' : uncosted ? 'uncosted' : 'zero_raw_cost'
@@ -98,7 +103,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
 
       // Non-excluding: zero packing cost (missing/unpriced BOM) — the line still counts, this just
       // flags the gap so someone wires up the SKU's BOM. Mirrors pnl.ts's identical costWarnByKey rule.
-      if (units > 0 && packPerUnit === 0) {
+      if (units > 0 && packPerUnit === 0 && !isOutsourced) {   // arrives packed — no BOM expected
         const existing = costWarnByKey.get(key)
         if (existing) existing.units += units
         else costWarnByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, units, reason: 'zero_packing' })

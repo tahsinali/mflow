@@ -164,7 +164,7 @@ export default function SkuCatalogPage() {
   // the fill-time deduction resolves against); an outsourced SKU has no bulk material (drawn from FG at dispatch).
   // Any current value not in the active set stays selectable ('(not configured)') so we never silently blank it.
   const varietyLabel = (mode?: string | null) =>
-    mode === 'repack' ? 'Bulk material' : mode === 'outsourced' ? 'Material (n/a for outsourced)' : 'Grain variety'
+    mode === 'repack' ? 'Bulk material' : mode === 'outsourced' ? 'Material (n/a for dispatch only)' : 'Grain variety'
   const varietyOptions = (current?: string | null, mode?: string | null) => {
     const source = mode === 'repack' ? bulkVarieties : mode === 'outsourced' ? [] : productKeys
     const keys = current && !source.includes(current) ? [current, ...source] : source
