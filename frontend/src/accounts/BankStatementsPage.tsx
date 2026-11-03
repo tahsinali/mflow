@@ -153,7 +153,9 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   const [maxAmt, setMaxAmt] = useState('')
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
-  const [amountSort, setAmountSort] = useState<'none' | 'asc' | 'desc'>('none')
+  // One sort at a time — by amount or by date. Clicking a header cycles ▼ (high/newest first) →
+  // ▲ → off; clicking the other header switches to it.
+  const [sort, setSort] = useState<{ by: 'amount' | 'date'; dir: 'asc' | 'desc' } | null>(null)
 
   const catsFor = (dir: 'in' | 'out') => (dir === 'in' ? incomeCats : expenseCats)
   const catLabelOf = (l: GridLine) => l.categoryKey ? (catsFor(l.direction).find(c => c.key === l.categoryKey)?.label ?? '') : ''
@@ -179,10 +181,23 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   if (maxV !== null) displayLines = displayLines.filter(l => l.amount <= maxV)
   if (fromDate) displayLines = displayLines.filter(l => dateOf(l) !== '' && dateOf(l) >= fromDate)
   if (toDate) displayLines = displayLines.filter(l => dateOf(l) !== '' && dateOf(l) <= toDate)
-  if (amountSort !== 'none') displayLines = [...displayLines].sort((a, b) => amountSort === 'asc' ? a.amount - b.amount : b.amount - a.amount)
-  const filtersActive = untaggedOnly || !!cpq || !!catq || minAmt.trim() !== '' || maxAmt.trim() !== '' || !!fromDate || !!toDate || amountSort !== 'none'
-  const clearFilters = () => { setUntaggedOnly(false); setCpSearch(''); setCatSearch(''); setMinAmt(''); setMaxAmt(''); setFromDate(''); setToDate(''); setAmountSort('none'); setPage(0) }
-  const cycleAmountSort = () => { setAmountSort(s => (s === 'none' ? 'desc' : s === 'desc' ? 'asc' : 'none')); setPage(0) }
+  if (sort) {
+    const sign = sort.dir === 'asc' ? 1 : -1
+    // Date sort uses the full timestamp (same-day rows order by time); undated rows always go last.
+    const t = (l: GridLine) => (l.date ? new Date(l.date).getTime() : null)
+    displayLines = [...displayLines].sort((a, b) => {
+      if (sort.by === 'amount') return sign * (a.amount - b.amount)
+      const ta = t(a), tb = t(b)
+      if (ta === null || tb === null) return ta === null ? (tb === null ? 0 : 1) : -1
+      return sign * (ta - tb)
+    })
+  }
+  const filtersActive = untaggedOnly || !!cpq || !!catq || minAmt.trim() !== '' || maxAmt.trim() !== '' || !!fromDate || !!toDate || !!sort
+  const clearFilters = () => { setUntaggedOnly(false); setCpSearch(''); setCatSearch(''); setMinAmt(''); setMaxAmt(''); setFromDate(''); setToDate(''); setSort(null); setPage(0) }
+  const cycleSort = (by: 'amount' | 'date') => {
+    setSort(s => (s?.by !== by ? { by, dir: 'desc' } : s.dir === 'desc' ? { by, dir: 'asc' } : null)); setPage(0)
+  }
+  const sortMark = (by: 'amount' | 'date') => (sort?.by === by ? (sort.dir === 'desc' ? ' ▼' : ' ▲') : '')
   const shownIn = displayLines.reduce((s, l) => s + (l.direction === 'in' ? l.amount : 0), 0)
   const shownOut = displayLines.reduce((s, l) => s + (l.direction === 'out' ? l.amount : 0), 0)
 
@@ -273,12 +288,14 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
           <thead className="bg-surface-alt">
             <tr>
               <th className="px-2 py-2 w-8"><input type="checkbox" aria-label="Select all on page" checked={pageAllSelected} onChange={togglePage} /></th>
-              <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Date</th>
+              <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">
+                <button type="button" onClick={() => cycleSort('date')} className="inline-flex items-center gap-1 hover:text-ink" title="Sort by date">
+                  Date{sortMark('date')}</button></th>
               <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Description</th>
               <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Counterparty</th>
               <th className="text-right text-xs font-medium text-ink-soft px-2 py-2">
-                <button type="button" onClick={cycleAmountSort} className="inline-flex items-center gap-1 hover:text-ink" title="Sort by amount">
-                  Amount{amountSort === 'desc' ? ' ▼' : amountSort === 'asc' ? ' ▲' : ''}</button></th>
+                <button type="button" onClick={() => cycleSort('amount')} className="inline-flex items-center gap-1 hover:text-ink" title="Sort by amount">
+                  Amount{sortMark('amount')}</button></th>
               <th className="text-left text-xs font-medium text-ink-soft px-2 py-2">Category</th>
               <th className="px-2 py-2"></th>
             </tr>
