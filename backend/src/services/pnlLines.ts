@@ -26,6 +26,7 @@ export type PnlSource =
   | { kind: 'payroll'; bucket: PayrollBucket }
   | { kind: 'expense' }
   | { kind: 'manual' }
+  | { kind: 'byproduct' }   // money in from by-product (choker) sales, from tagged bank statement lines
 
 export interface PnlLineDef {
   key: string
@@ -50,7 +51,7 @@ const L = (
 
 export const PNL_LINES: PnlLineDef[] = [
   // ── CM1 · variable production contribution ──
-  L('by_product_sales',  'By-product Sales',          'cm1', { kind: 'manual' }, { credit: true }),
+  L('by_product_sales',  'By-product Sales',          'cm1', { kind: 'byproduct' }, { credit: true }),
   L('raw_material',      'Raw Materials',             'cm1', { kind: 'computed', part: 'raw' }),
   L('raw_wastage',       'Raw Material Wastage',      'cm1', { kind: 'manual' }),
   L('packing',           'Packaging for FG',          'cm1', { kind: 'computed', part: 'packing' }),

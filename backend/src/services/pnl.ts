@@ -23,7 +23,8 @@ import Expense from '../models/Expense'
 import ReimbursementClaim from '../models/ReimbursementClaim'
 import Organization from '../models/Organization'
 import BankStatement from '../models/BankStatement'
-import AccountEntry from '../models/AccountEntry'
+import GrnReceipt from '../models/GrnReceipt'
+import GrnDocument from '../models/GrnDocument'
 import { istMonthRange } from './misMonth'
 import { labourByRole } from './payroll'
 import { getOverrides, getUnloggedApplied } from './misOverride'
@@ -74,6 +75,8 @@ export interface PnlReport {
   unmappedExpenses?: UnmappedExpense[]
   // Bank spend the team never logged as an Expense, folded into the cost lines. Always present.
   unlogged: UnloggedBlock
+  // Dispatches this month held out of revenue AND cost because their PO has no GRN yet (GRN-basis revenue).
+  awaitingGrn: { lines: number; value: number }
 }
 
 const prevMonth = (month: string): string => {
@@ -95,21 +98,70 @@ interface PnlBase {
   costWarnings: CostWarning[]
   unmappedExpenses: UnmappedExpense[]
   unlogged: UnloggedBlock
+  awaitingGrn: { lines: number; value: number }
 }
+
+// By-product sales come from the bank: money in, tagged with one of these income categories (choker = the
+// mill's bran, our by-product). Cash basis — the month the money landed (Tahsin 2026-11-03).
+const BYPRODUCT_INCOME_KEYS = ['choker_sale']
 
 async function computeBase(orgId: string, month: string, now: Date = new Date()): Promise<PnlBase> {
   const { start, end } = istMonthRange(month)
 
   const challans = await Challan.find({ orgId, status: { $in: DISPATCHED }, dispatchedAt: { $gte: start, $lt: end } })
-    .select('clientGstin clientName lines').lean() as any[]
+    .select('clientGstin clientName poNumbers lines').lean() as any[]
   const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' })
     .select('clientGstin clientSku nlc grainVariety productionMode').lean() as any[]
   const nlcBySku = new Map(skuMaps.map(s => [`${s.clientGstin}::${s.clientSku}`, s]))
   const jobIds = new Set<string>()
   challans.forEach(c => c.lines?.forEach((l: any) => l.jobId && jobIds.add(String(l.jobId))))
   const jobs = await ProductionJob.find({ orgId, _id: { $in: [...jobIds].map(id => new mongoose.Types.ObjectId(id)) } })
-    .select('grainVariety').lean() as any[]
+    .select('grainVariety poNumber').lean() as any[]
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
+
+  // ── GRN basis (Tahsin 2026-11-03) ─────────────────────────────────────────────────────────────
+  // Revenue is booked only once the client's GRN confirms it: accepted units × the price we invoiced, in
+  // the month the goods were dispatched/invoiced. A dispatch whose PO has no GRN yet is held out of the
+  // month entirely — revenue AND its cost, so margin stays matched — and listed as awaiting GRN; it lands
+  // when the GRN arrives. Closing a PO by hand therefore books nothing. Cost stays on the full dispatched
+  // units of a GRN-backed line: units the client rejected were still made and shipped.
+  // Acceptance per (client, PO, SKU) = received ÷ dispatched from the PO's GRN reconciliation, capped at 1.
+  // A GRN on file with no reconciliation yet (e.g. filed on B2B Billing only) counts as accepted in full.
+  const poKeys = new Set<string>()
+  for (const c of challans) for (const p of c.poNumbers ?? []) poKeys.add(String(p))
+  const grnByPo = new Map<string, Map<string, number> | null>()   // `${gstin}::${po}` → sku → factor (null = no reconciliation)
+  if (poKeys.size) {
+    const recs = await GrnReceipt.find({ orgId, poNumber: { $in: [...poKeys] }, 'grns.0': { $exists: true } })
+      .select('poNumber clientGstin reconciliation.lines').lean() as any[]
+    for (const g of recs) {
+      const lines = g.reconciliation?.lines as any[] | undefined
+      if (!lines?.length) { grnByPo.set(`${g.clientGstin}::${g.poNumber}`, null); continue }
+      const bySku = new Map<string, number>()
+      for (const rl of lines) {
+        const d = Number(rl.dispatchedUnits) || 0, r = Number(rl.receivedUnits) || 0
+        bySku.set(String(rl.clientSku), d > 0 ? Math.min(1, Math.max(0, r / d)) : 1)
+      }
+      grnByPo.set(`${g.clientGstin}::${g.poNumber}`, bySku)
+    }
+    const docs = await GrnDocument.find({ orgId, poNumber: { $in: [...poKeys] }, removedAt: null }).select('poNumber clientGstin').lean() as any[]
+    for (const d of docs) { const k = `${d.clientGstin}::${d.poNumber}`; if (!grnByPo.has(k)) grnByPo.set(k, null) }
+  }
+  // The share of a challan line the client's GRN accepted; null = no GRN on file for its PO yet.
+  const acceptedShare = (c: any, l: any): number | null => {
+    const pos: string[] = (c.poNumbers ?? []).map(String)
+    const jobPo = jobById.get(String(l.jobId))?.poNumber
+    const linePos = pos.length === 1 ? pos : jobPo && pos.includes(String(jobPo)) ? [String(jobPo)] : pos
+    let share: number | null = null
+    for (const po of linePos) {
+      const k = `${c.clientGstin}::${po}`
+      if (!grnByPo.has(k)) continue
+      const bySku = grnByPo.get(k)
+      const f = bySku ? (bySku.get(String(l.clientSku)) ?? 1) : 1
+      share = share === null ? f : Math.max(share, f)
+    }
+    return share
+  }
+  const awaitingGrn = { lines: 0, value: 0 }
 
   const cfgCache = new Map<string, any>(), costCache = new Map<string, { cost: number; found: boolean }>()
   const bomCache = new Map<string, number>(), rmCache = new Map<string, any>()
@@ -137,6 +189,12 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       // gap to disclose (below), never a number to substitute.
       const price = Number(l.unitSellPrice) || 0
       const units = l.dispatchedUnits || 0
+      // GRN basis: a client line with no GRN on its PO is held out of this month (revenue and cost).
+      const accepted = gstin ? acceptedShare(c, l) : 1
+      if (accepted === null) {
+        if (units > 0) { awaitingGrn.lines += 1; awaitingGrn.value = Math.round((awaitingGrn.value + units * price) * 100) / 100 }
+        continue
+      }
       const job = jobById.get(String(l.jobId))
       const variety = job?.grainVariety ?? map?.grainVariety
       const cfg = await getConfigByVariety(orgId, variety, cfgCache)
@@ -175,7 +233,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       }
 
       if (gstin) {
-        revByChannel.set(gstin, (revByChannel.get(gstin) ?? 0) + units * price)
+        revByChannel.set(gstin, (revByChannel.get(gstin) ?? 0) + units * price * accepted)
         directRaw.set(gstin, (directRaw.get(gstin) ?? 0) + rawResult.cost)
         directPacking.set(gstin, (directPacking.get(gstin) ?? 0) + packPerUnit * units)
       } else {
@@ -194,33 +252,11 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
     }
   }
 
-  // ── GRN adjustment ────────────────────────────────────────────────────────────────────────────
-  // Revenue is recognised on DISPATCH — that is when the invoice is raised and when we know what we
-  // billed — and then adjusted when the client's GRN says they accepted less. Adjusting at dispatch
-  // time instead would leave the current month unreadable, because GRNs lag the lorry by days or
-  // weeks; restating the original month would silently move a figure someone has already read.
-  //
-  // The adjustment is not recomputed here: reconcileReceivableCreditForPo already books it as a
-  // negative `receivable` (kind 'grn_credit') when the PO closes, net of any credit note we issued for
-  // the same shortfall — so it cannot double-count with those, and P&L and AR tell the same story
-  // because they are the same row. Credit notes themselves land the same way (kind 'credit_note').
-  //
-  // Booked into the month the adjustment was raised, not the month of the original dispatch: a closed
-  // month stays closed.
-  const adjustments = await AccountEntry.find({
-    orgId, type: 'receivable', status: { $ne: 'cancelled' },
-    'source.kind': { $in: ['grn_credit', 'credit_note'] },
-    createdAt: { $gte: start, $lt: end },
-  }).select('party.gstin party.name amount').lean() as any[]
-  for (const a of adjustments) {
-    const gstin = a.party?.gstin ?? ''
-    if (!gstin) continue                       // untagged: nothing to attribute it to
-    const amt = Number(a.amount) || 0
-    if (!amt) continue
-    // These amounts are already signed (negative reduces revenue), so they simply add.
-    revByChannel.set(gstin, (revByChannel.get(gstin) ?? 0) + amt)
-    if (!channelNames.has(gstin)) channelNames.set(gstin, a.party?.name || gstin)
-  }
+  // ── GRN adjustment: none any more ─────────────────────────────────────────────────────────────
+  // Revenue above is already what the GRN accepted, so the AR rows that used to adjust it here (kind
+  // 'grn_credit' — the dispatched-vs-received gap — and 'credit_note', issued against the client's debit
+  // note for that same shortfall) would count the shortfall a second time. They stay in Receivables;
+  // they no longer touch the MIS.
 
   const channels: PnlChannel[] = [...channelNames.entries()].map(([key, name]) => ({ key, name }))
   const totalRevenue = [...revByChannel.values()].reduce((s, v) => s + v, 0)
@@ -343,12 +379,19 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   const shareOf = (ch: string): number =>
     totalRevenue > 0 ? (revByChannel.get(ch) ?? 0) / totalRevenue : (channels.length ? 1 / channels.length : 0)
 
+  // By-product (choker) sales: bank money-in tagged as a by-product sale, in this month's committed statements.
+  const byStmts = await BankStatement.find({ orgId, month, status: 'committed' }).select('lines.direction lines.categoryKey lines.amount').lean() as any[]
+  let byproductPool = 0
+  for (const st of byStmts) for (const l of st.lines ?? [])
+    if (l.direction === 'in' && BYPRODUCT_INCOME_KEYS.includes(String(l.categoryKey))) byproductPool += Number(l.amount) || 0
+
   // Per-line allocated company-wide pool.
   const allocatedPool = (key: string): number => {
     const def = PNL_LINES.find(l => l.key === key)!
     if (def.source.kind === 'computed') return def.source.part === 'raw' ? poolRaw : poolPacking
     if (def.source.kind === 'payroll') return labour[def.source.bucket]
     if (def.source.kind === 'manual') return 0
+    if (def.source.kind === 'byproduct') return byproductPool
     // expense-fed (management_salary is handled specially in the base loop, never here)
     return expensePool.get(key) ?? 0
   }
@@ -372,12 +415,15 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
 
   const wageProRata = labour.source === 'estimate' && labour.proRata.fraction < 1
     ? { day: labour.proRata.day, days: labour.proRata.days } : null
-  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source, wageProRata, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged }
+  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source, wageProRata, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged, awaitingGrn }
 }
+
+// Lines that used to be typed in by hand and are now computed: a figure saved for them before is ignored.
+const COMPUTED_NOW = new Set(['by_product_sales'])
 
 // Combined-level % of revenue for every line + subtotal of a base (used for bps comparison).
 function combinedPercents(pb: PnlBase, overrides: Record<string, Record<string, number>>): Map<string, number> {
-  const cellVal = (line: string, ch: string): number => overrides[line]?.[ch] ?? pb.base.get(line)?.get(ch) ?? 0
+  const cellVal = (line: string, ch: string): number => (COMPUTED_NOW.has(line) ? undefined : overrides[line]?.[ch]) ?? pb.base.get(line)?.get(ch) ?? 0
   const combinedOf = (line: string) => pb.channels.reduce((s, c) => s + cellVal(line, c.key), 0)
   // Net cost of a tier: credit lines (By-product Sales) count negative — they reduce cost / add margin.
   const tierCost = (tier: PnlTier) => PNL_LINES.filter(l => l.tier === tier)
@@ -405,7 +451,7 @@ export async function computePnlReport(orgId: string, month: string, compareMont
     comparePct = combinedPercents(cbase, coverrides)
   }
 
-  const cellVal = (line: string, ch: string): number => overrides[line]?.[ch] ?? pb.base.get(line)?.get(ch) ?? 0
+  const cellVal = (line: string, ch: string): number => (COMPUTED_NOW.has(line) ? undefined : overrides[line]?.[ch]) ?? pb.base.get(line)?.get(ch) ?? 0
   const rev = pb.totalRevenue
   const bps = (pct: number, key: string) => comparePct ? r0((pct - (comparePct.get(key) ?? 0)) * 100) : 0
 
@@ -453,5 +499,6 @@ export async function computePnlReport(orgId: string, month: string, compareMont
     ...(pb.costWarnings.length ? { costWarnings: pb.costWarnings } : {}),
     ...(pb.unmappedExpenses.length ? { unmappedExpenses: pb.unmappedExpenses } : {}),
     unlogged: pb.unlogged,
+    awaitingGrn: pb.awaitingGrn,
   }
 }

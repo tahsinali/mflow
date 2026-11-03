@@ -45,6 +45,8 @@ export interface PnlReport {
   unmappedExpenses?: UnmappedExpense[]
   // Optional so the page still renders against an older API that does not send it yet.
   unlogged?: UnloggedBlock
+  // GRN-basis revenue: this month's dispatches held out (revenue AND cost) because their PO has no GRN yet.
+  awaitingGrn?: { lines: number; value: number }
 }
 export type PnlOverrides = Record<string, Record<string, number>>   // lineKey -> channelKey -> ₹
 

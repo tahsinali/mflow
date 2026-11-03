@@ -37,8 +37,8 @@ test('PNL_LINES has the expected 22 line keys in tier order', () => {
   expect(PNL_SUBTOTALS.map(s => s.key)).toEqual(['cm1', 'cm2', 'ebitda'])
 })
 
-test('manual lines are exactly the four no-source lines; by-product is the only credit', () => {
-  expect(PNL_LINES.filter(l => l.manual).map(l => l.key)).toEqual(['by_product_sales', 'raw_wastage', 'perf_marketing', 'free_samples'])
+test('manual lines are exactly the three no-source lines; by-product is the only credit', () => {
+  expect(PNL_LINES.filter(l => l.manual).map(l => l.key)).toEqual(['raw_wastage', 'perf_marketing', 'free_samples'])
   expect(PNL_LINES.filter(l => l.credit).map(l => l.key)).toEqual(['by_product_sales'])
 })
 
@@ -177,7 +177,13 @@ describe('MisOverride', () => {
 // ── Task 5: computePnlReport assembler ────────────────────────────────────────
 describe('computePnlReport', () => {
   let orgId: string
-  beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
+  // Revenue is GRN-basis: give the fixtures' PO a GRN on file (no reconciliation → accepted in full) for
+  // both channels, so the existing figures still hold. GRN-specific behaviour has its own tests below.
+  beforeEach(async () => {
+    await connectDB(); orgId = await makeOrg()
+    const GrnReceipt = (await import('./models/GrnReceipt')).default
+    for (const g of ['G1', 'G2']) await GrnReceipt.create({ orgId, poNumber: 'PO-T', clientGstin: g, grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: `h-${g}` }] })
+  })
 
   async function seedTwoChannel() {
     const RawMaterial = (await import('./models/RawMaterial')).default
@@ -200,9 +206,9 @@ describe('computePnlReport', () => {
     // two revenue channels buying the same SKU, G1 twice the volume of G2
     for (const g of ['G1', 'G2']) await ClientSkuMapping.create({ orgId, clientGstin: g, clientSku: sku, productLabel: sku, nlc: 60, gstRate: 0.05, status: 'confirmed', grainVariety: variety })
     const job = await ProductionJob.create({ orgId, grainVariety: variety, clientGstin: 'G1', clientName: 'Zomato', clientSku: sku, product: 'Ragi', productCategory: 'flour', qty: 300, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
-    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', poNumbers: ['PO-T'], createdBy: 'u',
       lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 200, dispatchedWeightKg: 200, gstRate: 0.05, unitSellPrice: 60 }] })
-    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-11'), clientGstin: 'G2', clientName: 'Firstclub', createdBy: 'u',
+    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-11'), clientGstin: 'G2', clientName: 'Firstclub', poNumbers: ['PO-T'], createdBy: 'u',
       lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 100, dispatchedWeightKg: 100, gstRate: 0.05, unitSellPrice: 60 }] })
     // labour: miller (contract) + ops_manager (management). joinedOn is required for either to
     // survive the Phase 6 employment gate (services/wages.ts employmentBoundedWagePool) — without
@@ -278,7 +284,14 @@ describe('computePnlReport', () => {
     const cm1Before = line(before, 'cm1').combined
     const ebitdaBefore = line(before, 'ebitda').combined
 
-    await setOverrides(orgId, '2026-08', { by_product_sales: { G1: 2000, G2: 1000 } }, 'pm')
+    // Choker sales come from the bank: money in tagged choker_sale. A saved manual figure is ignored now.
+    await setOverrides(orgId, '2026-08', { by_product_sales: { G1: 99999 } }, 'pm')
+    const BankStatement = (await import('./models/BankStatement')).default
+    await BankStatement.create({ orgId, month: '2026-08', accountLabel: 'HDFC', status: 'committed', uploadedBy: 'u', lines: [
+      { date: new Date('2026-08-05'), direction: 'in', amount: 2000, categoryKey: 'choker_sale', categoryLabel: 'Choker Sale', counterparty: 'Feed co' },
+      { date: new Date('2026-08-20'), direction: 'in', amount: 1000, categoryKey: 'choker_sale', categoryLabel: 'Choker Sale', counterparty: 'Feed co' },
+      { date: new Date('2026-08-21'), direction: 'in', amount: 500, categoryKey: 'other_income', categoryLabel: 'Other', counterparty: 'X' },
+    ] })
     const after = await computePnlReport(orgId, '2026-08', null)
     expect(line(after, 'by_product_sales').combined).toBe(3000)
     // a credit ADDS to the running subtotal → CM1 and EBITDA both rise by 3000
@@ -330,7 +343,7 @@ describe('computePnlReport', () => {
     await ProductConfig.create({ orgId, productKey: variety, rawMaterialId: rm._id, yieldPct: 1, productType: 'milled', updatedBy: 'u' })
     await ClientSkuMapping.create({ orgId, clientGstin: 'G1', clientSku: sku, productLabel: sku, nlc: 60, gstRate: 0.05, status: 'confirmed', grainVariety: variety })
     // job-less line via raw collection (jobId is `required` on the schema — see grnDispatchRecognition)
-    await Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+    await Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', poNumbers: ['PO-T'], createdBy: 'u',
       lines: [{ jobId: null, clientSku: sku, dispatchedUnits: 100, dispatchedWeightKg: 300, unitSellPrice: 60, gstRate: 0.05 }] } as any)
 
     const { computePnlReport } = await import('./services/pnl')
@@ -357,7 +370,7 @@ describe('computePnlReport', () => {
     await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 400, receivedAt: new Date('2026-09-05'), qtyReceived: 5000, lotId: 'SEP', receivedBy: 'u' })
     await ProductConfig.create({ orgId, productKey: variety, rawMaterialId: rm._id, yieldPct: 1, productType: 'milled', updatedBy: 'u' })
     await ClientSkuMapping.create({ orgId, clientGstin: 'G1', clientSku: sku, productLabel: sku, nlc: 60, gstRate: 0.05, status: 'confirmed', grainVariety: variety })
-    await Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+    await Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', poNumbers: ['PO-T'], createdBy: 'u',
       lines: [{ jobId: null, clientSku: sku, dispatchedUnits: 100, dispatchedWeightKg: 100, unitSellPrice: 60, gstRate: 0.05 }] } as any)
 
     const { computePnlReport } = await import('./services/pnl')
@@ -379,7 +392,7 @@ describe('computePnlReport', () => {
     await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'GL', receivedBy: 'u' })
     await ProductConfig.create({ orgId, productKey: variety, rawMaterialId: rm._id, yieldPct: 0.8, productType: 'milled', updatedBy: 'u' })
     await ClientSkuMapping.create({ orgId, clientGstin: 'G1', clientSku: sku, productLabel: sku, nlc: 60, gstRate: 0.05, status: 'confirmed', grainVariety: variety })
-    await Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+    await Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', poNumbers: ['PO-T'], createdBy: 'u',
       lines: [{ jobId: null, clientSku: sku, dispatchedUnits: 100, dispatchedWeightKg: 100, unitSellPrice: 60, gstRate: 0.05 }] } as any)
 
     const { computePnlReport } = await import('./services/pnl')
@@ -401,7 +414,7 @@ describe('computePnlReport', () => {
     const job = await ProductionJob.create({ orgId, grainVariety: variety, clientSku: 'INT-1KG', product: 'Ragi', productCategory: 'flour', qty: 100, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
     // (a) tagged line with NO confirmed mapping and no unitSellPrice → price 0 → unpriced, excluded
     await ClientSkuMapping.create({ orgId, clientGstin: 'G1', clientSku: 'PRICED-1KG', productLabel: 'p', nlc: 60, gstRate: 0.05, status: 'confirmed', grainVariety: variety })
-    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', poNumbers: ['PO-T'], createdBy: 'u',
       lines: [
         { clientSku: 'PRICED-1KG', jobId: job._id, dispatchedUnits: 100, dispatchedWeightKg: 100, unitSellPrice: 60, gstRate: 0.05 },
         { clientSku: 'NOPRICE-1KG', jobId: job._id, dispatchedUnits: 50, dispatchedWeightKg: 50, gstRate: 0.05 },   // no price, no mapping
@@ -421,6 +434,25 @@ describe('computePnlReport', () => {
     expect(line(rep, 'raw_material').cells.G1).toBe((100 + 20) * 40)             // PRICED direct + INT pooled
   })
 
+  // ── GRN basis ───────────────────────────────────────────────────────────────────────────────
+  test('GRN basis: no GRN → held out (revenue and cost); partial GRN → accepted share of revenue, full cost', async () => {
+    const { sku } = await seedTwoChannel()                       // G1 200u, G2 100u @ ₹60, raw ₹40/kg ÷0.9
+    const GrnReceipt = (await import('./models/GrnReceipt')).default
+    const AccountEntry = (await import('./models/AccountEntry')).default
+    await GrnReceipt.deleteOne({ orgId, poNumber: 'PO-T', clientGstin: 'G2' })          // G2: no GRN yet
+    await GrnReceipt.updateOne({ orgId, poNumber: 'PO-T', clientGstin: 'G1' }, { $set: { reconciliation: {   // G1: 150 of 200 accepted
+      lines: [{ clientSku: sku, dispatchedUnits: 200, receivedUnits: 150, qtyStatus: 'short' }] } } })
+    // the old AR shortfall row must no longer move MIS revenue (would double-count the 50 short)
+    await AccountEntry.create({ orgId, type: 'receivable', status: 'open', party: { gstin: 'G1', name: 'Zomato' },
+      source: { kind: 'grn_credit', id: new (await import('mongoose')).default.Types.ObjectId(), ref: 'PO-T' }, amount: -3000, termsDays: 0, issuedAt: new Date('2026-08-20') })
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null, new Date('2026-09-05T00:00:00Z'))
+    expect(rep.revenue.cells.G1).toBe(150 * 60)
+    expect(rep.revenue.cells.G2 ?? 0).toBe(0)
+    expect(line(rep, 'raw_material').combined).toBe(Math.round(200 / 0.9 * 40))   // G1's full 200 units; G2's held out
+    expect(rep.awaitingGrn).toEqual({ lines: 1, value: 100 * 60 })
+  })
+
   // Dispatch-only (productionMode 'outsourced') SKUs arrive packed: costed per UNIT from the latest
   // white-label receipt by month end — weight-free, never via a bulk material, no packing BOM expected.
   test('dispatch-only SKU is costed per unit from its latest white-label receipt by month end', async () => {
@@ -434,7 +466,7 @@ describe('computePnlReport', () => {
     await lot(120, '2026-08-05')          // latest by month end → used
     await lot(undefined, '2026-08-20')    // no cost typed → skipped
     await lot(999, '2026-09-02')          // after month end → must not restate August
-    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', poNumbers: ['PO-T'], createdBy: 'u',
       lines: [
         { clientSku: 'OIL-1KG', dispatchedUnits: 10, gstRate: 0.05, unitSellPrice: 200 },      // no weight on purpose
         { clientSku: 'NOCOST-1KG', dispatchedUnits: 5, gstRate: 0.05, unitSellPrice: 200 },    // no receipt at all

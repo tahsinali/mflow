@@ -439,6 +439,12 @@ export default function ProfitLossPage() {
         </div>
       )}
 
+      <p className="mb-3 text-xs text-ink-soft">
+        Revenue is booked from GRNs: the units the client accepted × the price we invoiced, in the month the goods were dispatched.
+        A dispatch with no GRN yet counts nowhere (neither revenue nor its cost) until the GRN arrives. By-product Sales are the month's bank receipts tagged Choker Sale.
+        {report?.awaitingGrn && report.awaitingGrn.lines > 0 && <> <b className="text-warn">{rupees(report.awaitingGrn.value)} of this month's dispatches ({report.awaitingGrn.lines} line{report.awaitingGrn.lines === 1 ? '' : 's'}) is waiting for a GRN.</b></>}
+      </p>
+
       {missingGrn && missingGrn.length > 0 && (() => {
         const shipped = missingGrn.filter(p => p.dispatches > 0)
         const atRisk = shipped.reduce((s, p) => s + p.dispatchedValue, 0)
@@ -448,7 +454,7 @@ export default function ProfitLossPage() {
             <p className="font-semibold">
               ⚠ {missingGrn.length} PO{missingGrn.length === 1 ? '' : 's'} due to dispatch in {monthLabel(month)} have no GRN yet
               {shipped.length > 0
-                ? <> — {shipped.length} already dispatched ({rupees(atRisk)} booked as revenue with nothing confirming what the client accepted)</>
+                ? <> — {shipped.length} already dispatched ({rupees(atRisk)} not in revenue until the GRN arrives)</>
                 : <> — none of them dispatched</>}.
             </p>
             <div className="overflow-x-auto mt-2">
