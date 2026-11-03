@@ -5,6 +5,7 @@ import { fmtHours, personName, taskLabel, taskTip } from './view'
 import { btn, btnPrimary, popover, withPack } from './ui'
 import { usePersisted } from './persist'
 import { CARD_TONE, STEP_STRIPE, TASK_STRIPE, cellTone, type Tone } from './cellTone'
+import { sumOf, sumTyping } from './sum'
 import AddForPerson, { type TaskAdd, type WorkAdd } from './AddForPerson'
 import WallChart from './WallChart'
 
@@ -250,16 +251,16 @@ export default function WeekBoard({ data, onDone, onTaskDone, onTaskCount, onAdd
               <input inputMode="numeric" aria-label={`Partly done: ${l.label}`} title="Partly done: type how many were done, then Enter" placeholder="part"
                 className="h-6 w-14 rounded-md border border-line bg-surface-solid px-1 text-right font-mono text-[11px] text-ink"
                 value={typed[l.key] ?? (l.count != null && l.count > 0 && l.count < l.units ? String(l.count) : '')}
-                onChange={e => setTyped(t => ({ ...t, [l.key]: e.target.value }))}
-                onBlur={e => { const v = e.target.value.replace(/,/g, '').trim(); if (v !== '' && Number(v) !== l.count) void run(l.key, async () => { await onTaskCount(l.id, Math.max(0, Math.round(Number(v) || 0))); setTyped(t => { const n = { ...t }; delete n[l.key]; return n }) }) }}
+                onChange={e => setTyped(t => ({ ...t, [l.key]: sumTyping(e.target.value) }))}
+                onBlur={e => { const v = sumOf(e.target.value); if (v != null && v !== l.count) void run(l.key, async () => { await onTaskCount(l.id, Math.max(0, Math.round(v))); setTyped(t => { const n = { ...t }; delete n[l.key]; return n }) }) }}
                 onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
             )}
             {l.kind === 'work' && (
               <input inputMode="numeric" aria-label={`Partly done: ${l.label}`} title="Partly done: type how many packs were done, then Enter" placeholder="part"
                 className="h-6 w-14 rounded-md border border-line bg-surface-solid px-1 text-right font-mono text-[11px] text-ink"
                 value={typed[l.key] ?? (l.done != null && l.done > 0 && (l.done < l.planned || l.planned === 0) ? String(l.done) : '')}
-                onChange={e => setTyped(t => ({ ...t, [l.key]: e.target.value }))}
-                onBlur={e => { const v = e.target.value.replace(/,/g, '').trim(); if (v !== '' && Number(v) !== l.done) void setWork(l, Math.max(0, Math.round(Number(v) || 0))) }}
+                onChange={e => setTyped(t => ({ ...t, [l.key]: sumTyping(e.target.value) }))}
+                onBlur={e => { const v = sumOf(e.target.value); if (v != null && v !== l.done) void setWork(l, Math.max(0, Math.round(v))) }}
                 onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
             )}
             <button type="button" className={`${ctl} ${(l.kind === 'work' ? l.done === 0 : l.count === 0) ? 'border-bad bg-bad text-white' : 'bg-surface-solid text-ink-soft hover:border-bad'}`}

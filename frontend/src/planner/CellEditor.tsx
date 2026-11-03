@@ -4,6 +4,7 @@ import { fmtDay, fmtDayMonth, moveDays } from './dates'
 import { cellOf, personName, poTarget, poTargetNote } from './view'
 import { btn, btnPrimary, eyebrow, numField, popover } from './ui'
 import PersonPicker from './PersonPicker'
+import { sumOf, sumTyping } from './sum'
 
 interface Props {
   row: PlannerRow; step: Step; date: string; today: string; people: Person[]; guests: string[]; anchor: DOMRect
@@ -13,7 +14,9 @@ interface Props {
   onClose: () => void
 }
 
-const digits = (s: string) => s.replace(/\D/g, '')
+// Digits and "+": a box adds up as you type ("24+24=" → 48); a sum left without "=" is added up on save (sum.ts).
+const digits = (s: string) => sumTyping(s)
+const num = (s: string) => sumOf(s) ?? 0
 
 export default function CellEditor({ row, step, date, today, people, guests, anchor, seed, onSave, onMove, onClose }: Props) {
   const c = cellOf(row, step, date)
@@ -28,7 +31,7 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
   const names = new Map(people.map(p => [p.userId, p.name]))
   const splitIt = () => {
     // Even shares of the plan (the first takes the remainder); a count already entered stays with the first person.
-    const n = Math.max(1, who.length), total = Number(planned) || 0, each = Math.floor(total / n)
+    const n = Math.max(1, who.length), total = num(planned), each = Math.floor(total / n)
     setSplit(who.map((p, i) => ({ person: p, planned: String(i === 0 ? total - each * (n - 1) : each), done: i === 0 ? done : '' })))
   }
   const ref = useRef<HTMLFormElement>(null)
@@ -60,12 +63,12 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
   const submit = (e?: FormEvent) => {
     e?.preventDefault()
     if (split) {
-      const shares = split.map(x => ({ person: x.person, plannedUnits: Number(x.planned) || 0, doneUnits: x.done === '' ? null : Number(x.done) }))
+      const shares = split.map(x => ({ person: x.person, plannedUnits: num(x.planned), doneUnits: sumOf(x.done) }))
       const counted = shares.filter(x => x.doneUnits != null)
       onSave({ plannedUnits: shares.reduce((a, x) => a + x.plannedUnits, 0), doneUnits: counted.length ? counted.reduce((a, x) => a + (x.doneUnits ?? 0), 0) : null, assignees: shares.map(x => x.person), shares })
       return
     }
-    onSave({ plannedUnits: Number(planned) || 0, doneUnits: done === '' ? null : Number(done), assignees: who })
+    onSave({ plannedUnits: num(planned), doneUnits: sumOf(done), assignees: who })
   }
   // What a move takes: planned less done when counted, else the whole plan. Shipped dispatch follows its challans.
   const left = !c || c.shipped ? 0 : c.doneUnits != null ? Math.max(0, c.plannedUnits - c.doneUnits) : c.plannedUnits
@@ -103,7 +106,7 @@ export default function CellEditor({ row, step, date, today, people, guests, anc
               <button type="button" className="text-ink-faint hover:text-bad" title={`Take ${personName(x.person, names)} off this line`} onClick={() => setSplit(split.filter((_, j) => j !== i))}>×</button>
             </div>
           ))}
-          <span className="text-xs text-ink-soft">Line total <b className="font-mono">{split.reduce((a, x) => a + (Number(x.planned) || 0), 0).toLocaleString('en-IN')}</b></span>
+          <span className="text-xs text-ink-soft">Line total <b className="font-mono">{split.reduce((a, x) => a + num(x.planned), 0).toLocaleString('en-IN')}</b></span>
           <PersonPicker people={people} guests={guests} value={[]} onChange={v => { const add = v.filter(p => !split.some(x => x.person === p)); if (add.length) setSplit([...split, ...add.map(p => ({ person: p, planned: '', done: '' }))]) }} />
         </div>
       ) : (<>

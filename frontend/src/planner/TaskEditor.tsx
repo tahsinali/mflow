@@ -3,6 +3,7 @@ import type { Person, PlanTask } from './types'
 import { fmtDayMonth, moveDays } from './dates'
 import PersonPicker from './PersonPicker'
 import NumberField from './NumberField'
+import { sumOf, sumTyping } from './sum'
 import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import { taskTip } from './view'
 
@@ -24,8 +25,8 @@ export default function TaskEditor({ date, today, task, people, guests, onSave, 
         onSubmit={e => {
           e.preventDefault()
           if (!v.task.trim()) return
-          const a = actual.replace(/,/g, '').trim()
-          onSave(counted ? { ...v, units: target, doneUnits: a === '' ? null : Math.max(0, Math.round(Number(a) || 0)) } : v)
+          const a = sumOf(actual)   // "24+24" adds up (sum.ts)
+          onSave(counted ? { ...v, units: target, doneUnits: a == null ? null : Math.max(0, Math.round(a)) } : v)
         }}>
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="font-display text-base font-bold">{task ? 'Edit task' : 'New task'}</h2>
@@ -56,7 +57,7 @@ export default function TaskEditor({ date, today, task, people, guests, onSave, 
               <NumberField min={0} step={1} className={field} value={target} onValue={n => setTarget(Math.max(0, Math.round(n)))} />
             </label>
             <label className={`flex w-32 flex-col gap-1 ${eyebrow}`} title="How many were actually done. Leave blank until counted.">Actual
-              <input inputMode="numeric" className={field} placeholder="not entered yet" value={actual} onChange={e => setActual(e.target.value.replace(/[^\d,]/g, ''))} />
+              <input inputMode="numeric" className={field} placeholder="not entered yet" value={actual} onChange={e => setActual(sumTyping(e.target.value))} />
             </label>
           </div>
         )}
