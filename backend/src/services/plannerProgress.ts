@@ -53,10 +53,11 @@ export interface ProgressProduct { ourSku: string; displayName: string; familyId
 // on screen by channel. Shipped = all challans against the run's POs (not only this window's), so fill % is the
 // order's real fill. state, worst first: late (open, past due) · closed_short (completed / expired, not all shipped)
 // · short · unknown (a count missing) · on_track · ready (packed) · dispatched (all shipped).
-export type RunState = 'late' | 'closed_short' | 'short' | 'unknown' | 'on_track' | 'ready' | 'dispatched'
+// wont_fulfill: marked Will not fulfill in the PO aggregator (Tahsin 2026-11-03) — grey, never at risk.
+export type RunState = 'late' | 'closed_short' | 'short' | 'unknown' | 'on_track' | 'ready' | 'dispatched' | 'wont_fulfill'
 // familyId: the product's planner family (category), so a week's orders group by it even for products not on the plan.
 export interface RunItem { ourSku: string; displayName: string; familyId: string | null; ordered: number; dispatched: number; toPack: number; short: number; status: OrderStatus | null }
-export interface ProgressRun { key: string; channel: string; poNumbers: string[]; due: string; poStatus: string; state: RunState; ordered: number; dispatched: number; short: number; missing: string[]; items: RunItem[] }
+export interface ProgressRun { key: string; channel: string; poNumbers: string[]; due: string; poStatus: string; state: RunState; wontFulfill?: boolean; ordered: number; dispatched: number; short: number; missing: string[]; items: RunItem[] }
 export interface ProgressOrder extends OrderLine { ourSku: string; displayName: string; brand: string; poNumbers: string[] }
 export interface ProgressResponse {
   from: string; to: string; today: string
@@ -135,6 +136,7 @@ export async function buildProgress(orgId: string, from: string, to: string, now
     for (const s of r.sos) {
       const run = runs.get(s.key) ?? { key: s.key, channel: s.brand, poNumbers: [], due: s.target!, poStatus: inWindow.statusOf.get(s.key) ?? 'review', state: 'on_track' as RunState, ordered: 0, dispatched: 0, short: 0, missing: [], items: [] }
       runs.set(s.key, run)
+      if (s.wontFulfill) run.wontFulfill = true
       for (const po of s.poNumbers) if (!run.poNumbers.includes(po)) run.poNumbers.push(po)
       const line = lineOf.get(`${s.key}|${r.ourSku}`)
       run.items.push({ ourSku: r.ourSku, displayName: name, familyId: prod.get(r.ourSku)?.familyId ?? null, ordered: s.orderedUnits, dispatched: s.dispatchedUnits, toPack: line?.toPack ?? 0, short: line?.short ?? 0, status: line?.status ?? null })
@@ -149,7 +151,7 @@ export async function buildProgress(orgId: string, from: string, to: string, now
     const open = (OPEN as readonly string[]).includes(run.poStatus)
     const all = run.dispatched >= run.ordered
     const has = (st: OrderStatus) => run.items.some(i => i.status === st)
-    run.state = all ? 'dispatched' : !open ? 'closed_short' : run.due < today ? 'late'
+    run.state = all ? 'dispatched' : run.wontFulfill ? 'wont_fulfill' : !open ? 'closed_short' : run.due < today ? 'late'
       : has('short') ? 'short' : has('unknown') ? 'unknown' : run.items.every(i => i.status === 'ready' || i.ordered <= i.dispatched) ? 'ready' : 'on_track'
   }
   const runList = [...runs.values()].sort((a, b) => a.channel.localeCompare(b.channel) || a.due.localeCompare(b.due) || a.poNumbers.join().localeCompare(b.poNumbers.join()))

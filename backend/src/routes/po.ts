@@ -25,8 +25,8 @@ import PoCloseout from '../models/PoCloseout'
 import { memberPosFromDraft } from '../services/poCloseout'
 import { savePoFile } from '../services/grnFileStore'
 import mongoose from 'mongoose'
-import { aggregatorPos, movePoTargets } from '../services/poAggregator'
-import { plannerToday } from '../services/plannerBoard'
+import { aggregatorPos, movePoTargets, setWontFulfill } from '../services/poAggregator'
+import { plannerToday, forgetPlannerOrders } from '../services/plannerBoard'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -300,6 +300,19 @@ router.get('/aggregator', requireAuth, async (req, res) => {
   } catch (err) { console.error('[po aggregator] list failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
 })
 
+// Will not fulfill (Tahsin 2026-11-03): the planner shows these orders grey and stops planning for them. Managers, as for moves.
+router.post('/aggregator/wont-fulfill', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const ids = Array.isArray(req.body?.draftIds) ? req.body.draftIds : null
+  if (!ids || !ids.length || ids.length > 500 || !ids.every((x: unknown) => mongoose.isValidObjectId(x)) || typeof req.body?.on !== 'boolean')
+    return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const changed = await setWontFulfill(res.locals.orgId, res.locals.uid, ids.map(String), req.body.on)
+    forgetPlannerOrders(res.locals.orgId)
+    res.json({ changed })
+  } catch (err) { console.error('[po aggregator] wont-fulfill failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
+})
+
 router.post('/aggregator/move', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const moves = Array.isArray(req.body?.moves) ? req.body.moves : null
@@ -307,7 +320,9 @@ router.post('/aggregator/move', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'invalid_value' })
   try {
     const { tz } = await plannerToday(res.locals.orgId)
-    res.json(await movePoTargets(res.locals.orgId, res.locals.uid, tz, moves.map((m: any) => ({ draftId: String(m.draftId), date: String(m.date) }))))
+    const out = await movePoTargets(res.locals.orgId, res.locals.uid, tz, moves.map((m: any) => ({ draftId: String(m.draftId), date: String(m.date) })))
+    forgetPlannerOrders(res.locals.orgId)
+    res.json(out)
   } catch (err) { console.error('[po aggregator] move failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
 })
 

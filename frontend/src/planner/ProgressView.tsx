@@ -24,6 +24,7 @@ const RUN: Record<RunState, { label: (r: ProgressRun) => string; cls: string }> 
   on_track: { label: () => 'On track', cls: 'bg-good-soft text-good-ink' },
   ready: { label: () => 'Packed, ready to dispatch', cls: 'bg-good-soft text-good-ink' },
   dispatched: { label: () => 'Dispatched', cls: 'bg-good-soft text-good-ink' },
+  wont_fulfill: { label: r => `Will not fulfill · ${(r.ordered - r.dispatched).toLocaleString('en-IN')} not shipped`, cls: 'bg-line text-ink-soft' },
 }
 const AT_RISK: RunState[] = ['late', 'closed_short', 'short']
 // One colour per channel (alphabetical), as a band down the left of its section.
@@ -130,7 +131,7 @@ export default function ProgressView({ start, today, onStart, families = [], siz
                         {ch.runs.map(r => (
                           <Fragment key={r.key}>
                             <tr>
-                              <td colSpan={6} style={{ ...band, background: `color-mix(in srgb, ${ch.color} 7%, var(--color-surface-solid))` }} className="border-t border-line-soft px-3 py-1.5">
+                              <td colSpan={6} style={{ ...band, background: `color-mix(in srgb, ${ch.color} 7%, var(--color-surface-solid))` }} className={`border-t border-line-soft px-3 py-1.5 ${r.wontFulfill ? 'text-ink-faint' : ''}`}>
                                 <span className="font-mono text-xs font-bold">{r.poNumbers.join(' · ') || '—'}</span>
                                 <span className="ml-2 text-xs text-ink-soft">due {fmtDayMonth(r.due)} · {n(Math.min(r.dispatched, r.ordered))} of {n(r.ordered)} shipped ({pct(r.dispatched, r.ordered)})</span>
                                 <span className={`ml-2 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${RUN[r.state].cls}`}>{RUN[r.state].label(r)}</span>

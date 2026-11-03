@@ -2,7 +2,12 @@ import { test, expect, beforeEach } from 'vitest'
 import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
+import Challan from './models/Challan'
+import PoCloseout from './models/PoCloseout'
+import ClientSkuMapping from './models/ClientSkuMapping'
 import { as } from './test/http'
+import { buildPlanner } from './services/plannerBoard'
+import { buildProgress } from './services/plannerProgress'
 
 // PO aggregator (Tahsin 2026-10-21): open POs by ship day; moving them sticks, is undoable, and past expiry only warns.
 const ORG = 'po-aggregator'
@@ -14,16 +19,16 @@ async function po(no: string, target: string, expiry: string | null, status: 're
     dispatchTargetDate: at(target), ...(expiry ? { poExpiryDate: at(expiry) } : {}),
     sourcePos: [{ poNumber: no, clientGstin: '36BLINK', lines: [{ clientSku: 'S1', qty }] }], lines: [{ clientSku: 'S1', qty, productLabel: 'X' }] })
 }
-beforeEach(async () => { await connectDB(); await PoDraft.deleteMany({ orgId: ORG }); await ProductionJob.deleteMany({ orgId: ORG }) })
+beforeEach(async () => { await connectDB(); await PoDraft.deleteMany({ orgId: ORG }); await ProductionJob.deleteMany({ orgId: ORG }); await Challan.deleteMany({ orgId: ORG }); await PoCloseout.deleteMany({ orgId: ORG }) })
 
-test('lists the open POs due in the window, one row per Sales Order, with units and expiry', async () => {
+test('lists the POs due in the window, one row per Sales Order, with units and expiry (completed too, not movable)', async () => {
   await po('B1', '2026-10-22', '2026-10-25'); await po('B2', '2026-10-22', null, 'created', 5)
   await po('B3', '2026-10-30', null); await po('B4', '2026-10-22', null, 'completed')
   const r = await pm.get('/api/po/aggregator?from=2026-10-21&to=2026-10-27')
   expect(r.status).toBe(200)
   expect(r.body.canMove).toBe(true)
-  expect(r.body.pos.map((p: any) => [p.poNumbers[0], p.target, p.units, p.expiry, p.movedFrom]).sort()).toEqual([
-    ['B1', '2026-10-22', 10, '2026-10-25', null], ['B2', '2026-10-22', 5, null, null]])
+  expect(r.body.pos.map((p: any) => [p.poNumbers[0], p.target, p.units, p.expiry, p.movedFrom, p.movable]).sort()).toEqual([
+    ['B1', '2026-10-22', 10, '2026-10-25', null, true], ['B2', '2026-10-22', 5, null, null, true], ['B4', '2026-10-22', 10, null, null, false]])
 })
 
 test('a move sets the ship day, marks it as moved by hand, reaches the jobs, and moving back clears the mark', async () => {
@@ -51,4 +56,49 @@ test('past its expiry is a warning, not a block; managers only may move', async 
   expect((await sup.get('/api/po/aggregator?from=2026-10-21&to=2026-10-27')).body.canMove).toBe(false)
   expect((await sup.post('/api/po/aggregator/move').send({ moves: [{ draftId: String(d._id), date: '2026-10-22' }] })).status).toBe(403)
   expect((await pm.post('/api/po/aggregator/move').send({ moves: [{ draftId: 'nope', date: '2026-10-22' }] })).status).toBe(400)
+})
+
+const challan = (po: string, units: number) => Challan.create({ orgId: ORG, clientGstin: '36BLINK', clientName: 'Blinkit', poNumbers: [po], status: 'dispatched',
+  gstMode: 'inter', createdBy: 's', dispatchedAt: at('2026-10-21'), lines: [{ clientSku: 'S1', dispatchedUnits: units, unitSellPrice: 10, gstRate: 5 }] })
+
+test('each PO carries what shipped (capped at what was ordered) and whether it was closed out; a completed one cannot be moved', async () => {
+  await po('B1', '2026-10-22', null); await po('B2', '2026-10-22', null, 'review', 20); const done = await po('B3', '2026-10-23', null, 'completed')
+  await challan('B2', 5); await challan('B3', 12)
+  await PoCloseout.create({ orgId: ORG, poNumber: 'B3', clientGstin: '36BLINK', closeReason: 'all_dispatched', closedAt: at('2026-10-21'), closedBy: 's' })
+  const r = await pm.get('/api/po/aggregator?from=2026-10-21&to=2026-10-27')
+  const of = (no: string) => r.body.pos.find((p: any) => p.poNumbers[0] === no)
+  expect(of('B1')).toMatchObject({ shipped: 0, members: [{ poNumber: 'B1', ordered: 10, shipped: 0, closed: false }] })
+  expect(of('B2')).toMatchObject({ shipped: 5, members: [{ poNumber: 'B2', ordered: 20, shipped: 5 }] })
+  expect(of('B3')).toMatchObject({ shipped: 10, status: 'completed', movable: false, members: [{ poNumber: 'B3', ordered: 10, shipped: 10, closed: true }] })
+  const m = await pm.post('/api/po/aggregator/move').send({ moves: [{ draftId: String(done._id), date: '2026-10-25' }] })
+  expect(m.body).toMatchObject({ moved: 0, skipped: [String(done._id)] })
+})
+
+test('Will not fulfill: managers mark an open PO; the planner shows it grey (never due, at risk or short) and Progress says so', async () => {
+  await ClientSkuMapping.deleteMany({ orgId: ORG })
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: '36BLINK', clientSku: 'S1', ourSku: 'MS-A', productLabel: 'A', packSizeGrams: 1000, status: 'confirmed' })
+  const NOW = new Date('2026-10-21T06:00:00Z')
+  const keep = await po('B1', '2026-10-22', null); const drop = await po('B2', '2026-10-23', null, 'review', 30)
+  const sup = as({ roles: ['supervisor'], orgId: ORG, uid: 'sup' })
+  expect((await sup.post('/api/po/aggregator/wont-fulfill').send({ draftIds: [String(drop._id)], on: true })).status).toBe(403)
+  expect((await pm.post('/api/po/aggregator/wont-fulfill').send({ draftIds: [String(drop._id)], on: true })).body).toEqual({ changed: 1 })
+
+  const agg = await pm.get('/api/po/aggregator?from=2026-10-21&to=2026-10-27')
+  expect(agg.body.pos.find((p: any) => p.draftId === String(drop._id)).wontFulfill).toBe(true)
+  expect(agg.body.pos.find((p: any) => p.draftId === String(keep._id)).wontFulfill).toBe(false)
+
+  const row = (await buildPlanner(ORG, '2026-10-19', NOW)).products.find(r => r.ourSku === 'MS-A')!
+  expect(row.sos.map(s => s.poNumbers[0])).toEqual(['B1'])
+  expect(row.requiredUnits).toBe(10)
+  expect(row.closedSos).toMatchObject([{ poNumbers: ['B2'], target: '2026-10-23', units: 30, wontFulfill: true }])
+
+  const prog = await buildProgress(ORG, '2026-10-19', '2026-10-25', NOW)
+  expect(prog.runs.find(r => r.poNumbers[0] === 'B2')).toMatchObject({ state: 'wont_fulfill', wontFulfill: true, ordered: 30 })
+  expect(prog.orders.map(o => o.poNumbers[0])).toEqual(['B1'])
+
+  // Undo puts it back in the plan.
+  await pm.post('/api/po/aggregator/wont-fulfill').send({ draftIds: [String(drop._id)], on: false })
+  const back = (await buildPlanner(ORG, '2026-10-19', NOW)).products.find(r => r.ourSku === 'MS-A')!
+  expect(back.sos.map(s => s.poNumbers[0]).sort()).toEqual(['B1', 'B2'])
+  expect(back.closedSos).toEqual([])
 })

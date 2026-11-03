@@ -8,10 +8,28 @@ import { btn, btnPrimary } from './ui'
 // red pill per client (client + city, e.g. Blinkit Hyderabad). Drag a pill — or one PO from an opened pill — onto
 // another day to move its ship day. A move sticks (✋) and can be undone; past a PO's expiry it is warned, not blocked
 // (the client may be extending it).
-interface AggPo { draftId: string; brand: string; poNumbers: string[]; status: string; target: string; expiry: string | null; units: number; movedFrom: string | null }
+// Status (Tahsin 2026-11-03): completed and expired POs stay on their day too, and every pill is coloured by how much of
+// its POs has shipped — blue all of it, orange part (deeper = less), red none. Only open POs can be moved.
+// Will not fulfill (same day): a manager marks an open PO; it goes grey here, on the grid and in Progress, and is not planned.
+// Expired POs (status expired) get their own dark-red pill, whatever shipped (same day).
+interface AggMember { poNumber: string; ordered: number; shipped: number; closed: boolean }
+interface AggPo { draftId: string; brand: string; poNumbers: string[]; status: string; target: string; expiry: string | null; units: number; movedFrom: string | null
+  shipped?: number; members?: AggMember[]; movable?: boolean; wontFulfill?: boolean }   // optional: absent from a backend deployed before them
 type Pending = { ids: string[]; date: string; late: AggPo[] }
 const n = (x: number) => x.toLocaleString('en-IN')
 const poList = (p: AggPo) => p.poNumbers.join(', ') || '(no PO number)'
+const STATUS: Record<string, string> = { buffering: 'Arriving', review: 'Open (in review)', created: 'Open (jobs created)', completed: 'Completed', expired: 'Expired' }
+const movable = (p: AggPo) => p.movable ?? true
+const pct = (shipped: number, ordered: number) => (ordered > 0 ? Math.round((shipped / ordered) * 100) : 0)
+/** The pill's colour class for the share shipped: full · part (3 shades of orange, deeper = less shipped) · none (red, the default). */
+export function fillClass(shipped: number, ordered: number): string {
+  if (ordered > 0 && shipped >= ordered) return 'po-full'
+  if (shipped <= 0) return ''
+  const f = shipped / ordered
+  return f < 1 / 3 ? 'po-part-low' : f < 2 / 3 ? 'po-part-mid' : 'po-part-high'
+}
+const memberLine = (p: AggPo, m: AggMember) =>
+  `• ${m.poNumber} · ${n(m.shipped)} of ${n(m.ordered)} shipped (${pct(m.shipped, m.ordered)}%) · ${m.closed ? 'Closed' : STATUS[p.status] ?? p.status}${p.wontFulfill ? ' · WILL NOT FULFILL' : ''}`
 
 export default function PoAggregator({ dates, today, onChanged }: { dates: string[]; today: string; onChanged: () => void }) {
   const [pos, setPos] = useState<AggPo[] | null>(null)
@@ -36,8 +54,15 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
       load(); onChanged()
     } catch (e) { setErr(errorText(e)) }
   }
+  const markWont = async (p: AggPo, on: boolean) => {
+    try {
+      await apiPost('/po/aggregator/wont-fulfill', { draftIds: [p.draftId], on })
+      setDone({ text: `${poList(p)}: ${on ? 'marked Will not fulfill' : 'back to planned'}`, undo: [] })
+      load(); onChanged()
+    } catch (e) { setErr(errorText(e)) }
+  }
   const move = (ids: string[], date: string, force = false) => {
-    const mine = (pos ?? []).filter(p => ids.includes(p.draftId) && p.target !== date)
+    const mine = (pos ?? []).filter(p => ids.includes(p.draftId) && p.target !== date && movable(p))
     if (!mine.length) return
     const late = mine.filter(p => p.expiry && p.expiry < date)
     if (late.length && !force) { setPending({ ids, date, late }); return }
@@ -49,18 +74,25 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
   if (!pos) return null
   const pills = (d: string) => {
     const by = new Map<string, AggPo[]>()
-    for (const p of pos.filter(x => x.target === d)) by.set(p.brand, [...(by.get(p.brand) ?? []), p])
-    return [...by].sort((a, b) => a[0].localeCompare(b[0]))
+    // Will-not-fulfill and expired POs get their own pills (grey, dark red), after the client's live one.
+    const kind = (p: AggPo) => (p.wontFulfill ? '\u0001' : p.status === 'expired' ? '\u0002' : '')
+    for (const p of pos.filter(x => x.target === d)) { const k = `${p.brand}${kind(p)}`; by.set(k, [...(by.get(k) ?? []), p]) }
+    return [...by].sort((a, b) => a[0].localeCompare(b[0])).map(([k, list]) => [k.replace(/[\u0001\u0002]/, ''), list, k] as const)
   }
   const drag = (ids: string[]) => (e: React.DragEvent) => { e.dataTransfer.setData('text/plain', ids.join(',')); e.dataTransfer.effectAllowed = 'move' }
 
   return (
     <details open className="rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-sm">
       <summary className="cursor-pointer"><b>PO aggregator</b>
-        <span className="ml-2 text-ink-soft">{canMove ? 'drag a client’s pill to another day to move its ship day' : 'open POs by ship day'}</span></summary>
+        <span className="ml-2 text-ink-soft">{canMove ? 'drag a client’s pill to another day to move its ship day' : 'POs by ship day'}</span></summary>
       <p className="mt-1 text-xs text-ink-faint">
         One pill per client and city, its POs added up. Click a pill to see its POs and move them one at a time.
         <span className="ml-1">✋ = ship day moved by hand (the rules had set another) · ⏳ = a PO here is past its expiry date.</span>
+      </p>
+      <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-faint">Shipped:
+        <span className="planner-flag po-full">all</span><span className="planner-flag po-part-high">⅔ +</span><span className="planner-flag po-part-mid">⅓–⅔</span>
+        <span className="planner-flag po-part-low">under ⅓</span><span className="planner-flag">none</span><span className="planner-flag po-wont">will not fulfill</span><span className="planner-flag po-expired">expired</span>
+        <span>· hover a pill for each PO’s status. Completed and expired POs stay on their day and cannot be moved.{canMove ? ' Open a pill to mark a PO Will not fulfill (not planned, grey everywhere in the planner).' : ''}</span>
       </p>
       {pending && (
         <div role="alert" className="mt-2 rounded-xl border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
@@ -74,7 +106,7 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
       )}
       {done && (
         <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-soft">{done.text}
-          <button type="button" className="font-bold text-accent-ink underline" onClick={() => void send(done.undo, '', null)}>Undo</button></p>
+          {done.undo.length > 0 && <button type="button" className="font-bold text-accent-ink underline" onClick={() => void send(done.undo, '', null)}>Undo</button>}</p>
       )}
       {err && <p className="mt-1 text-xs text-bad">{err}</p>}
       <div className="mt-2 overflow-x-auto">
@@ -86,24 +118,34 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
               onDrop={canMove ? e => { e.preventDefault(); setOver(null); const ids = e.dataTransfer.getData('text/plain').split(',').filter(Boolean); if (ids.length) move(ids, d) } : undefined}
               className={`flex min-h-24 flex-col gap-1 rounded-xl border p-1.5 ${over === d ? 'border-accent bg-accent-soft' : d === today ? 'border-warn/50 bg-warn-soft/30' : 'border-line bg-surface-solid'}`}>
               <div className="text-center text-[11px] font-bold uppercase tracking-wide text-ink-faint">{fmtDayMonth(d)}{d === today ? ' · today' : ''}</div>
-              {pills(d).map(([brand, list]) => {
-                const k = `${d}|${brand}`, units = list.reduce((a, p) => a + p.units, 0)
-                const moved = list.some(p => p.movedFrom), late = list.some(p => p.expiry && p.expiry < d)
+              {pills(d).map(([brand, list, key]) => {
+                const k = `${d}|${key}`, units = list.reduce((a, p) => a + p.units, 0), wont = list.every(p => p.wontFulfill), expired = list.every(p => p.status === 'expired')
+                const moved = list.some(p => p.movedFrom), late = list.some(p => movable(p) && p.expiry && p.expiry < d)
                 const count = list.reduce((a, p) => a + Math.max(1, p.poNumbers.length), 0)
+                const shipped = list.reduce((a, p) => a + (p.shipped ?? 0), 0)
+                const ordered = list.reduce((a, p) => a + (p.members ? p.members.reduce((s, m) => s + m.ordered, 0) : p.units), 0)
+                const ids = list.filter(movable).map(p => p.draftId), dragOk = canMove && ids.length > 0
                 return (
                   <div key={k} className="flex flex-col items-stretch">
-                    <button type="button" draggable={canMove} onDragStart={drag(list.map(p => p.draftId))} onClick={() => setOpen(o => (o === k ? null : k))}
-                      className={`planner-flag text-left ${canMove ? 'cursor-grab active:cursor-grabbing' : ''}`}
-                      title={[`${brand}: ${count} PO${count === 1 ? '' : 's'}, ${n(units)} units due ${fmtDayMonth(d)}.${canMove ? ' Drag to another day to move them all; click to see each.' : ''}`,
-                        ...list.map(p => `• ${poList(p)} · ${n(p.units)}${p.movedFrom ? ` · moved by hand from ${fmtDayMonth(p.movedFrom)}` : ''}${p.expiry ? ` · expires ${fmtDayMonth(p.expiry)}` : ''}`)].join('\n')}>
+                    <button type="button" draggable={dragOk} onDragStart={drag(ids)} onClick={() => setOpen(o => (o === k ? null : k))}
+                      className={`planner-flag text-left ${wont ? 'po-wont' : expired ? 'po-expired' : fillClass(shipped, ordered)} ${dragOk ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                      title={[`${wont ? 'WILL NOT FULFILL — not planned. ' : expired ? 'EXPIRED — the PO lapsed. ' : ''}${brand}: ${count} PO${count === 1 ? '' : 's'}, ${n(units)} units due ${fmtDayMonth(d)} — ${n(shipped)} shipped (${pct(shipped, ordered)}%).${dragOk ? ' Drag to another day to move the open ones; click to see each.' : ''}`,
+                        ...list.flatMap(p => (p.members?.length ? p.members.map(m => memberLine(p, m)) : [`• ${poList(p)} · ${n(p.units)} · ${STATUS[p.status] ?? p.status}`])
+                          .map(line => `${line}${p.movedFrom ? ` · moved by hand from ${fmtDayMonth(p.movedFrom)}` : ''}${p.expiry ? ` · expires ${fmtDayMonth(p.expiry)}` : ''}`))].join('\n')}>
                       {moved && <span aria-label="moved by hand">✋ </span>}{late && <span aria-label="past expiry">⏳ </span>}⚑ {brand} · {count} PO{count === 1 ? '' : 's'} · {n(units)}
                     </button>
                     {open === k && (
                       <ul className="mt-0.5 flex flex-col gap-0.5 rounded-lg border border-line bg-surface px-1.5 py-1 text-[11px]">
                         {list.map(p => (
-                          <li key={p.draftId} draggable={canMove} onDragStart={drag([p.draftId])} className={canMove ? 'cursor-grab' : ''}
-                            title={canMove ? 'Drag this PO alone to another day' : undefined}>
-                            <span className="font-mono">{poList(p)}</span> · {n(p.units)}
+                          <li key={p.draftId} draggable={canMove && movable(p)} onDragStart={drag([p.draftId])} className={canMove && movable(p) ? 'cursor-grab' : ''}
+                            title={[...(p.members ?? []).map(m => memberLine(p, m)), canMove && movable(p) ? 'Drag this PO alone to another day' : ''].filter(Boolean).join('\n') || undefined}>
+                            <span className={`planner-flag mr-1 !px-1.5 !py-0 ${p.status === 'expired' ? 'po-expired' : p.wontFulfill ? 'po-wont' : fillClass(p.shipped ?? 0, p.members ? p.members.reduce((s, m) => s + m.ordered, 0) : p.units)}`}>{pct(p.shipped ?? 0, p.members ? p.members.reduce((s, m) => s + m.ordered, 0) : p.units)}%</span>
+                            <span className={`font-mono ${p.wontFulfill ? 'text-ink-faint line-through' : ''}`}>{poList(p)}</span> · {n(p.units)} · <span className="text-ink-faint">{STATUS[p.status] ?? p.status}{p.wontFulfill ? ' · will not fulfill' : ''}</span>
+                            {canMove && movable(p) && (
+                              <button type="button" className="ml-1.5 font-bold text-accent-ink underline" draggable={false}
+                                title={p.wontFulfill ? 'Plan for this PO again' : 'We will not ship this PO: grey it everywhere in the planner and stop planning for it. It still counts as ordered.'}
+                                onClick={e => { e.stopPropagation(); void markWont(p, !p.wontFulfill) }}>{p.wontFulfill ? 'Undo will not fulfill' : 'Will not fulfill'}</button>
+                            )}
                             {p.movedFrom && <span className="text-ink-faint"> · ✋ was {fmtDayMonth(p.movedFrom)}</span>}
                             {p.expiry && <span className={p.expiry < d ? 'text-warn' : 'text-ink-faint'}> · exp {fmtDayMonth(p.expiry)}</span>}
                           </li>

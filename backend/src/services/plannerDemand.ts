@@ -33,6 +33,7 @@ export interface SoDemand {
   receivedOn: string     // local date the SO was created — start of the past-work credit window
   expiresOn: string | null  // the PO's own expiry (local date): an open PO past its target stays planned until then
   movedFrom?: string | null // its target was moved by hand in the PO aggregator; the date the rules had set
+  wontFulfill?: boolean     // marked Will not fulfill in the PO aggregator: shown grey, never planned
   orderedUnits: number
   dispatchedUnits: number
   remainingUnits: number
@@ -47,7 +48,7 @@ export interface ProductDemand {
 
 // Only what demandOf reads (memberPosFromDraft + orderedLinesForPo). A whole draft is ~12 KB and the M0 cluster
 // sends ~100 KB/s, so the full documents made every planner load ~1 s slower (Tahsin 2026-10-18: slow moves).
-const DEMAND_FIELDS = 'targetMoved poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status sourcePos.poNumber sourcePos.clientGstin ' +
+const DEMAND_FIELDS = 'wontFulfill targetMoved poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status sourcePos.poNumber sourcePos.clientGstin ' +
   'sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.hsn sourcePos.lines.description ' +
   'lines.clientSku lines.qty lines.unitPrice lines.gstRate lines.hsn lines.description lines.productLabel lines.packSizeGrams'
 
@@ -63,7 +64,16 @@ export async function openDemand(orgId: string, tz: string, now: Date = new Date
   const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null },
     $or: [{ dispatchTargetDate: { $gte: dayBefore(today) } }, { poExpiryDate: { $gte: dayBefore(today) } }] }).select(DEMAND_FIELDS)
   return (await demandOf(orgId, tz, drafts, true))
-    .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0 && !!s.target && (s.target >= today || (!!s.expiresOn && s.expiresOn >= today))) }))
+    .map(r => ({ ...r, sos: r.sos.filter(s => !s.wontFulfill && s.remainingUnits > 0 && !!s.target && (s.target >= today || (!!s.expiresOn && s.expiresOn >= today))) }))
+    .filter(r => r.sos.length > 0)
+}
+
+// Open orders due in [from, to] marked Will not fulfill: the grid shows them grey on their day, like a closed order.
+export async function wontFulfillDemand(orgId: string, tz: string, from: string, to: string): Promise<ProductDemand[]> {
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, wontFulfill: { $exists: true, $ne: null },
+    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } }).select(DEMAND_FIELDS)
+  return (await demandOf(orgId, tz, drafts))
+    .map(r => ({ ...r, sos: r.sos.filter(s => !!s.target && s.target >= from && s.target <= to) }))
     .filter(r => r.sos.length > 0)
 }
 
@@ -150,6 +160,7 @@ async function demandOf(orgId: string, tz: string, drafts: any[], skipClosed = f
           receivedOn: localDateKey(new Date(d.get('createdAt') as Date), tz),
           expiresOn: d.get('poExpiryDate') ? localDateKey(new Date(d.get('poExpiryDate') as Date), tz) : null,
           movedFrom: d.get('targetMoved')?.from ? localDateKey(new Date(d.get('targetMoved').from as Date), tz) : null,
+          wontFulfill: !!d.get('wontFulfill'),
           orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0,
         }
         row.sos.push(so)

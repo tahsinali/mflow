@@ -39,8 +39,8 @@ export default function DemandPos({ start, sizeOf }: { start: string; sizeOf: (o
           <tbody>
             {runs.map(r => (
               <Fragment key={r.key}>
-                <tr className="border-t border-line-soft">
-                  <td className="py-1 pr-2">{r.channel}</td>
+                <tr className={`border-t border-line-soft ${r.wontFulfill ? 'text-ink-faint' : ''}`} title={r.wontFulfill ? 'Will not fulfill: marked in the PO aggregator, so it is not planned. It still counts as ordered.' : undefined}>
+                  <td className="py-1 pr-2">{r.channel}{r.wontFulfill && <span className="ml-1.5 rounded-full bg-line px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">Will not fulfill</span>}</td>
                   <td className="pr-2 font-mono">
                     <button type="button" className="text-left hover:underline" title="Show the items" onClick={() => setOpen(o => ({ ...o, [r.key]: !o[r.key] }))}>
                       {open[r.key] ? '▾' : '▸'} {r.poNumbers.join(', ')}

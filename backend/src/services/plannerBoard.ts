@@ -9,7 +9,7 @@ import { loadPlannerConfig, hrHours, capOn, type FamilyCfg, type TeamCfg } from 
 import { planHours, hoursKey, prepShortfalls } from './plannerHours'
 import { STEPS, stepOn, weekdayOf, stepCoverage, atRiskKeys, behindUnits, missingActuals, windowDates, isGuest, guestName, type Step } from './plannerMath'
 import { shippedLines, allocateShipped } from './plannerShipped'
-import { openDemand, closedDemand, ensurePlannerProducts, catalogKeys, mostCommon, type ProductDemand } from './plannerDemand'
+import { openDemand, closedDemand, wontFulfillDemand, ensurePlannerProducts, catalogKeys, mostCommon, type ProductDemand } from './plannerDemand'
 
 export interface Person { userId: string; name: string }
 // hours: per person for hand work, machine hours for a machine fill. A small-machine fill over the daily max
@@ -20,7 +20,7 @@ export interface Person { userId: string; name: string }
 export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean; shipped?: boolean; movedFrom?: { date: string; units: number }[]
   shares?: { person: string; plannedUnits: number; doneUnits: number | null }[] }   // split by person: each one's target and count
 export interface StepDto { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: CellDto[] }
-export interface SoChipDto { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean; shipped?: number; atRisk?: boolean; movedFrom?: string | null }
+export interface SoChipDto { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean; shipped?: number; atRisk?: boolean; movedFrom?: string | null; wontFulfill?: boolean }
 export interface PlannerRowDto {
   ourSku: string; displayName: string; inCatalog: boolean; packSizeGrams: number | null
   requiredUnits: number; requiredKg: number | null; sos: SoChipDto[]; steps: StepDto[]
@@ -64,6 +64,17 @@ export async function plannerRoster(orgId: string, dates: string[]): Promise<Per
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
+// Two demand lists as one: rows by product, each order (run) once.
+function mergeDemand(a: ProductDemand[], b: ProductDemand[]): ProductDemand[] {
+  const rows = new Map(a.map(r => [r.ourSku, { ...r, sos: [...r.sos] }]))
+  for (const r of b) {
+    const row = rows.get(r.ourSku)
+    if (!row) { rows.set(r.ourSku, { ...r, sos: [...r.sos] }); continue }
+    for (const s of r.sos) if (!row.sos.some(x => x.key === s.key)) row.sos.push(s)
+  }
+  return [...rows.values()]
+}
+
 const nameFor = (r: ProductDemand, p: any): string => p?.displayName ?? mostCommon(r.labels) ?? r.ourSku.split(':').pop()!
 
 // Orders and recorded dispatches change on their own pages, never from a planner edit — yet every edit reloads the
@@ -71,9 +82,13 @@ const nameFor = (r: ProductDemand, p: any): string => p?.displayName ?? mostComm
 // reloads in a fraction of that; a new PO or dispatch shows within 30 s (Tahsin 2026-10-18: moves took too long).
 // Off in tests, which change orders between loads.
 const SLOW_TTL_MS = 30_000
-const slowCache = new Map<string, { at: number; v: Promise<[ProductDemand[], ProductDemand[], Awaited<ReturnType<typeof shippedLines>>]> }>()
+const slowCache = new Map<string, { at: number; v: Promise<[ProductDemand[], ProductDemand[], Awaited<ReturnType<typeof shippedLines>>, ProductDemand[]]> }>()
+/** Drop an org's cached orders: a PO aggregator move or Will-not-fulfill mark shows on the next planner load. */
+export function forgetPlannerOrders(orgId: string): void {
+  for (const key of slowCache.keys()) if (key.startsWith(`${orgId}|`)) slowCache.delete(key)
+}
 function slowParts(orgId: string, tz: string, now: Date, from: string, to: string, today: string) {
-  const load = () => Promise.all([openDemand(orgId, tz, now), closedDemand(orgId, tz, from, to, today), shippedLines(orgId, tz, from, [to, today].sort()[0])])
+  const load = () => Promise.all([openDemand(orgId, tz, now), closedDemand(orgId, tz, from, to, today), shippedLines(orgId, tz, from, [to, today].sort()[0]), wontFulfillDemand(orgId, tz, from, to)])
   if (process.env.VITEST) return load()
   const k = `${orgId}|${from}|${to}|${today}`, hit = slowCache.get(k)
   if (hit && Date.now() - hit.at < SLOW_TTL_MS) return hit.v
@@ -88,7 +103,9 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   const { tz, today } = await plannerToday(orgId, now)
   const from = start ?? today
   const dates = windowDates(from)
-  const [[open, closed, shipped], catalog] = await Promise.all([slowParts(orgId, tz, now, from, dates[dates.length - 1], today), catalogKeys(orgId)])
+  const [[open, pastClosed, shipped, wont], catalog] = await Promise.all([slowParts(orgId, tz, now, from, dates[dates.length - 1], today), catalogKeys(orgId)])
+  // Orders marked Will not fulfill show grey on their day like a closed one, whatever their date (Tahsin 2026-11-03).
+  const closed = mergeDemand(pastClosed, wont)
   // A product whose only orders this window are past their date still gets its row, for the closed flag
   // and the work already done for it. No open orders = nothing to cover, so it is never short.
   const demand = [...open, ...closed.filter(c => !open.some(o => o.ourSku === c.ourSku)).map(c => ({ ...c, sos: [] }))]
@@ -195,7 +212,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
       ourSku: r.ourSku, displayName: nameFor(r, p), inCatalog: r.inCatalog, packSizeGrams, requiredUnits,
       requiredKg: packSizeGrams ? Math.round(requiredUnits * packSizeGrams / 100) / 10 : null,
       sos: r.sos.map(s => ({ key: s.key, brand: s.brand, soCode: s.soCode, poNumbers: s.poNumbers, units: s.remainingUnits, target: s.target, missed: !!s.target && s.target < today, atRisk: risky.has(s.key), movedFrom: s.movedFrom ?? null })),
-      closedSos: (closedOf.get(r.ourSku) ?? []).map(s => ({ key: s.key, brand: s.brand, soCode: s.soCode, poNumbers: s.poNumbers, units: s.orderedUnits, shipped: s.dispatchedUnits, target: s.target, missed: false })),
+      closedSos: (closedOf.get(r.ourSku) ?? []).map(s => ({ key: s.key, brand: s.brand, soCode: s.soCode, poNumbers: s.poNumbers, units: s.orderedUnits, shipped: s.dispatchedUnits, target: s.target, missed: false, ...(s.wontFulfill ? { wontFulfill: true } : {}) })),
       steps: steps.map(({ all, ...s }) => ({ ...s, cells: all.filter(inWindow) })),
       shortSteps: steps.filter(s => s.short).map(s => s.step),
       firstTarget: dated[0] ?? null, lastTarget: dated[dated.length - 1] ?? null,
