@@ -74,7 +74,7 @@ export default function WeekBoard({ data, onDone, onTaskDone, onTaskCount, onAdd
   const print = (mode: 'wall' | 'people') => {
     setPrinting(mode)
     const title = document.title
-    document.title = `${mode === 'wall' ? 'Week plan' : 'Person sheets'} ${fmtDateMonth(data.dates[0])} - ${fmtDateMonth(data.dates[6])}`
+    document.title = `${mode === 'wall' ? 'Weekly chart' : 'Weekly plan by person'} ${fmtDateMonth(data.dates[0])} - ${fmtDateMonth(data.dates[6])}`
     window.addEventListener('afterprint', () => { document.title = title }, { once: true })
     requestAnimationFrame(() => requestAnimationFrame(() => window.print()))
   }
@@ -344,8 +344,8 @@ export default function WeekBoard({ data, onDone, onTaskDone, onTaskCount, onAdd
           <input type="search" aria-label="Find a person" placeholder="Find a person…" value={search}
             onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setSearch('') }}
             className="h-9 w-48 rounded-xl border border-line bg-surface-solid px-3 text-sm text-ink" />
-          <button type="button" className={btnPrimary} title="The whole team's week on one landscape page: totals per kind of work, hours and overtime, days off, and what to watch (orders short, work nobody is on)" onClick={() => print('wall')}>Print wall chart</button>
-          <button type="button" className={btn} title="One page per person with every product line — only people with work this week" onClick={() => print('people')}>Print person sheets</button>
+          <button type="button" className={btnPrimary} title="The whole team's week on one landscape page: totals per kind of work, hours and overtime, days off, and what to watch (orders short, work nobody is on)" onClick={() => print('wall')}>Print weekly chart</button>
+          <button type="button" className={btn} title="One page per person with every product line — only people with work this week" onClick={() => print('people')}>Print weekly plan by person</button>
         </div>
       </div>
       {printing === 'wall' && <WallChart data={data} lines={lines} who={who} groups={groups} unassigned={unassigned} capOf={capOf} hoursOf={hoursOf} />}
