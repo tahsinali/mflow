@@ -191,10 +191,10 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
               </button>
             )}
             <div className="flex min-w-0 flex-col gap-1">
-              <div className="font-display text-[15px] font-bold tracking-tight">{withPack(r.displayName, r.packSizeGrams)}</div>
+              <div className="font-display text-[15px] font-bold tracking-tight" title={shipTitle(r)}>{withPack(r.displayName, r.packSizeGrams)}</div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-ink"
-                  title={['Still to ship on this product’s open orders, all due dates (orders already shipped or closed are not counted):', ...r.sos.map(s => `• ${s.target ? `${fmtWeekday(s.target)} ${fmtDateMonth(s.target)}` : 'no date'} · ${s.brand}: ${s.units.toLocaleString('en-IN')}${s.missed ? ' (target missed)' : ''} · ${poTitle(s.poNumbers)}`)].join('\n')}>
+                  title={shipTitle(r)}>
                   {r.requiredUnits.toLocaleString('en-IN')} to ship{r.requiredKg != null ? ` · ${r.requiredKg.toLocaleString('en-IN')} kg` : ''}
                 </span>
                 {!r.inCatalog && <Badge tone="warn">not in catalog</Badge>}
@@ -340,6 +340,16 @@ const GridCell = memo(function GridCell({ cellId: key, c, step, date, who, today
 const MACHINE_DAY = 24
 
 const poTitle = (pos: string[]) => (pos.length ? `PO ${pos.join(', ')}` : 'No PO number')
+// The "to ship" hover (Tahsin 2026-11-03): the total by client first — the row adds up every client's orders, so 135 can be
+// FirstClub 130 + Hyperpure 5 — then each order.
+function shipTitle(r: PlannerRow): string {
+  if (!r.sos.length) return 'No open orders for this product.'
+  const by = new Map<string, number>()
+  for (const s of r.sos) by.set(s.brand, (by.get(s.brand) ?? 0) + s.units)
+  return [`${r.requiredUnits.toLocaleString('en-IN')} still to ship on this product’s open orders, all clients and due dates (orders already shipped or closed are not counted).`,
+    'By client:', ...[...by].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([brand, units]) => `• ${brand}: ${units.toLocaleString('en-IN')}`),
+    'Each order:', ...r.sos.map(s => `• ${s.target ? `${fmtWeekday(s.target)} ${fmtDateMonth(s.target)}` : 'no date'} · ${s.brand}: ${s.units.toLocaleString('en-IN')}${s.missed ? ' (target missed)' : ''} · ${poTitle(s.poNumbers)}`)].join('\n')
+}
 const closedTitle = (pos: string[]) => `Closed: shipped, closed or expired — no longer planned · ${poTitle(pos)}`
 // Marked in Incoming demand's PO aggregator (Tahsin 2026-11-03): grey and struck through, never planned.
 // The PO lapsed (status expired): dark red, whatever shipped (Tahsin 2026-11-03).
