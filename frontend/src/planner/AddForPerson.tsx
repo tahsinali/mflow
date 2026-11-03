@@ -51,7 +51,7 @@ export default function AddForPerson({ data, person, name, date, onWork, onTask,
   const myLine = myShare ? { planned: myShare.plannedUnits, done: myShare.doneUnits } : cell?.assignees.includes(person) ? { planned: cell.plannedUnits, done: cell.doneUnits } : null
   const base = crew ? (cell?.plannedUnits ?? 0) : (myLine?.planned ?? 0)
   // A line with no plan yet starts from what the POs need (Tahsin 2026-11-03); still editable.
-  const po = row && st && !cell?.plannedUnits ? poTarget(row, date) : null
+  const po = row && st && !cell?.plannedUnits ? poTarget(row, st, date, data.today) : null
   const tgt = target?.key === cellKey ? target.n : (base || (po?.units ?? null))
   const names = new Map(data.people.map(p => [p.userId, p.name]))
 

@@ -34,6 +34,7 @@ export interface SoDemand {
   expiresOn: string | null  // the PO's own expiry (local date): an open PO past its target stays planned until then
   movedFrom?: string | null // its target was moved by hand in the PO aggregator; the date the rules had set
   wontFulfill?: boolean     // marked Will not fulfill in the PO aggregator: shown grey, never planned
+  expired?: boolean         // the run's status is expired (the PO lapsed): its closed flag is dark red
   orderedUnits: number
   dispatchedUnits: number
   remainingUnits: number
@@ -161,6 +162,7 @@ async function demandOf(orgId: string, tz: string, drafts: any[], skipClosed = f
           expiresOn: d.get('poExpiryDate') ? localDateKey(new Date(d.get('poExpiryDate') as Date), tz) : null,
           movedFrom: d.get('targetMoved')?.from ? localDateKey(new Date(d.get('targetMoved').from as Date), tz) : null,
           wontFulfill: !!d.get('wontFulfill'),
+          expired: d.get('status') === 'expired',
           orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0,
         }
         row.sos.push(so)

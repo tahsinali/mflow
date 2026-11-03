@@ -135,3 +135,11 @@ test('a catalog product with no order is offered, and gets a row once it has wor
   expect(after.products.map(r => r.ourSku).sort()).toEqual(['MS-A', 'MS-THEKUA'])
   expect(after.others).toEqual([])
 })
+
+test('an expired order past its date shows as a closed flag marked expired', async () => {
+  await seed()
+  await PoDraft.create({ orgId: ORG, clientName: 'Blinkit', clientGstin: 'G1', status: 'expired', createdBy: 'seed', poNumber: 'PO-EXP',
+    dispatchTargetDate: new Date('2026-10-13T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 40, productLabel: 'Sharbati Atta 1kg', packSizeGrams: 1000 }] })
+  const p = (await buildPlanner(ORG, '2026-10-12', NOW)).products.find(r => r.ourSku === 'MS-A')!
+  expect(p.closedSos).toMatchObject([{ poNumbers: ['PO-EXP'], expired: true }])
+})

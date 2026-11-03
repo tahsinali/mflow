@@ -652,7 +652,7 @@ export default function TaskPlannerPage() {
                     .map(([cls, label]) => <span key={label} className="inline-flex items-center gap-1.5"><i className={`inline-block h-3.5 w-3.5 rounded ${cls}`} />{label}</span>)}
                   <span className="mt-1 font-bold">Orders on their day (hover one for client, units and POs)</span>
                   {([['due', false, 'Due, still to ship'], ['missed', false, 'Due date missed'], ['due', true, 'At risk: not planned to be filled by its date'],
-                    ['good', false, 'Past: 90%+ shipped'], ['part', false, 'Past: 50–89% shipped'], ['low', false, 'Past: under 50% shipped'], ['none', false, 'Past: nothing shipped']] as const)
+                    ['good', false, 'Past: 90%+ shipped'], ['part', false, 'Past: 50–89% shipped'], ['low', false, 'Past: under 50% shipped'], ['none', false, 'Past: nothing shipped'], ['expired', false, 'Expired: the PO lapsed'], ['wont', false, 'Will not fulfill']] as const)
                     .map(([tone, risk, label]) => <span key={label} className="inline-flex items-center gap-1.5"><OrderMark tone={tone} risk={risk} title={label} />{label}</span>)}
                 </div>
               </details>

@@ -105,12 +105,23 @@ test('channel filter: none ticked shows every product; ticked shows products wit
   expect(show(['Moksh'])).toEqual([])
 })
 
-test('day target from the POs: orders due that day, else the next due date; after the last, the missed ones', () => {
+test('day target from the POs: orders due by the next due date, less this step planned on other days from today', () => {
   const so = (key: string, brand: string, target: string, units: number) => ({ key, brand, soCode: 'S', poNumbers: [], units, target, missed: false })
-  const row = { sos: [so('a', 'Blinkit', '2026-10-23', 120), so('b', 'FirstClub', '2026-10-23', 80), so('c', 'Blinkit', '2026-10-23', 30), so('d', 'Moksh', '2026-10-25', 50)] } as unknown as PlannerRow
-  expect(poTarget(row, '2026-10-23')).toEqual({ units: 230, due: '2026-10-23', parts: [{ brand: 'Blinkit', units: 150 }, { brand: 'FirstClub', units: 80 }] })
-  expect(poTarget(row, '2026-10-21')?.units).toBe(230)    // filling ahead: the next due date's orders
-  expect(poTarget(row, '2026-10-24')).toMatchObject({ units: 50, due: '2026-10-25' })
-  expect(poTarget(row, '2026-10-26')).toMatchObject({ units: 280, due: '2026-10-23' })   // past them all: everything still open
-  expect(poTarget({ sos: [] } as unknown as PlannerRow, '2026-10-23')).toBeNull()
+  const cell = (date: string, plannedUnits: number) => ({ date, plannedUnits, doneUnits: null, assignees: [] })
+  const row = (cells: ReturnType<typeof cell>[] = []) => ({
+    sos: [so('a', 'Blinkit', '2026-10-23', 120), so('b', 'FirstClub', '2026-10-23', 80), so('c', 'Blinkit', '2026-10-23', 30), so('d', 'Moksh', '2026-10-25', 50)],
+    steps: [{ step: 'filling_casing', cells }],
+  }) as unknown as PlannerRow
+  const T = '2026-10-20'
+  expect(poTarget(row(), 'filling_casing', '2026-10-23', T)).toMatchObject({ units: 230, due: '2026-10-23', planned: 0, parts: [{ brand: 'Blinkit', units: 150 }, { brand: 'FirstClub', units: 80 }] })
+  // Split over two days: Tue already has 150, so Wed asks for the rest.
+  expect(poTarget(row([cell('2026-10-21', 150)]), 'filling_casing', '2026-10-22', T)).toMatchObject({ units: 80, need: 230, planned: 150 })
+  // A day past the first due date covers both dates' orders, less all planned up to the second.
+  expect(poTarget(row([cell('2026-10-21', 230)]), 'filling_casing', '2026-10-24', T)).toMatchObject({ units: 50, due: '2026-10-25' })
+  // Past days are not counted (shipped work is already out of what is left); other steps are not counted.
+  expect(poTarget(row([cell('2026-10-19', 230)]), 'filling_casing', '2026-10-22', T)?.units).toBe(230)
+  expect(poTarget(row([cell('2026-10-21', 230)]), 'mixing', '2026-10-22', T)?.units).toBe(230)   // filling's plan does not count for mixing
+  // Everything covered: no suggestion.
+  expect(poTarget(row([cell('2026-10-21', 230)]), 'filling_casing', '2026-10-22', T)).toBeNull()
+  expect(poTarget({ sos: [], steps: [] } as unknown as PlannerRow, 'filling_casing', '2026-10-23', T)).toBeNull()
 })

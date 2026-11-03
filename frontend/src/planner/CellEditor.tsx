@@ -18,7 +18,7 @@ const digits = (s: string) => s.replace(/\D/g, '')
 export default function CellEditor({ row, step, date, today, people, guests, anchor, seed, onSave, onMove, onClose }: Props) {
   const c = cellOf(row, step, date)
   // No plan yet: start from what the POs need (editable). A typed digit or an existing plan wins.
-  const po = seed == null && !c?.plannedUnits ? poTarget(row, date) : null
+  const po = seed == null && !c?.plannedUnits ? poTarget(row, step, date, today) : null
   const [planned, setPlanned] = useState(seed ?? (c?.plannedUnits ? String(c.plannedUnits) : po ? String(po.units) : ''))
   const [done, setDone] = useState(c?.doneUnits == null ? '' : String(c.doneUnits))
   const [who, setWho] = useState<string[]>(c?.assignees ?? [])

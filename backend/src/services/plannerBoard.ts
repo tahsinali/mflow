@@ -20,7 +20,7 @@ export interface Person { userId: string; name: string }
 export interface CellDto { date: string; plannedUnits: number; doneUnits: number | null; assignees: string[]; hours: number; machine: 'ffs' | 'small' | null; machineUnits: number; handUnits: number; fromRhythm: boolean; bySystem: boolean; shipped?: boolean; movedFrom?: { date: string; units: number }[]
   shares?: { person: string; plannedUnits: number; doneUnits: number | null }[] }   // split by person: each one's target and count
 export interface StepDto { step: Step; on: boolean; short: boolean; behindUnits: number; missingActuals: number; cells: CellDto[] }
-export interface SoChipDto { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean; shipped?: number; atRisk?: boolean; movedFrom?: string | null; wontFulfill?: boolean }
+export interface SoChipDto { key: string; brand: string; soCode: string; poNumbers: string[]; units: number; target: string | null; missed: boolean; shipped?: number; atRisk?: boolean; movedFrom?: string | null; wontFulfill?: boolean; expired?: boolean }
 export interface PlannerRowDto {
   ourSku: string; displayName: string; inCatalog: boolean; packSizeGrams: number | null
   requiredUnits: number; requiredKg: number | null; sos: SoChipDto[]; steps: StepDto[]
@@ -212,7 +212,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
       ourSku: r.ourSku, displayName: nameFor(r, p), inCatalog: r.inCatalog, packSizeGrams, requiredUnits,
       requiredKg: packSizeGrams ? Math.round(requiredUnits * packSizeGrams / 100) / 10 : null,
       sos: r.sos.map(s => ({ key: s.key, brand: s.brand, soCode: s.soCode, poNumbers: s.poNumbers, units: s.remainingUnits, target: s.target, missed: !!s.target && s.target < today, atRisk: risky.has(s.key), movedFrom: s.movedFrom ?? null })),
-      closedSos: (closedOf.get(r.ourSku) ?? []).map(s => ({ key: s.key, brand: s.brand, soCode: s.soCode, poNumbers: s.poNumbers, units: s.orderedUnits, shipped: s.dispatchedUnits, target: s.target, missed: false, ...(s.wontFulfill ? { wontFulfill: true } : {}) })),
+      closedSos: (closedOf.get(r.ourSku) ?? []).map(s => ({ key: s.key, brand: s.brand, soCode: s.soCode, poNumbers: s.poNumbers, units: s.orderedUnits, shipped: s.dispatchedUnits, target: s.target, missed: false, ...(s.wontFulfill ? { wontFulfill: true } : {}), ...(s.expired ? { expired: true } : {}) })),
       steps: steps.map(({ all, ...s }) => ({ ...s, cells: all.filter(inWindow) })),
       shortSteps: steps.filter(s => s.short).map(s => s.step),
       firstTarget: dated[0] ?? null, lastTarget: dated[dated.length - 1] ?? null,

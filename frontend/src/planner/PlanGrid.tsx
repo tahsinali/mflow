@@ -232,7 +232,7 @@ const ProductBody = memo(function ProductBody({ r, days, open, who, selected, in
                   title={`${s.atRisk ? `${RISK_TIP}\n` : ''}Order due ${fmtWeekday(d)} ${fmtDateMonth(d)}: ${s.brand}, ${s.units.toLocaleString('en-IN')} still to ship${s.missed ? ' · dispatch target missed' : ''}${s.movedFrom ? ` · ✋ ship day moved by hand from ${fmtWeekday(s.movedFrom)} ${fmtDateMonth(s.movedFrom)}` : ''} · ${poTitle(s.poNumbers)}`} />
               ))}
               {(r.closedSos ?? []).filter(s => s.target === d).map(s => (
-                <OrderMark key={s.key} brand={s.brand} tone={s.wontFulfill ? 'wont' : fillTone(s.shipped ?? 0, s.units)} title={`${s.wontFulfill ? wontTitle(s.poNumbers) : closedTitle(s.poNumbers)} · ${s.brand} · ${(s.shipped ?? 0).toLocaleString('en-IN')} of ${s.units.toLocaleString('en-IN')} shipped (${fillPct(s.shipped ?? 0, s.units)})`} />
+                <OrderMark key={s.key} brand={s.brand} tone={s.wontFulfill ? 'wont' : s.expired ? 'expired' : fillTone(s.shipped ?? 0, s.units)} title={`${s.wontFulfill ? wontTitle(s.poNumbers) : s.expired ? expiredTitle(s.poNumbers) : closedTitle(s.poNumbers)} · ${s.brand} · ${(s.shipped ?? 0).toLocaleString('en-IN')} of ${s.units.toLocaleString('en-IN')} shipped (${fillPct(s.shipped ?? 0, s.units)})`} />
               ))}
               {!open && !p.condensed && n > 0 && <span className="mt-1 block text-[11px] font-semibold text-accent-ink" title={`${n} step${n === 1 ? '' : 's'} with work planned this day (${r.steps.filter(s => s.on && hasWork(s.cells.find(c => c.date === d))).map(s => STEP_LABEL[s.step]).join(', ')}). Open the product to see them.`}>{n} step{n === 1 ? '' : 's'} planned</span>}
             </td>
@@ -342,6 +342,8 @@ const MACHINE_DAY = 24
 const poTitle = (pos: string[]) => (pos.length ? `PO ${pos.join(', ')}` : 'No PO number')
 const closedTitle = (pos: string[]) => `Closed: shipped, closed or expired — no longer planned · ${poTitle(pos)}`
 // Marked in Incoming demand's PO aggregator (Tahsin 2026-11-03): grey and struck through, never planned.
+// The PO lapsed (status expired): dark red, whatever shipped (Tahsin 2026-11-03).
+const expiredTitle = (pos: string[]) => `Expired: the PO lapsed — no longer planned · ${poTitle(pos)}`
 const wontTitle = (pos: string[]) => `Will not fulfill (marked in Incoming demand) — not planned · ${poTitle(pos)}`
 // A past order's fill: ≥ 90% green, 50–89% amber, 1–49% red, 0% grey (Tahsin 2026-10-18).
 const fillOf = (shipped: number, units: number) => (units ? Math.min(100, Math.round((shipped / units) * 100)) : 0)
@@ -351,8 +353,8 @@ const fillTone = (shipped: number, units: number): MarkTone => { const p = fillO
 // An order on its day, as one small mark the size of the made-by icon (Tahsin 2026-10-21: the red pills took too much
 // room for what they say). Everything is in the hover text. Open: a solid red flag (ringed = its target is missed) or
 // a red ⚠ when it is at risk. Past its date: an outline flag coloured by how much shipped.
-export type MarkTone = 'due' | 'missed' | 'good' | 'part' | 'low' | 'none' | 'wont'
-const MARK_CLASS: Record<MarkTone, string> = { due: 'text-bad', missed: 'text-bad rounded-full ring-1 ring-bad ring-offset-1 ring-offset-surface-solid', good: 'text-good', part: 'text-warn', low: 'text-bad opacity-70', none: 'text-ink-faint', wont: 'text-ink-faint opacity-60 line-through' }
+export type MarkTone = 'due' | 'missed' | 'good' | 'part' | 'low' | 'none' | 'wont' | 'expired'
+const MARK_CLASS: Record<MarkTone, string> = { due: 'text-bad', missed: 'text-bad rounded-full ring-1 ring-bad ring-offset-1 ring-offset-surface-solid', good: 'text-good', part: 'text-warn', low: 'text-bad opacity-70', none: 'text-ink-faint', wont: 'text-ink-faint opacity-60 line-through', expired: 'text-[#991b1b] dark:text-[#e05a5a]' }
 export function OrderMark({ tone, risk, title, brand }: { tone: MarkTone; risk?: boolean; title: string; brand?: string }) {
   const Icon = risk ? AlertTriangle : Flag
   const solid = tone === 'due' || tone === 'missed'
@@ -409,7 +411,7 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
             }
             return due
           }
-          const due = byBrand(r => r.sos), closed = byBrand(r => (r.closedSos ?? []).filter(s => !s.wontFulfill)), wont = byBrand(r => (r.closedSos ?? []).filter(s => s.wontFulfill))
+          const due = byBrand(r => r.sos), closed = byBrand(r => (r.closedSos ?? []).filter(s => !s.wontFulfill && !s.expired)), wont = byBrand(r => (r.closedSos ?? []).filter(s => s.wontFulfill)), expired = byBrand(r => (r.closedSos ?? []).filter(s => s.expired && !s.wontFulfill))
           return (
             <td key={d} className={`border-r border-t-2 border-line bg-surface-solid px-1 py-1.5 text-center align-top ${d === today ? todayBg : ''}`}>
               {filled > 0 && (
@@ -424,6 +426,9 @@ function FamilyHead({ fam, rows, days, today, start, tasks, condensed, onMateria
               ))}
               {[...closed].map(([brand, x]) => (
                 <OrderMark key={`c-${brand}`} brand={brand} tone={fillTone(x.shipped, x.units)} title={`${closedTitle([...x.pos])} · ${brand} · ${x.shipped.toLocaleString('en-IN')} of ${x.units.toLocaleString('en-IN')} shipped (${fillPct(x.shipped, x.units)})`} />
+              ))}
+              {[...expired].map(([brand, x]) => (
+                <OrderMark key={`e-${brand}`} brand={brand} tone="expired" title={`${expiredTitle([...x.pos])} · ${brand} · ${x.shipped.toLocaleString('en-IN')} of ${x.units.toLocaleString('en-IN')} shipped (${fillPct(x.shipped, x.units)})`} />
               ))}
               {[...wont].map(([brand, x]) => (
                 <OrderMark key={`w-${brand}`} brand={brand} tone="wont" title={`${wontTitle([...x.pos])} · ${brand} · ${x.shipped.toLocaleString('en-IN')} of ${x.units.toLocaleString('en-IN')} shipped (${fillPct(x.shipped, x.units)})`} />

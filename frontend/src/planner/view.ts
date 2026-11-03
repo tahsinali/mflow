@@ -21,20 +21,29 @@ export const hasWork = (c?: Cell) => !!c && (c.plannedUnits > 0 || c.assignees.l
 export const cellOf = (row: PlannerRow, step: Step, date: string): Cell | undefined =>
   row.steps.find(s => s.step === step)?.cells.find(c => c.date === date)
 
-/** A day's target from the POs (Tahsin 2026-11-03: typing it in was unnecessary): what is still to ship on the open
- *  orders due that day — or, none due that day, on the next date orders are due; after the last one, the missed ones.
- *  Only a suggestion for a line with no plan yet; the box stays editable. */
-export function poTarget(row: PlannerRow, date: string): { units: number; due: string; parts: { brand: string; units: number }[] } | null {
+/** A day's target from the POs (Tahsin 2026-11-03: typing it in was unnecessary). It covers the orders due by the next
+ *  due date from this day (after the last one, every open order), less this step's work already planned on the
+ *  other days from today up to that date (Tahsin 2026-11-03: so a split over two days does not ask for it twice).
+ *  Past days are left out: their work has mostly shipped already, and shipped units are not in what is still to ship.
+ *  Only a suggestion for a line with no plan yet; the box stays editable. null = nothing left to plan. */
+export function poTarget(row: PlannerRow, step: Step, date: string, today: string):
+  { units: number; due: string; need: number; planned: number; parts: { brand: string; units: number }[] } | null {
   const open = row.sos.filter(s => s.target && s.units > 0)
-  const next = open.filter(s => s.target! >= date).map(s => s.target!).sort()[0]
-  const pick = next ? open.filter(s => s.target === next) : open
-  if (!pick.length) return null
+  const due = open.filter(s => s.target! >= date).map(s => s.target!).sort()[0] ?? open.map(s => s.target!).sort().pop()
+  if (!due) return null
+  const by = open.filter(s => s.target! <= due)
+  const need = by.reduce((a, s) => a + s.units, 0)
+  const planned = (row.steps.find(s => s.step === step)?.cells ?? [])
+    .filter(c => c.date !== date && c.date >= today && c.date <= due).reduce((a, c) => a + c.plannedUnits, 0)
+  const units = need - planned
+  if (units <= 0) return null
   const parts = new Map<string, number>()
-  for (const s of pick) parts.set(s.brand, (parts.get(s.brand) ?? 0) + s.units)
-  return { units: pick.reduce((a, s) => a + s.units, 0), due: next ?? pick.map(s => s.target!).sort()[0], parts: [...parts].map(([brand, units]) => ({ brand, units })) }
+  for (const s of by) parts.set(s.brand, (parts.get(s.brand) ?? 0) + s.units)
+  return { units, due, need, planned, parts: [...parts].map(([brand, units]) => ({ brand, units })) }
 }
 export const poTargetNote = (t: NonNullable<ReturnType<typeof poTarget>>, fmt: (d: string) => string) =>
-  `From the POs due ${fmt(t.due)}: ${t.parts.map(p => `${p.brand} ${p.units.toLocaleString('en-IN')}`).join(' + ')}. Change it if needed.`
+  `From the POs due by ${fmt(t.due)}: ${t.parts.map(p => `${p.brand} ${p.units.toLocaleString('en-IN')}`).join(' + ')}` +
+  `${t.planned ? `, less ${t.planned.toLocaleString('en-IN')} already planned on other days` : ''}. Change it if needed.`
 
 /** Print drops days nobody has work on. */
 export const shownDates = (rows: PlannerRow[], dates: string[], condensed: boolean): string[] =>
