@@ -4,6 +4,7 @@ import { apiGet, apiPatch, apiPost, apiPut, apiDelete } from '../api/client'
 import { MaterialCombobox } from '../materials/MaterialCombobox'
 import OurSkuPicker, { type OurSkuOption } from './OurSkuPicker'
 import RecordGrid, { type GridCol } from '../inventory/RecordGrid'
+import BomCsv from './BomCsv'
 
 interface Mapping {
   _id: string
@@ -550,6 +551,7 @@ export default function SkuCatalogPage() {
         </div>
       )}
       {items.length === 0 && <p className="text-sm text-ink-faint">No SKU mappings yet — add one above, or they appear as Sales Orders are ingested.</p>}
+      {view === 'table' && items.length > 0 && <BomCsv skus={items} materials={materials} onDone={load} />}
       {view === 'table' && items.length > 0 && (
         <RecordGrid<Mapping> rows={items} cols={cols} nameOf={m => `${m.productLabel}${m.clientSku ? ` (${m.clientSku})` : ''}`} noun="SKU" csvName="sku-catalog"
           patch={(id, body) => apiPatch(`/sku-catalog/${id}`, body)}

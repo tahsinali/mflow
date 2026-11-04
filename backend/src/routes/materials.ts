@@ -200,11 +200,14 @@ router.get('/needs-bom', requireAuth, async (_req, res) => {
 })
 
 // GET /materials/boms — productSkus that have a BOM (with line count), for SKU-Catalog highlighting.
-router.get('/boms', requireAuth, async (_req, res) => {
+// ?lines=1 adds each BOM's lines (material + qty per unit) — the SKU Catalog's BOM CSV download / bulk edit.
+router.get('/boms', requireAuth, async (req, res) => {
   if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const boms = await MaterialBom.find({ orgId: res.locals.orgId }).select('productSku lines').lean()
-    res.json({ items: boms.map(b => ({ productSku: b.productSku, lineCount: b.lines?.length ?? 0 })) })
+    const withLines = req.query.lines === '1'
+    res.json({ items: boms.map(b => ({ productSku: b.productSku, lineCount: b.lines?.length ?? 0,
+      ...(withLines ? { lines: (b.lines ?? []).map((l: any) => ({ materialId: String(l.materialId), qty: l.qty })) } : {}) })) })
   } catch (err) {
     console.error('[materials boms]', err)
     res.status(400).json({ error: 'materials_boms_failed' })
