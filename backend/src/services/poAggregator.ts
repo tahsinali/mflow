@@ -20,14 +20,14 @@ const OPEN = ['buffering', 'review', 'created'] as ('buffering' | 'review' | 'cr
 // Every status but discarded: a completed or expired PO stays on its day, coloured by what shipped (Tahsin 2026-11-03).
 const SHOWN = [...OPEN, 'completed', 'expired'] as ('buffering' | 'review' | 'created' | 'completed' | 'expired')[]
 
-export interface AggregatorMember { poNumber: string; ordered: number; shipped: number; closed: boolean }
+export interface AggregatorMember { poNumber: string; clientGstin: string; ordered: number; shipped: number; closed: boolean; closeNote: string | null }
 export interface AggregatorPo {
   draftId: string; brand: string; clientGstin: string; poNumbers: string[]; status: string
   target: string; expiry: string | null; units: number
   shipped: number            // units dispatched against it (challans), each SKU capped at what was ordered
   members: AggregatorMember[]   // per PO number: ordered, shipped, closed out
   movable: boolean           // still open: only an open PO's ship day can be moved
-  wontFulfill: boolean       // marked Will not fulfill: grey in the planner, never planned
+  closed: boolean            // every PO in it is closed (run completed) — grey when not all shipped (Tahsin 2026-11-04)
   movedFrom: string | null   // the date the rules set, when it was moved by hand
 }
 
@@ -36,7 +36,7 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
   const lo = parseDispatchTarget(from), hi = new Date(parseDispatchTarget(to).getTime() + 24 * 3600_000)
   const [all, short] = await Promise.all([
     PoDraft.find({ orgId, status: { $in: SHOWN }, dispatchTargetDate: { $gte: new Date(lo.getTime() - 24 * 3600_000), $lt: hi } })
-      .select('wontFulfill clientGstin clientName status dispatchTargetDate poExpiryDate poNumber targetMoved sourcePos.poNumber sourcePos.clientGstin sourcePos.parsedExpiryDate sourcePos.lines.clientSku sourcePos.lines.qty lines.clientSku lines.qty'),
+      .select('clientGstin clientName status dispatchTargetDate poExpiryDate poNumber targetMoved sourcePos.poNumber sourcePos.clientGstin sourcePos.parsedExpiryDate sourcePos.lines.clientSku sourcePos.lines.qty lines.clientSku lines.qty'),
     shortNameMap(orgId),
   ])
   const day = (d: Date | null | undefined) => (d ? localDateKey(new Date(d), tz) : null)
@@ -45,9 +45,9 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
   const keys = [...memberOf.values()].flat().map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin }))
   const [sent, closed] = await Promise.all([
     dispatchedByPo(orgId, keys),
-    keys.length ? PoCloseout.find({ orgId, poNumber: { $in: [...new Set(keys.map(k => k.poNumber))] } }).select('poNumber clientGstin').lean() : Promise.resolve([] as any[]),
+    keys.length ? PoCloseout.find({ orgId, poNumber: { $in: [...new Set(keys.map(k => k.poNumber))] } }).select('poNumber clientGstin closeNote').lean() : Promise.resolve([] as any[]),
   ])
-  const closedKeys = new Set((closed as any[]).map(c => poKey(c.poNumber, c.clientGstin)))
+  const noteOf = new Map((closed as any[]).map(c => [poKey(c.poNumber, c.clientGstin), (c.closeNote as string | null) ?? null]))
   return drafts.map(d => {
     const raw = d.toObject() as any
     const sourcePos = (raw.sourcePos as any[] | undefined) ?? []
@@ -56,7 +56,8 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
       const out = sent.get(poKey(m.poNumber, m.clientGstin))
       let ordered = 0, shipped = 0
       for (const [sku, o] of orderedLinesForPo(d, m.poNumber)) { ordered += o.qty; shipped += Math.min(out?.get(sku) ?? 0, o.qty) }
-      return { poNumber: m.poNumber, ordered, shipped, closed: closedKeys.has(poKey(m.poNumber, m.clientGstin)) }
+      const k = poKey(m.poNumber, m.clientGstin)
+      return { poNumber: m.poNumber, clientGstin: m.clientGstin, ordered, shipped, closed: noteOf.has(k), closeNote: noteOf.get(k) ?? null }
     })
     const units = sourcePos.length
       ? sourcePos.reduce((a, m) => a + ((m.lines as any[]) ?? []).reduce((s, l) => s + (l.qty ?? 0), 0), 0)
@@ -68,7 +69,7 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
       status: raw.status, target: day(raw.dispatchTargetDate)!, expiry: expiries[0] ?? null, units,
       shipped: members.reduce((a, m) => a + m.shipped, 0), members,
       movable: (OPEN as string[]).includes(raw.status),
-      wontFulfill: !!raw.wontFulfill,
+      closed: raw.status === 'completed',
       movedFrom: raw.targetMoved?.from ? day(raw.targetMoved.from) : null,
     }
   })
@@ -115,12 +116,4 @@ export async function movePoTargets(orgId: string, uid: string, tz: string, move
     if (expiry && expiry < m.date) out.pastExpiry.push({ draftId: m.draftId, poNumbers: members.map(x => x.poNumber).filter(Boolean), expiry, to: m.date })
   }
   return out
-}
-
-/** Mark Sales Orders "Will not fulfill" (on) or clear the mark. Open ones only: a completed or expired order is past
- *  planning anyway. Returns how many changed. */
-export async function setWontFulfill(orgId: string, uid: string, draftIds: string[], on: boolean, now = new Date()): Promise<number> {
-  const r = await PoDraft.updateMany({ orgId, _id: { $in: draftIds }, status: { $in: OPEN } },
-    on ? { $set: { wontFulfill: { at: now, by: uid } } } : { $unset: { wontFulfill: 1 } })
-  return r.modifiedCount
 }

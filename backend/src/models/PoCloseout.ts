@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { CLOSE_REASON_CODES } from '../services/closeReasons'
 
 // Immutable per-PO close-out snapshot. Written once (upserted) when a PO closes — all_dispatched or
 // expired. Frozen historical facts; never recomputed. Money is GST-inclusive. reconGap is null until the
@@ -12,6 +13,8 @@ const PoCloseoutSchema = new mongoose.Schema({
   // Human-entered explanation, captured only on a MANUAL close (Dispatch History's "Close" button) —
   // null for the automatic paths (fully dispatched, expiry sweep, GRN-recognition seal).
   closeNote: { type: String, default: null },
+  // The fixed reason behind closeNote (services/closeReasons) — null for a legacy note no reason matches.
+  reasonCode: { type: String, enum: [...CLOSE_REASON_CODES, null], default: null },
   closedAt: { type: Date, required: true },
   closedBy: { type: String, default: null },                       // firebase uid, or 'system' for an automatic close
   runPoLabel: String,                                              // the consolidated "A + B" it came from

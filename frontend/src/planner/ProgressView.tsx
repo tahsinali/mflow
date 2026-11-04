@@ -4,7 +4,8 @@ import type { OrderStatus, ProgressResponse, ProgressRun, RunState } from './typ
 import { addDays, fmtDayMonth } from './dates'
 import { btn, eyebrow, field } from './ui'
 import WeekCompare from './WeekCompare'
-import { getProgress } from './progressFetch'
+import { getProgress, clearProgressCache } from './progressFetch'
+import ClosePo from './ClosePo'
 
 // What got done over the planner's 7-day window, and how each order due in it is doing. Same window as the grid
 // (one start date for both tabs). Packed = filling counts from the week board; dispatched = challans. A day with
@@ -18,36 +19,44 @@ const ITEM: Record<OrderStatus, { label: (o: { short: number }) => string; cls: 
 }
 const RUN: Record<RunState, { label: (r: ProgressRun) => string; cls: string }> = {
   late: { label: r => `Late · ${(r.ordered - r.dispatched).toLocaleString('en-IN')} not shipped`, cls: 'bg-bad-soft text-bad' },
-  closed_short: { label: r => `Closed · ${(r.ordered - r.dispatched).toLocaleString('en-IN')} not shipped`, cls: 'bg-bad-soft text-bad' },
+  // Expired: the PO lapsed and nobody has closed or extended it yet — still a call to make.
+  expired: { label: r => `Expired · ${(r.ordered - r.dispatched).toLocaleString('en-IN')} not shipped`, cls: 'bg-[#7f1d1d] text-white' },
+  // Closed by a person before it all shipped: grey, with why (Tahsin 2026-11-04). Settled — not at risk.
+  closed_short: { label: r => `Closed${r.closeNote ? ` · ${r.closeNote}` : ''} · ${(r.ordered - r.dispatched).toLocaleString('en-IN')} not shipped`, cls: 'bg-line text-ink-soft' },
   short: { label: r => `Short ${r.short.toLocaleString('en-IN')}: plan more before ${fmtDayMonth(r.due)}`, cls: 'bg-bad-soft text-bad' },
   unknown: { label: r => `Can't tell: ${r.missing.map(fmtDayMonth).join(', ')} not counted`, cls: 'border border-dashed border-ink-faint text-ink-soft' },
   on_track: { label: () => 'On track', cls: 'bg-good-soft text-good-ink' },
   ready: { label: () => 'Packed, ready to dispatch', cls: 'bg-good-soft text-good-ink' },
   dispatched: { label: () => 'Dispatched', cls: 'bg-good-soft text-good-ink' },
-  wont_fulfill: { label: r => `Will not fulfill · ${(r.ordered - r.dispatched).toLocaleString('en-IN')} not shipped`, cls: 'bg-line text-ink-soft' },
 }
-const AT_RISK: RunState[] = ['late', 'closed_short', 'short']
+const AT_RISK: RunState[] = ['late', 'expired', 'short']
 // One colour per channel (alphabetical), as a band down the left of its section.
 const CHANNEL_COLORS = ['#3d6fe0', '#e0742f', '#169c6f', '#c9449c', '#8358d1', '#b8901a', '#1f9fae', '#d93d54', '#5f8a26', '#9a5a2e']
 const pct = (a: number, b: number) => (b ? `${Math.round((Math.min(a, b) / b) * 100)}%` : '—')
 
 // families: the planner's product families — the categories (Spice in jars, NOICE Flour, …), in their order.
 // sizeOf: a product's pack size in grams, for kg totals (a category mixes 400 g and 5 kg packs).
-export default function ProgressView({ start, today, onStart, families = [], sizeOf = () => null, familyOf = () => null }: {
-  start: string; today: string; onStart: (start: string) => void
+// onChanged: a PO was closed or reopened here — the grid and Incoming demand reload too.
+export default function ProgressView({ start, today, onStart, onChanged, families = [], sizeOf = () => null, familyOf = () => null }: {
+  start: string; today: string; onStart: (start: string) => void; onChanged?: () => void
   families?: { id: string; name: string }[]; sizeOf?: (ourSku: string) => number | null; familyOf?: (ourSku: string) => string | null
 }) {
   const [data, setData] = useState<ProgressResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [riskOnly, setRiskOnly] = usePersisted('riskOnly', false)
+  const [ver, setVer] = useState(0)
+  const [note, setNote] = useState<string | null>(null)
+  const closedDone = (text: string) => { setNote(text); clearProgressCache(); setVer(v => v + 1); onChanged?.() }
+  const [shownStart, setShownStart] = useState(start)
   useEffect(() => {
     let live = true
-    setData(null)
+    // A new week blanks the view; a refresh after closing a PO keeps it (no jump) until the new answer lands.
+    if (shownStart !== start) { setData(null); setShownStart(start) }
     getProgress(start)
       .then(r => { if (live) { setData(r); setErr(null) } })
       .catch(() => { if (live) setErr('Could not load progress.') })
     return () => { live = false }
-  }, [start])
+  }, [start, ver])
   const n = (x: number) => x.toLocaleString('en-IN')
   const card = 'rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg'
   const end = addDays(start, 6)
@@ -73,6 +82,7 @@ export default function ProgressView({ start, today, onStart, families = [], siz
         {(today < start || today > end) && <button type="button" className={btn} onClick={() => onStart(today)}>This week</button>}
       </div>
       {err && <p className="text-xs text-bad">{err}</p>}
+      {note && <p role="status" className="text-xs text-good">{note}</p>}
       {!data && !err && <p className="text-sm text-ink-soft">Loading…</p>}
       {data && (() => {
         const counted = data.products.reduce((a, p) => a + p.planned - p.notCounted, 0)
@@ -131,10 +141,14 @@ export default function ProgressView({ start, today, onStart, families = [], siz
                         {ch.runs.map(r => (
                           <Fragment key={r.key}>
                             <tr>
-                              <td colSpan={6} style={{ ...band, background: `color-mix(in srgb, ${ch.color} 7%, var(--color-surface-solid))` }} className={`border-t border-line-soft px-3 py-1.5 ${r.wontFulfill ? 'text-ink-faint' : ''}`}>
+                              <td colSpan={6} style={{ ...band, background: `color-mix(in srgb, ${ch.color} 7%, var(--color-surface-solid))` }} className={`border-t border-line-soft px-3 py-1.5 ${r.state === 'closed_short' ? 'text-ink-faint' : ''}`}>
                                 <span className="font-mono text-xs font-bold">{r.poNumbers.join(' · ') || '—'}</span>
                                 <span className="ml-2 text-xs text-ink-soft">due {fmtDayMonth(r.due)} · {n(Math.min(r.dispatched, r.ordered))} of {n(r.ordered)} shipped ({pct(r.dispatched, r.ordered)})</span>
                                 <span className={`ml-2 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${RUN[r.state].cls}`}>{RUN[r.state].label(r)}</span>
+                                {data.canClose && r.clientGstin && r.poNumbers.length > 0 && r.state !== 'dispatched' && (['review', 'created', 'completed', 'expired'] as string[]).includes(r.poStatus) && (
+                                  <span className="text-xs"><ClosePo closed={r.poStatus === 'completed'} onDone={closedDone}
+                                    pos={r.poNumbers.map(poNumber => ({ poNumber, clientGstin: r.clientGstin! }))} /></span>
+                                )}
                               </td>
                             </tr>
                             {r.items.map(i => (

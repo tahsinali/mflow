@@ -27,7 +27,9 @@ import { productName } from '../services/productName'
 import { PLANNER_EDIT_ROLES } from './planner'
 import { shortNameMap } from '../services/clientShortNames'
 import { getPoDispatchLines } from '../services/poDispatchDetail'
-import { openPoBook, recentlyClosedPos, closePos, reopenMemberPo, CLOSE_REASONS } from '../services/openPoBook'
+import { openPoBook, recentlyClosedPos, closePos, reopenMemberPo } from '../services/openPoBook'
+import { CLOSE_REASON_LABELS, isPickableReason } from '../services/closeReasons'
+import { forgetPlannerOrders } from '../services/plannerBoard'
 import { plannerToday } from '../services/plannerBoard'
 
 const router = Router()
@@ -879,7 +881,7 @@ router.get('/open-pos', requireAuth, async (_req, res) => {
   if (!canOperate(res) && !PLANNER_EDIT_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const { tz } = await plannerToday(res.locals.orgId)
-    res.json({ ...(await openPoBook(res.locals.orgId, tz)), reasons: CLOSE_REASONS })
+    res.json({ ...(await openPoBook(res.locals.orgId, tz)), reasons: CLOSE_REASON_LABELS })
   } catch (e) { console.error('[open-pos] load failed', e); res.status(500).json({ error: 'open_pos_failed' }) }
 })
 
@@ -899,8 +901,13 @@ router.post('/close-pos', requireAuth, async (req, res) => {
     .map((p: any) => ({ poNumber: p.poNumber.trim(), clientGstin: p.clientGstin.trim() }))
     .slice(0, 300)
   if (!reason) return res.status(400).json({ error: 'reason_required' })
+  if (!isPickableReason(reason)) return res.status(400).json({ error: 'invalid_reason' })
   if (!pos.length) return res.status(400).json({ error: 'po_required' })
-  try { res.json(await closePos(res.locals.orgId, res.locals.uid, pos, reason)) }
+  try {
+    const r = await closePos(res.locals.orgId, res.locals.uid, pos, reason)
+    forgetPlannerOrders(res.locals.orgId)   // the planner shows it closed (grey) on its next load, not after its cache
+    res.json(r)
+  }
   catch (e) { console.error('[close-pos] failed', e); res.status(500).json({ error: 'close_failed' }) }
 })
 
@@ -913,6 +920,7 @@ router.post('/reopen-po', requireAuth, async (req, res) => {
     const r = await reopenMemberPo(res.locals.orgId, poNumber, clientGstin)
     if (r === 'not_closed') return res.status(409).json({ error: 'not_closed' })
     if (r === 'not_found') return res.status(404).json({ error: 'not_found' })
+    forgetPlannerOrders(res.locals.orgId)
     res.json({ ok: true })
   } catch (e) { console.error('[reopen-po] failed', e); res.status(500).json({ error: 'reopen_failed' }) }
 })
@@ -929,11 +937,13 @@ router.post('/close-po', requireAuth, async (req, res) => {
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
   if (!poNumber) return res.status(400).json({ error: 'po_required' })
   if (!reason) return res.status(400).json({ error: 'reason_required' })
+  if (!isPickableReason(reason)) return res.status(400).json({ error: 'invalid_reason' })
   if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed', poNumber })
   const draft = await draftForMemberPo(orgId, poNumber, clientGstin)
   if (!draft) return res.status(404).json({ error: 'not_found' })
   await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin, res.locals.uid, new Date(), reason)
   try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
+  forgetPlannerOrders(orgId)
   res.json({ ok: true })
 })
 

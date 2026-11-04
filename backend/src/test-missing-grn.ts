@@ -23,7 +23,6 @@ test('lists POs due in the month with no GRN; dispatched ones first with their v
   await run('PO-EMPTYRECEIPT', '2026-10-21')
   await GrnReceipt.create({ orgId, poNumber: 'PO-EMPTYRECEIPT', clientGstin: 'G1', grns: [] })   // receipt row, no GRN in it
   await run('PO-NOV', '2026-11-02')                                                        // other month
-  await run('PO-WONT', '2026-10-12', { wontFulfill: { at: new Date(), by: 'u' } })            // won't fulfil
   await run('PO-DISCARDED', '2026-10-12', { status: 'discarded' })
   const rows = await missingGrnPos(orgId, '2026-10')
   expect(rows.map(r => r.poNumber)).toEqual(['PO-SHIPPED', 'PO-PENDING', 'PO-EMPTYRECEIPT'])

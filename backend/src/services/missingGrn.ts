@@ -5,7 +5,7 @@
 //
 // A PO = one member of a run (PoDraft.sourcePos; legacy single-PO runs use the run's own poNumber). The
 // month is the run's dispatchTargetDate (the date that drives scheduling + display), in IST. Runs still
-// in review/buffering or discarded aren't confirmed orders; a PO marked "Will not fulfill" expects no GRN.
+// in review/buffering or discarded aren't confirmed orders; a PO closed as "Will not fulfill" stays listed with that reason.
 // "Has a GRN" = any GRN upload on its GrnReceipt, or any live GRN document filed against it.
 // Each PO carries the reason it was closed (PoCloseout.closeNote) — a client-cancelled PO stays listed, but says so,
 // so it doesn't read as an order we failed to fulfil.
@@ -37,11 +37,10 @@ const istDay = (d: Date) => new Date(+new Date(d) + 5.5 * 3600e3).toISOString().
 export async function missingGrnPos(orgId: string, month: string): Promise<MissingGrnPo[]> {
   const { start, end } = istMonthRange(month)
   const runs = await PoDraft.find({ orgId, status: { $in: [...LIVE_RUN] }, dispatchTargetDate: { $gte: start, $lt: end } })
-    .select('poNumber clientGstin clientName sourcePos dispatchTargetDate status wontFulfill').lean() as any[]
+    .select('poNumber clientGstin clientName sourcePos dispatchTargetDate status').lean() as any[]
 
   const pos = new Map<string, MissingGrnPo>()
   for (const r of runs) {
-    if (r.wontFulfill) continue
     const members = r.sourcePos?.length ? r.sourcePos : [{ poNumber: r.poNumber, clientGstin: r.clientGstin }]
     for (const m of members) {
       const poNumber = String(m.poNumber ?? '').trim()

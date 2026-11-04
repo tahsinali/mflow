@@ -34,7 +34,7 @@ export function plannerStateOf(remainingUnits: number, target: string | null, ex
   return expiry && expiry >= today ? 'late_open' : 'late_expired'
 }
 
-const FIELDS = 'wontFulfill poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status sourcePos.poNumber sourcePos.clientGstin sourcePos.parsedExpiryDate ' +
+const FIELDS = 'poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status sourcePos.poNumber sourcePos.clientGstin sourcePos.parsedExpiryDate ' +
   'sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.hsn sourcePos.lines.description ' +
   'lines.clientSku lines.qty lines.unitPrice lines.gstRate lines.hsn lines.description lines.productLabel lines.packSizeGrams'
 
@@ -77,7 +77,7 @@ export async function openPoBook(orgId: string, tz: string, now: Date = new Date
       orderedUnits, shippedUnits, remainingUnits, remainingKg: Math.round(remainingKg * 10) / 10, unsizedUnits,
       daysLate: target && target < today ? daysBetween(target, today) : null,
       // Marked Will not fulfill in the planner's PO aggregator: openDemand leaves it out, so it is not counted.
-      planner, counted: (planner === 'due' || planner === 'late_open') && !d.get('wontFulfill'), lines,
+      planner, counted: (planner === 'due' || planner === 'late_open'), lines,
     }
   })
   return { today, rows: rows.sort((a, b) => (a.target ?? '9999').localeCompare(b.target ?? '9999') || a.poNumber.localeCompare(b.poNumber)) }
@@ -108,7 +108,6 @@ export async function recentlyClosedPos(orgId: string, days = 30, now: Date = ne
   }))
 }
 
-export const CLOSE_REASONS = ['Fully shipped', 'Shipped short — balance not needed', 'Client cancelled', 'PO expired', 'Duplicate / entered by mistake'] as const
 
 // Close several member POs with one reason — the per-PO primitive (closeMemberPo) in a loop, each one on its own.
 export async function closePos(orgId: string, uid: string, pos: { poNumber: string; clientGstin: string }[], note: string, now: Date = new Date()) {

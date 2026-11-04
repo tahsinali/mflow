@@ -20,7 +20,7 @@
 .planner-flag.po-part-mid { background: #ea7a12; color: #fff; }
 .planner-flag.po-part-low { background: #c2410c; color: #fff; }
 .planner-flag.po-expired { background: #7f1d1d; color: #fff; }
-.planner-flag.po-wont { background: color-mix(in srgb, var(--color-ink) 16%, var(--color-surface-solid)); color: var(--color-ink-soft); text-decoration: line-through; }
+.planner-flag.po-closed { background: color-mix(in srgb, var(--color-ink) 16%, var(--color-surface-solid)); color: var(--color-ink-soft); text-decoration: line-through; }
 .planner-flag .risk { display: inline-block; margin-right: 3px; border-radius: 9999px; padding: 0 4px; background: #fff; color: var(--color-bad); font-weight: 800; }
 .planner-flag.missed { background: repeating-linear-gradient(135deg, var(--color-bad) 0 6px, color-mix(in srgb, var(--color-bad) 70%, #000) 6px 12px); outline: 2px solid color-mix(in srgb, var(--color-bad) 60%, #000); }
 
