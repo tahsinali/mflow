@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost, apiPatch, apiDelete } from '../api/client'
+import RecordGrid, { type GridCol } from '../inventory/RecordGrid'
+import { onHandCol, thresholdCols, vendorCol, thresholdProblem, restatus } from '../inventory/columns'
 
 interface Material {
   _id: string
@@ -10,7 +12,7 @@ interface Material {
   tracking: 'derived' | 'manual'
   unit: string
   onHand: number
-  status: 'ok' | 'amber' | 'red' | 'out'
+  status: string
   parLevel: number
   amberThreshold: number
   redThreshold: number
@@ -61,12 +63,8 @@ export default function MaterialsConfigPage() {
   const [matErr, setMatErr] = useState<string | null>(null)
   const [matSaving, setMatSaving] = useState(false)
 
-  // Edit material
-  const [editing, setEditing] = useState<string | null>(null)
-  const [editForm, setEditForm] = useState<Partial<Material>>({})
-  const [editErr, setEditErr] = useState<string | null>(null)
-  const [editSaving, setEditSaving] = useState(false)
-
+  const [adding, setAdding] = useState(false)
+  const [listErr, setListErr] = useState<string | null>(null)
 
   const load = async () => {
     const [matRes, venRes] = await Promise.all([
@@ -108,78 +106,45 @@ export default function MaterialsConfigPage() {
     }
   }
 
-  const startEdit = (m: Material) => {
-    setEditing(m._id)
-    setEditForm({
-      name: m.name,
-      unit: m.unit,
-      preferredVendorId: m.preferredVendorId ?? '',
-      parLevel: m.parLevel,
-      amberThreshold: m.amberThreshold,
-      redThreshold: m.redThreshold,
-      orderMultiple: m.orderMultiple,
-      leadTimeDays: m.leadTimeDays,
-      unitCost: m.unitCost ?? 0,
-    })
-    setEditErr(null)
-  }
-
-  const saveEdit = async (id: string) => {
-    setEditErr(null)
-    if (!editForm.name?.trim()) { setEditErr('Name is required.'); return }
-    setEditSaving(true)
-    try {
-      await apiPatch(`/materials/${id}`, {
-        name: editForm.name?.trim(),
-        unit: editForm.unit,
-        preferredVendorId: editForm.preferredVendorId || undefined,
-        parLevel: Number(editForm.parLevel),
-        amberThreshold: Number(editForm.amberThreshold),
-        redThreshold: Number(editForm.redThreshold),
-        orderMultiple: Number(editForm.orderMultiple),
-        leadTimeDays: Number(editForm.leadTimeDays),
-        unitCost: Number(editForm.unitCost),
-      })
-      setEditing(null)
-      setEditForm({})
-      await load()
-    } catch (e: unknown) {
-      setEditErr(e instanceof Error ? e.message : 'Failed to update material.')
-    } finally {
-      setEditSaving(false)
-    }
-  }
-
   // Delete a material: the backend hard-deletes it only if unused, else deactivates it (keeps history).
   const deleteMaterial = async (id: string, name: string) => {
     if (!window.confirm(`Delete "${name}"? If it has any stock, BOM, or PO history it will be deactivated (hidden but kept for records) instead of removed.`)) return
-    setEditErr(null)
-    setEditSaving(true)
+    setListErr(null)
     try {
       const res = await apiDelete<{ deleted: boolean; deactivated?: boolean }>(`/materials/${id}`)
-      setEditing(null)
-      setEditForm({})
       await load()
       window.alert(res.deleted ? `"${name}" deleted.` : `"${name}" had history, so it was deactivated (removed from active lists, records preserved).`)
     } catch (e: unknown) {
-      setEditErr(e instanceof Error ? e.message : 'Failed to delete material.')
-    } finally {
-      setEditSaving(false)
+      setListErr(e instanceof Error ? e.message : 'Failed to delete material.')
     }
   }
-
-  const vendorName = (id?: string) => vendors.find(v => v._id === id)?.name ?? '—'
+  const cols = useMemo<GridCol<Material>[]>(() => [
+    { key: 'name', label: 'Name', kind: 'text', required: true, width: 'min-w-[14rem]' },
+    { key: 'category', label: 'Category', kind: 'readonly', width: 'min-w-[7rem]', get: m => CATEGORY_LABELS[m.category as typeof CATEGORIES[number]] ?? m.category },
+    { key: 'size', label: 'Size', kind: 'readonly', width: 'min-w-[4.5rem]' },
+    { key: 'productSku', label: 'Product SKU', kind: 'readonly', width: 'min-w-[8rem]', title: 'Links labels / printed pouches to a product' },
+    { key: 'tracking', label: 'Tracking', kind: 'readonly', width: 'min-w-[5rem]', title: 'derived = drawn down by packing; manual = staff-flagged' },
+    { key: 'unit', label: 'Unit', kind: 'text', required: true, width: 'min-w-[4.5rem]' },
+    onHandCol<Material>(m => m.unit),
+    ...thresholdCols<Material>(),
+    { key: 'unitCost', label: '₹ / unit', kind: 'num', width: 'min-w-[6rem]', title: 'For valuation — 0 means no price set' },
+    vendorCol<Material>(vendors),
+  ], [vendors])
   const unpricedCount = materials.filter(m => !m.unitCost).length
 
   return (
-    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-2xl mx-auto">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-[1600px] mx-auto">
       <h1 className="font-semibold text-ink">Material Config</h1>
       <a href="/admin" className="text-sm text-accent">← System Admin</a>
       <a href="/materials" className="text-sm text-accent ml-3">→ Materials catalog</a>
 
       {/* ── Add material ── */}
-      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
-        <p className="font-semibold text-sm">Add packing material</p>
+      {!adding && (
+        <div><button type="button" onClick={() => setAdding(true)} className="rounded-lg bg-ink px-3 py-1.5 text-sm font-semibold text-canvas">+ Add packing material</button></div>
+      )}
+      {adding && <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2 max-w-2xl">
+        <div className="flex items-center justify-between"><p className="font-semibold text-sm">Add packing material</p>
+          <button type="button" onClick={() => setAdding(false)} className="text-xs text-ink-soft underline">Close</button></div>
 
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs text-ink-soft">
@@ -319,143 +284,16 @@ export default function MaterialsConfigPage() {
         >
           {matSaving ? 'Saving…' : 'Add material'}
         </button>
-      </div>
+      </div>}
 
       {/* ── Existing materials ── */}
-      {materials.length > 0 && (
-        <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-ink-soft">
-            Configured materials
-            {unpricedCount > 0 && (
-              <span className="text-warn"> · {unpricedCount} of {materials.length} missing a price</span>
-            )}
-          </p>
-          {materials.map(m => (
-            <div key={m._id} className="py-2 border-t first:border-t-0">
-              {editing === m._id ? (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="text-xs text-ink-soft">Name
-                      <input
-                        value={editForm.name ?? ''}
-                        onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
-                      />
-                    </label>
-                    <label className="text-xs text-ink-soft">Unit
-                      <input
-                        value={editForm.unit ?? ''}
-                        onChange={e => setEditForm(f => ({ ...f, unit: e.target.value }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
-                      />
-                    </label>
-                  </div>
-                  <label className="text-xs text-ink-soft block">Preferred vendor
-                    <select
-                      value={editForm.preferredVendorId ?? ''}
-                      onChange={e => setEditForm(f => ({ ...f, preferredVendorId: e.target.value }))}
-                      className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm"
-                    >
-                      <option value="">No preferred vendor</option>
-                      {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
-                    </select>
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="text-xs text-ink-soft">
-                      Par level
-                      <input type="number" min={0} value={editForm.parLevel ?? 0}
-                        onChange={e => setEditForm(f => ({ ...f, parLevel: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
-                    </label>
-                    <label className="text-xs text-ink-soft">
-                      Amber threshold
-                      <input type="number" min={0} value={editForm.amberThreshold ?? 0}
-                        onChange={e => setEditForm(f => ({ ...f, amberThreshold: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
-                    </label>
-                    <label className="text-xs text-ink-soft">
-                      Red threshold
-                      <input type="number" min={0} value={editForm.redThreshold ?? 0}
-                        onChange={e => setEditForm(f => ({ ...f, redThreshold: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
-                    </label>
-                    <label className="text-xs text-ink-soft">
-                      Order multiple
-                      <input type="number" min={1} value={editForm.orderMultiple ?? 1}
-                        onChange={e => setEditForm(f => ({ ...f, orderMultiple: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
-                    </label>
-                    <label className="text-xs text-ink-soft">
-                      Lead time (days)
-                      <input type="number" min={0} value={editForm.leadTimeDays ?? 0}
-                        onChange={e => setEditForm(f => ({ ...f, leadTimeDays: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
-                    </label>
-                    <label className="text-xs text-ink-soft">
-                      Unit cost (₹)
-                      <input type="number" min={0} step="0.01" value={editForm.unitCost ?? 0}
-                        onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" />
-                    </label>
-                  </div>
-                  {editErr && <p className="text-xs text-bad">{editErr}</p>}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      onClick={() => saveEdit(m._id)}
-                      disabled={editSaving}
-                      className="bg-accent text-white rounded-lg py-2 text-sm disabled:opacity-40"
-                    >
-                      {editSaving ? 'Saving…' : 'Save'}
-                    </button>
-                    <button onClick={() => { setEditing(null); setEditForm({}) }} className="border rounded-lg py-2 text-sm">Cancel</button>
-                  </div>
-                  <button
-                    onClick={() => deleteMaterial(m._id, m.name)}
-                    disabled={editSaving}
-                    className="w-full border border-bad text-bad rounded-lg py-2 text-sm disabled:opacity-40"
-                  >
-                    Delete material
-                  </button>
-                </div>
-              ) : (
-                <div className="flex justify-between items-start">
-                  <div>
-                    <p className="text-sm font-medium text-ink">
-                      {m.name}
-                      {m.size && <span className="ml-1 text-xs text-ink-faint">{m.size}</span>}
-                    </p>
-                    <p className="text-xs text-ink-soft">{CATEGORY_LABELS[m.category as typeof CATEGORIES[number]] ?? m.category} · {m.tracking} · {m.unit}</p>
-                    <p className="text-xs text-ink-faint">
-                      par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d
-                      {m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}
-                    </p>
-                    {/* Price is stored as undefined when 0/blank, so "unset" and "₹0" are the same state. */}
-                    <p className="text-xs">
-                      {m.unitCost
-                        ? <span className="text-ink-soft">₹{m.unitCost.toFixed(2)} / {m.unit}</span>
-                        : <span className="text-warn font-medium">No price set</span>}
-                    </p>
-                  </div>
-                  <div className="flex gap-3 shrink-0 ml-2">
-                    <button onClick={() => startEdit(m)} className="text-xs text-accent">Edit</button>
-                    <button
-                      onClick={() => deleteMaterial(m._id, m.name)}
-                      disabled={editSaving}
-                      className="text-xs text-bad disabled:opacity-40"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      {materials.length === 0 && (
-        <p className="text-sm text-ink-faint">No materials yet.</p>
-      )}
-
+      {unpricedCount > 0 && <p className="text-xs text-warn">{unpricedCount} of {materials.length} materials have no price — sort by ₹ / unit to find them.</p>}
+      {listErr && <p className="text-xs text-bad">{listErr}</p>}
+      <RecordGrid<Material> rows={materials} cols={cols} nameOf={m => m.name} noun="packing material" csvName="packing-materials"
+        patch={(id, body) => apiPatch(`/materials/${id}`, body)}
+        onSaved={(id, ch) => setMaterials(xs => xs.map(x => (x._id === id ? restatus({ ...x, ...ch } as Material) : x)))}
+        problem={thresholdProblem}
+        actions={m => <button type="button" onClick={() => void deleteMaterial(m._id, m.name)} className="text-xs text-bad opacity-60 hover:opacity-100">Delete</button>} />
     </div>
   )
 }

@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost, apiPatch, apiDelete } from '../api/client'
+import RecordGrid, { type GridCol } from '../inventory/RecordGrid'
+import { onHandCol, thresholdCols, vendorCol, thresholdProblem, restatus } from '../inventory/columns'
 
 interface RawMaterial {
   _id: string; name: string; varietyKey: string; category: string; unit: string
   unitCost?: number; hsn?: string; gstRate?: number; countryOfOrigin?: string
   preferredVendorId?: string; parLevel: number; amberThreshold: number; redThreshold: number; orderMultiple: number; leadTimeDays: number
-  shelfLifeDays?: number
+  shelfLifeDays?: number; onHand?: number; status?: string
 }
 interface Vendor { _id: string; name: string }
 
@@ -13,11 +15,6 @@ const CATEGORIES = ['grain', 'additive', 'other'] as const
 // Stock, recipes and costing all run per kg (a litre counts as a kg), so the unit is a pick, never free
 // text — an item priced per gram is read as per kg and costs 1000× too low. Server enforces the same.
 const UNITS = [{ v: 'kg', label: 'kg' }, { v: 'L', label: 'litre (L)' }]
-// A legacy unit (g, ml…) stays visible on edit so it can't be silently re-saved — the server refuses it.
-// 'Kg' / 'litre' typed under the old free-text box are the same units — show them as such.
-const canonUnit = (u?: string) => /^kg$/i.test(u ?? '') ? 'kg' : /^(l|ltr|litre|liter)$/i.test(u ?? '') ? 'L' : u
-const unitOptions = (current?: string) =>
-  current && !UNITS.some(u => u.v === current) ? [{ v: current, label: `${current} — not allowed, pick kg or L and re-enter ₹ per kg/L` }, ...UNITS] : UNITS
 const THRESHOLD_LABELS: Record<string, string> = {
   parLevel: 'Par level', amberThreshold: 'Amber threshold', redThreshold: 'Red threshold',
   orderMultiple: 'Order multiple', leadTimeDays: 'Lead time (days)',
@@ -63,8 +60,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
   const [form, setForm] = useState({ ...EMPTY, category: (isInt ? 'additive' : 'grain') as typeof CATEGORIES[number] })
   const [err, setErr] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [editing, setEditing] = useState<string | null>(null)
-  const [editForm, setEditForm] = useState<Partial<RawMaterial>>({})
+  const [adding, setAdding] = useState(false)
 
   const load = async () => {
     const [r, v, p] = await Promise.all([
@@ -104,30 +100,6 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
     } finally { setSaving(false) }
   }
 
-  const saveEdit = async (id: string) => {
-    setErr(null)
-    const varietyKey = editForm.varietyKey ? normalizeKey(editForm.varietyKey) : undefined
-    if (varietyKey !== undefined && !varietyKey) { setErr('Variety key cannot be blank.'); return }
-    if (varietyKey && items.some(i => i._id !== id && i.varietyKey === varietyKey)) {
-      setErr(`Variety key "${varietyKey}" already exists.`); return
-    }
-    try {
-      await apiPatch(`/raw-materials/${id}`, {
-        name: editForm.name?.trim(), varietyKey, category: editForm.category, unit: editForm.unit || 'kg',
-        unitCost: editForm.unitCost, hsn: editForm.hsn, gstRate: editForm.gstRate,
-        countryOfOrigin: editForm.countryOfOrigin, preferredVendorId: editForm.preferredVendorId || undefined,
-        parLevel: editForm.parLevel, amberThreshold: editForm.amberThreshold,
-        redThreshold: editForm.redThreshold, orderMultiple: editForm.orderMultiple,
-        leadTimeDays: editForm.leadTimeDays,
-        shelfLifeDays: editForm.shelfLifeDays ?? '',   // '' clears it (backend $unset)
-      })
-      setEditing(null); setEditForm({}); await load()
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : ''
-      setErr(msg.includes('invalid_unit') ? 'Unit must be kg or litre. Pick one and enter the price per kg / litre.' : msg || 'Failed to update.')
-    }
-  }
-
   const del = async (m: RawMaterial) => {
     if (!confirm(`Delete "${m.name}"? If it has stock history or is used in a product recipe, it's deactivated (kept) instead.`)) return
     setErr(null)
@@ -138,19 +110,41 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
     } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Delete failed.') }
   }
 
-  const vendorName = (id?: string) => vendors.find(v => v._id === id)?.name ?? '—'
 
   // Suggest existing keys (raw-material varietyKeys + product keys) so the operator reuses one instead
   // of coining a near-duplicate — but the field is free text, so a brand-new key (e.g. "soy") is allowed.
   const keySuggestions = [...new Set([...items.map(i => i.varietyKey), ...productKeys])].filter(Boolean).sort()
 
+  const cols = useMemo<GridCol<RawMaterial>[]>(() => [
+    { key: 'name', label: 'Name', kind: 'text', required: true, width: 'min-w-[13rem]' },
+    { key: 'varietyKey', label: 'Variety key', kind: 'text', required: true, width: 'min-w-[10rem]', normalize: normalizeKey,
+      title: 'The link to products — rename only if no product relies on this key',
+      validate: (v, r) => (items.some(i => i._id !== r._id && i.varietyKey === v) ? `Variety key "${v}" is already used.` : null) },
+    ...(isInt ? [{ key: 'category', label: 'Category', kind: 'select' as const, width: 'min-w-[7.5rem]', options: CAT_OPTIONS.map(c => ({ v: c, label: CAT_LABELS[c] ?? c })) }] : []),
+    { key: 'unit', label: 'Unit', kind: 'select', width: 'min-w-[4.5rem]', options: [{ v: 'kg', label: 'kg' }, { v: 'L', label: 'L' }],
+      title: 'Costed and stocked per kg (a litre counts as a kg)' },
+    onHandCol<RawMaterial>(r => r.unit),
+    ...thresholdCols<RawMaterial>(),
+    { key: 'shelfLifeDays', label: 'Shelf (d)', kind: 'num', optional: true, width: 'min-w-[4.5rem]',
+      title: "A lot's expiry = received date + shelf life. Blank = none", validate: v => (v !== '' && Number(v) <= 0 ? 'Shelf life must be more than 0 days, or blank.' : null) },
+    { key: 'unitCost', label: '₹ / unit', kind: 'num', width: 'min-w-[6rem]', title: '₹ per kg (or litre). A priced purchase overrides it in costing' },
+    { key: 'gstRate', label: 'GST %', kind: 'num', width: 'min-w-[4.5rem]' },
+    { key: 'hsn', label: 'HSN', kind: 'text', width: 'min-w-[6rem]' },
+    vendorCol<RawMaterial>(vendors),
+    { key: 'countryOfOrigin', label: 'Origin', kind: 'text', width: 'min-w-[6rem]' },
+  ], [items, vendors, isInt])   // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
-    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-2xl mx-auto">
+    <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-[1600px] mx-auto">
       <h1 className="font-semibold text-ink">{isInt ? 'Materials & Costs' : 'Raw Materials Config'}</h1>
       <a href="/admin" className="text-sm text-accent">← System Admin</a>
 
-      <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
-        <p className="font-semibold text-sm">Add {noun}</p>
+      {!adding && (
+        <button type="button" onClick={() => setAdding(true)} className="rounded-lg bg-ink px-3 py-1.5 text-sm font-semibold text-canvas">+ Add {noun}</button>
+      )}
+      {adding && <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2 max-w-2xl">
+        <div className="flex items-center justify-between"><p className="font-semibold text-sm">Add {noun}</p>
+          <button type="button" onClick={() => setAdding(false)} className="text-xs text-ink-soft underline">Close</button></div>
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs text-ink-soft">Name
             <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
@@ -206,96 +200,15 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
         <button onClick={add} disabled={saving}
           className="w-full bg-ink text-canvas rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
           {saving ? 'Saving…' : `Add ${noun}`}</button>
-      </div>
+      </div>}
 
-      {items.length > 0 && (
-        <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-ink-soft">Configured {isInt ? 'materials' : 'raw materials'}</p>
-          {items.map(m => (
-            <div key={m._id} className="py-2 border-t first:border-t-0">
-              {editing === m._id ? (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-3 gap-2">
-                    <label className="text-xs text-ink-soft col-span-3">Variety key
-                      <VarietyKeyPicker value={editForm.varietyKey ?? ''} onChange={v => setEditForm(f => ({ ...f, varietyKey: v }))} keys={keySuggestions} />
-                      {editForm.varietyKey?.trim() && normalizeKey(editForm.varietyKey) !== editForm.varietyKey && (
-                        <span className="text-[11px] text-warn">saved as “{normalizeKey(editForm.varietyKey)}”</span>
-                      )}
-                      <span className="block text-[11px] text-ink-faint">the link to products — rename only if no product relies on this key</span></label>
-                    <label className="text-xs text-ink-soft">Category
-                      <select value={editForm.category ?? 'grain'} onChange={e => setEditForm(f => ({ ...f, category: e.target.value }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm">
-                        {CAT_OPTIONS.map(c => <option key={c} value={c}>{CAT_LABELS[c] ?? c}</option>)}
-                      </select></label>
-                    <label className="text-xs text-ink-soft col-span-2">Unit
-                      <select value={editForm.unit ?? 'kg'} onChange={e => setEditForm(f => ({ ...f, unit: e.target.value }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm">
-                        {unitOptions(editForm.unit).map(u => <option key={u.v} value={u.v}>{u.label}</option>)}
-                      </select></label>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <label className="text-xs text-ink-soft col-span-3">Name
-                      <input value={editForm.name ?? ''} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm" /></label>
-                    <label className="text-xs text-ink-soft">₹ per {editForm.unit === 'L' ? 'litre' : 'kg'}
-                      <input type="number" value={editForm.unitCost ?? 0} onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm" /></label>
-                    <label className="text-xs text-ink-soft">HSN
-                      <input value={editForm.hsn ?? ''} onChange={e => setEditForm(f => ({ ...f, hsn: e.target.value }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm" /></label>
-                    <label className="text-xs text-ink-soft">GST %
-                      <input type="number" value={editForm.gstRate ?? 0} onChange={e => setEditForm(f => ({ ...f, gstRate: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm" /></label>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'] as const).map(k => (
-                      <label key={k} className="text-xs text-ink-soft">{THRESHOLD_LABELS[k]}
-                        <input type="number" min={0} value={editForm[k] ?? 0} onChange={e => setEditForm(f => ({ ...f, [k]: Number(e.target.value) }))}
-                          className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm" /></label>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="text-xs text-ink-soft">Shelf life (days)
-                      <input type="number" min={1} value={editForm.shelfLifeDays ?? ''} placeholder="none"
-                        onChange={e => setEditForm(f => ({ ...f, shelfLifeDays: e.target.value === '' ? undefined : Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm" /></label>
-                    <label className="text-xs text-ink-soft">Country of origin
-                      <input value={editForm.countryOfOrigin ?? ''} onChange={e => setEditForm(f => ({ ...f, countryOfOrigin: e.target.value }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm" /></label>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="text-xs text-ink-soft">Preferred vendor
-                      <select value={editForm.preferredVendorId ?? ''} onChange={e => setEditForm(f => ({ ...f, preferredVendorId: e.target.value }))}
-                        className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm">
-                        <option value="">None</option>
-                        {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
-                      </select></label>
-                  </div>
-                  {err && <p className="text-xs text-bad">{err}</p>}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => saveEdit(m._id)} className="bg-accent text-white rounded-lg py-2 text-sm">Save</button>
-                    <button onClick={() => { setEditing(null); setEditForm({}) }} className="border rounded-lg py-2 text-sm">Cancel</button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex justify-between items-start">
-                  <div>
-                    <p className="text-sm font-medium text-ink">{m.name} <span className="text-xs text-ink-faint">{m.varietyKey}</span></p>
-                    <p className="text-xs text-ink-soft">{m.category} · {m.unit}{m.unitCost != null && ` · ₹${m.unitCost}`}{m.gstRate != null && ` · ${m.gstRate}% GST`}{m.hsn && ` · HSN ${m.hsn}`}</p>
-                    <p className="text-xs text-ink-faint">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d{m.shelfLifeDays != null && ` · shelf ${m.shelfLifeDays}d`}{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
-                  </div>
-                  <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
-                    <button onClick={() => { setEditing(m._id); setErr(null); setEditForm({ name: m.name, varietyKey: m.varietyKey, category: m.category, unit: canonUnit(m.unit), unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays, shelfLifeDays: m.shelfLifeDays }) }}
-                      className="text-xs text-accent">Edit</button>
-                    <button onClick={() => del(m)} className="text-xs text-bad">Delete</button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      {items.length === 0 && <p className="text-sm text-ink-faint">No raw materials yet.</p>}
+      {err && !adding && <p className="text-xs text-bad">{err}</p>}
+      <RecordGrid<RawMaterial> rows={items} cols={cols} nameOf={m => m.name} noun={isInt ? 'material' : 'raw material'}
+        csvName={isInt ? 'intermediate-materials' : 'raw-materials'}
+        patch={(id, body) => apiPatch(`/raw-materials/${id}`, body)}
+        onSaved={(id, ch) => setItems(xs => xs.map(x => (x._id === id ? restatus({ ...x, ...ch }) : x)))}
+        problem={thresholdProblem}
+        actions={m => <button type="button" onClick={() => void del(m)} className="text-xs text-bad opacity-60 hover:opacity-100">Delete</button>} />
     </div>
   )
 }
