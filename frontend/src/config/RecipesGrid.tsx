@@ -379,6 +379,16 @@ export default function RecipesGrid({ configs, materials, flourOptions, onSaved 
                   )
                 })}
                 {!ls.length && <tr><td colSpan={6} className="border-b border-line-soft px-3 py-2 text-xs text-ink-faint">No ingredients — use + ingredient, or paste a recipe here from Excel.</td></tr>}
+                {/* Total under the Parts column, as a spreadsheet would — with how far off 100 it is beside it. */}
+                {ls.length > 0 && (
+                  <tr>
+                    <td colSpan={4} className="border-b border-line px-2 py-1.5 text-right text-xs font-bold uppercase tracking-wide text-ink-faint">Total</td>
+                    <td className={`border-b border-line px-2 py-1.5 text-right font-mono font-bold ${isFull(total) ? 'text-good-ink' : 'bg-bad-soft text-bad'}`}>{fmtParts(total)}</td>
+                    <td className={`whitespace-nowrap border-b border-line px-2 py-1.5 text-xs font-semibold ${isFull(total) ? 'text-good-ink' : 'text-bad'}`}>
+                      {isFull(total) ? '✓ 100' : total > 100 ? `${fmtParts(total - 100)} over — take it off a line` : `${fmtParts(100 - total)} to go — add it to a line`}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             )
           })}
