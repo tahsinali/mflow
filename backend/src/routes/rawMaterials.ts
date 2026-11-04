@@ -24,6 +24,16 @@ import { grainInspectionSweep, grainInspectionSweepAllOrgs } from '../services/g
 import { parametersForStage } from '../constants/qualityParameters'
 import { reverseReceipt } from '../services/receiptReversal'
 
+// Stock, recipes and MIS costing all run per kg (a litre counts as a kg), so a material's unit is kg or L
+// only — a price per gram read as per kg costs 1000× too low. Case/spelling variants fold to the canonical
+// value; anything else (g, ml, pcs…) → null → 400 invalid_unit.
+export function canonicalUnit(u: unknown): 'kg' | 'L' | null {
+  const s = String(u ?? '').trim()
+  if (!s || /^kg$/i.test(s)) return 'kg'
+  if (/^(l|ltr|litre|liter)$/i.test(s)) return 'L'
+  return null
+}
+
 const router = Router()
 
 // The numeric parameters a grain inward inspection may carry a reading for — the allowlist for the
@@ -78,12 +88,14 @@ router.post('/', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'invalid_value' })
     // One material per variety key across ALL categories — the Raw and Intermediate pages each only see their
     // own half, so the page's own duplicate check can't catch a key already filed on the other page.
+    const unit = canonicalUnit(b.unit)
+    if (!unit) return res.status(400).json({ error: 'invalid_unit' })
     if (await RawMaterial.exists({ orgId: res.locals.orgId, varietyKey: String(b.varietyKey).trim() }))
       return res.status(409).json({ error: 'variety_key_exists' })
     const m = await RawMaterial.create({
       orgId: res.locals.orgId, createdBy: res.locals.uid,
       name: String(b.name).trim(), varietyKey: String(b.varietyKey).trim(),
-      category: b.category, unit: b.unit,
+      category: b.category, unit,
       unitCost: b.unitCost != null ? Number(b.unitCost) : undefined,
       hsn: b.hsn || undefined, gstRate: b.gstRate != null ? Number(b.gstRate) : undefined,
       countryOfOrigin: b.countryOfOrigin || undefined,
@@ -177,8 +189,13 @@ router.patch('/:id', requireAuth, async (req, res) => {
         set[k] = trimmed
       }
     }
-    for (const k of ['category', 'unit', 'hsn', 'countryOfOrigin'])
+    for (const k of ['category', 'hsn', 'countryOfOrigin'])
       if (b[k] != null) set[k] = b[k]
+    if (b.unit != null) {
+      const unit = canonicalUnit(b.unit)
+      if (!unit) return res.status(400).json({ error: 'invalid_unit' })
+      set.unit = unit
+    }
     for (const k of ['unitCost', 'gstRate', 'parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'])
       if (b[k] != null) set[k] = Number(b[k])
     if (b.preferredVendorId !== undefined) set.preferredVendorId = b.preferredVendorId || undefined

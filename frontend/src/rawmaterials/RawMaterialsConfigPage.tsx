@@ -10,6 +10,14 @@ interface RawMaterial {
 interface Vendor { _id: string; name: string }
 
 const CATEGORIES = ['grain', 'additive', 'other'] as const
+// Stock, recipes and costing all run per kg (a litre counts as a kg), so the unit is a pick, never free
+// text — an item priced per gram is read as per kg and costs 1000× too low. Server enforces the same.
+const UNITS = [{ v: 'kg', label: 'kg' }, { v: 'L', label: 'litre (L)' }]
+// A legacy unit (g, ml…) stays visible on edit so it can't be silently re-saved — the server refuses it.
+// 'Kg' / 'litre' typed under the old free-text box are the same units — show them as such.
+const canonUnit = (u?: string) => /^kg$/i.test(u ?? '') ? 'kg' : /^(l|ltr|litre|liter)$/i.test(u ?? '') ? 'L' : u
+const unitOptions = (current?: string) =>
+  current && !UNITS.some(u => u.v === current) ? [{ v: current, label: `${current} — not allowed, pick kg or L and re-enter ₹ per kg/L` }, ...UNITS] : UNITS
 const THRESHOLD_LABELS: Record<string, string> = {
   parLevel: 'Par level', amberThreshold: 'Amber threshold', redThreshold: 'Red threshold',
   orderMultiple: 'Order multiple', leadTimeDays: 'Lead time (days)',
@@ -78,7 +86,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
     setSaving(true)
     try {
       await apiPost('/raw-materials', {
-        name: form.name.trim(), varietyKey, category: form.category, unit: form.unit.trim() || 'kg',
+        name: form.name.trim(), varietyKey, category: form.category, unit: form.unit,
         unitCost: form.unitCost === '' ? undefined : Number(form.unitCost),
         hsn: form.hsn.trim() || undefined, gstRate: form.gstRate === '' ? undefined : Number(form.gstRate),
         countryOfOrigin: form.countryOfOrigin.trim() || undefined, preferredVendorId: form.preferredVendorId || undefined,
@@ -105,7 +113,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
     }
     try {
       await apiPatch(`/raw-materials/${id}`, {
-        name: editForm.name?.trim(), varietyKey, category: editForm.category, unit: editForm.unit?.trim() || 'kg',
+        name: editForm.name?.trim(), varietyKey, category: editForm.category, unit: editForm.unit || 'kg',
         unitCost: editForm.unitCost, hsn: editForm.hsn, gstRate: editForm.gstRate,
         countryOfOrigin: editForm.countryOfOrigin, preferredVendorId: editForm.preferredVendorId || undefined,
         parLevel: editForm.parLevel, amberThreshold: editForm.amberThreshold,
@@ -114,7 +122,10 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
         shelfLifeDays: editForm.shelfLifeDays ?? '',   // '' clears it (backend $unset)
       })
       setEditing(null); setEditForm({}); await load()
-    } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to update.') }
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : ''
+      setErr(msg.includes('invalid_unit') ? 'Unit must be kg or litre. Pick one and enter the price per kg / litre.' : msg || 'Failed to update.')
+    }
   }
 
   const del = async (m: RawMaterial) => {
@@ -155,12 +166,14 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
               {CAT_OPTIONS.map(c => <option key={c} value={c}>{CAT_LABELS[c] ?? c}</option>)}
             </select></label>
           <label className="text-xs text-ink-soft">Unit
-            <input value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
-              placeholder="kg" className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" /></label>
+            <select value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
+              className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm">
+              {UNITS.map(u => <option key={u.v} value={u.v}>{u.label}</option>)}
+            </select></label>
         </div>
         <p className="text-xs font-medium text-ink-soft pt-1">Price catalogue</p>
         <div className="grid grid-cols-3 gap-2">
-          <label className="text-xs text-ink-soft">Unit cost ₹
+          <label className="text-xs text-ink-soft">₹ per {form.unit === 'L' ? 'litre' : 'kg'}
             <input type="number" min={0} value={form.unitCost} onChange={e => setForm(f => ({ ...f, unitCost: e.target.value }))}
               placeholder="0" className="mt-0.5 w-full border border-line rounded-lg px-3 py-2 text-sm" /></label>
           <label className="text-xs text-ink-soft">HSN
@@ -215,14 +228,16 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
                         {CAT_OPTIONS.map(c => <option key={c} value={c}>{CAT_LABELS[c] ?? c}</option>)}
                       </select></label>
                     <label className="text-xs text-ink-soft col-span-2">Unit
-                      <input value={editForm.unit ?? ''} onChange={e => setEditForm(f => ({ ...f, unit: e.target.value }))}
-                        placeholder="kg" className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm" /></label>
+                      <select value={editForm.unit ?? 'kg'} onChange={e => setEditForm(f => ({ ...f, unit: e.target.value }))}
+                        className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm">
+                        {unitOptions(editForm.unit).map(u => <option key={u.v} value={u.v}>{u.label}</option>)}
+                      </select></label>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     <label className="text-xs text-ink-soft col-span-3">Name
                       <input value={editForm.name ?? ''} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
                         className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm" /></label>
-                    <label className="text-xs text-ink-soft">Unit cost ₹
+                    <label className="text-xs text-ink-soft">₹ per {editForm.unit === 'L' ? 'litre' : 'kg'}
                       <input type="number" value={editForm.unitCost ?? 0} onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
                         className="mt-0.5 w-full border border-line rounded-lg px-2 py-2 text-sm" /></label>
                     <label className="text-xs text-ink-soft">HSN
@@ -270,7 +285,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
                     <p className="text-xs text-ink-faint">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d{m.shelfLifeDays != null && ` · shelf ${m.shelfLifeDays}d`}{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
                   </div>
                   <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
-                    <button onClick={() => { setEditing(m._id); setErr(null); setEditForm({ name: m.name, varietyKey: m.varietyKey, category: m.category, unit: m.unit, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays, shelfLifeDays: m.shelfLifeDays }) }}
+                    <button onClick={() => { setEditing(m._id); setErr(null); setEditForm({ name: m.name, varietyKey: m.varietyKey, category: m.category, unit: canonUnit(m.unit), unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays, shelfLifeDays: m.shelfLifeDays }) }}
                       className="text-xs text-accent">Edit</button>
                     <button onClick={() => del(m)} className="text-xs text-bad">Delete</button>
                   </div>
