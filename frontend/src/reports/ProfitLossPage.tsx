@@ -673,6 +673,7 @@ export default function ProfitLossPage() {
                   ? ' It is included in the figures above, spread across channels by revenue share.'
                   : ' It is NOT in the figures above.'}
                 {' '}Categories costed elsewhere (raw materials, packing, wages, capex, transfers) are never counted here.
+                {' '}Money out with <b>no tag</b> is counted under Others as “Untagged bank spend” — tag those rows on the bank statement to move them to their real line (or out of MIS, if they are raw materials, wages or transfers).
               </p>
               <div className="overflow-x-auto mt-2">
                 <table className="min-w-full text-sm">

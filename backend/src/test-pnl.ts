@@ -23,12 +23,12 @@ test('monthElapsed pro-rates the current month and returns full for past/future'
 })
 
 // ── Task 2: taxonomy + role buckets ──────────────────────────────────────────
-test('PNL_LINES has the expected 22 line keys in tier order', () => {
+test('PNL_LINES has the expected 23 line keys in tier order', () => {
   const keys = PNL_LINES.map(l => l.key)
   expect(keys).toEqual([
     'by_product_sales', 'raw_material', 'raw_wastage', 'packing', 'contract_wages', 'contract_labour', 'contract_mfg', 'electricity', 'inward_logistics',
     'outward_logistics', 'marketplace_ads', 'perf_marketing', 'free_samples',
-    'supervisor_qa', 'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'consulting', 'office_expenses', 'testing_analysis', 'sga_others',
+    'supervisor_qa', 'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'consulting', 'office_expenses', 'testing_analysis', 'subscriptions', 'sga_others',
   ])
   // tiers are contiguous cm1 → cm2 → overhead
   const tiers = PNL_LINES.map(l => l.tier)
@@ -578,8 +578,9 @@ describe('computePnlReport', () => {
       const { setUnloggedApplied } = await import('./services/misOverride')
       await setUnloggedApplied(orgId, '2026-08', true, 'u')
       const rep = await report()
-      expect(rep.unlogged.rows).toEqual([])
-      expect(rep.unlogged.total).toBe(0)
+      // The raw-material debit stays out; the untagged one is counted under Others (Tahsin 2026-11-04).
+      expect(rep.unlogged.rows.map((r: any) => [r.categoryKey, r.misLine, r.adjustment])).toEqual([['__untagged__', 'sga_others', 40000]])
+      expect(rep.unlogged.total).toBe(40000)
       expect(line(rep, 'raw_material').combined).toBe(Math.round(300 * 40 / 0.9))       // unchanged: yield-costed
     })
 

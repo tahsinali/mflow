@@ -81,6 +81,7 @@ export const PNL_LINES: PnlLineDef[] = [
   L('consulting',        'Consulting',                'overhead', { kind: 'expense' }),
   L('office_expenses',   'Office Expenses',           'overhead', { kind: 'expense' }),
   L('testing_analysis',  'Testing & Analysis',        'overhead', { kind: 'expense' }),
+  L('subscriptions',     'Subscriptions',             'overhead', { kind: 'expense' }),   // software / services (Tahsin 2026-11-04; was in Others)
   L('sga_others',        'Others',                    'overhead', { kind: 'expense' }),
 ]
 
