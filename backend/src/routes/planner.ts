@@ -281,7 +281,8 @@ router.get('/progress', requireAuth, async (req, res) => {
     const f = (start as string | undefined) ?? (from as string | undefined) ?? shiftDate(today, -1)
     const t = start ? shiftDate(start as string, 6) : (to as string | undefined) ?? f
     if (t < f || daysBetween(f, t) > 31) return res.status(400).json({ error: 'invalid_date' })
-    res.json(await buildProgress(res.locals.orgId, f, t))
+    // canClose: closing a PO from Progress is the Dispatcher's close action (challans CHALLAN_ROLES).
+    res.json({ ...(await buildProgress(res.locals.orgId, f, t)), canClose: ['plant_manager', 'ops_manager', 'supervisor'].some(r => hasRole(res, r)) })
   } catch (err) { console.error('[planner] progress failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 

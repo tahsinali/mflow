@@ -1,4 +1,5 @@
 import Challan from '../models/Challan'
+import { closeReasonCodeOf } from './closeReasons'
 import ProductionJob from '../models/ProductionJob'
 import PoCloseout from '../models/PoCloseout'
 import PoDraft from '../models/PoDraft'
@@ -124,7 +125,7 @@ export async function closeMemberPo(orgId: string, draftId: string, poNumber: st
     const d = await dispatchedForPo(orgId, poNumber, clientGstin)
     const mlot = computeMlot({ orderedValue: member.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue })
     await PoCloseout.updateOne({ orgId, poNumber, clientGstin }, { $set: {
-      clientName: draft.get('clientName'), closeReason: 'all_dispatched', closeNote: closeNote ?? null, closedAt: now, closedBy: uid, runPoLabel: draft.get('poNumber'), sourceRunDraftId: draft._id,
+      clientName: draft.get('clientName'), closeReason: 'all_dispatched', closeNote: closeNote ?? null, reasonCode: closeReasonCodeOf(closeNote), closedAt: now, closedBy: uid, runPoLabel: draft.get('poNumber'), sourceRunDraftId: draft._id,
       orderedUnits: member.orderedUnits, orderedValue: member.orderedValue, dispatchedUnits: d.units, dispatchedValue: d.value,
       receivedValue: d.receivedValue, dispatchGap: mlot.dispatchGap, reconGap: mlot.reconGap, mlotTotal: mlot.mlotTotal, challanIds: d.challanIds,
     } }, { upsert: true })

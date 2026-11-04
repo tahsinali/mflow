@@ -1,4 +1,5 @@
 import PlanCell from '../models/PlanCell'
+import PoCloseout from '../models/PoCloseout'
 import PlanTask from '../models/PlanTask'
 import PlannerProduct from '../models/PlannerProduct'
 import { shippedLines } from './plannerShipped'
@@ -51,13 +52,14 @@ export interface ProgressProduct { ourSku: string; displayName: string; familyId
 
 // Orders due in the window, one per order run (a batch of POs with one due date — Moksh sends 5 a day), grouped
 // on screen by channel. Shipped = all challans against the run's POs (not only this window's), so fill % is the
-// order's real fill. state, worst first: late (open, past due) · closed_short (completed / expired, not all shipped)
-// · short · unknown (a count missing) · on_track · ready (packed) · dispatched (all shipped).
-// wont_fulfill: marked Will not fulfill in the PO aggregator (Tahsin 2026-11-03) — grey, never at risk.
-export type RunState = 'late' | 'closed_short' | 'short' | 'unknown' | 'on_track' | 'ready' | 'dispatched' | 'wont_fulfill'
+// order's real fill. state, worst first: late (open, past due) · expired (lapsed, still to be closed or extended)
+// · short · unknown (a count missing) · on_track · ready (packed) · dispatched (all shipped)
+// · closed_short (closed by a person, not all shipped — grey, never at risk; closeNote says why, Tahsin 2026-11-04).
+export type RunState = 'late' | 'expired' | 'closed_short' | 'short' | 'unknown' | 'on_track' | 'ready' | 'dispatched'
 // familyId: the product's planner family (category), so a week's orders group by it even for products not on the plan.
 export interface RunItem { ourSku: string; displayName: string; familyId: string | null; ordered: number; dispatched: number; toPack: number; short: number; status: OrderStatus | null }
-export interface ProgressRun { key: string; channel: string; poNumbers: string[]; due: string; poStatus: string; state: RunState; wontFulfill?: boolean; ordered: number; dispatched: number; short: number; missing: string[]; items: RunItem[] }
+// clientGstin + poNumbers: what the Close / Reopen action sends. closeNote: why it was closed (its POs' reasons, joined).
+export interface ProgressRun { key: string; channel: string; clientGstin: string; poNumbers: string[]; due: string; poStatus: string; state: RunState; closeNote: string | null; ordered: number; dispatched: number; short: number; missing: string[]; items: RunItem[] }
 export interface ProgressOrder extends OrderLine { ourSku: string; displayName: string; brand: string; poNumbers: string[] }
 export interface ProgressResponse {
   from: string; to: string; today: string
@@ -134,9 +136,8 @@ export async function buildProgress(orgId: string, from: string, to: string, now
   for (const r of inWindow.rows) {
     const name = prod.get(r.ourSku)?.displayName ?? mostCommon(r.labels) ?? r.ourSku
     for (const s of r.sos) {
-      const run = runs.get(s.key) ?? { key: s.key, channel: s.brand, poNumbers: [], due: s.target!, poStatus: inWindow.statusOf.get(s.key) ?? 'review', state: 'on_track' as RunState, ordered: 0, dispatched: 0, short: 0, missing: [], items: [] }
+      const run = runs.get(s.key) ?? { key: s.key, channel: s.brand, clientGstin: s.clientGstin, closeNote: null as string | null, poNumbers: [], due: s.target!, poStatus: inWindow.statusOf.get(s.key) ?? 'review', state: 'on_track' as RunState, ordered: 0, dispatched: 0, short: 0, missing: [], items: [] }
       runs.set(s.key, run)
-      if (s.wontFulfill) run.wontFulfill = true
       for (const po of s.poNumbers) if (!run.poNumbers.includes(po)) run.poNumbers.push(po)
       const line = lineOf.get(`${s.key}|${r.ourSku}`)
       run.items.push({ ourSku: r.ourSku, displayName: name, familyId: prod.get(r.ourSku)?.familyId ?? null, ordered: s.orderedUnits, dispatched: s.dispatchedUnits, toPack: line?.toPack ?? 0, short: line?.short ?? 0, status: line?.status ?? null })
@@ -146,12 +147,20 @@ export async function buildProgress(orgId: string, from: string, to: string, now
       for (const m of line?.missing ?? []) if (!run.missing.includes(m)) run.missing.push(m)
     }
   }
+  const closedRuns = [...runs.values()].filter(r => r.poStatus === 'completed')
+  if (closedRuns.length) {
+    const notes = await PoCloseout.find({ orgId, poNumber: { $in: closedRuns.flatMap(r => r.poNumbers) } }).select('poNumber clientGstin closeNote').lean() as any[]
+    for (const r of closedRuns) {
+      const mine = [...new Set(notes.filter(c => r.poNumbers.includes(c.poNumber) && c.clientGstin === r.clientGstin && c.closeNote).map(c => String(c.closeNote)))]
+      r.closeNote = mine.length ? mine.join(' · ') : null
+    }
+  }
   for (const run of runs.values()) {
     run.items.sort((a, b) => a.displayName.localeCompare(b.displayName))
     const open = (OPEN as readonly string[]).includes(run.poStatus)
     const all = run.dispatched >= run.ordered
     const has = (st: OrderStatus) => run.items.some(i => i.status === st)
-    run.state = all ? 'dispatched' : run.wontFulfill ? 'wont_fulfill' : !open ? 'closed_short' : run.due < today ? 'late'
+    run.state = all ? 'dispatched' : run.poStatus === 'expired' ? 'expired' : !open ? 'closed_short' : run.due < today ? 'late'
       : has('short') ? 'short' : has('unknown') ? 'unknown' : run.items.every(i => i.status === 'ready' || i.ordered <= i.dispatched) ? 'ready' : 'on_track'
   }
   const runList = [...runs.values()].sort((a, b) => a.channel.localeCompare(b.channel) || a.due.localeCompare(b.due) || a.poNumbers.join().localeCompare(b.poNumbers.join()))

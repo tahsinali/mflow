@@ -25,7 +25,7 @@ import PoCloseout from '../models/PoCloseout'
 import { memberPosFromDraft } from '../services/poCloseout'
 import { savePoFile } from '../services/grnFileStore'
 import mongoose from 'mongoose'
-import { aggregatorPos, movePoTargets, setWontFulfill } from '../services/poAggregator'
+import { aggregatorPos, movePoTargets } from '../services/poAggregator'
 import { plannerToday, forgetPlannerOrders } from '../services/plannerBoard'
 
 const router = Router()
@@ -296,21 +296,9 @@ router.get('/aggregator', requireAuth, async (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return res.status(400).json({ error: 'invalid_value' })
   try {
     const { tz } = await plannerToday(res.locals.orgId)
-    res.json({ pos: await aggregatorPos(res.locals.orgId, tz, from, to), canMove: MANAGER_ROLES.some(r => hasRole(res, r)) })
+    // canClose: closing a PO is the Dispatcher's Open POs action (challans CHALLAN_ROLES), offered here too.
+    res.json({ pos: await aggregatorPos(res.locals.orgId, tz, from, to), canMove: MANAGER_ROLES.some(r => hasRole(res, r)), canClose: VIEW_ROLES.some(r => hasRole(res, r)) })
   } catch (err) { console.error('[po aggregator] list failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
-})
-
-// Will not fulfill (Tahsin 2026-11-03): the planner shows these orders grey and stops planning for them. Managers, as for moves.
-router.post('/aggregator/wont-fulfill', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  const ids = Array.isArray(req.body?.draftIds) ? req.body.draftIds : null
-  if (!ids || !ids.length || ids.length > 500 || !ids.every((x: unknown) => mongoose.isValidObjectId(x)) || typeof req.body?.on !== 'boolean')
-    return res.status(400).json({ error: 'invalid_value' })
-  try {
-    const changed = await setWontFulfill(res.locals.orgId, res.locals.uid, ids.map(String), req.body.on)
-    forgetPlannerOrders(res.locals.orgId)
-    res.json({ changed })
-  } catch (err) { console.error('[po aggregator] wont-fulfill failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
 })
 
 router.post('/aggregator/move', requireAuth, async (req, res) => {

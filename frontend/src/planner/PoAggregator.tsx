@@ -3,6 +3,7 @@ import { apiGet, apiPost } from '../api/client'
 import { fmtDayMonth } from './dates'
 import { errorText } from './view'
 import { btn, btnPrimary } from './ui'
+import ClosePo from './ClosePo'
 
 // PO aggregator (Tahsin 2026-10-21): an ETL step on incoming demand. Each day shows the open POs due that day, one
 // red pill per client (client + city, e.g. Blinkit Hyderabad). Drag a pill — or one PO from an opened pill — onto
@@ -10,16 +11,20 @@ import { btn, btnPrimary } from './ui'
 // (the client may be extending it).
 // Status (Tahsin 2026-11-03): completed and expired POs stay on their day too, and every pill is coloured by how much of
 // its POs has shipped — blue all of it, orange part (deeper = less), red none. Only open POs can be moved.
-// Will not fulfill (same day): a manager marks an open PO; it goes grey here, on the grid and in Progress, and is not planned.
+// Closed (Tahsin 2026-11-04): a PO closed before it all shipped — any reason: client cancelled, will not fulfill… — is
+// grey here, on the grid and in Progress, and is not planned. Close… / Reopen on an opened pill (the Dispatcher's action).
 // Expired POs (status expired) get their own dark-red pill, whatever shipped (same day).
-interface AggMember { poNumber: string; ordered: number; shipped: number; closed: boolean }
-interface AggPo { draftId: string; brand: string; poNumbers: string[]; status: string; target: string; expiry: string | null; units: number; movedFrom: string | null
-  shipped?: number; members?: AggMember[]; movable?: boolean; wontFulfill?: boolean }   // optional: absent from a backend deployed before them
+interface AggMember { poNumber: string; clientGstin?: string; ordered: number; shipped: number; closed: boolean; closeNote?: string | null }
+interface AggPo { draftId: string; brand: string; clientGstin?: string; poNumbers: string[]; status: string; target: string; expiry: string | null; units: number; movedFrom: string | null
+  shipped?: number; members?: AggMember[]; movable?: boolean; closed?: boolean }   // optional: absent from a backend deployed before them
 type Pending = { ids: string[]; date: string; late: AggPo[] }
 const n = (x: number) => x.toLocaleString('en-IN')
 const poList = (p: AggPo) => p.poNumbers.join(', ') || '(no PO number)'
 const STATUS: Record<string, string> = { buffering: 'Arriving', review: 'Open (in review)', created: 'Open (jobs created)', completed: 'Completed', expired: 'Expired' }
 const movable = (p: AggPo) => p.movable ?? true
+const orderedOf = (p: AggPo) => (p.members ? p.members.reduce((s, m) => s + m.ordered, 0) : p.units)
+/** Closed before it all shipped: grey, whatever the reason. A closed PO that shipped in full stays blue. */
+const closedShort = (p: AggPo) => !!p.closed && (p.shipped ?? 0) < orderedOf(p)
 const pct = (shipped: number, ordered: number) => (ordered > 0 ? Math.round((shipped / ordered) * 100) : 0)
 /** The pill's colour class for the share shipped: full · part (3 shades of orange, deeper = less shipped) · none (red, the default). */
 export function fillClass(shipped: number, ordered: number): string {
@@ -29,11 +34,12 @@ export function fillClass(shipped: number, ordered: number): string {
   return f < 1 / 3 ? 'po-part-low' : f < 2 / 3 ? 'po-part-mid' : 'po-part-high'
 }
 const memberLine = (p: AggPo, m: AggMember) =>
-  `• ${m.poNumber} · ${n(m.shipped)} of ${n(m.ordered)} shipped (${pct(m.shipped, m.ordered)}%) · ${m.closed ? 'Closed' : STATUS[p.status] ?? p.status}${p.wontFulfill ? ' · WILL NOT FULFILL' : ''}`
+  `• ${m.poNumber} · ${n(m.shipped)} of ${n(m.ordered)} shipped (${pct(m.shipped, m.ordered)}%) · ${m.closed ? `Closed${m.closeNote ? ` — ${m.closeNote}` : ''}` : STATUS[p.status] ?? p.status}`
 
 export default function PoAggregator({ dates, today, onChanged }: { dates: string[]; today: string; onChanged: () => void }) {
   const [pos, setPos] = useState<AggPo[] | null>(null)
   const [canMove, setCanMove] = useState(false)
+  const [canClose, setCanClose] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [open, setOpen] = useState<string | null>(null)          // `${date}|${brand}` of the opened pill
   const [over, setOver] = useState<string | null>(null)          // the day being dragged over
@@ -41,8 +47,8 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
   const [done, setDone] = useState<{ text: string; undo: { draftId: string; date: string }[] } | null>(null)
   const from = dates[0], to = dates[dates.length - 1]
   const load = useCallback(() => {
-    apiGet<{ pos: AggPo[]; canMove: boolean }>(`/po/aggregator?from=${from}&to=${to}`)
-      .then(r => { setPos(r.pos); setCanMove(r.canMove); setErr(null) }, e => setErr(errorText(e)))
+    apiGet<{ pos: AggPo[]; canMove: boolean; canClose?: boolean }>(`/po/aggregator?from=${from}&to=${to}`)
+      .then(r => { setPos(r.pos); setCanMove(r.canMove); setCanClose(!!r.canClose); setErr(null) }, e => setErr(errorText(e)))
   }, [from, to])
   useEffect(() => { load() }, [load])
 
@@ -54,13 +60,7 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
       load(); onChanged()
     } catch (e) { setErr(errorText(e)) }
   }
-  const markWont = async (p: AggPo, on: boolean) => {
-    try {
-      await apiPost('/po/aggregator/wont-fulfill', { draftIds: [p.draftId], on })
-      setDone({ text: `${poList(p)}: ${on ? 'marked Will not fulfill' : 'back to planned'}`, undo: [] })
-      load(); onChanged()
-    } catch (e) { setErr(errorText(e)) }
-  }
+  const closedDone = (text: string) => { setDone({ text, undo: [] }); load(); onChanged() }
   const move = (ids: string[], date: string, force = false) => {
     const mine = (pos ?? []).filter(p => ids.includes(p.draftId) && p.target !== date && movable(p))
     if (!mine.length) return
@@ -74,8 +74,8 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
   if (!pos) return null
   const pills = (d: string) => {
     const by = new Map<string, AggPo[]>()
-    // Will-not-fulfill and expired POs get their own pills (grey, dark red), after the client's live one.
-    const kind = (p: AggPo) => (p.wontFulfill ? '\u0001' : p.status === 'expired' ? '\u0002' : '')
+    // Closed-short and expired POs get their own pills (grey, dark red), after the client's live one.
+    const kind = (p: AggPo) => (closedShort(p) ? '\u0001' : p.status === 'expired' ? '\u0002' : '')
     for (const p of pos.filter(x => x.target === d)) { const k = `${p.brand}${kind(p)}`; by.set(k, [...(by.get(k) ?? []), p]) }
     return [...by].sort((a, b) => a[0].localeCompare(b[0])).map(([k, list]) => [k.replace(/[\u0001\u0002]/, ''), list, k] as const)
   }
@@ -91,8 +91,8 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
       </p>
       <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-faint">Shipped:
         <span className="planner-flag po-full">all</span><span className="planner-flag po-part-high">⅔ +</span><span className="planner-flag po-part-mid">⅓–⅔</span>
-        <span className="planner-flag po-part-low">under ⅓</span><span className="planner-flag">none</span><span className="planner-flag po-wont">will not fulfill</span><span className="planner-flag po-expired">expired</span>
-        <span>· hover a pill for each PO’s status. Completed and expired POs stay on their day and cannot be moved.{canMove ? ' Open a pill to mark a PO Will not fulfill (not planned, grey everywhere in the planner).' : ''}</span>
+        <span className="planner-flag po-part-low">under ⅓</span><span className="planner-flag">none</span><span className="planner-flag po-closed">closed</span><span className="planner-flag po-expired">expired</span>
+        <span>· hover a pill for each PO’s status. Completed and expired POs stay on their day and cannot be moved.{canClose ? ' Open a pill to close a PO with a reason (client cancelled, will not fulfill…): it leaves the plan and goes grey everywhere in the planner.' : ''}</span>
       </p>
       {pending && (
         <div role="alert" className="mt-2 rounded-xl border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
@@ -119,17 +119,17 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
               className={`flex min-h-24 flex-col gap-1 rounded-xl border p-1.5 ${over === d ? 'border-accent bg-accent-soft' : d === today ? 'border-warn/50 bg-warn-soft/30' : 'border-line bg-surface-solid'}`}>
               <div className="text-center text-[11px] font-bold uppercase tracking-wide text-ink-faint">{fmtDayMonth(d)}{d === today ? ' · today' : ''}</div>
               {pills(d).map(([brand, list, key]) => {
-                const k = `${d}|${key}`, units = list.reduce((a, p) => a + p.units, 0), wont = list.every(p => p.wontFulfill), expired = list.every(p => p.status === 'expired')
+                const k = `${d}|${key}`, units = list.reduce((a, p) => a + p.units, 0), grey = list.every(closedShort), expired = list.every(p => p.status === 'expired')
                 const moved = list.some(p => p.movedFrom), late = list.some(p => movable(p) && p.expiry && p.expiry < d)
                 const count = list.reduce((a, p) => a + Math.max(1, p.poNumbers.length), 0)
                 const shipped = list.reduce((a, p) => a + (p.shipped ?? 0), 0)
-                const ordered = list.reduce((a, p) => a + (p.members ? p.members.reduce((s, m) => s + m.ordered, 0) : p.units), 0)
+                const ordered = list.reduce((a, p) => a + orderedOf(p), 0)
                 const ids = list.filter(movable).map(p => p.draftId), dragOk = canMove && ids.length > 0
                 return (
                   <div key={k} className="flex flex-col items-stretch">
                     <button type="button" draggable={dragOk} onDragStart={drag(ids)} onClick={() => setOpen(o => (o === k ? null : k))}
-                      className={`planner-flag text-left ${wont ? 'po-wont' : expired ? 'po-expired' : fillClass(shipped, ordered)} ${dragOk ? 'cursor-grab active:cursor-grabbing' : ''}`}
-                      title={[`${wont ? 'WILL NOT FULFILL — not planned. ' : expired ? 'EXPIRED — the PO lapsed. ' : ''}${brand}: ${count} PO${count === 1 ? '' : 's'}, ${n(units)} units due ${fmtDayMonth(d)} — ${n(shipped)} shipped (${pct(shipped, ordered)}%).${dragOk ? ' Drag to another day to move the open ones; click to see each.' : ''}`,
+                      className={`planner-flag text-left ${grey ? 'po-closed' : expired ? 'po-expired' : fillClass(shipped, ordered)} ${dragOk ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                      title={[`${grey ? 'CLOSED — not planned. ' : expired ? 'EXPIRED — the PO lapsed. ' : ''}${brand}: ${count} PO${count === 1 ? '' : 's'}, ${n(units)} units due ${fmtDayMonth(d)} — ${n(shipped)} shipped (${pct(shipped, ordered)}%).${dragOk ? ' Drag to another day to move the open ones; click to see each.' : ''}`,
                         ...list.flatMap(p => (p.members?.length ? p.members.map(m => memberLine(p, m)) : [`• ${poList(p)} · ${n(p.units)} · ${STATUS[p.status] ?? p.status}`])
                           .map(line => `${line}${p.movedFrom ? ` · moved by hand from ${fmtDayMonth(p.movedFrom)}` : ''}${p.expiry ? ` · expires ${fmtDayMonth(p.expiry)}` : ''}`))].join('\n')}>
                       {moved && <span aria-label="moved by hand">✋ </span>}{late && <span aria-label="past expiry">⏳ </span>}⚑ {brand} · {count} PO{count === 1 ? '' : 's'} · {n(units)}
@@ -139,12 +139,12 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
                         {list.map(p => (
                           <li key={p.draftId} draggable={canMove && movable(p)} onDragStart={drag([p.draftId])} className={canMove && movable(p) ? 'cursor-grab' : ''}
                             title={[...(p.members ?? []).map(m => memberLine(p, m)), canMove && movable(p) ? 'Drag this PO alone to another day' : ''].filter(Boolean).join('\n') || undefined}>
-                            <span className={`planner-flag mr-1 !px-1.5 !py-0 ${p.status === 'expired' ? 'po-expired' : p.wontFulfill ? 'po-wont' : fillClass(p.shipped ?? 0, p.members ? p.members.reduce((s, m) => s + m.ordered, 0) : p.units)}`}>{pct(p.shipped ?? 0, p.members ? p.members.reduce((s, m) => s + m.ordered, 0) : p.units)}%</span>
-                            <span className={`font-mono ${p.wontFulfill ? 'text-ink-faint line-through' : ''}`}>{poList(p)}</span> · {n(p.units)} · <span className="text-ink-faint">{STATUS[p.status] ?? p.status}{p.wontFulfill ? ' · will not fulfill' : ''}</span>
-                            {canMove && movable(p) && (
-                              <button type="button" className="ml-1.5 font-bold text-accent-ink underline" draggable={false}
-                                title={p.wontFulfill ? 'Plan for this PO again' : 'We will not ship this PO: grey it everywhere in the planner and stop planning for it. It still counts as ordered.'}
-                                onClick={e => { e.stopPropagation(); void markWont(p, !p.wontFulfill) }}>{p.wontFulfill ? 'Undo will not fulfill' : 'Will not fulfill'}</button>
+                            <span className={`planner-flag mr-1 !px-1.5 !py-0 ${p.status === 'expired' ? 'po-expired' : closedShort(p) ? 'po-closed' : fillClass(p.shipped ?? 0, orderedOf(p))}`}>{pct(p.shipped ?? 0, orderedOf(p))}%</span>
+                            <span className={`font-mono ${closedShort(p) ? 'text-ink-faint line-through' : ''}`}>{poList(p)}</span> · {n(p.units)} · <span className="text-ink-faint">{STATUS[p.status] ?? p.status}{p.closed ? [...new Set((p.members ?? []).map(m => m.closeNote).filter(Boolean))].map(x => ` · ${x}`).join('') : ''}</span>
+                            {canClose && p.clientGstin && (movable(p) || p.closed) && (
+                              <ClosePo closed={!!p.closed} onDone={closedDone}
+                                pos={p.members?.length ? p.members.filter(m => m.closed === !!p.closed).map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin ?? p.clientGstin! }))
+                                  : p.poNumbers.map(poNumber => ({ poNumber, clientGstin: p.clientGstin! }))} />
                             )}
                             {p.movedFrom && <span className="text-ink-faint"> · ✋ was {fmtDayMonth(p.movedFrom)}</span>}
                             {p.expiry && <span className={p.expiry < d ? 'text-warn' : 'text-ink-faint'}> · exp {fmtDayMonth(p.expiry)}</span>}

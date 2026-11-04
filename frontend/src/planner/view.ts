@@ -117,6 +117,9 @@ export function stepTotals(rows: PlannerRow[], dates: string[], step: Step = 'di
 export const dispatchTotals = (rows: PlannerRow[], dates: string[]) => stepTotals(rows, dates, 'dispatch')
 
 const ERRORS: Record<string, string> = {
+  invalid_reason: 'Pick a close reason from the list.',
+  reason_required: 'Pick a close reason.',
+  forbidden: 'You do not have access to do that.',
   done_in_future: 'Actual counts can only be entered for today or earlier.',
   unknown_assignee: 'One of those people is not on the employee list for that day.',
   step_off: 'Tick that step under the product first.',

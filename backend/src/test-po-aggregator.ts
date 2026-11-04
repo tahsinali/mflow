@@ -74,30 +74,37 @@ test('each PO carries what shipped (capped at what was ordered) and whether it w
   expect(m.body).toMatchObject({ moved: 0, skipped: [String(done._id)] })
 })
 
-test('Will not fulfill: managers mark an open PO; the planner shows it grey (never due, at risk or short) and Progress says so', async () => {
+test('Close with a reason from the planner: the PO goes grey (closed short) on its day, Progress says why, Reopen restores it', async () => {
   await ClientSkuMapping.deleteMany({ orgId: ORG })
   await ClientSkuMapping.create({ orgId: ORG, clientGstin: '36BLINK', clientSku: 'S1', ourSku: 'MS-A', productLabel: 'A', packSizeGrams: 1000, status: 'confirmed' })
   const NOW = new Date('2026-10-21T06:00:00Z')
   const keep = await po('B1', '2026-10-22', null); const drop = await po('B2', '2026-10-23', null, 'review', 30)
-  const sup = as({ roles: ['supervisor'], orgId: ORG, uid: 'sup' })
-  expect((await sup.post('/api/po/aggregator/wont-fulfill').send({ draftIds: [String(drop._id)], on: true })).status).toBe(403)
-  expect((await pm.post('/api/po/aggregator/wont-fulfill').send({ draftIds: [String(drop._id)], on: true })).body).toEqual({ changed: 1 })
+  const agg0 = await pm.get('/api/po/aggregator?from=2026-10-21&to=2026-10-27')
+  expect(agg0.body.canClose).toBe(true)
+  const hr = as({ roles: ['hr'], orgId: ORG, uid: 'hr' })
+  expect((await hr.get('/api/po/aggregator?from=2026-10-21&to=2026-10-27')).body.canClose).toBe(false)
+  expect((await hr.post('/api/challans/close-pos').send({ reason: 'Will not fulfill', pos: [{ poNumber: 'B2', clientGstin: '36BLINK' }] })).status).toBe(403)
+  const r = await pm.post('/api/challans/close-pos').send({ reason: 'Will not fulfill — no capacity', pos: [{ poNumber: 'B2', clientGstin: '36BLINK' }] })
+  expect(r.body.closed).toEqual(['B2'])
+  expect((await PoCloseout.findOne({ orgId: ORG, poNumber: 'B2' }))!.get('reasonCode')).toBe('will_not_fulfill')
 
   const agg = await pm.get('/api/po/aggregator?from=2026-10-21&to=2026-10-27')
-  expect(agg.body.pos.find((p: any) => p.draftId === String(drop._id)).wontFulfill).toBe(true)
-  expect(agg.body.pos.find((p: any) => p.draftId === String(keep._id)).wontFulfill).toBe(false)
+  const b2 = agg.body.pos.find((p: any) => p.draftId === String(drop._id))
+  expect(b2).toMatchObject({ closed: true, movable: false, members: [{ poNumber: 'B2', clientGstin: '36BLINK', closed: true, closeNote: 'Will not fulfill — no capacity' }] })
+  expect(agg.body.pos.find((p: any) => p.draftId === String(keep._id)).closed).toBe(false)
 
+  // Closed ahead of its date: not planned, but still on its (future) day, grey.
   const row = (await buildPlanner(ORG, '2026-10-19', NOW)).products.find(r => r.ourSku === 'MS-A')!
   expect(row.sos.map(s => s.poNumbers[0])).toEqual(['B1'])
   expect(row.requiredUnits).toBe(10)
-  expect(row.closedSos).toMatchObject([{ poNumbers: ['B2'], target: '2026-10-23', units: 30, wontFulfill: true }])
+  expect(row.closedSos).toMatchObject([{ poNumbers: ['B2'], target: '2026-10-23', units: 30, closedShort: true }])
 
   const prog = await buildProgress(ORG, '2026-10-19', '2026-10-25', NOW)
-  expect(prog.runs.find(r => r.poNumbers[0] === 'B2')).toMatchObject({ state: 'wont_fulfill', wontFulfill: true, ordered: 30 })
+  expect(prog.runs.find(r => r.poNumbers[0] === 'B2')).toMatchObject({ state: 'closed_short', closeNote: 'Will not fulfill — no capacity', clientGstin: '36BLINK', ordered: 30 })
   expect(prog.orders.map(o => o.poNumbers[0])).toEqual(['B1'])
 
-  // Undo puts it back in the plan.
-  await pm.post('/api/po/aggregator/wont-fulfill').send({ draftIds: [String(drop._id)], on: false })
+  // Reopen puts it back in the plan.
+  expect((await pm.post('/api/challans/reopen-po').send({ poNumber: 'B2', clientGstin: '36BLINK' })).status).toBe(200)
   const back = (await buildPlanner(ORG, '2026-10-19', NOW)).products.find(r => r.ourSku === 'MS-A')!
   expect(back.sos.map(s => s.poNumbers[0]).sort()).toEqual(['B1', 'B2'])
   expect(back.closedSos).toEqual([])
