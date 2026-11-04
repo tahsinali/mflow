@@ -18,9 +18,12 @@ type Scenario = { id: string; name: string; rev: number; cm1: number; cm2: numbe
 
 export default function ProfitLossPage() {
   const ro = useReadOnly()
-  // Opens on last month — the latest complete one; the running month is a pick away.
-  const [month, setMonth] = useState(prevMonthOf(thisMonth()))
-  const [compare, setCompare] = useState(prevMonthOf(prevMonthOf(thisMonth())))
+  // Opens on the month last picked (per browser); first visit / storage off → last month, the latest
+  // complete one. The running month is a pick away.
+  const saved = (k: string) => { try { const v = localStorage.getItem(k); return v && /^\d{4}-\d{2}$/.test(v) ? v : null } catch { return null } }
+  const [month, setMonth] = useState(() => saved('mis.month') ?? prevMonthOf(thisMonth()))
+  const [compare, setCompare] = useState(() => saved('mis.compare') ?? prevMonthOf(saved('mis.month') ?? prevMonthOf(thisMonth())))
+  useEffect(() => { try { localStorage.setItem('mis.month', month); localStorage.setItem('mis.compare', compare) } catch { /* storage off — non-fatal */ } }, [month, compare])
   const [report, setReport] = useState<PnlReport | null>(null)
   const [err, setErr] = useState('')
   const [mode, setMode] = useState<Mode>('actuals')
