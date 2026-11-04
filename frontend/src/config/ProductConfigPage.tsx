@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost, apiDelete } from '../api/client'
 import PsdSpecEditor from './PsdSpecEditor'
+import { toParts, toFraction, isFull, totalText } from './recipeParts'
+import RecipesGrid from './RecipesGrid'
 import type { PsdSpec } from '../tasks/fields/psdFields'
 
 interface BlendRecipeRow { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number }
@@ -46,7 +48,7 @@ function initEditor(cfg: Cfg): MappingEditor {
 
   if (cfg.milledRecipe && cfg.milledRecipe.length > 0) {
     mode = 'blend'
-    blendRows = cfg.milledRecipe.map(r => ({ id: nextRowId(), rawMaterialId: r.rawMaterialId, fraction: r.fraction }))
+    blendRows = cfg.milledRecipe.map(r => ({ id: nextRowId(), rawMaterialId: r.rawMaterialId, fraction: toParts(r.fraction) }))   // parts of 100 while editing
   } else if (cfg.rawMaterialId) {
     mode = 'single'
     singleId = cfg.rawMaterialId
@@ -76,7 +78,7 @@ function recipeSum(rows: BlendRecipeEditorRow[]): number {
 function initRecipeEditor(cfg: Cfg): BlendRecipeEditor {
   if (cfg.blendRecipe && cfg.blendRecipe.length > 0) {
     return {
-      rows: cfg.blendRecipe.map(r => ({ id: nextRecipeRowId(), kind: r.kind, ref: r.ref, fraction: r.fraction })),
+      rows: cfg.blendRecipe.map(r => ({ id: nextRecipeRowId(), kind: r.kind, ref: r.ref, fraction: toParts(r.fraction) })),   // parts of 100 while editing
       saving: false,
       error: null,
     }
@@ -103,6 +105,9 @@ export default function ProductConfigPage() {
   const [editors, setEditors] = useState<Record<string, MappingEditor>>({})
   const [expandedRecipe, setExpandedRecipe] = useState<string | null>(null)
   const [recipeEditors, setRecipeEditors] = useState<Record<string, BlendRecipeEditor>>({})
+  // Products (cards: settings, PSD, mapping) or the Recipes table (every recipe, one row per ingredient).
+  const [view, setView] = useState<'products' | 'recipes'>(() => { try { return localStorage.getItem('recipes.view') === 'recipes' ? 'recipes' : 'products' } catch { return 'products' } })
+  const pickView = (v: 'products' | 'recipes') => { setView(v); try { localStorage.setItem('recipes.view', v) } catch { /* storage off */ } }
 
   const load = async () => {
     const [cfgs, unmatched, rms] = await Promise.all([
@@ -170,13 +175,13 @@ export default function ProductConfigPage() {
         body = { rawMaterialId: ed.singleId }
       } else if (ed.mode === 'blend') {
         const sum = blendSum(ed.blendRows)
-        if (Math.abs(sum - 1) > 0.01) {
-          updateEditor(ed.productKey, { saving: false, error: `Fractions must sum to 1 (currently ${sum.toFixed(3)}).` })
+        if (!isFull(sum)) {
+          updateEditor(ed.productKey, { saving: false, error: `The parts must add up to 100 (now ${totalText(sum)}).` })
           return
         }
         const hasEmpty = ed.blendRows.some(r => !r.rawMaterialId || r.fraction === '' || Number(r.fraction) <= 0)
-        if (hasEmpty) { updateEditor(ed.productKey, { saving: false, error: 'All blend rows need a material and fraction > 0.' }); return }
-        body = { milledRecipe: ed.blendRows.map(r => ({ rawMaterialId: r.rawMaterialId, fraction: Number(r.fraction) })) }
+        if (hasEmpty) { updateEditor(ed.productKey, { saving: false, error: 'Every row needs a material and parts above 0.' }); return }
+        body = { milledRecipe: ed.blendRows.map(r => ({ rawMaterialId: r.rawMaterialId, fraction: toFraction(Number(r.fraction)) })) }
       }
       // mode === 'none' → empty body clears both
       await apiPost(`/product-config/${ed.productKey}/raw-mapping`, body)
@@ -210,18 +215,18 @@ export default function ProductConfigPage() {
     if (!ed) return
     updateRecipeEditor(pk, { saving: true, error: null })
     const sum = recipeSum(ed.rows)
-    if (Math.abs(sum - 1) > 0.01) {
-      updateRecipeEditor(pk, { saving: false, error: `Fractions must sum to 1 (currently ${sum.toFixed(3)}).` })
+    if (!isFull(sum)) {
+      updateRecipeEditor(pk, { saving: false, error: `The parts must add up to 100 (now ${totalText(sum)}).` })
       return
     }
     const hasEmpty = ed.rows.some(r => !r.ref || r.fraction === '' || Number(r.fraction) <= 0)
     if (hasEmpty) {
-      updateRecipeEditor(pk, { saving: false, error: 'All rows need a ref and fraction > 0.' })
+      updateRecipeEditor(pk, { saving: false, error: 'Every row needs an ingredient and parts above 0.' })
       return
     }
     try {
       await apiPost(`/product-config/${pk}/blend-recipe`, {
-        blendRecipe: ed.rows.map(r => ({ kind: r.kind, ref: r.ref, fraction: Number(r.fraction) })),
+        blendRecipe: ed.rows.map(r => ({ kind: r.kind, ref: r.ref, fraction: toFraction(Number(r.fraction)) })),
       })
       setExpandedRecipe(null)
       await load()
@@ -249,10 +254,30 @@ export default function ProductConfigPage() {
     return `${cfg.productKey} (${matName(ids[0])}${ids.length > 1 ? ` + ${ids.length - 1} more` : ''})`
   }
 
+  const viewTabs = (
+    <div className="flex items-center gap-1 text-xs" role="tablist" aria-label="View">
+      {(['products', 'recipes'] as const).map(v => (
+        <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => pickView(v)}
+          className={`rounded-full border px-3 py-1 font-semibold ${view === v ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface text-ink-soft'}`}>
+          {v === 'products' ? 'Products' : 'Recipes table'}</button>
+      ))}
+    </div>
+  )
+  if (view === 'recipes') return (
+    <div className="min-h-screen bg-surface-alt p-4 space-y-3 max-w-[1400px] mx-auto">
+      <h1 className="font-semibold text-ink">Product Recipes</h1>
+      <a href="/admin" className="text-sm text-accent">← System Admin</a>
+      {viewTabs}
+      <RecipesGrid configs={configs} materials={rawMaterials} onSaved={load}
+        flourOptions={milledFlourOptions.map(cfg => ({ v: cfg.productKey, label: flourLabel(cfg) }))} />
+    </div>
+  )
+
   return (
     <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-md mx-auto">
       <h1 className="font-semibold text-ink">Product Recipes</h1>
       <a href="/admin" className="text-sm text-accent">← System Admin</a>
+      {viewTabs}
 
       <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
         <input value={productKey} onChange={e => setProductKey(e.target.value)} placeholder="Intermediate goods (e.g. ragi)"
@@ -366,7 +391,7 @@ export default function ProductConfigPage() {
                 <div className="mt-1 flex items-center gap-2 flex-wrap">
                   {c.blendRecipe && c.blendRecipe.length > 0 && (
                     <span className="text-xs text-ink-soft">
-                      Recipe: {c.blendRecipe.map(r => `${r.kind === 'additive' || r.kind === 'repack' ? (rawMaterials.find(m => m._id === r.ref)?.name ?? r.ref) : r.ref} (${(r.fraction * 100).toFixed(0)}%)`).join(', ')}
+                      Recipe: {c.blendRecipe.map(r => `${r.kind === 'additive' || r.kind === 'repack' ? (rawMaterials.find(m => m._id === r.ref)?.name ?? r.ref) : r.ref} (${toParts(r.fraction)})`).join(', ')}
                     </span>
                   )}
                   <button
@@ -423,11 +448,11 @@ export default function ProductConfigPage() {
                         <input
                           type="number"
                           min={0}
-                          max={1}
-                          step={0.01}
+                          max={100}
+                          step="any"
                           value={row.fraction}
                           onChange={e => updateRecipeRow(c.productKey, row.id, { fraction: e.target.value === '' ? '' : Number(e.target.value) })}
-                          placeholder="fraction"
+                          placeholder="parts" title="Parts of 100"
                           className="w-20 border border-line rounded-lg px-2 py-1.5 text-xs"
                         />
                         <button
@@ -446,8 +471,8 @@ export default function ProductConfigPage() {
                       onClick={() => updateRecipeEditor(c.productKey, { rows: [...recipeEd.rows, { id: nextRecipeRowId(), kind: 'grain', ref: '', fraction: '' }] })}
                       className="text-xs text-accent"
                     >+ add row</button>
-                    <span className={`text-xs font-medium ${Math.abs(recipeSum(recipeEd.rows) - 1) <= 0.01 ? 'text-good' : 'text-warn'}`}>
-                      Sum: {recipeSum(recipeEd.rows).toFixed(3)}
+                    <span className={`text-xs font-medium ${isFull(recipeSum(recipeEd.rows)) ? 'text-good' : 'text-warn'}`}>
+                      {totalText(recipeSum(recipeEd.rows))}
                     </span>
                   </div>
                   {recipeEd.error && <p className="text-xs text-bad">{recipeEd.error}</p>}
@@ -479,7 +504,7 @@ export default function ProductConfigPage() {
                   <span className="text-xs text-ink-soft">
                     Blend: {c.milledRecipe.map(r => {
                       const mat = rawMaterials.find(m => m._id === r.rawMaterialId)
-                      return `${mat?.name ?? r.rawMaterialId} (${(r.fraction * 100).toFixed(0)}%)`
+                      return `${mat?.name ?? r.rawMaterialId} (${toParts(r.fraction)})`
                     }).join(', ')}
                   </span>
                 )}
@@ -548,14 +573,14 @@ export default function ProductConfigPage() {
                           <input
                             type="number"
                             min={0}
-                            max={1}
-                            step={0.01}
+                            max={100}
+                            step="any"
                             value={row.fraction}
                             onChange={e => {
                               const rows = ed.blendRows.map(r => r.id === row.id ? { ...r, fraction: (e.target.value === '' ? '' : Number(e.target.value)) as number | '' } : r)
                               updateEditor(c.productKey, { blendRows: rows })
                             }}
-                            placeholder="fraction"
+                            placeholder="parts" title="Parts of 100"
                             className="w-20 border border-line rounded-lg px-2 py-1.5 text-xs"
                           />
                           <button
@@ -573,8 +598,8 @@ export default function ProductConfigPage() {
                           onClick={() => updateEditor(c.productKey, { blendRows: [...ed.blendRows, { id: nextRowId(), rawMaterialId: '', fraction: '' }] })}
                           className="text-xs text-accent"
                         >+ add row</button>
-                        <span className={`text-xs font-medium ${Math.abs(blendSum(ed.blendRows) - 1) <= 0.01 ? 'text-good' : 'text-warn'}`}>
-                          Sum: {blendSum(ed.blendRows).toFixed(3)}
+                        <span className={`text-xs font-medium ${isFull(blendSum(ed.blendRows)) ? 'text-good' : 'text-warn'}`}>
+                          {totalText(blendSum(ed.blendRows))}
                         </span>
                       </div>
                     </div>
