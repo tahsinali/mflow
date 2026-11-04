@@ -9,7 +9,7 @@ import { packingCostPerUnit } from './services/mis'
 // MIS packing ₹ is priced as at the period's end: the latest priced receipt by then, else the catalog price.
 const ORG = 'pack-asof'
 const at = (d: string) => new Date(`${d}T06:00:00Z`)
-async function receipt(materialId: any, unitCost: number | undefined, day: string, poId?: any, delta = 100, reason = 'receipt') {
+async function receipt(materialId: any, unitCost: number | undefined, day: string, poId?: any, delta = 100, reason: 'receipt' | 'receipt_reversal' = 'receipt') {
   const r = await MaterialLedger.create({ orgId: ORG, materialId, delta, reason, unitCost, poId, createdBy: 'qa' })
   await MaterialLedger.collection.updateOne({ _id: r._id }, { $set: { createdAt: at(day) } })   // backdate
 }
