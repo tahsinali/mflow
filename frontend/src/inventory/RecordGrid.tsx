@@ -274,7 +274,7 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
                   </button>
                 </th>
               ))}
-              {actions && <th className={th} />}
+              {actions && <th className={`${th} right-0 z-30 border-l text-right`}>Actions</th>}
             </tr>
           </thead>
           <tbody>
@@ -299,9 +299,11 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
                       </td>
                     )
                   })}
-                  {actions && <td className="whitespace-nowrap border-b border-line-soft px-2 text-right">{actions(r)}</td>}
+                  {actions && <td className="sticky right-0 z-10 whitespace-nowrap border-b border-l border-line-soft bg-surface-solid px-2 text-right">{actions(r)}</td>}
                 </tr>,
-                extra && <tr key={`${r._id}-x`}><td colSpan={cols.length + (actions ? 1 : 0)} className="border-b border-line-soft bg-surface-alt/70 px-3 py-2">{extra}</td></tr>,
+                // The panel a row opens stays in view however far the table is scrolled sideways (sticky to the left edge).
+                extra && <tr key={`${r._id}-x`}><td colSpan={cols.length + (actions ? 1 : 0)} className="border-b border-line-soft bg-surface-alt p-0">
+                  <div className="sticky left-0 w-max max-w-[calc(100vw-3rem)] px-3 py-2">{extra}</div></td></tr>,
               ]
             })}
             {!shown.length && <tr><td colSpan={cols.length + 1} className="px-3 py-4 text-sm text-ink-faint">{items.length ? `No ${noun} matches the search.` : `No ${noun}s yet.`}</td></tr>}
