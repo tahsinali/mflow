@@ -647,9 +647,12 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     const lines = (po.get('lines') as any[]).map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived }))
     const result = applyReceipt(lines, received)
     // Ledger: one receipt row per received line.
-    const rows = (po.get('lines') as any[]).map((l, i) => ({ materialId: l.materialId, delta: received[i] ?? 0 }))
+    // Each receipt row carries what it cost: the receiver's price, else the PO line's (same rule as a raw lot) — MIS
+    // prices packing from these, as at the month's end.
+    const priceOf = (l: any, i: number) => { const p = costByIdx[i] ?? Number(l.unitCost ?? l.estUnitCost); return Number.isFinite(p) && p > 0 ? p : undefined }
+    const rows = (po.get('lines') as any[]).map((l, i) => ({ materialId: l.materialId, delta: received[i] ?? 0, unitCost: priceOf(l, i) }))
       .filter(r => r.delta > 0)
-      .map(r => ({ orgId, materialId: r.materialId, delta: r.delta, reason: 'receipt',
+      .map(r => ({ orgId, materialId: r.materialId, delta: r.delta, reason: 'receipt', unitCost: r.unitCost,
         poId: po._id, createdBy: res.locals.uid }))
     if (rows.length) await MaterialLedger.insertMany(rows)
     // Capture the actual cost per received line (updates the estimate).

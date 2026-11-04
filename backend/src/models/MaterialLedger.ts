@@ -10,6 +10,9 @@ const MaterialLedgerSchema = new mongoose.Schema({
   jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
   poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
   note: { type: String },
+  // receipt rows: ₹ per piece this receipt cost, ex-GST (the receiver's price, else the PO line's; an invoice's line
+  // price). MIS prices packing from the latest receipt on or before the month's end (services/mis.ts).
+  unitCost: { type: Number },
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 

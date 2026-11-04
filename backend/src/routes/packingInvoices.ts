@@ -142,6 +142,7 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
       }
       await MaterialLedger.create({
         orgId, materialId: mat!._id, delta: line.qty, reason: 'receipt',
+        unitCost: line.unitCost != null && Number(line.unitCost) > 0 ? Number(line.unitCost) : undefined,
         note: `Invoice ${draft.get('invoiceNumber') ?? ''}${line.batchRef ? ` · batch ${line.batchRef}` : ''}`.trim(),
         createdBy: res.locals.uid,
       })
