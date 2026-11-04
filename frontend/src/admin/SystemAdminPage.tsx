@@ -19,6 +19,7 @@ const MIS_LINE_OPTIONS: { key: string; label: string }[] = [
   { key: 'consulting', label: 'Consulting' },
   { key: 'office_expenses', label: 'Office Expenses' },
   { key: 'testing_analysis', label: 'Testing & Analysis' },
+  { key: 'subscriptions', label: 'Subscriptions' },
   { key: 'sga_others', label: 'Others (SG&A)' },
   { key: 'excluded', label: 'Excluded — not in P&L (intentional)' },
 ]

@@ -38,6 +38,10 @@ const DISPATCHED = [...DISPATCHED_STATUSES]
 const r0 = (n: number) => Math.round(n)
 
 export interface PnlChannel { key: string; name: string }
+// Bank money out with no tag: its own reconciliation row, costed under Others.
+export const UNTAGGED_KEY = '__untagged__'
+const UNTAGGED_LINE = 'sga_others'
+
 // One category's bank-vs-MFlow shortfall for the month. `adjustment` is what was ADDED to the
 // P&L pool for `misLine` — see the unlogged-expense block in computeBase for the rationale.
 export interface UnloggedExpense {
@@ -344,12 +348,16 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   const stmts = await BankStatement.find({ orgId, month, status: 'committed' })
     .select('accountLabel lines').lean() as any[]
   const bankByCategory = new Map<string, number>()
+  // Money out with no tag is counted too, under Others (Tahsin 2026-11-04) — before, it reached no line at all, so a
+  // month with untagged spend understated cost and said nothing. It is its own row ('Untagged bank spend') in the
+  // reconciliation, so it shows; tagging a row on the bank statement moves it to its real line.
   for (const st of stmts)
     for (const l of st.lines || []) {
-      if (l.direction !== 'out' || !l.categoryKey) continue
-      const line = misLineByKey.get(l.categoryKey)
+      if (l.direction !== 'out') continue
+      const key = l.categoryKey || UNTAGGED_KEY
+      const line = l.categoryKey ? misLineByKey.get(l.categoryKey) : UNTAGGED_LINE
       if (!line || line === 'excluded') continue
-      bankByCategory.set(l.categoryKey, (bankByCategory.get(l.categoryKey) ?? 0) + (l.amount || 0))
+      bankByCategory.set(key, (bankByCategory.get(key) ?? 0) + (l.amount || 0))
     }
   // The shortfall is ALWAYS computed (so the report can show what is available to pull in, and say
   // so when no statement has been committed) but only enters expensePool once the month is opted in.
@@ -359,9 +367,9 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
     const loggedTotal = loggedByCategory.get(key) ?? 0
     const adjustment = bankTotal - loggedTotal
     if (adjustment === 0) continue
-    const line = misLineByKey.get(key)!
+    const line = key === UNTAGGED_KEY ? UNTAGGED_LINE : misLineByKey.get(key)!
     if (unloggedApplied) expensePool.set(line, (expensePool.get(line) ?? 0) + adjustment)
-    unloggedRows.push({ categoryKey: key, categoryLabel: catLabelByKey.get(key) ?? key, misLine: line, bankTotal, loggedTotal, adjustment })
+    unloggedRows.push({ categoryKey: key, categoryLabel: key === UNTAGGED_KEY ? 'Untagged bank spend' : catLabelByKey.get(key) ?? key, misLine: line, bankTotal, loggedTotal, adjustment })
   }
   unloggedRows.sort((a, b) => b.adjustment - a.adjustment)
   const unlogged: UnloggedBlock = {
