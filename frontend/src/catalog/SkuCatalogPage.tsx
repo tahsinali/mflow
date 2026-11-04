@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPatch, apiPost, apiPut, apiDelete } from '../api/client'
 import { MaterialCombobox } from '../materials/MaterialCombobox'
 import OurSkuPicker, { type OurSkuOption } from './OurSkuPicker'
+import RecordGrid, { type GridCol } from '../inventory/RecordGrid'
 
 interface Mapping {
   _id: string
@@ -78,6 +79,9 @@ const ourSkuErrText = (e: unknown): string | null => {
 export default function SkuCatalogPage() {
   const nav = useNavigate()
   const [items, setItems] = useState<Mapping[]>([])
+  // Table (spreadsheet: every flat field, sort / search / CSV bulk edit) or Cards (BOM, price history, PO price, confirm).
+  const [view, setView] = useState<'table' | 'cards'>(() => { try { return localStorage.getItem('sku.view') === 'cards' ? 'cards' : 'table' } catch { return 'table' } })
+  const pickView = (v: 'table' | 'cards') => { setView(v); try { localStorage.setItem('sku.view', v) } catch { /* storage off */ } }
   const [materials, setMaterials] = useState<Material[]>([])
   const [productKeys, setProductKeys] = useState<string[]>([])          // ProductConfig keys — the material key for in_house (milled) SKUs
   const [bulkVarieties, setBulkVarieties] = useState<string[]>([])      // non-grain RawMaterial varietyKeys — the bulk/intermediate material key for repack SKUs
@@ -180,6 +184,41 @@ export default function SkuCatalogPage() {
   // Outsourced finished goods arrive pre-packed, so they don't consume packing materials here.
   const hasBom = (m: Mapping) => (bomCount[m.clientSku] ?? 0) > 0
   const needsBom = (m: Mapping) => m.productionMode !== 'outsourced' && !hasBom(m)
+
+  const MODE_SHORT: Record<string, string> = { in_house: 'In-house', repack: 'We pack it', outsourced: 'Dispatch only' }
+  const cols = useMemo<GridCol<Mapping>[]>(() => {
+    const priceCol = (key: 'nlc' | 'mrp' | 'sellingPrice', label: string, title: string): GridCol<Mapping> =>
+      ({ key, label, kind: 'num', optional: true, width: 'min-w-[5.5rem]', title, toBody: v => (v === '' ? null : v) })
+    return [
+      { key: 'productLabel', label: 'Product', kind: 'text', required: true, width: 'min-w-[15rem]' },
+      { key: 'client', label: 'Client', kind: 'readonly', width: 'min-w-[8rem]', get: m => m.clientShortName || m.clientName || '(own brand)' },
+      { key: 'clientSku', label: 'Client SKU', kind: 'readonly', width: 'min-w-[7rem]' },
+      { key: 'ourSku', label: 'Our SKU', kind: 'select', width: 'min-w-[11rem]', title: 'The catalog code — pick an existing one; a new code is added on the card',
+        options: [{ v: '', label: '' }, ...codes.map(c => ({ v: c.code, label: c.code }))] },
+      { key: 'shortLabel', label: 'Short label', kind: 'text', width: 'min-w-[8rem]' },
+      { key: 'productionMode', label: 'Made how', kind: 'select', width: 'min-w-[8rem]', options: MODES.map(md => ({ v: md, label: MODE_SHORT[md] })) },
+      { key: 'grainVariety', label: 'Material', kind: 'select', width: 'min-w-[9rem]',
+        title: 'In-house: a milled product · We pack it: a bulk / intermediate material · Dispatch only: none',
+        options: m => {
+          const source = m.productionMode === 'repack' ? bulkVarieties : m.productionMode === 'outsourced' ? [] : productKeys
+          return [{ v: '', label: '' }, ...source.map(k => ({ v: k, label: k }))]
+        },
+        toBody: v => (v === '' ? null : v) },
+      { key: 'packSizeGrams', label: 'Pack (g)', kind: 'num', optional: true, width: 'min-w-[5rem]', validate: v => (v === '' || Number(v) > 0 ? null : 'Pack size must be more than 0 g.') },
+      { key: 'packForm', label: 'Form', kind: 'select', width: 'min-w-[5.5rem]', options: [{ v: 'pouch', label: 'pouch' }, { v: 'jar', label: 'jar' }, { v: 'carton', label: 'carton' }] },
+      { key: 'onRolls', label: 'On rolls', kind: 'select', width: 'min-w-[5rem]', title: 'Packed from film rolls on the FFS (no stickering / batch-coding)',
+        get: m => (m.onRolls ? 'true' : 'false'), options: [{ v: 'false', label: 'No' }, { v: 'true', label: 'Yes' }], toBody: v => v === 'true' },
+      priceCol('nlc', 'NLC ₹', 'Net landing cost the client pays per unit'),
+      priceCol('mrp', 'MRP ₹', 'Printed MRP'),
+      priceCol('sellingPrice', 'Selling ₹', 'Selling price per unit'),
+      { key: 'gstRate', label: 'GST %', kind: 'num', width: 'min-w-[4.5rem]', validate: v => (Number(v) <= 100 ? null : 'GST must be 100% or less.') },
+      { key: 'noiceSkuCode', label: 'NOICE code', kind: 'text', width: 'min-w-[7rem]' },
+      { key: 'status', label: 'Status', kind: 'readonly', width: 'min-w-[6rem]', get: m => (m.status === 'pending' ? 'Needs confirming' : 'Confirmed'),
+        render: m => <span className={m.status === 'pending' ? 'font-bold text-warn' : ''}>{m.status === 'pending' ? 'Needs confirming' : 'Confirmed'}</span> },
+      { key: 'bom', label: 'Packing BOM', kind: 'readonly', width: 'min-w-[7rem]', get: m => (m.productionMode === 'outsourced' ? 'n/a' : hasBom(m) ? `${bomCount[m.clientSku]} line(s)` : 'NEEDS BOM'),
+        render: m => (m.productionMode === 'outsourced' ? <span className="text-ink-faint">n/a</span> : hasBom(m) ? `${bomCount[m.clientSku]} line(s)` : <span className="font-bold text-warn">NEEDS BOM</span>) },
+    ]
+  }, [codes, productKeys, bulkVarieties, bomCount])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (m: Mapping) => {
     const d = draft[m._id]; if (!d) return
@@ -460,10 +499,18 @@ export default function SkuCatalogPage() {
   }
 
   return (
-    <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-3">
+    <div className={`min-h-screen bg-surface-alt p-4 mx-auto space-y-3 ${view === 'table' ? 'max-w-[1700px]' : 'max-w-md'}`}>
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-ink">SKU Catalog</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
+      </div>
+      <div className="flex items-center gap-1 text-xs" role="tablist" aria-label="View">
+        {(['table', 'cards'] as const).map(v => (
+          <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => pickView(v)}
+            className={`rounded-full border px-3 py-1 font-semibold ${view === v ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface text-ink-soft'}`}>
+            {v === 'table' ? 'Table' : 'Cards'}</button>
+        ))}
+        <span className="ml-2 text-ink-faint">{view === 'table' ? 'Packing BOM, price history, PO-price checks and confirming a new SKU are on Cards.' : 'Table: every field in a spreadsheet, with CSV download and bulk edit.'}</span>
       </div>
       {err && <p className="text-xs text-bad">{err}</p>}
 
@@ -499,14 +546,22 @@ export default function SkuCatalogPage() {
         )}
       {missingBom > 0 && (
         <div className="bg-warn-soft border border-warn rounded-lg px-3 py-2 text-xs text-warn">
-          ⚠ <b>{missingBom}</b> SKU{missingBom === 1 ? '' : 's'} need a packing BOM — without one, packing materials won't deduct from stock. Look for the highlighted cards below.
+          ⚠ <b>{missingBom}</b> SKU{missingBom === 1 ? '' : 's'} need a packing BOM — without one, packing materials won't deduct from stock. {view === 'table' ? 'Sort the Packing BOM column to find them, then add the BOM on Cards.' : 'Look for the highlighted cards below.'}
         </div>
       )}
       {items.length === 0 && <p className="text-sm text-ink-faint">No SKU mappings yet — add one above, or they appear as Sales Orders are ingested.</p>}
-      {pending.length > 0 && <p className="text-xs font-medium text-warn uppercase tracking-wide">Needs confirmation ({pending.length})</p>}
-      {pending.map(card)}
-      {confirmed.length > 0 && <p className="text-xs font-medium text-ink-faint uppercase tracking-wide pt-2">Confirmed ({confirmed.length})</p>}
-      {confirmed.map(card)}
+      {view === 'table' && items.length > 0 && (
+        <RecordGrid<Mapping> rows={items} cols={cols} nameOf={m => `${m.productLabel}${m.clientSku ? ` (${m.clientSku})` : ''}`} noun="SKU" csvName="sku-catalog"
+          patch={(id, body) => apiPatch(`/sku-catalog/${id}`, body)}
+          onSaved={(id, ch) => setItems(xs => xs.map(x => (x._id === id ? { ...x, ...ch, ...('onRolls' in ch ? { onRolls: ch.onRolls === 'true' || ch.onRolls === true } : {}) } as Mapping : x)))}
+          actions={m => <button type="button" onClick={() => void del(m)} className="text-xs text-bad opacity-60 hover:opacity-100">Delete</button>} />
+      )}
+      {view === 'cards' && <>
+        {pending.length > 0 && <p className="text-xs font-medium text-warn uppercase tracking-wide">Needs confirmation ({pending.length})</p>}
+        {pending.map(card)}
+        {confirmed.length > 0 && <p className="text-xs font-medium text-ink-faint uppercase tracking-wide pt-2">Confirmed ({confirmed.length})</p>}
+        {confirmed.map(card)}
+      </>}
     </div>
   )
 }

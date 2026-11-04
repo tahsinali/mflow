@@ -14,7 +14,7 @@ export interface GridCol<T> {
   kind: 'text' | 'num' | 'select' | 'readonly'
   width?: string                  // tailwind min-width class
   title?: string                  // heading hover
-  options?: { v: string; label: string }[]   // select: value + label (CSV accepts either)
+  options?: Opt[] | ((row: T) => Opt[])     // select: value + label (CSV accepts either); per row when a function
   required?: boolean              // text: never blank
   optional?: boolean              // num: blank clears the field
   get?: (row: T) => unknown       // the value (default row[key]) — readonly display, sort, CSV
@@ -24,13 +24,15 @@ export interface GridCol<T> {
   toBody?: (value: unknown) => unknown       // what the PATCH sends (e.g. '' vendor → null)
 }
 
+type Opt = { v: string; label: string }
 type Parsed = { ok: true; value: unknown } | { ok: false; error: string }
 const blank = (v: unknown) => v == null || v === ''
 const show = (v: unknown) => (blank(v) ? '' : typeof v === 'number' ? String(Math.round(v * 1e6) / 1e6) : String(v))
 const same = (a: unknown, b: unknown) => (blank(a) && blank(b)) || (typeof a === 'number' || typeof b === 'number' ? Number(a) === Number(b) : String(a ?? '') === String(b ?? ''))
 
 function valueOf<T>(c: GridCol<T>, row: T): unknown { return c.get ? c.get(row) : (row as any)[c.key] }
-function labelOf<T>(c: GridCol<T>, v: unknown): string { return c.options?.find(o => o.v === String(v ?? ''))?.label ?? show(v) }
+function optsOf<T>(c: GridCol<T>, row: T): Opt[] { return typeof c.options === 'function' ? c.options(row) : c.options ?? [] }
+function labelOf<T>(c: GridCol<T>, v: unknown, row: T): string { return optsOf(c, row).find(o => o.v === String(v ?? ''))?.label ?? show(v) }
 
 /** A typed-in or CSV value, checked and converted the same way for both. */
 export function parseCell<T>(c: GridCol<T>, raw: string, row: T): Parsed {
@@ -45,10 +47,11 @@ export function parseCell<T>(c: GridCol<T>, raw: string, row: T): Parsed {
       value = n
     }
   } else if (c.kind === 'select') {
-    const o = c.options?.find(x => x.v === t || x.label.toLowerCase() === t.toLowerCase())
+    const opts = optsOf(c, row)
+    const o = opts.find(x => x.v === t || x.label.toLowerCase() === t.toLowerCase())
     if (!o) {
-      if (same(t, valueOf(c, row)) || same(t, labelOf(c, valueOf(c, row)))) return { ok: true, value: valueOf(c, row) }   // an old value, left as is
-      return { ok: false, error: `${c.label}: “${raw}” is not one of ${c.options?.map(x => x.label).filter(Boolean).join(', ')}.` }
+      if (same(t, valueOf(c, row)) || same(t, labelOf(c, valueOf(c, row), row))) return { ok: true, value: valueOf(c, row) }   // an old value, left as is
+      return { ok: false, error: `${c.label}: “${raw}” is not one of ${opts.map(x => x.label).filter(Boolean).join(', ')}.` }
     }
     value = o.v
   } else if (c.required && t === '') return { ok: false, error: `${c.label} cannot be blank.` }
@@ -108,9 +111,9 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
 
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
-    const hay = (r: T) => cols.map(c => (c.kind === 'select' ? labelOf(c, valueOf(c, r)) : show(valueOf(c, r)))).join(' ').toLowerCase()
+    const hay = (r: T) => cols.map(c => (c.kind === 'select' ? labelOf(c, valueOf(c, r), r) : show(valueOf(c, r)))).join(' ').toLowerCase()
     const sc = cols.find(c => c.key === sort.key) ?? cols[0]
-    const sv = (r: T) => { const v = valueOf(sc, r); return sc.kind === 'select' ? labelOf(sc, v) : v }
+    const sv = (r: T) => { const v = valueOf(sc, r); return sc.kind === 'select' ? labelOf(sc, v, r) : v }
     return items.filter(r => words.every(w => hay(r).includes(w))).sort((a, b) => {
       const x = sv(a), y = sv(b)
       if (blank(x)) return blank(y) ? 0 : 1          // blanks last, either direction
@@ -138,7 +141,7 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
   }
 
   const download = () => {
-    const out = [['id', ...cols.map(c => c.label)], ...shown.map(r => [r._id, ...cols.map(c => (c.kind === 'select' ? labelOf(c, valueOf(c, r)) : show(valueOf(c, r))))])]
+    const out = [['id', ...cols.map(c => c.label)], ...shown.map(r => [r._id, ...cols.map(c => (c.kind === 'select' ? labelOf(c, valueOf(c, r), r) : show(valueOf(c, r))))])]
     const blob = new Blob(['﻿' + out.map(r => r.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob); a.download = `${csvName}-${new Date().toISOString().slice(0, 10)}.csv`; a.click()
@@ -174,7 +177,7 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
         const p = parseCell(c, raw, row)
         if (!p.ok) { errors.push(`${at} (${nameOf(row)}): ${p.error}`); continue }
         const before = valueOf(c, row)
-        if (!same(p.value, before)) changes.push({ field: c.key, label: c.label, from: c.kind === 'select' ? labelOf(c, before) : show(before), to: c.kind === 'select' ? labelOf(c, p.value) : show(p.value), value: c.toBody ? c.toBody(p.value) : p.value })
+        if (!same(p.value, before)) changes.push({ field: c.key, label: c.label, from: c.kind === 'select' ? labelOf(c, before, row) : show(before), to: c.kind === 'select' ? labelOf(c, p.value, row) : show(p.value), value: c.toBody ? c.toBody(p.value) : p.value })
       }
       if (changes.length) rows.push({ row, name: nameOf(row), changes })
     })
@@ -291,7 +294,7 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
                     )
                     return (
                       <td key={c.key} className={base} title={err ?? (flagged ? pr!.text : undefined)}>
-                        <Cell col={c} value={c.kind === 'select' ? String(valueOf(c, r) ?? '') : show(valueOf(c, r))} label={`${nameOf(r)}, ${c.label}`}
+                        <Cell col={c} opts={optsOf(c, r)} value={c.kind === 'select' ? String(valueOf(c, r) ?? '') : show(valueOf(c, r))} label={`${nameOf(r)}, ${c.label}`}
                           onCommit={raw => saveCell(r, c, raw)} />
                       </td>
                     )
@@ -320,15 +323,17 @@ const MESSAGES: Record<string, string> = {
   forbidden: 'You do not have permission to edit this.',
   invalid_value: 'That value is not allowed.',
   variety_key_exists: 'That variety key is already used.',
+  unknown_our_sku: 'That Our SKU code does not exist — pick one from the list (new codes are added on the card).',
+  invalid_our_sku: 'Our SKU codes are letters, digits and dashes, e.g. MS-RAGI-500G.',
+  nothing_to_update: 'That value is not allowed.',
 }
 
 // One editable cell. Holds its own draft while focused; commits on Enter / blur, Esc puts the saved value back.
-function Cell<T>({ col, value, label, onCommit }: { col: GridCol<T>; value: string; label: string; onCommit: (raw: string) => Promise<boolean> }) {
+function Cell<T>({ col, opts, value, label, onCommit }: { col: GridCol<T>; opts: Opt[]; value: string; label: string; onCommit: (raw: string) => Promise<boolean> }) {
   const [draft, setDraft] = useState<string | null>(null)
   const skipBlur = useRef(false)
   const cls = `w-full bg-transparent px-2 py-1.5 outline-none focus:bg-surface-solid focus:ring-2 focus:ring-inset focus:ring-accent ${col.kind === 'num' ? 'text-right font-mono' : ''}`
   if (col.kind === 'select') {
-    const opts = col.options ?? []
     return (
       <select aria-label={label} value={value} className={`${cls} cursor-pointer`} onChange={e => { void onCommit(e.target.value) }}>
         {!opts.some(o => o.v === value) && <option value={value}>{value ? `${value} (not allowed)` : '—'}</option>}
