@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useReadOnly } from '../auth/AuthContext'
-import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense, fetchMissingGrn, type MissingGrnPo } from './api'
+import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense, fetchMissingGrn, dismissMissingGrn, type MissingGrnPo } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const lakh = (n: number) => `₹${(Math.round(Number(n) || 0) / 100000).toFixed(2)}L`
@@ -41,6 +41,13 @@ export default function ProfitLossPage() {
   const [unloggedBusy, setUnloggedBusy] = useState(false)
   // POs due this month with no GRN — loaded separately so the P&L never waits on it.
   const [missingGrn, setMissingGrn] = useState<MissingGrnPo[] | null>(null)
+  const [showDismissed, setShowDismissed] = useState(false)
+  // Dismiss / restore a PO on the no-GRN alarm — saved for everyone; shown at once, put back if the save fails.
+  const setDismissed = async (p: MissingGrnPo, dismissed: boolean) => {
+    const flip = (v: boolean) => setMissingGrn(xs => xs && xs.map(x => (x.poNumber === p.poNumber && x.clientGstin === p.clientGstin ? { ...x, dismissed: v } : x)))
+    flip(dismissed)
+    try { await dismissMissingGrn(p.poNumber, p.clientGstin, dismissed) } catch { flip(!dismissed) }
+  }
   useEffect(() => {
     let live = true
     setMissingGrn(null)
@@ -452,10 +459,22 @@ export default function ProfitLossPage() {
       </p>
 
       {missingGrn && missingGrn.length > 0 && (() => {
-        const shipped = missingGrn.filter(p => p.dispatches > 0)
+        const all = missingGrn
+        const gone = all.filter(p => p.dismissed)
+        const missingGrn_ = all.filter(p => !p.dismissed)
+        if (!missingGrn_.length) return (
+          <p className="mb-3 text-xs text-ink-soft">No-GRN alarm: all {gone.length} PO{gone.length === 1 ? '' : 's'} for {monthLabel(month)} dismissed.{' '}
+            <button type="button" className="underline" onClick={() => setShowDismissed(v => !v)}>{showDismissed ? 'Hide' : 'Show'} them</button>
+            {showDismissed && <span className="block mt-1">{gone.map(p => (
+              <span key={`${p.clientGstin}-${p.poNumber}`} className="mr-3 inline-flex items-center gap-1 tabular-nums">{p.poNumber}
+                <button type="button" className="font-semibold text-accent-ink underline" onClick={() => void setDismissed(p, false)}>Restore</button></span>
+            ))}</span>}
+          </p>
+        )
+        const shipped = missingGrn_.filter(p => p.dispatches > 0)
         const atRisk = shipped.reduce((s, p) => s + p.dispatchedValue, 0)
         // Never-dispatched POs counted by why they closed (client cancelled, expired, …), so the headline reads right.
-        const byReason = [...missingGrn.filter(p => p.dispatches === 0).reduce((m, p) => {
+        const byReason = [...missingGrn_.filter(p => p.dispatches === 0).reduce((m, p) => {
           const r = p.closeNote ? closeReasonLabel(p.closeNote) : p.runStatus === 'expired' ? 'expired' : p.runStatus === 'completed' ? 'closed, no reason given' : 'still open'
           return m.set(r, (m.get(r) ?? 0) + 1)
         }, new Map<string, number>())].sort((a, b) => b[1] - a[1])
@@ -463,7 +482,7 @@ export default function ProfitLossPage() {
         return (
           <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">
             <p className="font-semibold">
-              ⚠ {missingGrn.length} PO{missingGrn.length === 1 ? '' : 's'} due to dispatch in {monthLabel(month)} have no GRN yet
+              ⚠ {missingGrn_.length} PO{missingGrn_.length === 1 ? '' : 's'} due to dispatch in {monthLabel(month)} have no GRN yet
               {shipped.length > 0
                 ? <> — {shipped.length} already dispatched ({rupees(atRisk)} not in revenue until the GRN arrives)</>
                 : <> — none of them dispatched</>}.
@@ -478,10 +497,11 @@ export default function ProfitLossPage() {
                     <th className="p-1 pr-4">Dispatch target</th>
                     <th className="p-1 pr-4">Status</th>
                     <th className="p-1 pr-4 text-right">Dispatched value</th>
+                    <th className="p-1" />
                   </tr>
                 </thead>
                 <tbody>
-                  {missingGrn.map(p => (
+                  {missingGrn_.map(p => (
                     <tr key={`${p.clientGstin}-${p.poNumber}`}>
                       <td className="p-1 pr-4">{p.clientName}</td>
                       <td className="p-1 pr-4 tabular-nums">{p.poNumber}</td>
@@ -493,12 +513,23 @@ export default function ProfitLossPage() {
                         : p.runStatus === 'expired' ? 'Expired, never dispatched'
                         : 'Open, not dispatched yet'}</td>
                       <td className="p-1 pr-4 text-right tabular-nums">{p.dispatches > 0 ? <>{rupees(p.dispatchedValue)}{p.sharedChallan && <span title="A challan also carried other POs — this includes their lines"> *</span>}</> : '—'}</td>
+                      <td className="p-1 text-right"><button type="button" className="text-xs font-semibold underline opacity-70 hover:opacity-100"
+                        title="Resolved — take it off this alarm for everyone (it comes back if the PO is dispatched)" onClick={() => void setDismissed(p, true)}>Dismiss</button></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            {missingGrn.some(p => p.sharedChallan) && <p className="mt-1 text-[11px]">* includes other POs shipped on the same challan.</p>}
+            {missingGrn_.some(p => p.sharedChallan) && <p className="mt-1 text-[11px]">* includes other POs shipped on the same challan.</p>}
+            {gone.length > 0 && (
+              <p className="mt-1 text-xs">{gone.length} dismissed.{' '}
+                <button type="button" className="underline" onClick={() => setShowDismissed(v => !v)}>{showDismissed ? 'Hide' : 'Show'}</button>
+                {showDismissed && <span className="block mt-1">{gone.map(p => (
+                  <span key={`${p.clientGstin}-${p.poNumber}`} className="mr-3 inline-flex items-center gap-1 tabular-nums">{p.poNumber}
+                    <button type="button" className="font-semibold underline" onClick={() => void setDismissed(p, false)}>Restore</button></span>
+                ))}</span>}
+              </p>
+            )}
           </div>
         )
       })()}

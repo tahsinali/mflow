@@ -55,7 +55,10 @@ export interface MissingGrnPo {
   poNumber: string; clientGstin: string; clientName: string; dispatchTargetDate: string; runStatus: string
   dispatches: number; dispatchedValue: number; sharedChallan: boolean; lastDispatchedAt: string | null
   closeNote?: string | null; closedAt?: string | null   // why / when it was closed
+  dismissed?: boolean   // taken off the alarm by a person (and not dispatched since)
 }
+export const dismissMissingGrn = (poNumber: string, clientGstin: string, dismissed: boolean) =>
+  apiPost<{ ok: boolean }>('/reports/pnl/missing-grn/dismiss', { poNumber, clientGstin, dismissed })
 export const fetchMissingGrn = (month: string) =>
   apiGet<{ month: string; pos: MissingGrnPo[] }>(`/reports/pnl/missing-grn?month=${month}`)
 

@@ -49,3 +49,21 @@ test('each PO carries why and when it was closed — client-cancelled ones stay 
   expect(rows.map(r => [r.poNumber, r.closeNote, r.closedAt])).toEqual([
     ['PO-CANCEL', 'Client cancelled', '2026-10-20'], ['PO-EXPIRED', 'PO expired', '2026-10-20'], ['PO-OPEN', null, null]])
 })
+
+test('a dismissed PO is flagged dismissed — until it is dispatched again; restore undoes it', async () => {
+  const { as } = await import('./test/http')
+  await run('PO-DISMISS', '2026-10-06', { status: 'completed' })
+  const pm = as({ roles: ['plant_manager'], orgId, uid: 'pm' })
+  expect((await pm.post('/api/reports/pnl/missing-grn/dismiss').send({ poNumber: 'PO-DISMISS', clientGstin: 'G1', dismissed: true })).status).toBe(200)
+  expect((await missingGrnPos(orgId, '2026-10')).find(r => r.poNumber === 'PO-DISMISS')?.dismissed).toBe(true)
+  // Dispatched after the dismissal: revenue is now waiting on a GRN, so it comes back.
+  await Challan.create({ orgId, clientGstin: 'G1', status: 'dispatched', dispatchedAt: new Date('2026-10-07T05:00:00Z'), poNumbers: ['PO-DISMISS'], createdBy: 'u',
+    lines: [{ clientSku: 'S', dispatchedUnits: 1, unitSellPrice: 10 }] })
+  expect((await missingGrnPos(orgId, '2026-10')).find(r => r.poNumber === 'PO-DISMISS')?.dismissed).toBe(false)
+  // Dismiss again, then restore.
+  await pm.post('/api/reports/pnl/missing-grn/dismiss').send({ poNumber: 'PO-DISMISS', clientGstin: 'G1', dismissed: true })
+  expect((await missingGrnPos(orgId, '2026-10')).find(r => r.poNumber === 'PO-DISMISS')?.dismissed).toBe(true)
+  await pm.post('/api/reports/pnl/missing-grn/dismiss').send({ poNumber: 'PO-DISMISS', clientGstin: 'G1', dismissed: false })
+  expect((await missingGrnPos(orgId, '2026-10')).find(r => r.poNumber === 'PO-DISMISS')?.dismissed).toBe(false)
+  expect((await as({ roles: ['packer'], orgId, uid: 'p' }).post('/api/reports/pnl/missing-grn/dismiss').send({ poNumber: 'PO-DISMISS', clientGstin: 'G1', dismissed: true })).status).toBe(403)
+})

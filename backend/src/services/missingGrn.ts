@@ -15,6 +15,7 @@ import GrnReceipt from '../models/GrnReceipt'
 import GrnDocument from '../models/GrnDocument'
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import PoCloseout from '../models/PoCloseout'
+import MisAlertDismissal from '../models/MisAlertDismissal'
 import { istMonthRange } from './misMonth'
 
 export interface MissingGrnPo {
@@ -29,6 +30,7 @@ export interface MissingGrnPo {
   lastDispatchedAt: string | null   // YYYY-MM-DD (IST)
   closeNote: string | null          // why it was closed (the reason picked at close), null ⇒ not closed / none given
   closedAt: string | null           // YYYY-MM-DD (IST)
+  dismissed: boolean                // taken off the alarm by a person (and not dispatched since)
 }
 
 const LIVE_RUN = ['created', 'completed', 'expired'] as const
@@ -49,7 +51,7 @@ export async function missingGrnPos(orgId: string, month: string): Promise<Missi
       const key = `${clientGstin}::${poNumber}`
       if (pos.has(key)) continue
       pos.set(key, { poNumber, clientGstin, clientName: r.clientName ?? clientGstin, dispatchTargetDate: istDay(r.dispatchTargetDate),
-        runStatus: r.status, dispatches: 0, dispatchedValue: 0, sharedChallan: false, lastDispatchedAt: null, closeNote: null, closedAt: null })
+        runStatus: r.status, dispatches: 0, dispatchedValue: 0, sharedChallan: false, lastDispatchedAt: null, closeNote: null, closedAt: null, dismissed: false })
     }
   }
   if (!pos.size) return []
@@ -86,6 +88,13 @@ export async function missingGrnPos(orgId: string, month: string): Promise<Missi
     if (!p) continue
     p.closeNote = c.closeNote ?? null
     p.closedAt = c.closedAt ? istDay(c.closedAt) : null
+  }
+  // Dismissed by a person — unless it has been dispatched since (then it is back: revenue waiting on a GRN).
+  const dismissals = await MisAlertDismissal.find({ orgId, kind: 'missing_grn', poNumber: { $in: [...new Set([...pos.values()].map(p => p.poNumber))] } })
+    .select('poNumber clientGstin dispatchesAt').lean() as any[]
+  for (const d of dismissals) {
+    const p = pos.get(`${d.clientGstin}::${d.poNumber}`)
+    if (p && p.dispatches <= (d.dispatchesAt ?? 0)) p.dismissed = true
   }
   // Dispatched first (revenue already booked, nothing confirming it), biggest ₹ first; then by target date.
   return [...pos.values()].sort((a, b) =>
