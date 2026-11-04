@@ -1,19 +1,16 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
-import { Plus, Pencil, Trash2, SlidersHorizontal } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Plus, Trash2, SlidersHorizontal } from 'lucide-react'
 import { apiGet, apiPost, apiPatch, apiErrorMessage } from '../api/client'
+import RecordGrid, { type GridCol } from '../inventory/RecordGrid'
+import { onHandCol, thresholdCols, vendorCol, thresholdProblem, restatus } from '../inventory/columns'
 
 interface Vendor { _id: string; name: string }
 interface Consumable {
   _id: string; name: string; unit: string; unitCost?: number; gstRate?: number; hsn?: string
   preferredVendorId?: string | null; parLevel?: number; amberThreshold?: number; redThreshold?: number
-  onHand: number; status: 'ok' | 'amber' | 'red' | 'out'
+  orderMultiple?: number; leadTimeDays?: number; onHand: number; status: string
 }
 
-const STOCK_PILL: Record<string, string> = {
-  ok: 'bg-surface-alt text-ink-soft', amber: 'bg-warn-soft text-warn',
-  red: 'bg-bad-soft text-bad', out: 'bg-bad-soft text-bad font-bold',
-}
-const rupees = (n?: number) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN')}`)
 
 interface FormState {
   name: string; unit: string; unitCost: string; gstRate: string; hsn: string
@@ -78,14 +75,21 @@ export default function ConsumablesPage() {
 
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState<FormState>(emptyForm)
-  const [editId, setEditId] = useState<string | null>(null)
-  const [editForm, setEditForm] = useState<FormState>(emptyForm)
   const [adjustId, setAdjustId] = useState<string | null>(null)
   const [adjustQty, setAdjustQty] = useState('')
   const [adjustNote, setAdjustNote] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const vendorName = useMemo(() => new Map(vendors.map(v => [v._id, v.name])), [vendors])
+  const cols = useMemo<GridCol<Consumable>[]>(() => [
+    { key: 'name', label: 'Consumable', kind: 'text', required: true, width: 'min-w-[13rem]' },
+    { key: 'unit', label: 'Unit', kind: 'text', required: true, width: 'min-w-[5rem]' },
+    onHandCol<Consumable>(c => c.unit),
+    ...thresholdCols<Consumable>(),
+    { key: 'unitCost', label: '₹ / unit', kind: 'num', width: 'min-w-[6rem]' },
+    { key: 'gstRate', label: 'GST %', kind: 'num', width: 'min-w-[4.5rem]' },
+    { key: 'hsn', label: 'HSN', kind: 'text', width: 'min-w-[6rem]' },
+    vendorCol<Consumable>(vendors),
+  ], [vendors])
 
   const load = async () => {
     setLoading(true); setError(null)
@@ -105,22 +109,6 @@ export default function ConsumablesPage() {
     if (!form.name.trim()) { setError('Give the consumable a name.'); return }
     setBusy(true); setError(null)
     try { await apiPost('/consumables', toPayload(form)); setForm(emptyForm); setAdding(false); await load() }
-    catch (e) { setError(apiErrorMessage(e)) }
-    finally { setBusy(false) }
-  }
-
-  const startEdit = (c: Consumable) => {
-    setEditId(c._id); setAdjustId(null)
-    setEditForm({
-      name: c.name, unit: c.unit ?? 'pieces', unitCost: c.unitCost?.toString() ?? '', gstRate: c.gstRate?.toString() ?? '18',
-      hsn: c.hsn ?? '', preferredVendorId: c.preferredVendorId ?? '', parLevel: c.parLevel?.toString() ?? '',
-      amberThreshold: c.amberThreshold?.toString() ?? '', redThreshold: c.redThreshold?.toString() ?? '',
-    })
-  }
-  const submitEdit = async () => {
-    if (!editId) return
-    setBusy(true); setError(null)
-    try { await apiPatch(`/consumables/${editId}`, toPayload(editForm)); setEditId(null); await load() }
     catch (e) { setError(apiErrorMessage(e)) }
     finally { setBusy(false) }
   }
@@ -146,7 +134,7 @@ export default function ConsumablesPage() {
   }
 
   return (
-    <div className="min-h-screen bg-surface-alt p-4 max-w-6xl mx-auto space-y-4">
+    <div className="min-h-screen bg-surface-alt p-4 max-w-[1600px] mx-auto space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold text-ink">Consumables</h1>
         <a href="/purchasing?type=consumable" className="text-sm text-accent">Purchase Orders →</a>
@@ -166,7 +154,7 @@ export default function ConsumablesPage() {
           </div>
         </div>
       ) : (
-        <button onClick={() => { setAdding(true); setEditId(null); setAdjustId(null) }} className="inline-flex items-center gap-1 text-sm bg-ink text-canvas rounded-lg px-3 py-1.5">
+        <button onClick={() => { setAdding(true); setAdjustId(null) }} className="inline-flex items-center gap-1 text-sm bg-ink text-canvas rounded-lg px-3 py-1.5">
           <Plus size={14} /> Define consumable
         </button>
       )}
@@ -177,68 +165,25 @@ export default function ConsumablesPage() {
       ) : items.length === 0 ? (
         <p className="text-sm text-ink-faint py-8 text-center">No consumables defined yet. Use “Define consumable”.</p>
       ) : (
-        <div className="overflow-x-auto bg-surface rounded-lg border border-line">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wide text-ink-soft border-b border-line-soft">
-                <th className="px-3 py-2 font-medium">Consumable</th>
-                <th className="px-3 py-2 font-medium text-right">On hand</th>
-                <th className="px-3 py-2 font-medium text-right">Price</th>
-                <th className="px-3 py-2 font-medium text-right">GST</th>
-                <th className="px-3 py-2 font-medium">Vendor</th>
-                <th className="px-3 py-2 font-medium text-right">Par</th>
-                <th className="px-3 py-2 font-medium text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map(c => (
-                <Fragment key={c._id}>
-                  <tr className="border-b border-line-soft last:border-0">
-                    <td className="px-3 py-2 text-ink">{c.name}</td>
-                    <td className="px-3 py-2 text-right whitespace-nowrap">
-                      <span className={`text-[11px] px-2 py-0.5 rounded-full ${STOCK_PILL[c.status]}`}>
-                        {c.onHand.toLocaleString('en-IN')} {c.unit}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-right text-ink-soft">{rupees(c.unitCost)}</td>
-                    <td className="px-3 py-2 text-right text-ink-soft">{c.gstRate != null ? `${c.gstRate}%` : '—'}</td>
-                    <td className="px-3 py-2 text-ink-soft">{c.preferredVendorId ? (vendorName.get(c.preferredVendorId) ?? '—') : '—'}</td>
-                    <td className="px-3 py-2 text-right text-ink-soft">{c.parLevel || '—'}</td>
-                    <td className="px-3 py-2 text-right whitespace-nowrap">
-                      <button title="Adjust stock" onClick={() => { setAdjustId(adjustId === c._id ? null : c._id); setEditId(null); setAdjustQty(''); setAdjustNote('') }} className="text-ink-soft hover:text-ink p-1"><SlidersHorizontal size={15} /></button>
-                      <button title="Edit" onClick={() => startEdit(c)} className="text-ink-soft hover:text-ink p-1"><Pencil size={15} /></button>
-                      <button title="Remove" onClick={() => deactivate(c)} className="text-ink-faint hover:text-bad p-1"><Trash2 size={15} /></button>
-                    </td>
-                  </tr>
-                  {adjustId === c._id && (
-                    <tr className="bg-surface-alt/70">
-                      <td colSpan={7} className="px-3 py-3">
-                        <div className="flex flex-wrap items-end gap-2">
-                          <span className="text-xs text-ink-soft">Adjust stock — log usage or correct a count:</span>
-                          <input type="number" min={0} placeholder="Qty" className={`${inp} w-24`} value={adjustQty} onChange={e => setAdjustQty(e.target.value)} />
-                          <input placeholder="Note (optional)" className={`${inp} w-56`} value={adjustNote} onChange={e => setAdjustNote(e.target.value)} />
-                          <button disabled={busy} onClick={() => submitAdjust(1)} className="text-sm bg-good text-white rounded-lg px-3 py-1.5 disabled:opacity-50">+ Add</button>
-                          <button disabled={busy} onClick={() => submitAdjust(-1)} className="text-sm bg-bad text-white rounded-lg px-3 py-1.5 disabled:opacity-50">− Remove</button>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                  {editId === c._id && (
-                    <tr className="bg-surface-alt/70">
-                      <td colSpan={7} className="px-3 py-3 space-y-3">
-                        <FormFields f={editForm} set={u => setEditForm(s => ({ ...s, ...u }))} vendors={vendors} />
-                        <div className="flex gap-2">
-                          <button disabled={busy} onClick={submitEdit} className="text-sm bg-ink text-canvas rounded-lg px-3 py-1.5 disabled:opacity-50">Save changes</button>
-                          <button onClick={() => setEditId(null)} className="text-sm text-ink-soft px-2">Cancel</button>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <RecordGrid<Consumable> rows={items} cols={cols} nameOf={c => c.name} noun="consumable" csvName="consumables"
+          patch={(id, body) => apiPatch(`/consumables/${id}`, body)}
+          onSaved={(id, ch) => setItems(xs => xs.map(x => (x._id === id ? restatus({ ...x, ...ch } as Consumable) : x)))}
+          problem={thresholdProblem}
+          actions={c => (
+            <>
+              <button title="Adjust stock" onClick={() => { setAdjustId(adjustId === c._id ? null : c._id); setAdjustQty(''); setAdjustNote('') }} className="text-ink-soft hover:text-ink p-1"><SlidersHorizontal size={15} /></button>
+              <button title="Remove" onClick={() => deactivate(c)} className="text-ink-faint hover:text-bad p-1"><Trash2 size={15} /></button>
+            </>
+          )}
+          expanded={c => adjustId !== c._id ? null : (
+            <div className="flex flex-wrap items-end gap-2">
+              <span className="text-xs text-ink-soft">Adjust stock — log usage or correct a count:</span>
+              <input type="number" min={0} placeholder="Qty" className={`${inp} w-24`} value={adjustQty} onChange={e => setAdjustQty(e.target.value)} />
+              <input placeholder="Note (optional)" className={`${inp} w-56`} value={adjustNote} onChange={e => setAdjustNote(e.target.value)} />
+              <button disabled={busy} onClick={() => submitAdjust(1)} className="text-sm bg-good text-white rounded-lg px-3 py-1.5 disabled:opacity-50">+ Add</button>
+              <button disabled={busy} onClick={() => submitAdjust(-1)} className="text-sm bg-bad text-white rounded-lg px-3 py-1.5 disabled:opacity-50">− Remove</button>
+            </div>
+          )} />
       )}
     </div>
   )
