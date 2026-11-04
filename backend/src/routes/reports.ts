@@ -1,4 +1,6 @@
 import { Router, Response } from 'express'
+import MisAlertDismissal from '../models/MisAlertDismissal'
+import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import { requireAuth, hasMoneyAccess, hasRole } from '../middleware/auth'
 import { computePnlReport } from '../services/pnl'
 import { sanitizeOverrides, setOverrides, setUnloggedApplied } from '../services/misOverride'
@@ -40,6 +42,22 @@ router.get('/pnl/missing-grn', requireAuth, async (req, res) => {
   try {
     res.json({ month: monthOf(req.query.month), pos: await missingGrnPos(res.locals.orgId, monthOf(req.query.month)) })
   } catch (err) { console.error('[reports.pnl.missing-grn]', err); res.status(400).json({ error: 'missing_grn_failed' }) }
+})
+
+// Dismiss a PO from the no-GRN alarm (dismissed: true), or restore it (false). Shared by everyone who sees MIS.
+router.post('/pnl/missing-grn/dismiss', requireAuth, async (req, res) => {
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
+  const poNumber = typeof req.body?.poNumber === 'string' ? req.body.poNumber.trim() : ''
+  const clientGstin = typeof req.body?.clientGstin === 'string' ? req.body.clientGstin.trim() : ''
+  if (!poNumber || !clientGstin || typeof req.body?.dismissed !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const key = { orgId: res.locals.orgId as string, kind: 'missing_grn' as const, poNumber, clientGstin }
+    if (req.body.dismissed) {
+      const dispatchesAt = await Challan.countDocuments({ orgId: res.locals.orgId, clientGstin, status: { $in: [...DISPATCHED_STATUSES] }, poNumbers: poNumber })
+      await MisAlertDismissal.updateOne(key, { $set: { dispatchesAt, dismissedBy: res.locals.uid } }, { upsert: true })
+    } else await MisAlertDismissal.deleteOne(key)
+    res.json({ ok: true })
+  } catch (err) { console.error('[reports.pnl.missing-grn.dismiss]', err); res.status(400).json({ error: 'dismiss_failed' }) }
 })
 
 router.put('/pnl/overrides', requireAuth, async (req, res) => {
