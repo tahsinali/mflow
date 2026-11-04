@@ -5,7 +5,7 @@ import { errorText } from './view'
 // Close a client PO with a reason, or reopen it (Tahsin 2026-11-04) — the Dispatcher's Open POs close action, offered
 // on Incoming demand and Progress too. One fixed reason list (server: services/closeReasons, which refuses any other);
 // "Will not fulfill" is our call, "Client cancelled" theirs. Closing takes the PO out of the plan; it shows grey.
-export const CLOSE_REASONS = ['Client cancelled', 'Will not fulfill', 'PO expired', 'Duplicate / entered by mistake', 'Fully shipped'] as const
+export const CLOSE_REASONS = ['Client cancelled', 'Partially fulfilled', 'Will not fulfill', 'PO expired', 'Duplicate / entered by mistake', 'Fully shipped'] as const
 
 // pos: the POs this acts on, each with its client GSTIN (a run can mix a client's GSTINs).
 export default function ClosePo({ pos, closed, onDone }: {
