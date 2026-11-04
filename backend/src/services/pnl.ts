@@ -212,7 +212,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
         : isAssemblyBlend
           ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, end)
           : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg, end)
-      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache)
+      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, end)   // as at month end, like raw
 
       // Exclude + flag lines that would silently distort margin (see mis.ts for the identical rule):
       //  unpriced      — TAGGED line shipped units at ₹0 price (revenue understated). Untagged/internal

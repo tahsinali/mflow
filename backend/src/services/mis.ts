@@ -9,6 +9,7 @@ import RawMaterial from '../models/RawMaterial'
 import GrainLot from '../models/GrainLot'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
+import MaterialLedger from '../models/MaterialLedger'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 
 // Data-gap disclosure taxonomy (consumed by services/pnl.ts). A CostGapFlag EXCLUDES a dispatch line
@@ -221,16 +222,42 @@ export async function blendCostForKg(
   return { cost: total, found: allFound }
 }
 
-export async function packingCostPerUnit(orgId: string, sku: string, cache: Map<string, number>): Promise<number> {
-  if (cache.has(sku)) return cache.get(sku)!
+// Packing ₹ per unit of a SKU: Σ BOM qty × each material's price AS AT `asOf` (the end of the period reported) — the
+// price on its latest receipt on or before then (a packing PO receipt or a packing invoice), else the catalog price
+// (Tahsin 2026-11-04). Before this it took today's catalog price, so a price change restated every past month, and a
+// pouch bought through a PO at a new price never reached MIS unless someone also typed it into the catalog. A receipt
+// that was later reversed (its PO's receipts for the material net to ≤ 0 by asOf) sets no price.
+export async function packingCostPerUnit(orgId: string, sku: string, cache: Map<string, number>, asOf: Date): Promise<number> {
+  const key = `${sku}@${asOf.getTime()}`
+  if (cache.has(key)) return cache.get(key)!
   const bom = await MaterialBom.findOne({ orgId, productSku: sku }).lean() as any
   let cost = 0
   if (bom?.lines?.length) {
     const ids = bom.lines.map((l: any) => l.materialId)
-    const mats = await PackingMaterial.find({ orgId, _id: { $in: ids } }).select('unitCost').lean() as any[]
-    const byId = new Map(mats.map(m => [String(m._id), m.unitCost ?? 0]))
-    cost = bom.lines.reduce((s: number, l: any) => s + (l.qty || 0) * (byId.get(String(l.materialId)) ?? 0), 0)
+    const price = await packingPricesAsOf(orgId, ids, asOf)
+    cost = bom.lines.reduce((s: number, l: any) => s + (l.qty || 0) * (price.get(String(l.materialId)) ?? 0), 0)
   }
-  cache.set(sku, cost)
+  cache.set(key, cost)
   return cost
+}
+
+/** Each packing material's price as at `asOf`: latest priced receipt by then, else its catalog unitCost. */
+export async function packingPricesAsOf(orgId: string, materialIds: any[], asOf: Date): Promise<Map<string, number>> {
+  const [mats, moves] = await Promise.all([
+    PackingMaterial.find({ orgId, _id: { $in: materialIds } }).select('unitCost').lean() as Promise<any[]>,
+    MaterialLedger.find({ orgId, materialId: { $in: materialIds }, reason: { $in: ['receipt', 'receipt_reversal'] }, createdAt: { $lte: asOf } })
+      .select('materialId reason delta unitCost poId createdAt').sort({ createdAt: -1 }).lean() as Promise<any[]>,
+  ])
+  // Receipts a reversal undid: per (PO, material), received net of reversed ≤ 0.
+  const net = new Map<string, number>()
+  for (const m of moves) if (m.poId) { const k = `${m.poId}|${m.materialId}`; net.set(k, (net.get(k) ?? 0) + Number(m.delta || 0)) }
+  const out = new Map<string, number>(mats.map(m => [String(m._id), Number(m.unitCost) || 0]))
+  const done = new Set<string>()
+  for (const m of moves) {                                  // newest first
+    const id = String(m.materialId)
+    if (done.has(id) || m.reason !== 'receipt' || !(Number(m.unitCost) > 0)) continue
+    if (m.poId && (net.get(`${m.poId}|${m.materialId}`) ?? 0) <= 0) continue
+    out.set(id, Number(m.unitCost)); done.add(id)
+  }
+  return out
 }

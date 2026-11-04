@@ -84,7 +84,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
         : isAssemblyBlend
           ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, to)
           : await rawCostForKg(orgId, { grainVariety: l.grainVariety }, cfg, cfgCache, costCache, rmCache, finishedKg, to)
-      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache)
+      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, to)
 
       const unpriced = price === null || price === 0
       const zeroWeight = !isOutsourced && units > 0 && finishedKg <= 0
