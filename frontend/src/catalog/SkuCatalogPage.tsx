@@ -510,7 +510,7 @@ export default function SkuCatalogPage() {
             className={`rounded-full border px-3 py-1 font-semibold ${view === v ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface text-ink-soft'}`}>
             {v === 'table' ? 'Table' : 'Cards'}</button>
         ))}
-        <span className="ml-2 text-ink-faint">{view === 'table' ? 'Packing BOM, price history, PO-price checks and confirming a new SKU are on Cards.' : 'Table: every field in a spreadsheet, with CSV download and bulk edit.'}</span>
+        <span className="ml-2 text-ink-faint">{view === 'table' ? 'Price history, PO-price checks and confirming a new SKU are on Cards.' : 'Table: every field in a spreadsheet, with CSV download and bulk edit.'}</span>
       </div>
       {err && <p className="text-xs text-bad">{err}</p>}
 
@@ -546,7 +546,7 @@ export default function SkuCatalogPage() {
         )}
       {missingBom > 0 && (
         <div className="bg-warn-soft border border-warn rounded-lg px-3 py-2 text-xs text-warn">
-          ⚠ <b>{missingBom}</b> SKU{missingBom === 1 ? '' : 's'} need a packing BOM — without one, packing materials won't deduct from stock. {view === 'table' ? 'Sort the Packing BOM column to find them, then add the BOM on Cards.' : 'Look for the highlighted cards below.'}
+          ⚠ <b>{missingBom}</b> SKU{missingBom === 1 ? '' : 's'} need a packing BOM — without one, packing materials won't deduct from stock. {view === 'table' ? 'Sort the Packing BOM column to find them, then use Add BOM on the row.' : 'Look for the highlighted cards below.'}
         </div>
       )}
       {items.length === 0 && <p className="text-sm text-ink-faint">No SKU mappings yet — add one above, or they appear as Sales Orders are ingested.</p>}
@@ -554,7 +554,17 @@ export default function SkuCatalogPage() {
         <RecordGrid<Mapping> rows={items} cols={cols} nameOf={m => `${m.productLabel}${m.clientSku ? ` (${m.clientSku})` : ''}`} noun="SKU" csvName="sku-catalog"
           patch={(id, body) => apiPatch(`/sku-catalog/${id}`, body)}
           onSaved={(id, ch) => setItems(xs => xs.map(x => (x._id === id ? { ...x, ...ch, ...('onRolls' in ch ? { onRolls: ch.onRolls === 'true' || ch.onRolls === true } : {}) } as Mapping : x)))}
-          actions={m => <button type="button" onClick={() => void del(m)} className="text-xs text-bad opacity-60 hover:opacity-100">Delete</button>} />
+          actions={m => (
+            <span className="inline-flex items-center gap-3">
+              {m.productionMode !== 'outsourced' && (
+                <button type="button" onClick={() => (openBomSku === m.clientSku ? closeBom() : void openBom(m.clientSku))}
+                  className={`text-xs font-semibold ${hasBom(m) ? 'text-accent' : 'text-warn'}`}>
+                  {openBomSku === m.clientSku ? 'Close BOM' : hasBom(m) ? 'Edit BOM' : 'Add BOM'}</button>
+              )}
+              <button type="button" onClick={() => void del(m)} className="text-xs text-bad opacity-60 hover:opacity-100">Delete</button>
+            </span>
+          )}
+          expanded={m => (openBomSku === m.clientSku ? <div className="max-w-xl"><p className="text-xs font-semibold">Packing BOM — {m.productLabel}</p>{bomEditor(m.clientSku)}</div> : null)} />
       )}
       {view === 'cards' && <>
         {pending.length > 0 && <p className="text-xs font-medium text-warn uppercase tracking-wide">Needs confirmation ({pending.length})</p>}
