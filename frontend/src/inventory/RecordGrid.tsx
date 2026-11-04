@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Download, Upload } from 'lucide-react'
+import { useGridClipboard, type PasteCell } from './useGridClipboard'
 
 // Spreadsheet view of an inventory master — raw, intermediate, packing materials, consumables (Tahsin 2026-11-04).
 // Every field is its own column, editable in place: a cell saves on Enter / leaving it (Esc undoes), one field per
@@ -63,7 +64,7 @@ export function parseCell<T>(c: GridCol<T>, raw: string, row: T): Parsed {
 // A cell a spreadsheet would run as a formula (= + - @, tab, CR first) gets a leading ' so it opens as text;
 // reading the file back drops that ' again (unFormula). Values here are typed by people, so this is not paranoia.
 const FORMULA_START = /^[=+\-@\t\r]/
-const csvCell = (raw: string) => {
+export const csvCell = (raw: string) => {
   const s = FORMULA_START.test(raw) ? `'${raw}` : raw
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
@@ -108,6 +109,8 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
   const [applying, setApplying] = useState<{ done: number; total: number } | null>(null)
   const [result, setResult] = useState<{ ok: number; failed: string[] } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  // The last paste / cut, so it can be undone: each touched field with the value it had.
+  const [undo, setUndo] = useState<{ text: string; before: { id: string; body: Record<string, unknown>; local: Record<string, unknown> }[] } | null>(null)
 
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -139,6 +142,61 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
       return false
     }
   }
+
+  // Paste / cut: values land per row (one save per row), checked exactly as typed values are; refused ones turn red.
+  const writeCells = async (cells: PasteCell[], how: 'paste' | 'cut') => {
+    const byRow = new Map<number, PasteCell[]>()
+    for (const x of cells) byRow.set(x.r, [...(byRow.get(x.r) ?? []), x])
+    const before: { id: string; body: Record<string, unknown>; local: Record<string, unknown> }[] = []
+    let n = 0, bad = 0
+    await Promise.all([...byRow].map(async ([ri, list]) => {
+      const row = shown[ri]
+      if (!row) return
+      const body: Record<string, unknown> = {}, local: Record<string, unknown> = {}, prevBody: Record<string, unknown> = {}, prevLocal: Record<string, unknown> = {}
+      const ids: string[] = []
+      for (const x of list) {
+        const c = cols[x.c]
+        const id = `${row._id}|${c.key}`
+        const p = parseCell(c, x.raw, row)
+        if (!p.ok) { bad++; setCellState(s => ({ ...s, [id]: { error: p.error } })); continue }
+        const was = valueOf(c, row)
+        if (same(p.value, was)) continue
+        body[c.key] = c.toBody ? c.toBody(p.value) : p.value
+        local[c.key] = blank(p.value) ? undefined : p.value
+        prevBody[c.key] = c.toBody ? c.toBody(blank(was) ? '' : was) : (blank(was) ? '' : was)
+        prevLocal[c.key] = blank(was) ? undefined : was
+        ids.push(id)
+      }
+      if (!ids.length) return
+      setCellState(s => ({ ...s, ...Object.fromEntries(ids.map(i => [i, 'saving' as const])) }))
+      try {
+        await patch(row._id, body)
+        onSaved(row._id, local)
+        n += ids.length
+        before.push({ id: row._id, body: prevBody, local: prevLocal })
+        setCellState(s => ({ ...s, ...Object.fromEntries(ids.map(i => [i, 'saved' as const])) }))
+        setTimeout(() => setCellState(s => Object.fromEntries(Object.entries(s).filter(([k, v]) => !(ids.includes(k) && v === 'saved')))), 1500)
+      } catch (e) {
+        bad += ids.length
+        setCellState(s => ({ ...s, ...Object.fromEntries(ids.map(i => [i, { error: errText(e) }])) }))
+      }
+    }))
+    setUndo(before.length ? { text: `${how === 'cut' ? 'Cut' : 'Pasted'} ${n} cell${n === 1 ? '' : 's'}${bad ? ` · ${bad} refused (red — hover for why)` : ''}`, before } : null)
+  }
+  const undoLast = async () => {
+    if (!undo) return
+    const list = undo.before
+    setUndo(null)
+    for (const b of list) {
+      try { await patch(b.id, b.body); onSaved(b.id, b.local) } catch { /* the cell keeps the pasted value; it shows */ }
+    }
+  }
+  const clip = useGridClipboard({
+    rows: shown.length, cols: cols.length,
+    read: (r, c) => { const row = shown[r], col = cols[c]; return col.kind === 'select' ? labelOf(col, valueOf(col, row), row) : show(valueOf(col, row)) },
+    editable: (r, c) => !!shown[r] && cols[c].kind !== 'readonly',
+    write: writeCells,
+  })
 
   const download = () => {
     const out = [['id', ...cols.map(c => c.label)], ...shown.map(r => [r._id, ...cols.map(c => (c.kind === 'select' ? labelOf(c, valueOf(c, r), r) : show(valueOf(c, r))))])]
@@ -214,7 +272,14 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
         <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void readCsv(f) }} />
       </div>
-      <p className="text-xs text-ink-faint">Click a cell to edit — Enter or click away saves, Esc undoes. Click a heading to sort.</p>
+      <p className="text-xs text-ink-faint">Click a cell to edit — Enter or click away saves, Esc undoes, ↑ ↓ move rows. Shift-click a second cell to select a block; Ctrl/⌘ C, X, V copy, cut and paste (to and from Excel too). Click a heading to sort.</p>
+      {undo && (
+        <div role="status" className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs">
+          <span>{undo.text}</span>
+          <button type="button" className="font-bold text-accent-ink underline" onClick={() => void undoLast()}>Undo</button>
+          <button type="button" className="text-ink-soft underline" onClick={() => setUndo(null)}>Dismiss</button>
+        </div>
+      )}
 
       {result && (
         <div role="status" className={`rounded-lg border px-3 py-2 text-sm ${result.failed.length ? 'border-warn bg-warn-soft' : 'border-good bg-good-soft'}`}>
@@ -262,7 +327,7 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
         </div>
       )}
 
-      <div className="max-h-[70vh] overflow-auto rounded-lg border border-line bg-surface">
+      <div ref={clip.box} {...clip.handlers} className="max-h-[70vh] overflow-auto rounded-lg border border-line bg-surface">
         <table className="w-full border-separate border-spacing-0 text-sm tabular-nums">
           <thead>
             <tr>
@@ -278,7 +343,7 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
             </tr>
           </thead>
           <tbody>
-            {shown.map(r => {
+            {shown.map((r, ri) => {
               const pr = problem?.(r) ?? null
               const extra = expanded?.(r) ?? null
               return [
@@ -287,15 +352,16 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
                     const id = `${r._id}|${c.key}`, st = cellState[id]
                     const err = typeof st === 'object' ? st.error : null
                     const flagged = !!pr && pr.fields.includes(c.key)
-                    const tint = err ? 'bg-bad-soft' : st === 'saved' ? 'bg-good-soft' : st === 'saving' ? 'bg-accent-soft' : flagged ? 'bg-warn-soft' : ''
+                    const picked = clip.multi && clip.inRange(ri, i)
+                    const tint = err ? 'bg-bad-soft' : st === 'saved' ? 'bg-good-soft' : st === 'saving' ? 'bg-accent-soft' : picked ? 'bg-accent-soft' : flagged ? 'bg-warn-soft' : ''
                     const base = `border-b border-line-soft p-0 ${i === 0 ? 'sticky left-0 z-10 border-r bg-surface-solid' : ''} ${tint}`
                     if (c.kind === 'readonly') return (
-                      <td key={c.key} className={`${base} whitespace-nowrap px-2 py-1.5 text-ink-soft`}>{c.render ? c.render(r) : show(valueOf(c, r))}</td>
+                      <td key={c.key} {...clip.cellProps(ri, i)} className={`${base} whitespace-nowrap px-2 py-1.5 text-ink-soft`}>{c.render ? c.render(r) : show(valueOf(c, r))}</td>
                     )
                     return (
-                      <td key={c.key} className={base} title={err ?? (flagged ? pr!.text : undefined)}>
+                      <td key={c.key} {...clip.cellProps(ri, i)} className={base} title={err ?? (flagged ? pr!.text : undefined)}>
                         <Cell col={c} opts={optsOf(c, r)} value={c.kind === 'select' ? String(valueOf(c, r) ?? '') : show(valueOf(c, r))} label={`${nameOf(r)}, ${c.label}`}
-                          onCommit={raw => saveCell(r, c, raw)} />
+                          resetKey={clip.resetKey} onCommit={raw => saveCell(r, c, raw)} />
                       </td>
                     )
                   })}
@@ -331,8 +397,10 @@ const MESSAGES: Record<string, string> = {
 }
 
 // One editable cell. Holds its own draft while focused; commits on Enter / blur, Esc puts the saved value back.
-function Cell<T>({ col, opts, value, label, onCommit }: { col: GridCol<T>; opts: Opt[]; value: string; label: string; onCommit: (raw: string) => Promise<boolean> }) {
+function Cell<T>({ col, opts, value, label, resetKey, onCommit }: { col: GridCol<T>; opts: Opt[]; value: string; label: string; resetKey: number; onCommit: (raw: string) => Promise<boolean> }) {
   const [draft, setDraft] = useState<string | null>(null)
+  // A paste / cut over the grid replaces this cell's value: drop a half-typed draft so leaving the cell can't write it back.
+  useEffect(() => { setDraft(null) }, [resetKey])
   const skipBlur = useRef(false)
   const cls = `w-full bg-transparent px-2 py-1.5 outline-none focus:bg-surface-solid focus:ring-2 focus:ring-inset focus:ring-accent ${col.kind === 'num' ? 'text-right font-mono' : ''}`
   if (col.kind === 'select') {
