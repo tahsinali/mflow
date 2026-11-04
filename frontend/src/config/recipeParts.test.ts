@@ -22,3 +22,8 @@ test('clipboard text from Excel / Sheets', () => {
   expect(parseTsv('Additive\tCocoa Powder\t5\r\nAdditive\tSalt\t0.5\r\n')).toEqual([['Additive', 'Cocoa Powder', '5'], ['Additive', 'Salt', '0.5']])
   expect(parseTsv('42')).toEqual([['42']])
 })
+
+test('a pasted formula-guarded value comes back as typed', () => {
+  expect(parseTsv("'=1+1\tCocoa")).toEqual([['=1+1', 'Cocoa']])
+  expect(parseTsv("O'Brien")).toEqual([["O'Brien"]])
+})

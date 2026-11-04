@@ -1,5 +1,11 @@
 import { useCallback, useRef, useState } from 'react'
 
+// A value a spreadsheet would run as a formula (= + - @ first) is copied with a leading ' so Excel / Sheets show it as
+// text — the same guard as Download CSV; pasting it back here drops the ' again.
+const FORMULA_START = /^[=+\-@]/
+const guard = (v: string) => (FORMULA_START.test(v) ? `'${v}` : v)
+const unguard = (v: string) => (v.startsWith("'") && FORMULA_START.test(v.slice(1)) ? v.slice(1) : v)
+
 // Spreadsheet clipboard for the grids (Tahsin 2026-11-04): select a block (click a cell, shift-click another), then
 // Ctrl/⌘ C copies it as tab-separated text (pastes straight into Excel / Sheets), X cuts it (copies, then clears what
 // can be cleared), V pastes — a block from Excel / Sheets lands from the top-left selected cell; one value pasted
@@ -16,7 +22,7 @@ const norm = (a: CellPos, b: CellPos): Range => ({ r0: Math.min(a.r, b.r), c0: M
 /** Tab-separated text (Excel / Sheets clipboard) → rows of cells. A trailing newline is not an extra row. */
 export function parseTsv(text: string): string[][] {
   const t = text.replace(/\r\n?/g, '\n').replace(/\n$/, '')
-  return t.split('\n').map(line => line.split('\t'))
+  return t.split('\n').map(line => line.split('\t').map(unguard))
 }
 
 // grow: a pasted block may run past the last row (the grid adds rows for it — recipes); else it is cut off there.
@@ -58,7 +64,7 @@ export function useGridClipboard({ rows, cols, read, editable, write, grow = fal
     const out: string[] = []
     for (let r = rg.r0; r <= rg.r1; r++) {
       const line: string[] = []
-      for (let c = rg.c0; c <= rg.c1; c++) line.push(read(r, c).replace(/[\t\n\r]/g, ' '))
+      for (let c = rg.c0; c <= rg.c1; c++) line.push(guard(read(r, c).replace(/[\t\n\r]/g, ' ')))
       out.push(line.join('\t'))
     }
     return out.join('\n')
