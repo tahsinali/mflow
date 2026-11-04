@@ -43,3 +43,11 @@ test('threshold sets that cannot work', () => {
   expect(thresholdProblem({ parLevel: 3, amberThreshold: 5, redThreshold: 2 })?.fields).toEqual(['parLevel', 'amberThreshold'])
   expect(thresholdProblem({ parLevel: 0, amberThreshold: 3, redThreshold: 2 })?.fields).toEqual(['parLevel'])
 })
+
+test('CSV formula injection: a typed =, +, -, @ opens as text and reads back unchanged', async () => {
+  const { unFormula } = await import('./RecordGrid')
+  expect(unFormula("'=HYPERLINK(\"x\")")).toBe('=HYPERLINK("x")')
+  expect(unFormula("'-5")).toBe('-5')
+  expect(unFormula("O'Brien")).toBe("O'Brien")      // an ordinary apostrophe is left alone
+  expect(unFormula("'plain")).toBe("'plain")
+})

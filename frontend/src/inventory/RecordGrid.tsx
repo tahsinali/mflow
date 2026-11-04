@@ -57,7 +57,14 @@ export function parseCell<T>(c: GridCol<T>, raw: string, row: T): Parsed {
 }
 
 // ── CSV ──────────────────────────────────────────────────────────────────────
-const csvCell = (s: string) => (/[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
+// A cell a spreadsheet would run as a formula (= + - @, tab, CR first) gets a leading ' so it opens as text;
+// reading the file back drops that ' again (unFormula). Values here are typed by people, so this is not paranoia.
+const FORMULA_START = /^[=+\-@\t\r]/
+const csvCell = (raw: string) => {
+  const s = FORMULA_START.test(raw) ? `'${raw}` : raw
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+export const unFormula = (s: string) => (s.startsWith("'") && FORMULA_START.test(s.slice(1)) ? s.slice(1) : s)
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = []; let row: string[] = []; let cell = ''; let q = false
   const src = text.replace(/^﻿/, '')
@@ -156,14 +163,14 @@ export default function RecordGrid<T extends { _id: string }>({ rows: items, col
     const byId = new Map(items.map(r => [r._id, r]))
     const errors: string[] = []; const rows: RowPlan<T>[] = []
     grid.slice(1).forEach((line, n) => {
-      const id = (line[idAt] ?? '').trim()
+      const id = unFormula((line[idAt] ?? '').trim())
       const at = `Line ${n + 2}`
       if (!id) { errors.push(`${at}: no id — new ${noun}s are added with the Add form, not by upload.`); return }
       const row = byId.get(id)
       if (!row) { errors.push(`${at}: id ${id} is not on this page (deleted, or from another list).`); return }
       const changes: Change[] = []
       for (const [i, c] of colAt) {
-        const raw = line[i] ?? ''
+        const raw = unFormula(line[i] ?? '')
         const p = parseCell(c, raw, row)
         if (!p.ok) { errors.push(`${at} (${nameOf(row)}): ${p.error}`); continue }
         const before = valueOf(c, row)
