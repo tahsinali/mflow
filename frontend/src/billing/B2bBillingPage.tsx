@@ -157,6 +157,13 @@ type HsnLine = Omit<HsnRow, 'invoiceId' | 'gstMode' | 'gstRate' | 'quantity' | '
   cgst: number | null; sgst: number | null; igst: number | null; tax: number | null; total: number | null; channel: string; source: string
 }
 
+// Sheet-imported invoices carry only a total. For a client that buys ONE product at one HSN and rate, the HSN export
+// works the split out from that total (Shobhit, 2026-11-05: NOICE is all Sharbati Atta, intra-state Karnataka).
+const SHEET_SINGLE_HSN: Record<string, { hsn: string; gstRate: number; gstMode: 'intra' | 'inter' }> = {
+  noice: { hsn: '11010000', gstRate: 5, gstMode: 'intra' },
+}
+const round2 = (n: number) => Math.round(n * 100) / 100
+
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'
 // A YYYY-MM-DD calendar day (already IST) — formatted without a timezone shift.
@@ -353,12 +360,22 @@ export default function B2bBillingPage() {
       })
       for (const r of filtered.filter(x => !x.invoiceIds.length)) {
         const imps = r.importedInvoices.length ? r.importedInvoices : [{ invoiceNo: r.invoiceNo ?? 'PENDING', total: r.invoiceValue ?? 0 }]
-        for (const im of imps) lines.push({
-          invoiceDate: r.date ?? '', invoiceNo: im.invoiceNo, poNumber: r.poNumbers.join(' / '), customer: r.customer, clientGstin: r.clientGstin,
-          channel: channelLabel(r.channel), placeOfSupply: null, gstMode: null, hsn: null, gstRate: null, quantity: null,
-          taxable: null, cgst: null, sgst: null, igst: null, tax: null, total: im.total || null,
-          source: r.importedInvoices.length ? 'invoice sheet — no line detail' : 'no invoice in MFlow',
-        })
+        const one = r.importedInvoices.length && r.channel ? SHEET_SINGLE_HSN[r.channel] : undefined
+        for (const im of imps) {
+          const base = {
+            invoiceDate: r.date ?? '', invoiceNo: im.invoiceNo, poNumber: r.poNumbers.join(' / '), customer: r.customer, clientGstin: r.clientGstin,
+            channel: channelLabel(r.channel), placeOfSupply: null, quantity: null, total: im.total || null,
+          }
+          if (one && im.total) {
+            const taxable = round2(im.total / (1 + one.gstRate / 100))
+            const tax = round2(im.total - taxable)
+            const cgst = one.gstMode === 'intra' ? round2(tax / 2) : 0
+            lines.push({ ...base, gstMode: one.gstMode, hsn: one.hsn, gstRate: one.gstRate, taxable, tax, cgst,
+              sgst: one.gstMode === 'intra' ? round2(tax - cgst) : 0, igst: one.gstMode === 'inter' ? tax : 0,
+              source: 'invoice sheet — HSN and tax worked out from the total (single-product client)' })
+          } else lines.push({ ...base, gstMode: null, hsn: null, gstRate: null, taxable: null, cgst: null, sgst: null, igst: null, tax: null,
+            source: r.importedInvoices.length ? 'invoice sheet — no line detail' : 'no invoice in MFlow' })
+        }
       }
       lines.sort((a, b) => a.invoiceDate.localeCompare(b.invoiceDate) || a.invoiceNo.localeCompare(b.invoiceNo))
       downloadCsv(`b2b-billing-hsn-${csvStamp()}.csv`, toCsv(lines, [
