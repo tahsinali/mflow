@@ -78,6 +78,8 @@ export const PNL_LINES: PnlLineDef[] = [
   L('repairs_maint',     'Repair & Maintenance',      'overhead', { kind: 'expense' }),
   L('brand_building',    'Brand Building',            'overhead', { kind: 'expense' }),
   L('management_salary', 'Salary (incl. directors)',  'overhead', { kind: 'payroll', bucket: 'management' }, { extraExpense: true }),
+  // Bought-in services that are not consulting (Tahsin 2026-11-05): its own line so Consulting stays advice only.
+  L('services',          'Services',                  'overhead', { kind: 'expense' }),
   L('consulting',        'Consulting',                'overhead', { kind: 'expense' }),
   L('office_expenses',   'Office Expenses',           'overhead', { kind: 'expense' }),
   L('testing_analysis',  'Testing & Analysis',        'overhead', { kind: 'expense' }),
