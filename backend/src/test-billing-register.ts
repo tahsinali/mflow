@@ -156,11 +156,11 @@ describe('GET /api/billing/register (GRN is the source of truth)', () => {
     expect(after).toMatchObject({ externalInvoiceNo: 'MS/0999', invoiceNoSource: 'grn', invoiceNoSetBy: 'pm-1' })
   })
 
-  test('guards: plant_manager only, bad range, challan must be on the GRN\'s PO, org isolation', async () => {
+  test('guards: plant_manager changes it (accountant views), bad range, challan must be on the GRN\'s PO, org isolation', async () => {
     const o = await makeOrg()
     const other = await makeOrg()
     for (const role of ['ops_manager', 'supervisor', 'accountant']) {
-      expect((await as({ roles: [role], orgId: o }).get(`/api/billing/register?${RANGE}`)).status).toBe(403)
+      expect((await as({ roles: [role], orgId: o }).get(`/api/billing/register?${RANGE}`)).status).toBe(role === 'accountant' ? 200 : 403)
       expect((await as({ roles: [role], orgId: o }).post('/api/billing/grn-attribution').send({})).status).toBe(403)
       expect((await as({ roles: [role], orgId: o }).post('/api/billing/grn-line-date').send({})).status).toBe(403)
     }

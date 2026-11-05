@@ -307,8 +307,9 @@ export const NAV: NavSectionDef[] = [
       // plant_manager ONLY (not MGRS) — channel commercial performance, gated server-side too.
       { label: 'Channel Sales', path: '/channel-sales', icon: ShoppingCart, roles: ['plant_manager'] },
       // What WE billed: one row per invoice (dispatched challan), GST-inclusive, with the GRN value the client
-      // acknowledged against that invoice. plant_manager ONLY — all ₹, gated server-side (routes/billing.ts).
-      { label: 'B2B Billing', path: '/b2b-billing', icon: IndianRupee, roles: ['plant_manager'] },
+      // acknowledged against that invoice. plant_manager works it; accountant (and the CA's auditor login) view it
+      // read-only — gated server-side (routes/billing.ts).
+      { label: 'B2B Billing', path: '/b2b-billing', icon: IndianRupee, roles: ['plant_manager', 'accountant'] },
       // Credit notes we owe against client debit notes. Wider than B2B Billing on purpose (spec D18): ops_manager
       // runs this workflow. The badge is every debit note still awaiting a human — without it this is a page
       // nobody opens, and an unanswered debit note is GST we keep paying.

@@ -816,7 +816,8 @@ router.get('/invoice/:id/pdf', requireAuth, async (req, res) => {
 // PDF per PO and stapling them. Each page is still that PO's own invoice, rendered from its own
 // stored snapshot — this is a printing convenience, not a combined document.
 router.get('/invoices/pdf', requireAuth, async (req, res) => {
-  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  // The accountant (and the auditor) open invoices from B2B Billing, view-only.
+  if (!canOperate(res) && !canManage(res) && !hasRole(res, 'accountant')) return res.status(403).json({ error: 'forbidden' })
   const ids = String(req.query.ids ?? '').split(',').map(s => s.trim()).filter(Boolean)
   if (!ids.length) return res.status(400).json({ error: 'ids_required' })
   if (ids.length > 50) return res.status(400).json({ error: 'too_many' })

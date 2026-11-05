@@ -23,10 +23,11 @@ import { candidateChallans, resolveMismatchFlags, isPlaceholderInvoiceNo } from 
 import { isOrgStorageFileUrl } from '../services/photos'
 
 // B2B Billing register (spec 2026-10-08-b2b-billing-grn-source-of-truth.md; GRN-first rows replaced the
-// challan-first rows of 2026-09-15-b2b-billing-register-design.md). plant_manager ONLY — it is all ₹,
-// matching the rupee redaction on /challans/grn-overview and the Channel Sales gate.
+// challan-first rows of 2026-09-15-b2b-billing-register-design.md). Changes are plant_manager ONLY; the
+// accountant (and the CA's auditor login, which reads as accountant) may view it (Shobhit, 2026-11-05).
 const router = Router()
-const canView = (res: any) => hasRole(res, 'plant_manager')
+const canView = (res: any) => hasRole(res, 'plant_manager') || hasRole(res, 'accountant')
+const canEdit = (res: any) => hasRole(res, 'plant_manager')
 const isId = (s: unknown): s is string => typeof s === 'string' && mongoose.Types.ObjectId.isValid(s)
 
 // Invoice rows (GRN and/or dispatch) dated in [from, to) by invoice date → GRN date → dispatch date, plus GRN lines
@@ -53,7 +54,7 @@ router.get('/register', requireAuth, async (req, res) => {
 // Date a whole undated GRN (its GRN date), when it should stay its own row rather than join an invoice. Only fills an
 // empty date — never overwrites one.
 router.post('/grn-date', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const b = req.body ?? {}
   const date = typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? normGrnDate(b.date) : null
   if (!isId(b.grnDocId) || !date) return res.status(400).json({ error: 'bad_request' })
@@ -68,7 +69,7 @@ router.post('/grn-date', requireAuth, async (req, res) => {
 })
 
 router.post('/grn-line-date', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const b = req.body ?? {}
   const idx = Number(b.lineIdx)
   const date = typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? normGrnDate(b.date) : null
@@ -98,7 +99,7 @@ router.post('/grn-line-date', requireAuth, async (req, res) => {
 // invoiceNoSetBy. `expectedInvoiceNo` is what the operator was looking at (null = pending); if the challan
 // moved on since, 409 stale — never a blind overwrite.
 router.post('/grn-attribution', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const b = req.body ?? {}
   const fileHash = typeof b.fileHash === 'string' ? b.fileHash : ''
@@ -308,7 +309,7 @@ async function attachGrn(orgId: string, by: { uid: string; name: string | null }
 }
 
 router.post('/attach-grn', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const r = await attachGrn(res.locals.orgId, { uid: res.locals.uid, name: res.locals.displayName ?? null }, req.body ?? {})
   res.status(r.status).json(r.body)
 })
@@ -339,7 +340,7 @@ async function splitTargets(orgId: string, clientGstin: string, po: string): Pro
 }
 
 router.post('/grn-split-plan', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const clientGstin = normGstin(req.body?.clientGstin)
   const hashes = Array.isArray(req.body?.fileHashes) ? [...new Set(req.body.fileHashes as unknown[])] : []
@@ -374,7 +375,7 @@ router.post('/grn-split-plan', requireAuth, async (req, res) => {
 // Body: { clientGstin, parts: [{ fileHash, challanIds | importedInvoiceIds }] } — a part with neither is kept as a GRN
 // on its own row (no invoice row for that PO yet; attach it later from the invoice's Upload GRN).
 router.post('/attach-grn-split', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const by = { uid: res.locals.uid, name: res.locals.displayName ?? null }
   const clientGstin = normGstin(req.body?.clientGstin)
@@ -426,7 +427,7 @@ router.post('/attach-grn-split', requireAuth, async (req, res) => {
 // traceability hang off them. Body: { kind: 'grn' | 'invoice', id, reason }.
 const removeKind = (k: unknown): 'grn' | 'invoice' | null => k === 'grn' || k === 'invoice' ? k : null
 router.post('/remove', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const b = req.body ?? {}
   const kind = removeKind(b.kind)
@@ -451,7 +452,7 @@ router.post('/remove', requireAuth, async (req, res) => {
 })
 
 router.post('/restore', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const b = req.body ?? {}
   const kind = removeKind(b.kind)
@@ -523,7 +524,7 @@ const planForClient = (plan: Awaited<ReturnType<typeof buildPlan>>) => ({
 })
 
 router.post('/invoice-import/preview', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const data = sheetFile(req.body)
   if (!data) return res.status(400).json({ error: 'bad_request' })
   try {
@@ -537,7 +538,7 @@ router.post('/invoice-import/preview', requireAuth, async (req, res) => {
 })
 
 router.post('/invoice-import/commit', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const data = sheetFile(req.body)
   if (!data) return res.status(400).json({ error: 'bad_request' })
   let rows
@@ -564,7 +565,7 @@ const hashList = (raw: unknown): string[] =>
 const orgGstin = async (orgId: string) => ((await Organization.findOne({ slug: orgId }).select('company.gstin').lean()) as any)?.company?.gstin ?? null
 
 router.post('/invoice-pdf/read', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const data = sheetFile(req.body)
   if (!data) return res.status(400).json({ error: 'bad_request' })
@@ -614,7 +615,7 @@ async function pdfPlan(orgId: string, hashes: string[], decisions: Decisions) {
 }
 
 router.post('/invoice-pdf/preview', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const hashes = hashList(req.body?.fileHashes)
   if (!hashes.length) return res.status(400).json({ error: 'bad_request' })
   try {
@@ -627,7 +628,7 @@ router.post('/invoice-pdf/preview', requireAuth, async (req, res) => {
 })
 
 router.post('/invoice-pdf/commit', requireAuth, async (req, res) => {
-  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const hashes = hashList(req.body?.fileHashes)
   if (!hashes.length) return res.status(400).json({ error: 'bad_request' })

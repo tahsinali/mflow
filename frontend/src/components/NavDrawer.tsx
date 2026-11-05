@@ -23,7 +23,7 @@ function withoutSections(state: Record<string, boolean>): Record<string, boolean
 
 // The CA's view-only login reads as accountant, but its menu is just the books — no to-dos, punch-in or
 // upkeep queues, and no Cash Flow Statement or Profit Opportunity (Shobhit, 2026-11-02).
-const READ_ONLY_PATHS = ['/accounts', '/bank-statements', '/payments', '/credit-notes', '/reimbursements', '/expenses', '/reports/mis', '/materials-analytics']
+const READ_ONLY_PATHS = ['/accounts', '/bank-statements', '/payments', '/b2b-billing', '/credit-notes', '/reimbursements', '/expenses', '/reports/mis', '/materials-analytics']
 
 // Slide-out drawer + dimmed overlay. Top-level sections collapse/expand, as do
 // nested material groups. Only entries whose roles intersect the user's roles

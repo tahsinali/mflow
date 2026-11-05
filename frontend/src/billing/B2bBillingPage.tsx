@@ -164,6 +164,9 @@ function periodRange(p: Period, customFrom: string, customTo: string): { from: s
 }
 
 export default function B2bBillingPage() {
+  const { user } = useAuth()
+  // The accountant and the CA's auditor login view the register; only the plant manager changes it.
+  const canEdit = !!user?.roles.includes('plant_manager') && !user.readOnly
   const [rows, setRows] = useState<Row[]>([])
   const [undated, setUndated] = useState<Undated[]>([])
   const [undatedGrns, setUndatedGrns] = useState<UndatedGrn[]>([])
@@ -380,8 +383,8 @@ export default function B2bBillingPage() {
             </span>
           )}
           <span className="ml-auto flex items-center gap-2">
-            <button type="button" onClick={() => setShowImport(v => !v)} className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt"
-              title="Bring in invoices made outside MFlow — the old Google Sheet (.xlsx) or individual invoice PDFs — so their GRNs and money owed line up">Import invoices</button>
+            {canEdit && <button type="button" onClick={() => setShowImport(v => !v)} className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt"
+              title="Bring in invoices made outside MFlow — the old Google Sheet (.xlsx) or individual invoice PDFs — so their GRNs and money owed line up">Import invoices</button>}
             <CsvButton onClick={exportCsv} label="Export CSV" disabled={!filtered.length} />
           </span>
         </div>
@@ -536,14 +539,14 @@ export default function B2bBillingPage() {
                   {r.matchedByQty && <span className="ml-1.5 text-[10px] text-ink-faint" title="Pinned to this invoice by quantities — the GRN copy had no readable invoice number">by qty</span>}
                   {r.amountMismatch && <span className="ml-1.5 text-[10px] font-bold text-warn" title="A line's printed total doesn't match qty × rate + GST. The printed total is counted; check the GRN for a misread digit.">check</span>}
                   {r.unpricedLines > 0 && <span className="ml-1.5 text-[10px] font-bold text-warn" title="Lines with no rate on the GRN or the PO — counted as ₹0">{r.unpricedLines} unpriced</span>}
-                  {r.pin && <button type="button" onClick={() => setOpenPin(p => p === r.rowId ? null : r.rowId)} className="ml-1.5 text-[11px] text-accent hover:underline">match dispatch</button>}
+                  {canEdit && r.pin && <button type="button" onClick={() => setOpenPin(p => p === r.rowId ? null : r.rowId)} className="ml-1.5 text-[11px] text-accent hover:underline">match dispatch</button>}
                   {!r.dispatchInMflow && r.importedInvoiceIds.length > 0 && <span className="ml-1.5 text-[10px] text-ink-faint" title="The goods shipped (there is an invoice, and a GRN if received) but MFlow has no dispatch record for it">dispatch not in MFlow</span>}
                   {!!r.dispatchedUnder?.length && <span className="ml-1.5 text-[10px] text-ink-faint" title="MFlow recorded this PO's dispatch from its GRNs as one dispatch, under another of the PO's invoice numbers">dispatched under {r.dispatchedUnder.join(', ')}</span>}
-                  {(r.grnDocs.length > 0 || r.importedInvoices.length > 0) && (
+                  {canEdit && (r.grnDocs.length > 0 || r.importedInvoices.length > 0) && (
                     <button type="button" onClick={() => setOpenRemove(p => p === r.rowId ? null : r.rowId)}
                       className="ml-1.5 text-[11px] text-ink-faint hover:text-bad hover:underline" title="Remove a duplicate GRN or sheet invoice from this row">Remove…</button>
                   )}
-                  {(r.challanIds.length > 0 || r.importedInvoiceIds.length > 0) && (r.status === 'awaiting'
+                  {canEdit && (r.challanIds.length > 0 || r.importedInvoiceIds.length > 0) && (r.status === 'awaiting'
                     ? <button type="button" onClick={() => setOpenUpload(p => p === r.rowId ? null : r.rowId)}
                         className="ml-1.5 text-[11px] font-semibold text-accent hover:underline" title="The client's GRN didn't arrive by email? Upload it here and it's attached to this invoice">Upload GRN</button>
                     : r.grnDocs.length > 0 && r.grnDocs.every(g => !g.fileUrl && !g.fileRemoved) && (
@@ -601,7 +604,7 @@ export default function B2bBillingPage() {
         </table>
       </Card>
 
-      {removed.length > 0 && <RemovedList items={removed} onRestored={load} />}
+      {removed.length > 0 && <RemovedList items={removed} onRestored={load} canEdit={canEdit} />}
 
       {undatedGrnsShown.length > 0 && (
         <div className="mt-5">
@@ -611,9 +614,9 @@ export default function B2bBillingPage() {
             <table className="w-full">
               <thead><tr>
                 <th className={th}>Received</th><th className={th}>Customer</th><th className={th}>PO</th><th className={th}>GRN</th>
-                <th className={thNum}>Units</th><th className={thNum}>GRN ₹</th><th className={th}>Attach to invoice</th><th className={th}>…or set date</th>
+                <th className={thNum}>Units</th><th className={thNum}>GRN ₹</th>{canEdit && <><th className={th}>Attach to invoice</th><th className={th}>…or set date</th></>}
               </tr></thead>
-              <tbody>{undatedGrnsShown.map(u => <UndatedGrnRow key={u.grnDocId} u={u} onDone={load} td={td} tdNum={tdNum} ctl={ctl} />)}</tbody>
+              <tbody>{undatedGrnsShown.map(u => <UndatedGrnRow key={u.grnDocId} u={u} onDone={load} td={td} tdNum={tdNum} ctl={ctl} canEdit={canEdit} />)}</tbody>
             </table>
           </Card>
         </div>
@@ -622,7 +625,7 @@ export default function B2bBillingPage() {
   )
 }
 
-function UndatedGrnRow({ u, onDone, td, tdNum, ctl }: { u: UndatedGrn; onDone: () => void; td: string; tdNum: string; ctl: string }) {
+function UndatedGrnRow({ u, onDone, td, tdNum, ctl, canEdit }: { u: UndatedGrn; onDone: () => void; td: string; tdNum: string; ctl: string; canEdit: boolean }) {
   // Preselect only when exactly one invoice on the PO is still without a GRN — otherwise the person compares and picks.
   const open = u.targets.map((t, i) => [t, i] as const).filter(([t]) => !t.hasGrn)
   const [pick, setPick] = useState(open.length === 1 ? String(open[0][1]) : '')
@@ -660,7 +663,7 @@ function UndatedGrnRow({ u, onDone, td, tdNum, ctl }: { u: UndatedGrn; onDone: (
         {u.invoiceNos.length > 0 && <span className="block text-xs text-ink-faint">cites {u.invoiceNos.join(', ')}</span>}</td>
       <td className={tdNum}>{u.units}<span className="block text-xs text-ink-faint">{u.lines} lines</span></td>
       <td className={tdNum}>{inr(u.value)}</td>
-      <td className={td}>
+      {canEdit && <><td className={td}>
         {u.targets.length ? (
           <div className="flex flex-wrap items-center gap-1.5">
             <select value={pick} disabled={busy} onChange={e => setPick(e.target.value)} className={`${ctl} max-w-[18rem]`} aria-label="Invoice">
@@ -675,7 +678,7 @@ function UndatedGrnRow({ u, onDone, td, tdNum, ctl }: { u: UndatedGrn; onDone: (
         <input type="date" value={date} onChange={e => setDate(e.target.value)} className={ctl} aria-label="Date received" />
         <button type="button" disabled={!date || busy} onClick={saveDate} className="ml-2 text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt disabled:opacity-40">Save</button>
         {msg && <span className="block text-xs text-bad mt-1">{msg}</span>}
-      </td>
+      </td></>}
     </tr>
   )
 }
@@ -1196,7 +1199,7 @@ function RemoveCard({ row, onDone, onCancel }: { row: Row; onDone: () => void; o
   )
 }
 
-function RemovedList({ items, onRestored }: { items: RemovedItem[]; onRestored: () => void }) {
+function RemovedList({ items, onRestored, canEdit }: { items: RemovedItem[]; onRestored: () => void; canEdit: boolean }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const restore = async (it: RemovedItem) => {
@@ -1224,7 +1227,7 @@ function RemovedList({ items, onRestored }: { items: RemovedItem[]; onRestored: 
                   <td className="px-3 py-1.5 text-right tabular-nums">{inr(it.value)}</td>
                   <td className="px-3 py-1.5 whitespace-nowrap">{fmtDate(it.removedAt)}{it.removedByName ? ` · ${it.removedByName}` : ''}</td>
                   <td className="px-3 py-1.5 text-ink-soft">{it.reason}</td>
-                  <td className="px-3 py-1.5"><button type="button" disabled={busy === it.id} onClick={() => restore(it)} className="text-accent hover:underline disabled:opacity-40">Restore</button></td>
+                  <td className="px-3 py-1.5">{canEdit && <button type="button" disabled={busy === it.id} onClick={() => restore(it)} className="text-accent hover:underline disabled:opacity-40">Restore</button>}</td>
                 </tr>
               ))}
             </tbody>

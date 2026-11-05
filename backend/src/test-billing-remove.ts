@@ -66,6 +66,19 @@ describe('POST /api/billing/remove · /restore · GET /removed', () => {
     expect((await as(pm(o)).get('/api/billing/removed')).body.items).toEqual([])
   })
 
+  test('accountant and auditor view the register and the removed list; only the plant manager changes it', async () => {
+    const o = await setup()
+    const g = await grn(o, 'c1', 'MS1181')
+    for (const roles of [['accountant'], ['auditor']]) {
+      const who = as({ roles, orgId: o })
+      expect((await who.get(`/api/billing/register?${OCT}`)).body.rows.find((x: any) => x.invoiceNo === 'MS1181').grnValue).toBe(1050)
+      expect((await who.get('/api/billing/removed')).status).toBe(200)
+      expect((await who.post('/api/billing/remove').send({ kind: 'grn', id: g, reason: 'x' })).status).toBe(403)
+      expect((await who.post('/api/billing/grn-date').send({ grnDocId: g, date: '2026-10-04' })).status).toBe(403)
+    }
+    expect((await as({ roles: ['supervisor'], orgId: o }).get(`/api/billing/register?${OCT}`)).status).toBe(403)
+  })
+
   test('a removed GRN is not resurrected by a re-forward, but a person uploading it from a row brings it back', async () => {
     const o = await setup()
     const id = await grn(o, 'c1', 'MS1181', 'G-9')
