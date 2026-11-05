@@ -146,6 +146,17 @@ const dateHint: Record<Row['dateSource'], string> = {
   dispatch: 'Dated by the dispatch (no GRN yet, or the GRN printed no date)',
 }
 
+// GET /billing/invoice-hsn — one MFlow invoice's lines summed per HSN × GST rate.
+type HsnRow = {
+  invoiceId: string; invoiceNo: string; invoiceDate: string; poNumber: string | null; customer: string | null; clientGstin: string | null
+  placeOfSupply: string | null; gstMode: 'intra' | 'inter'; hsn: string | null; gstRate: number; quantity: number
+  taxable: number; cgst: number; sgst: number; igst: number; tax: number; total: number
+}
+type HsnLine = Omit<HsnRow, 'invoiceId' | 'gstMode' | 'gstRate' | 'quantity' | 'taxable' | 'cgst' | 'sgst' | 'igst' | 'tax' | 'total'> & {
+  gstMode: 'intra' | 'inter' | null; gstRate: number | null; quantity: number | null; taxable: number | null
+  cgst: number | null; sgst: number | null; igst: number | null; tax: number | null; total: number | null; channel: string; source: string
+}
+
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'
 // A YYYY-MM-DD calendar day (already IST) — formatted without a timezone shift.
@@ -323,6 +334,56 @@ export default function B2bBillingPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [undated, channel, customer])
 
+  // One line per MFlow invoice × HSN × GST rate, for the rows on screen. Sheet-imported invoices carry no line
+  // detail, so each gets one line with its total and no HSN — kept rather than dropped so the file still adds
+  // up to the register.
+  const [hsnBusy, setHsnBusy] = useState(false)
+  const exportHsn = async () => {
+    setHsnBusy(true)
+    try {
+      const ids = [...new Set(filtered.flatMap(r => r.invoiceIds))]
+      const hsnRows: HsnRow[] = []
+      for (let i = 0; i < ids.length; i += 150) {
+        hsnRows.push(...(await apiGet<{ rows: HsnRow[] }>(`/billing/invoice-hsn?ids=${ids.slice(i, i + 150).join(',')}`)).rows)
+      }
+      const byInvoice = new Map(filtered.flatMap(r => r.invoiceIds.map(id => [id, r] as const)))
+      const lines: HsnLine[] = hsnRows.map(h => {
+        const r = byInvoice.get(h.invoiceId)
+        return { ...h, channel: r ? channelLabel(r.channel) : '', source: 'MFlow' }
+      })
+      for (const r of filtered.filter(x => !x.invoiceIds.length)) {
+        const imps = r.importedInvoices.length ? r.importedInvoices : [{ invoiceNo: r.invoiceNo ?? 'PENDING', total: r.invoiceValue ?? 0 }]
+        for (const im of imps) lines.push({
+          invoiceDate: r.date ?? '', invoiceNo: im.invoiceNo, poNumber: r.poNumbers.join(' / '), customer: r.customer, clientGstin: r.clientGstin,
+          channel: channelLabel(r.channel), placeOfSupply: null, gstMode: null, hsn: null, gstRate: null, quantity: null,
+          taxable: null, cgst: null, sgst: null, igst: null, tax: null, total: im.total || null,
+          source: r.importedInvoices.length ? 'invoice sheet — no line detail' : 'no invoice in MFlow',
+        })
+      }
+      lines.sort((a, b) => a.invoiceDate.localeCompare(b.invoiceDate) || a.invoiceNo.localeCompare(b.invoiceNo))
+      downloadCsv(`b2b-billing-hsn-${csvStamp()}.csv`, toCsv(lines, [
+        { header: 'Invoice date', value: l => l.invoiceDate },
+        { header: 'Invoice no', value: l => l.invoiceNo },
+        { header: 'PO no', value: l => l.poNumber ?? '' },
+        { header: 'Channel', value: l => l.channel },
+        { header: 'Customer', value: l => l.customer ?? '' },
+        { header: 'Client GSTIN', value: l => l.clientGstin ?? '' },
+        { header: 'Place of supply', value: l => l.placeOfSupply ?? '' },
+        { header: 'HSN', value: l => l.hsn ?? '' },
+        { header: 'GST rate %', value: l => l.gstRate },
+        { header: 'Quantity (units)', value: l => l.quantity },
+        { header: 'Taxable value', value: l => l.taxable },
+        { header: 'CGST', value: l => l.cgst },
+        { header: 'SGST', value: l => l.sgst },
+        { header: 'IGST', value: l => l.igst },
+        { header: 'Total tax', value: l => l.tax },
+        { header: 'Value incl GST', value: l => l.total },
+        { header: 'Source', value: l => l.source },
+      ]))
+    } catch { window.alert('Could not build the HSN export — refresh and try again.') }
+    finally { setHsnBusy(false) }
+  }
+
   const exportCsv = () => downloadCsv(`b2b-billing-${csvStamp()}.csv`, toCsv(filtered, [
     { header: 'Invoice date', value: r => r.date ?? '' },
     { header: 'Dated by', value: r => r.dateSource },
@@ -386,6 +447,7 @@ export default function B2bBillingPage() {
             {canEdit && <button type="button" onClick={() => setShowImport(v => !v)} className="text-xs font-semibold border border-line rounded-lg px-2.5 py-1 hover:bg-surface-alt"
               title="Bring in invoices made outside MFlow — the old Google Sheet (.xlsx) or individual invoice PDFs — so their GRNs and money owed line up">Import invoices</button>}
             <CsvButton onClick={exportCsv} label="Export CSV" disabled={!filtered.length} />
+            <CsvButton onClick={exportHsn} label={hsnBusy ? 'Exporting…' : 'Export by HSN'} disabled={!filtered.length || hsnBusy} />
           </span>
         </div>
         <div className="flex items-center gap-2 flex-wrap">

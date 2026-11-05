@@ -18,6 +18,7 @@ import Organization from '../models/Organization'
 import { parseOurInvoicePdf, pdfIssue, toSheetRow, type ParsedOurInvoice } from '../services/invoicePdfImport'
 import { pdfHash } from '../services/poDedup'
 import { buildBillingRegister } from '../services/billingRegister'
+import { invoiceHsnRows } from '../services/invoiceHsn'
 import { attachPayments } from '../services/payments'
 import { candidateChallans, resolveMismatchFlags, isPlaceholderInvoiceNo } from '../services/invoiceAttribution'
 import { isOrgStorageFileUrl } from '../services/photos'
@@ -476,6 +477,23 @@ router.post('/restore', requireAuth, async (req, res) => {
 })
 
 // What has been removed, newest first — the page's "Removed" list.
+// The register's MFlow invoices broken out by HSN and GST rate, for the "Export by HSN" CSV. The page
+// passes the invoice ids of the rows it is showing, so the export follows its filters. A GET (not a
+// POST carrying the selection) so the CA's read-only login can use it; capped per call, the page batches.
+router.get('/invoice-hsn', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const ids = [...new Set(String(req.query.ids ?? '').split(',').map(s => s.trim()).filter(Boolean))]
+  if (!ids.length) return res.status(400).json({ error: 'ids_required' })
+  if (ids.length > 200) return res.status(400).json({ error: 'too_many' })
+  if (!ids.every(isId)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    res.json({ rows: await invoiceHsnRows(res.locals.orgId, ids) })
+  } catch (e) {
+    console.error('billing invoice-hsn failed', e)
+    res.status(500).json({ error: 'invoice_hsn_failed' })
+  }
+})
+
 router.get('/removed', requireAuth, async (_req, res) => {
   if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
