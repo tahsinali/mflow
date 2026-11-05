@@ -16,6 +16,7 @@ const MIS_LINE_OPTIONS: { key: string; label: string }[] = [
   { key: 'brand_building', label: 'Brand Building' },
   { key: 'marketplace_ads', label: 'Marketplace Advertisement' },
   { key: 'management_salary', label: 'Salary (incl. directors)' },
+  { key: 'services', label: 'Services' },
   { key: 'consulting', label: 'Consulting' },
   { key: 'office_expenses', label: 'Office Expenses' },
   { key: 'testing_analysis', label: 'Testing & Analysis' },

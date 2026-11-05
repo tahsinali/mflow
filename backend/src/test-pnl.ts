@@ -28,7 +28,7 @@ test('PNL_LINES has the expected 23 line keys in tier order', () => {
   expect(keys).toEqual([
     'by_product_sales', 'raw_material', 'raw_wastage', 'packing', 'contract_wages', 'contract_labour', 'contract_mfg', 'electricity', 'inward_logistics',
     'outward_logistics', 'marketplace_ads', 'perf_marketing', 'free_samples',
-    'supervisor_qa', 'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'consulting', 'office_expenses', 'testing_analysis', 'subscriptions', 'sga_others',
+    'supervisor_qa', 'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'services', 'consulting', 'office_expenses', 'testing_analysis', 'subscriptions', 'sga_others',
   ])
   // tiers are contiguous cm1 → cm2 → overhead
   const tiers = PNL_LINES.map(l => l.tier)
