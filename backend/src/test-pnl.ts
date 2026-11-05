@@ -453,6 +453,35 @@ describe('computePnlReport', () => {
     expect(rep.awaitingGrn).toEqual({ lines: 1, value: 100 * 60 })
   })
 
+  test('GST: revenue stays ex-GST; GST on it is reported per channel at each line\'s own rate', async () => {
+    await seedTwoChannel()
+    const Challan = (await import('./models/Challan')).default
+    await Challan.updateMany({ orgId }, { $set: { 'lines.$[].gstRate': 5 } })
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null, new Date('2026-09-05T00:00:00Z'))
+    expect(rep.revenue.cells.G1).toBe(200 * 60)
+    expect(rep.revenue.gst.cells.G1).toBe(200 * 60 * 0.05)
+    expect(rep.revenue.gst.combined).toBe(300 * 60 * 0.05)
+  })
+
+  test('GRN price cross-check: flags a GRN rate that differs from ours; GST-inclusive rate on a no-GST GRN and parser misreads are not flagged', async () => {
+    const { sku } = await seedTwoChannel()                       // G1 200u, G2 100u, both PO-T @ ₹60
+    const Challan = (await import('./models/Challan')).default
+    const GrnDocument = (await import('./models/GrnDocument')).default
+    await Challan.updateMany({ orgId }, { $set: { 'lines.$[].gstRate': 5 } })
+    const doc = (gstin: string, grnNumber: string, line: any) => GrnDocument.create({ orgId, fileHash: grnNumber, source: 'upload', uploadedAt: new Date(), uploadedBy: 'u',
+      clientGstin: gstin, grnNumber, poNumber: 'PO-T', lines: [{ clientSku: sku, qty: 10, priceSource: 'grn', ...line }] })
+    await doc('G1', 'GRN-A', { unitRate: 60, gstRate: 5 })                          // agrees
+    await doc('G1', 'GRN-B', { unitRate: 58, gstRate: 5 })                          // drifted → flag
+    await doc('G1', 'GRN-C', { unitRate: 99, gstRate: 5, amountMismatch: true })    // parser misread → ignored
+    await doc('G2', 'GRN-D', { unitRate: 63, gstRate: null })                       // FirstClub-style: 60 × 1.05, no GST printed → agrees
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null, new Date('2026-09-05T00:00:00Z'))
+    expect(rep.revenue.cells.G1).toBe(200 * 60)                  // figure never changes
+    expect(rep.priceChecks).toEqual([{ clientGstin: 'G1', clientName: 'Zomato', poNumber: 'PO-T', clientSku: sku, units: 200,
+      invoicePrice: 60, grnRates: [58], grnShowsGst: true, grnNumbers: ['GRN-B'] }])
+  })
+
   // Dispatch-only (productionMode 'outsourced') SKUs arrive packed: costed per UNIT from the latest
   // white-label receipt by month end — weight-free, never via a bulk material, no packing BOM expected.
   test('dispatch-only SKU is costed per unit from its latest white-label receipt by month end', async () => {

@@ -24,6 +24,9 @@ export default function ProfitLossPage() {
   const [month, setMonth] = useState(() => saved('mis.month') ?? prevMonthOf(thisMonth()))
   const [compare, setCompare] = useState(() => saved('mis.compare') ?? prevMonthOf(saved('mis.month') ?? prevMonthOf(thisMonth())))
   useEffect(() => { try { localStorage.setItem('mis.month', month); localStorage.setItem('mis.compare', compare) } catch { /* storage off — non-fatal */ } }, [month, compare])
+  // Show revenue with GST on top (then less GST, back to net). Display only — the waterfall always runs from net.
+  const [inclGst, setInclGst] = useState(() => { try { return localStorage.getItem('mis.inclGst') === '1' } catch { return false } })
+  useEffect(() => { try { localStorage.setItem('mis.inclGst', inclGst ? '1' : '0') } catch { /* storage off — non-fatal */ } }, [inclGst])
   const [report, setReport] = useState<PnlReport | null>(null)
   const [err, setErr] = useState('')
   const [mode, setMode] = useState<Mode>('actuals')
@@ -127,6 +130,16 @@ export default function ProfitLossPage() {
 
   const lineDefs = useMemo(() => report ? report.lines.filter(l => l.kind === 'line') : [], [report])
   const combinedRev = () => channels.reduce((s, c) => s + cellVal(REV, c.key), 0)
+  // GST on a channel's net revenue, at the channel's own effective rate from the report — so a what-if edit to
+  // revenue carries its GST along. A channel added in what-if takes the combined rate.
+  const gstCell = (ch: string): number => {
+    const g = report?.revenue.gst
+    if (!g || !report) return 0
+    const base = report.revenue.cells[ch] ?? 0
+    const rate = base > 0 ? (g.cells[ch] ?? 0) / base : report.revenue.combined > 0 ? g.combined / report.revenue.combined : 0
+    return cellVal(REV, ch) * rate
+  }
+  const combinedGst = () => channels.reduce((s, c) => s + gstCell(c.key), 0)
   const combinedLine = (k: string) => channels.reduce((s, c) => s + cellVal(k, c.key), 0)
   // credit lines (By-product Sales) count negative in a tier's cost sum — they add margin.
   const tierSumCh = (tier: string, ch: string) => lineDefs.filter(l => l.tier === tier).reduce((s, l) => s + (l.credit ? -cellVal(l.key, ch) : cellVal(l.key, ch)), 0)
@@ -220,6 +233,11 @@ export default function ProfitLossPage() {
       const pct = combinedRev() > 0 ? combined / combinedRev() * 100 : 0
       rows.push([label, ...channels.map(c => String(Math.round(isSub ? subCh(key, c.key) : cellVal(key, c.key)))), String(Math.round(combined)), pct.toFixed(1), String(bpsFor(pct, key) ?? '')])
     }
+    if (inclGst && report.revenue.gst) {
+      const net = combinedRev(), gst = combinedGst()
+      rows.push(['Revenue (incl. GST)', ...channels.map(c => String(Math.round(cellVal(REV, c.key) + gstCell(c.key)))), String(Math.round(net + gst)), net > 0 ? ((net + gst) / net * 100).toFixed(1) : '', ''])
+      rows.push(['Less: GST', ...channels.map(c => String(-Math.round(gstCell(c.key)))), String(-Math.round(gst)), net > 0 ? (-gst / net * 100).toFixed(1) : '', ''])
+    }
     push('Net Revenue', REV, false)
     for (const l of report.lines) push(l.label, l.key, l.kind === 'subtotal')
     const csv = [head, ...rows].map(r => r.join(',')).join('\n')
@@ -288,6 +306,10 @@ export default function ProfitLossPage() {
             </button>
           ))}
         </div>}
+        <label className="text-sm text-ink-soft flex items-center gap-1.5" title="Show revenue with GST on top, then less GST back to net. Margins and % always run from net revenue.">
+          <input type="checkbox" checked={inclGst} onChange={e => setInclGst(e.target.checked)} disabled={!report?.revenue.gst} />
+          Show GST
+        </label>
         <div className="ml-auto flex items-center gap-2">
           <button onClick={exportCsv} className="text-sm border rounded px-3 py-1">Export CSV</button>
           {!ro && <button onClick={addChannel} className="text-sm border border-dashed border-good text-good rounded px-3 py-1">+ Add channel</button>}
@@ -455,8 +477,47 @@ export default function ProfitLossPage() {
       <p className="mb-3 text-xs text-ink-soft">
         Revenue is booked from GRNs: the units the client accepted × the price we invoiced, in the month the goods were dispatched.
         A dispatch with no GRN yet counts nowhere (neither revenue nor its cost) until the GRN arrives. By-product Sales are the month's bank receipts tagged Choker Sale.
+        {' '}Revenue is before GST; tick Show GST to see it with GST on top. Each price is checked against the rate printed on the client's GRN.
         {report?.awaitingGrn && report.awaitingGrn.lines > 0 && <> <b className="text-warn">{rupees(report.awaitingGrn.value)} of this month's dispatches ({report.awaitingGrn.lines} line{report.awaitingGrn.lines === 1 ? '' : 's'}) is waiting for a GRN.</b></>}
       </p>
+
+      {report?.priceChecks && report.priceChecks.length > 0 && (
+        <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">
+          <p className="font-semibold">
+            ⚠ {report.priceChecks.length} line{report.priceChecks.length === 1 ? '' : 's'}: the client's GRN shows a different price from the one we invoiced.
+          </p>
+          <p className="text-xs mt-0.5">Revenue above uses our invoiced price. Check the GRN and fix whichever side is wrong (the PO price, or the invoice).</p>
+          <div className="overflow-x-auto mt-2">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-left text-warn">
+                  <th className="p-1 pr-4">Client</th>
+                  <th className="p-1 pr-4">PO</th>
+                  <th className="p-1 pr-4">SKU</th>
+                  <th className="p-1 pr-4 text-right">Units</th>
+                  <th className="p-1 pr-4 text-right">We invoiced</th>
+                  <th className="p-1 pr-4 text-right">GRN shows</th>
+                  <th className="p-1">GRN</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.priceChecks.map(f => (
+                  <tr key={`${f.clientGstin}-${f.poNumber}-${f.clientSku}-${f.invoicePrice}`}>
+                    <td className="p-1 pr-4">{f.clientName}</td>
+                    <td className="p-1 pr-4 tabular-nums">{f.poNumber}</td>
+                    <td className="p-1 pr-4">{f.clientSku}</td>
+                    <td className="p-1 pr-4 text-right tabular-nums">{f.units}</td>
+                    <td className="p-1 pr-4 text-right tabular-nums">₹{f.invoicePrice.toFixed(2)}</td>
+                    <td className="p-1 pr-4 text-right tabular-nums">{f.grnRates.map(r => `₹${r.toFixed(2)}`).join(', ')}{!f.grnShowsGst && <span title="This GRN prints no GST %, so its rate may include GST — it was also compared against our price plus GST"> *</span>}</td>
+                    <td className="p-1">{f.grnNumbers.join(', ') || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {report.priceChecks.some(f => !f.grnShowsGst) && <p className="mt-1 text-[11px]">* this GRN prints no GST %; its rate was also checked as GST-inclusive and still doesn't match.</p>}
+        </div>
+      )}
 
       {missingGrn && missingGrn.length > 0 && (() => {
         const all = missingGrn
@@ -581,6 +642,25 @@ export default function ProfitLossPage() {
               </tr>
             </thead>
             <tbody>
+              {/* Gross → less GST → Net, when Show GST is on. Display only; % is of net revenue. */}
+              {inclGst && report.revenue.gst && (
+                <>
+                  <tr>
+                    <td className="p-2 sticky left-0 bg-surface">Revenue (incl. GST)</td>
+                    {channels.map(c => <td key={c.key} className="text-right p-2 tabular-nums">{rupees(cellVal(REV, c.key) + gstCell(c.key))}</td>)}
+                    <td className="text-right p-2 border-l tabular-nums bg-good-soft/40">{rupees(rev + combinedGst())}</td>
+                    <td className="text-right p-2 text-ink-soft tabular-nums">{rev > 0 ? ((rev + combinedGst()) / rev * 100).toFixed(1) : '0.0'}%</td>
+                    <td />
+                  </tr>
+                  <tr className="text-ink-soft">
+                    <td className="p-2 sticky left-0 bg-surface">Less: GST</td>
+                    {channels.map(c => <td key={c.key} className="text-right p-2 tabular-nums">−{rupees(gstCell(c.key))}</td>)}
+                    <td className="text-right p-2 border-l tabular-nums bg-good-soft/40">−{rupees(combinedGst())}</td>
+                    <td className="text-right p-2 tabular-nums">{rev > 0 ? (combinedGst() / rev * 100).toFixed(1) : '0.0'}%</td>
+                    <td />
+                  </tr>
+                </>
+              )}
               {/* Net Revenue */}
               <tr className="font-semibold">
                 <td className="p-2 sticky left-0 bg-surface">Net Revenue</td>

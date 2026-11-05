@@ -60,10 +60,23 @@ export interface PnlLineOut {
   key: string; label: string; tier: PnlTier | 'subtotal'; kind: 'line' | 'subtotal'
   manual: boolean; credit: boolean; cells: Record<string, number>; combined: number; pct: number; bps: number
 }
+// A GRN-backed dispatch line whose price on the client's GRN differs from the price we invoiced. Revenue stays
+// at the invoiced price; this is the cross-check that says when the two have drifted apart (Tahsin 2026-11-05).
+// A GRN that prints no GST % (FirstClub) prints its rate GST-inclusive, so it also matches at invoiced × (1 + GST).
+export interface PriceCheckFlag {
+  clientGstin: string; clientName: string; poNumber: string; clientSku: string
+  units: number              // dispatched units on the flagged lines
+  invoicePrice: number       // ex-GST ₹/unit we invoiced
+  grnRates: number[]         // the rate(s) the GRN printed, as printed
+  grnShowsGst: boolean       // false ⇒ the GRN printed no GST %, so its rate was also tried as GST-inclusive
+  grnNumbers: string[]
+}
 export interface PnlReport {
   month: string; compareMonth: string | null
   channels: PnlChannel[]
-  revenue: { cells: Record<string, number>; combined: number }
+  // Revenue is ex-GST. `gst` is the GST charged on it (each dispatch line's own rate) — the page's
+  // "Incl. GST" view shows revenue + GST, then less GST; the waterfall always runs from the ex-GST figure.
+  revenue: { cells: Record<string, number>; combined: number; gst: { cells: Record<string, number>; combined: number } }
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
   labourSource: 'actual' | 'estimate'
@@ -81,6 +94,8 @@ export interface PnlReport {
   unlogged: UnloggedBlock
   // Dispatches this month held out of revenue AND cost because their PO has no GRN yet (GRN-basis revenue).
   awaitingGrn: { lines: number; value: number }
+  // GRN-backed lines where the GRN's price differs from ours. Absent when there are none.
+  priceChecks?: PriceCheckFlag[]
 }
 
 const prevMonth = (month: string): string => {
@@ -93,6 +108,7 @@ const prevMonth = (month: string): string => {
 interface PnlBase {
   channels: PnlChannel[]
   revByChannel: Map<string, number>
+  gstByChannel: Map<string, number>
   totalRevenue: number
   // lineKey -> channelKey -> ₹ base (direct + allocated), for the 20 non-subtotal lines
   base: Map<string, Map<string, number>>
@@ -103,6 +119,7 @@ interface PnlBase {
   unmappedExpenses: UnmappedExpense[]
   unlogged: UnloggedBlock
   awaitingGrn: { lines: number; value: number }
+  priceChecks: PriceCheckFlag[]
 }
 
 // By-product sales come from the bank: money in, tagged with one of these income categories (choker = the
@@ -113,7 +130,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   const { start, end } = istMonthRange(month)
 
   const challans = await Challan.find({ orgId, status: { $in: DISPATCHED }, dispatchedAt: { $gte: start, $lt: end } })
-    .select('clientGstin clientName poNumbers lines').lean() as any[]
+    .select('clientGstin clientName poNumbers lines').lean() as any[]   // _id comes too — GRN docs attach by challan id
   const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' })
     .select('clientGstin clientSku nlc grainVariety productionMode').lean() as any[]
   const nlcBySku = new Map(skuMaps.map(s => [`${s.clientGstin}::${s.clientSku}`, s]))
@@ -150,11 +167,44 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
     const docs = await GrnDocument.find({ orgId, poNumber: { $in: [...poKeys] }, removedAt: null }).select('poNumber clientGstin').lean() as any[]
     for (const d of docs) { const k = `${d.clientGstin}::${d.poNumber}`; if (!grnByPo.has(k)) grnByPo.set(k, null) }
   }
+  // The GRN's own printed rates, for the price cross-check. A GRN document is tied to a dispatch by its PO (matched
+  // at filing, or as printed) or by a person attaching it to the challan on B2B Billing. Only rates the GRN itself
+  // printed and that add up to its printed line total are trusted — a rate filled in from the PO, or a line whose
+  // figures disagree (a parser misread), says nothing about drift.
+  const challanIds = challans.map(c => c._id)
+  const grnRates = new Map<string, { rate: number; showsGst: boolean; grnNumber: string }[]>()   // `${gstin}::${po}::${sku}` or `ch:${challanId}::${sku}`
+  if (challans.length) {
+    const rateDocs = await GrnDocument.find({
+      orgId, removedAt: null,
+      $or: [
+        ...(poKeys.size ? [{ poNumber: { $in: [...poKeys] } }, { parsedPoNumber: { $in: [...poKeys] } }] : []),
+        { challanIds: { $in: challanIds } },
+      ],
+    }).select('clientGstin poNumber parsedPoNumber challanIds grnNumber lines').lean() as any[]
+    const add = (k: string, v: { rate: number; showsGst: boolean; grnNumber: string }) => grnRates.set(k, [...(grnRates.get(k) ?? []), v])
+    for (const d of rateDocs) {
+      const pos = new Set([d.poNumber, d.parsedPoNumber].filter(Boolean).map(String))
+      for (const l of d.lines ?? []) {
+        if (l.priceSource !== 'grn' || l.amountMismatch || !(Number(l.unitRate) > 0) || !(Number(l.qty) > 0)) continue
+        const v = { rate: Number(l.unitRate), showsGst: l.gstRate != null, grnNumber: d.grnNumber ?? '' }
+        for (const po of pos) add(`${d.clientGstin}::${po}::${l.clientSku}`, v)
+        for (const cid of d.challanIds ?? []) add(`ch:${cid}::${l.clientSku}`, v)
+      }
+    }
+  }
+  const priceCheckByKey = new Map<string, PriceCheckFlag>()
+  // Equal to the paisa; or, for a GRN that prints no GST %, our price plus GST (it prints GST-inclusive).
+  const ratesAgree = (grn: { rate: number; showsGst: boolean }, price: number, gstRate: number) =>
+    Math.abs(grn.rate - price) <= 0.01 || (!grn.showsGst && Math.abs(grn.rate - price * (1 + gstRate / 100)) <= 0.05)
   // The share of a challan line the client's GRN accepted; null = no GRN on file for its PO yet.
-  const acceptedShare = (c: any, l: any): number | null => {
+  // The PO(s) a challan line belongs to: the challan's only PO, else its job's PO, else all of them.
+  const linePosOf = (c: any, l: any): string[] => {
     const pos: string[] = (c.poNumbers ?? []).map(String)
     const jobPo = jobById.get(String(l.jobId))?.poNumber
-    const linePos = pos.length === 1 ? pos : jobPo && pos.includes(String(jobPo)) ? [String(jobPo)] : pos
+    return pos.length === 1 ? pos : jobPo && pos.includes(String(jobPo)) ? [String(jobPo)] : pos
+  }
+  const acceptedShare = (c: any, l: any): number | null => {
+    const linePos = linePosOf(c, l)
     let share: number | null = null
     for (const po of linePos) {
       const k = `${c.clientGstin}::${po}`
@@ -174,6 +224,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   // production contributes its raw/packing to the allocation pool, not a column.
   const channelNames = new Map<string, string>()
   const revByChannel = new Map<string, number>()
+  const gstByChannel = new Map<string, number>()   // GST charged on revenueByChannel, at each line's own rate
   const directRaw = new Map<string, number>()      // channelKey -> ₹
   const directPacking = new Map<string, number>()
   let poolRaw = 0, poolPacking = 0
@@ -237,7 +288,26 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       }
 
       if (gstin) {
-        revByChannel.set(gstin, (revByChannel.get(gstin) ?? 0) + units * price * accepted)
+        const lineRev = units * price * accepted
+        const gstRate = Number(l.gstRate) || 0
+        revByChannel.set(gstin, (revByChannel.get(gstin) ?? 0) + lineRev)
+        gstByChannel.set(gstin, (gstByChannel.get(gstin) ?? 0) + lineRev * gstRate / 100)
+        // GRN price cross-check — flags only, never changes the figure.
+        const linePos = linePosOf(c, l)
+        const seen = [...linePos.flatMap(po => grnRates.get(`${gstin}::${po}::${l.clientSku}`) ?? []), ...(grnRates.get(`ch:${c._id}::${l.clientSku}`) ?? [])]
+        const off = seen.filter(g => !ratesAgree(g, price, gstRate))
+        if (off.length) {
+          const po = linePos.join(', ')
+          const key = `${gstin}::${po}::${l.clientSku}::${price}`
+          const f: PriceCheckFlag = priceCheckByKey.get(key) ?? { clientGstin: gstin, clientName: c.clientName || gstin, poNumber: po, clientSku: l.clientSku, units: 0, invoicePrice: price, grnRates: [], grnShowsGst: true, grnNumbers: [] }
+          f.units += units
+          for (const g of off) {
+            if (!f.grnRates.includes(g.rate)) f.grnRates.push(g.rate)
+            if (g.grnNumber && !f.grnNumbers.includes(g.grnNumber)) f.grnNumbers.push(g.grnNumber)
+            if (!g.showsGst) f.grnShowsGst = false
+          }
+          priceCheckByKey.set(key, f)
+        }
         directRaw.set(gstin, (directRaw.get(gstin) ?? 0) + rawResult.cost)
         directPacking.set(gstin, (directPacking.get(gstin) ?? 0) + packPerUnit * units)
       } else {
@@ -423,7 +493,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
 
   const wageProRata = labour.source === 'estimate' && labour.proRata.fraction < 1
     ? { day: labour.proRata.day, days: labour.proRata.days } : null
-  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source, wageProRata, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged, awaitingGrn }
+  return { channels, revByChannel, gstByChannel, totalRevenue, base, labourSource: labour.source, wageProRata, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged, awaitingGrn, priceChecks: [...priceCheckByKey.values()] }
 }
 
 // Lines that used to be typed in by hand and are now computed: a figure saved for them before is ignored.
@@ -492,13 +562,16 @@ export async function computePnlReport(orgId: string, month: string, compareMont
   emitTier('cm2'); applyTier('cm2'); emitSubtotal('cm2', 'CM2')
   emitTier('overhead'); applyTier('overhead'); emitSubtotal('ebitda', 'EBITDA')
 
-  const revenueCells: Record<string, number> = {}
-  for (const ch of pb.channels) revenueCells[ch.key] = r0(pb.revByChannel.get(ch.key) ?? 0)
+  const revenueCells: Record<string, number> = {}, gstCells: Record<string, number> = {}
+  for (const ch of pb.channels) {
+    revenueCells[ch.key] = r0(pb.revByChannel.get(ch.key) ?? 0)
+    gstCells[ch.key] = r0(pb.gstByChannel.get(ch.key) ?? 0)
+  }
 
   return {
     month, compareMonth: compare ?? null,
     channels: pb.channels,
-    revenue: { cells: revenueCells, combined: r0(rev) },
+    revenue: { cells: revenueCells, combined: r0(rev), gst: { cells: gstCells, combined: Object.values(gstCells).reduce((s, v) => s + v, 0) } },
     lines,
     savedOverrides: overrides,
     labourSource: pb.labourSource,
@@ -508,5 +581,6 @@ export async function computePnlReport(orgId: string, month: string, compareMont
     ...(pb.unmappedExpenses.length ? { unmappedExpenses: pb.unmappedExpenses } : {}),
     unlogged: pb.unlogged,
     awaitingGrn: pb.awaitingGrn,
+    ...(pb.priceChecks.length ? { priceChecks: pb.priceChecks } : {}),
   }
 }
