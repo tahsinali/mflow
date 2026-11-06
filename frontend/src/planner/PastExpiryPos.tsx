@@ -3,6 +3,7 @@ import { apiGet } from '../api/client'
 import { fmtDayMonth } from './dates'
 import { errorText } from './view'
 import ClosePo from './ClosePo'
+import CopyPos from './CopyPos'
 
 // An alert on the PO aggregator (Tahsin 2026-11-06): open POs past their expiry date, to close with a reason. No date
 // closes a PO or stops it counting on Dispatch, so these stay until a person decides.
@@ -79,7 +80,7 @@ export default function PastExpiryPos({ today, canClose, onClosed }: { today: st
                         onChange={ev => setTicked(ev.target.checked ? [...ticked, keyOf(r)] : ticked.filter(k => k !== keyOf(r)))} />
                     </td>
                   )}
-                  <td className="select-text px-2 py-1 font-mono font-bold">{r.poNumber}</td>
+                  <td className="select-text whitespace-nowrap px-2 py-1 font-mono font-bold">{r.poNumber}<span className="font-sans"><CopyPos poNumbers={[r.poNumber]} /></span></td>
                   <td className="px-2 py-1">{r.client}</td>
                   <td className="whitespace-nowrap px-2 py-1">{r.target ? fmtDayMonth(r.target) : '–'}</td>
                   <td className="whitespace-nowrap px-2 py-1">{e ? fmtDayMonth(e) : '–'}</td>

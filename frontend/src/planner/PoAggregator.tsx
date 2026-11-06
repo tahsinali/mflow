@@ -4,6 +4,7 @@ import { fmtDayMonth } from './dates'
 import { errorText } from './view'
 import { btn, btnPrimary } from './ui'
 import ClosePo from './ClosePo'
+import CopyPos from './CopyPos'
 import PastExpiryPos from './PastExpiryPos'
 
 // PO aggregator (Tahsin 2026-10-21): an ETL step on incoming demand. Each day shows the open POs due that day, one
@@ -138,11 +139,12 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
                     </button>
                     {open === k && (
                       <ul className="mt-0.5 flex flex-col gap-0.5 rounded-lg border border-line bg-surface px-1.5 py-1 text-[11px]">
+                        {list.length > 1 && <li><CopyPos poNumbers={[...new Set(list.flatMap(p => p.poNumbers))]} label={`Copy all ${new Set(list.flatMap(p => p.poNumbers)).size} PO numbers`} /></li>}
                         {list.map(p => (
                           <li key={p.draftId} draggable={canMove && movable(p)} onDragStart={drag([p.draftId])} className={canMove && movable(p) ? 'cursor-grab' : ''}
                             title={[...(p.members ?? []).map(m => memberLine(p, m)), canMove && movable(p) ? 'Drag this PO alone to another day' : ''].filter(Boolean).join('\n') || undefined}>
                             <span className={`planner-flag mr-1 !px-1.5 !py-0 ${p.status === 'expired' ? 'po-expired' : closedShort(p) ? 'po-closed' : fillClass(p.shipped ?? 0, orderedOf(p))}`}>{pct(p.shipped ?? 0, orderedOf(p))}%</span>
-                            <span className={`font-mono ${closedShort(p) ? 'text-ink-faint line-through' : ''}`}>{poList(p)}</span> · {n(p.units)} · <span className="text-ink-faint">{STATUS[p.status] ?? p.status}{p.closed ? [...new Set((p.members ?? []).map(m => m.closeNote).filter(Boolean))].map(x => ` · ${x}`).join('') : ''}</span>
+                            <span className={`font-mono ${closedShort(p) ? 'text-ink-faint line-through' : ''}`}>{poList(p)}</span><CopyPos poNumbers={p.poNumbers} /> · {n(p.units)} · <span className="text-ink-faint">{STATUS[p.status] ?? p.status}{p.closed ? [...new Set((p.members ?? []).map(m => m.closeNote).filter(Boolean))].map(x => ` · ${x}`).join('') : ''}</span>
                             {canClose && p.clientGstin && (movable(p) || p.closed) && (
                               <ClosePo closed={!!p.closed} onDone={closedDone}
                                 pos={p.members?.length ? p.members.filter(m => m.closed === !!p.closed).map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin ?? p.clientGstin! }))
