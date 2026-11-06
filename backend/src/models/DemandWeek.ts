@@ -14,6 +14,15 @@ const DemandWeekSchema = new mongoose.Schema({
   // Per channel = per company (the PAN inside the GSTIN: FirstClub Bangalore + Hyderabad = FirstClub). null = not
   // counted yet (a window stored before channels existed), so it is counted again.
   byChannel: { type: [{ _id: false, key: String, label: String, units: Number, kg: Number }], default: undefined },
+  // What actually left in the window, from recorded dispatches (challans), by the day it left. Same shape as the
+  // demand above so the two charts compare. Missing = stored before this existed, so it is counted again.
+  shipped: {
+    type: new mongoose.Schema({
+      units: Number, kg: Number, unsizedUnits: Number,
+      byChannel: [{ _id: false, key: String, label: String, units: Number, kg: Number }],
+    }, { _id: false }),
+    default: undefined,
+  },
   computedAt: { type: Date, required: true },
 }, { timestamps: true })
 

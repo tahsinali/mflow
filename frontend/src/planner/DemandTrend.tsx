@@ -1,18 +1,26 @@
 import { useEffect, useState } from 'react'
 import { apiGet } from '../api/client'
 import { fmtDateMonth, fmtDayMonth } from './dates'
+import { usePersisted } from './persist'
 
-// Incoming demand, the last 8 windows: units and kg ordered, two line charts side by side (Tahsin 2026-10-18) — the
+// Demand and fulfilment, the last 8 windows (Tahsin 2026-11-06): ordered on the left, dispatched on the right, with one
+// Units / Weight switch and one scale so the two can be read against each other. Each chart has the
 // total and one line per channel (a company: FirstClub Bangalore + Hyderabad = FirstClub). Stored per window on the
 // server (DemandWeek), recounted only when stale. Colour follows the channel (alphabetical, dataviz slots 1–4 in
 // planner.css), never its rank; Total is ink. The open window is hollow on a dashed segment — it can still grow.
 interface Channel { key: string; label: string; units: number; kg: number }
-interface Week { start: string; end: string; units: number; kg: number; unsizedUnits: number; partial: boolean; byChannel: Channel[] }
+interface Totals { units: number; kg: number; unsizedUnits: number; byChannel: Channel[] }
+interface Week extends Totals { start: string; end: string; partial: boolean; shipped: Totals }
 interface Series { key: string; label: string; color: string; width: number; at: (w: Week) => number }
 
 const SLOTS = 4   // validated categorical slots; more channels fold into "Other"
 
+type Metric = 'units' | 'kg'
+const METRICS: [Metric, string][] = [['units', 'Units'], ['kg', 'Weight']]
+
 export default function DemandTrend({ start }: { start: string }) {
+  const [metric, setMetric] = usePersisted<Metric>('trendMetric', 'units')
+  const [hover, setHover] = useState<number | null>(null)
   const [weeks, setWeeks] = useState<{ start: string; data: Week[] } | null>(null)
   const [err, setErr] = useState(false)
   useEffect(() => {
@@ -24,21 +32,40 @@ export default function DemandTrend({ start }: { start: string }) {
   if (err) return <p className="text-xs text-bad">Could not load the 8-week trend.</p>
   // Channels across the 8 weeks, alphabetical: a fixed colour each, whatever the week.
   const labels = new Map<string, string>()
-  for (const w of data ?? []) for (const c of w.byChannel ?? []) labels.set(c.key, c.label)
+  for (const w of data ?? []) for (const c of [...(w.byChannel ?? []), ...(w.shipped?.byChannel ?? [])]) labels.set(c.key, c.label)
   const keys = [...labels].sort((a, b) => a[1].localeCompare(b[1])).map(([k]) => k)
   const shown = keys.slice(0, keys.length > SLOTS ? SLOTS - 1 : SLOTS), rest = keys.slice(shown.length)
-  const series = (m: 'units' | 'kg'): Series[] => [
+  // The same channels and colours in both charts; `of` picks ordered or dispatched from a week.
+  const series = (of: (w: Week) => Totals): Series[] => [
     // Light channel lines (Tahsin 2026-10-18: subtler); Total bold in ink so it leads.
-    { key: 'total', label: 'Total', color: 'var(--color-ink)', width: 2.75, at: w => w[m] },
-    ...shown.map((k, i) => ({ key: k, label: labels.get(k)!, color: `var(--series-${i + 1})`, width: 1.25, at: (w: Week) => w.byChannel?.find(c => c.key === k)?.[m] ?? 0 })),
-    ...(rest.length ? [{ key: 'other', label: 'Other', color: `var(--series-${SLOTS})`, width: 1.25, at: (w: Week) => (w.byChannel ?? []).filter(c => rest.includes(c.key)).reduce((a, c) => a + c[m], 0) }] : []),
+    { key: 'total', label: 'Total', color: 'var(--color-ink)', width: 2.75, at: w => of(w)?.[metric] ?? 0 },
+    ...shown.map((k, i) => ({ key: k, label: labels.get(k)!, color: `var(--series-${i + 1})`, width: 1.25, at: (w: Week) => of(w)?.byChannel?.find(c => c.key === k)?.[metric] ?? 0 })),
+    ...(rest.length ? [{ key: 'other', label: 'Other', color: `var(--series-${SLOTS})`, width: 1.25, at: (w: Week) => (of(w)?.byChannel ?? []).filter(c => rest.includes(c.key)).reduce((a, c) => a + c[metric], 0) }] : []),
   ]
-  const unsized = data?.reduce((a, w) => a + w.unsizedUnits, 0) ?? 0
+  const ordered = series(w => w), dispatched = series(w => w.shipped)
+  const top = data ? Math.max(...[...ordered, ...dispatched].flatMap(s => data.map(s.at))) : 0
+  const fmt = metric === 'units' ? (n: number) => Math.round(n).toLocaleString('en-IN') : (n: number) => `${Math.round(n).toLocaleString('en-IN')} kg`
+  const unit = metric === 'units' ? 'units' : 'kg'
+  const noSize = (of: (w: Week) => Totals) => {
+    const n = metric === 'kg' ? data?.reduce((a, w) => a + (of(w)?.unsizedUnits ?? 0), 0) ?? 0 : 0
+    return n ? `${n.toLocaleString('en-IN')} units with no pack size are left out of kg.` : undefined
+  }
   return (
-    <div className="planner-viz grid grid-cols-1 gap-3 lg:grid-cols-2">
-      <Line title="Units ordered · last 8 weeks" weeks={data} series={series('units')} fmt={n => Math.round(n).toLocaleString('en-IN')} unit="units" />
-      <Line title="Weight ordered · last 8 weeks" weeks={data} series={series('kg')} fmt={n => `${Math.round(n).toLocaleString('en-IN')} kg`} unit="kg"
-        note={unsized ? `${unsized.toLocaleString('en-IN')} units with no pack size are left out of kg.` : undefined} />
+    <div className="planner-viz">
+      <div className="mb-2 flex justify-end">
+        <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Units or weight">
+          {METRICS.map(([k, label]) => (
+            <button key={k} type="button" role="radio" aria-checked={metric === k} onClick={() => setMetric(k)}
+              className={`rounded-full px-3 py-1 text-xs font-bold ${metric === k ? 'bg-accent text-white' : 'bg-surface-alt text-ink-soft hover:text-ink'}`}>{label}</button>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <Line title="Ordered · last 8 weeks" weeks={data} series={ordered} fmt={fmt} unit={unit} top={top} hover={hover} setHover={setHover}
+          basis="By the PO's due date." note={noSize(w => w)} />
+        <Line title="Dispatched · last 8 weeks" weeks={data} series={dispatched} fmt={fmt} unit={unit} top={top} hover={hover} setHover={setHover}
+          basis="By the day it left, from challans, so a late shipment counts in a later week." note={noSize(w => w.shipped)} />
+      </div>
     </div>
   )
 }
@@ -54,14 +81,14 @@ function ticks(v: number) {
 }
 const short = (n: number) => (n >= 1e5 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : `${Math.round(n)}`)
 
-function Line({ title, weeks, series, fmt, unit, note }: {
-  title: string; weeks: Week[] | null; series: Series[]; fmt: (n: number) => string; unit: string; note?: string
+function Line({ title, weeks, series, fmt, unit, top, hover, setHover, basis, note }: {
+  title: string; weeks: Week[] | null; series: Series[]; fmt: (n: number) => string; unit: string
+  top: number; hover: number | null; setHover: (i: number | null) => void; basis: string; note?: string
 }) {
-  const [hover, setHover] = useState<number | null>(null)
   const card = 'rounded-2xl border border-line bg-surface-solid p-3.5'
   if (!weeks) return <div className={`${card} h-[262px] text-sm text-ink-faint`}>{title}<p className="mt-2">Loading…</p></div>
   const vals = series.map(s => weeks.map(s.at))
-  const grid = ticks(Math.max(...vals.flat()))
+  const grid = ticks(top)   // one scale across both charts
   const max = grid[grid.length - 1]
   const x = (i: number) => L + (i * (W - L - R)) / Math.max(1, weeks.length - 1)
   const y = (v: number) => T + (H - T - B) * (1 - v / max)
@@ -120,12 +147,12 @@ function Line({ title, weeks, series, fmt, unit, note }: {
             onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} aria-label={`${fmtDayMonth(w.start)}: ${series.map((s, si) => `${s.label} ${fmt(vals[si][i])}`).join(', ')}`} />
         ))}
       </svg>
-      <p className="text-[11px] text-ink-faint">Each point is a 7-day window by its first day; hover a week for its numbers. Hollow = still open. {note ?? ''}</p>
-      <table className="sr-only">
+      <p className="text-[11px] text-ink-faint">{basis} Each point is a 7-day window by its first day. Hollow = still open. {note ?? ''}</p>
+      <div className="sr-only"><table>
         <caption>{title}</caption>
         <thead><tr><th>Window</th>{series.map(s => <th key={s.key}>{s.label} ({unit})</th>)}</tr></thead>
         <tbody>{weeks.map((w, i) => <tr key={w.start}><td>{fmtDayMonth(w.start)} – {fmtDayMonth(w.end)}</td>{series.map((s, si) => <td key={s.key}>{fmt(vals[si][i])}</td>)}</tr>)}</tbody>
-      </table>
+      </table></div>
     </figure>
   )
 }
