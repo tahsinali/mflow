@@ -393,7 +393,7 @@ export default function DispatchSheet({ data, onSave, windowControls }: {
           className="fixed z-50 w-72 select-text rounded-xl border border-line bg-surface-solid p-3 text-xs shadow-xl" style={{ left: Math.max(8, pop.x), top: pop.y }}>
           <b className="block text-sm">{pop.order.channel}</b>
           <span className="block text-ink-soft">{pop.product} · due {fmtDayMonth(pop.order.target)}</span>
-          <span className="mt-1 block">{num(pop.order.ordered)} ordered · {num(pop.order.shipped)} shipped{pop.order.owed === 0 && pop.order.shipped < pop.order.ordered ? ' · PO closed or lapsed' : ''}</span>
+          <span className="mt-1 block">{num(pop.order.ordered)} ordered · {num(pop.order.shipped)} shipped{pop.order.owed === 0 && pop.order.shipped < pop.order.ordered ? ' · PO closed' : ''}</span>
           <span className="mt-1.5 block font-mono font-bold">{pop.order.poNumbers.map(p => <span key={p} className="block">{p}</span>)}</span>
           {pop.order.short > 0 && <span className="mt-1 block font-bold text-bad">Short by {num(pop.order.short)}</span>}
           <button type="button" className={`${btn} mt-2`} onClick={() => void copyPos()}>{copied ? 'Copied' : pop.order.poNumbers.length > 1 ? 'Copy PO numbers' : 'Copy PO number'}</button>

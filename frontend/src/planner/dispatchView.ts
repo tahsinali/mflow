@@ -19,7 +19,7 @@ export interface DispatchRow {
   orders: DispatchOrder[]; days: DispatchDay[]
 }
 
-// A closed or lapsed PO owes nothing, so it needs no plan. It still counts as ordered (demand is demand).
+// A closed PO owes nothing, so it needs no plan. It still counts as ordered (demand is demand).
 const stillOwed = (o: DispatchOrder) => o.owed
 
 export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrderRow | undefined, dates: string[], today: string): DispatchRow {

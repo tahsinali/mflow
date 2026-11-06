@@ -100,6 +100,15 @@ export async function windowOrders(orgId: string, tz: string, from: string, to: 
   return { rows, statusOf }
 }
 
+// What each order due in [from, to] still owes, keyed `${ourSku}|${run}`, for the Dispatch tab. Dates never stop an order
+// counting here (Tahsin 2026-11-06): past its expiry it still owes until it ships or a person closes the PO.
+export async function windowOwed(orgId: string, tz: string, from: string, to: string): Promise<Map<string, number>> {
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] },
+    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } }).select(DEMAND_FIELDS)
+  const rows = await demandOf(orgId, tz, drafts, true)
+  return new Map(rows.flatMap(r => r.sos.map(s => [`${r.ourSku}|${s.key}`, Math.max(0, s.remainingUnits)] as const)))
+}
+
 // skipClosed: leave out member POs that have been closed (open demand). History (windowOrders) keeps them: an order
 // that came is demand, whatever happened to it after.
 async function demandOf(orgId: string, tz: string, drafts: any[], skipClosed = false): Promise<ProductDemand[]> {

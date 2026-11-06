@@ -5,6 +5,7 @@ import ClientSkuMapping from './models/ClientSkuMapping'
 import Challan from './models/Challan'
 import { as } from './test/http'
 import { dispatchOrders } from './services/plannerDispatch'
+import { closePos } from './services/openPoBook'
 
 const NOW = new Date('2026-10-16T06:00:00Z')   // Fri 16 Oct; window starts Wed 14
 const GSTIN = '29ABCDE1234F1Z5'
@@ -31,6 +32,20 @@ test('dispatch orders: every order due in the window, including one already ship
   expect(orders[1].poNumbers).toEqual(['FULL'])
   expect(orders[1].channelKey).toBe('ABCDE1234F')
   expect(orders[1].channel).toBe('FirstClub')
+})
+
+test('dispatch orders: dates never stop an order counting; only shipping or a person closing the PO does', async () => {
+  await connectDB()
+  const ORG = 'planner-dispatch-late'
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
+  const late = (n: string, qty: number, expiry?: string) => PoDraft.create({ orgId: ORG, clientName: 'FirstClub Bangalore', clientGstin: GSTIN, status: 'review', createdBy: 's', poNumber: n,
+    dispatchTargetDate: new Date('2026-10-14T07:30:00Z'), ...(expiry ? { poExpiryDate: new Date(`${expiry}T07:30:00Z`) } : {}), lines: [{ clientSku: 'A', qty, packSizeGrams: 500 }] })
+  await late('NOEXP', 100)                  // past its ship date, no expiry
+  await late('EXPIRED', 200, '2026-10-15')  // past its expiry
+  const owed = async () => (await dispatchOrders(ORG, '2026-10-14', NOW))[0].orders.map(o => o.owed).sort((a, b) => a - b)
+  expect(await owed()).toEqual([100, 200])
+  await closePos(ORG, 'u1', [{ poNumber: 'EXPIRED', clientGstin: GSTIN }], 'Will not fulfill')
+  expect(await owed()).toEqual([0, 100])
 })
 
 test('dispatch orders route: editors only, needs a start', async () => {

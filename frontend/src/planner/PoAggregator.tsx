@@ -4,6 +4,7 @@ import { fmtDayMonth } from './dates'
 import { errorText } from './view'
 import { btn, btnPrimary } from './ui'
 import ClosePo from './ClosePo'
+import PastExpiryPos from './PastExpiryPos'
 
 // PO aggregator (Tahsin 2026-10-21): an ETL step on incoming demand. Each day shows the open POs due that day, one
 // red pill per client (client + city, e.g. Blinkit Hyderabad). Drag a pill — or one PO from an opened pill — onto
@@ -89,6 +90,7 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
         One pill per client and city, its POs added up. Click a pill to see its POs and move them one at a time.
         <span className="ml-1">✋ = ship day moved by hand (the rules had set another) · ⏳ = a PO here is past its expiry date.</span>
       </p>
+      <PastExpiryPos today={today} canClose={canClose} onClosed={closedDone} />
       <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-faint">Shipped:
         <span className="planner-flag po-full">all</span><span className="planner-flag po-part-high">⅔ +</span><span className="planner-flag po-part-mid">⅓–⅔</span>
         <span className="planner-flag po-part-low">under ⅓</span><span className="planner-flag">none</span><span className="planner-flag po-closed">closed</span><span className="planner-flag po-expired">expired</span>

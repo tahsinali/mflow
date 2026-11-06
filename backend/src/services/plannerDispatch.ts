@@ -1,4 +1,4 @@
-import { openDemand, windowOrders } from './plannerDemand'
+import { windowOrders, windowOwed } from './plannerDemand'
 import { channelLabel } from './plannerDemandTrend'
 import { plannerToday } from './plannerBoard'
 import { shiftDate } from './attendanceCalendar'
@@ -9,16 +9,16 @@ export interface DispatchOrder {
   key: string; soCode: string; poNumbers: string[]; target: string
   channelKey: string; channel: string; brand: string
   ordered: number; shipped: number
-  // What is still to go, by the same rules as the grid's open orders: 0 once the PO is closed or expired, or past its
-  // date with its own expiry gone. A PO closed inside a batch counts too.
+  // What is still to go: until it ships or a person closes the PO, whatever its dates say. 0 once closed, including a PO
+  // closed inside a batch.
   owed: number
 }
 export interface DispatchOrderRow { ourSku: string; label: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[] }
 
 export async function dispatchOrders(orgId: string, start: string, now: Date = new Date()): Promise<DispatchOrderRow[]> {
   const { tz } = await plannerToday(orgId, now)
-  const [{ rows }, open] = await Promise.all([windowOrders(orgId, tz, start, shiftDate(start, 6)), openDemand(orgId, tz, now)])
-  const owedOf = new Map(open.flatMap(r => r.sos.map(s => [`${r.ourSku}|${s.key}`, s.remainingUnits] as const)))
+  const end = shiftDate(start, 6)
+  const [{ rows }, owedOf] = await Promise.all([windowOrders(orgId, tz, start, end), windowOwed(orgId, tz, start, end)])
   return rows.map(r => ({
     ourSku: r.ourSku, label: r.labels[0] ?? null, packSizeGrams: r.packSizeGrams, inCatalog: r.inCatalog,
     orders: r.sos.map(s => ({
