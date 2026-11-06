@@ -84,15 +84,15 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
   const drag = (ids: string[]) => (e: React.DragEvent) => { e.dataTransfer.setData('text/plain', ids.join(',')); e.dataTransfer.effectAllowed = 'move' }
 
   return (
-    <details open className="rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-sm">
+    <details open className="rounded-2xl border border-line bg-surface px-4 py-4 text-sm">
       <summary className="cursor-pointer"><b>PO aggregator</b>
         <span className="ml-2 text-ink-soft">{canMove ? 'drag a client’s pill to another day to move its ship day' : 'POs by ship day'}</span></summary>
-      <p className="mt-1 text-xs text-ink-faint">
+      <p className="mt-2 text-xs leading-relaxed text-ink-faint">
         One pill per client and city, its POs added up. Click a pill to see its POs and move them one at a time.
         <span className="ml-1">✋ = ship day moved by hand (the rules had set another) · ⏳ = a PO here is past its expiry date.</span>
       </p>
       <PastExpiryPos today={today} canClose={canClose} onClosed={closedDone} />
-      <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-faint">Shipped:
+      <p className="mt-4 flex flex-wrap items-center gap-x-1.5 gap-y-1.5 text-xs leading-relaxed text-ink-faint">Shipped:
         <span className="planner-flag po-full">all</span><span className="planner-flag po-part-high">⅔ +</span><span className="planner-flag po-part-mid">⅓–⅔</span>
         <span className="planner-flag po-part-low">under ⅓</span><span className="planner-flag">none</span><span className="planner-flag po-closed">closed</span><span className="planner-flag po-expired">expired</span>
         <span>· hover a pill for each PO’s status. Completed and expired POs stay on their day and cannot be moved.{canClose ? ' Open a pill to close a PO with a reason (client cancelled, will not fulfill…): it leaves the plan and goes grey everywhere in the planner.' : ''}</span>
@@ -112,15 +112,15 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
           {done.undo.length > 0 && <button type="button" className="font-bold text-accent-ink underline" onClick={() => void send(done.undo, '', null)}>Undo</button>}</p>
       )}
       {err && <p className="mt-1 text-xs text-bad">{err}</p>}
-      <div className="mt-2 overflow-x-auto">
-        <div className="grid min-w-[720px] grid-cols-7 gap-1.5">
+      <div className="mt-4 overflow-x-auto">
+        <div className="grid min-w-[720px] grid-cols-7 gap-2.5">
           {dates.map(d => (
             <div key={d}
               onDragOver={canMove ? e => { e.preventDefault(); setOver(d) } : undefined}
               onDragLeave={canMove ? () => setOver(o => (o === d ? null : o)) : undefined}
               onDrop={canMove ? e => { e.preventDefault(); setOver(null); const ids = e.dataTransfer.getData('text/plain').split(',').filter(Boolean); if (ids.length) move(ids, d) } : undefined}
-              className={`flex min-h-24 flex-col gap-1 rounded-xl border p-1.5 ${over === d ? 'border-accent bg-accent-soft' : d === today ? 'border-warn/50 bg-warn-soft/30' : 'border-line bg-surface-solid'}`}>
-              <div className="text-center text-[11px] font-bold uppercase tracking-wide text-ink-faint">{fmtDayMonth(d)}{d === today ? ' · today' : ''}</div>
+              className={`flex min-h-36 flex-col gap-2.5 rounded-xl border p-2.5 ${over === d ? 'border-accent bg-accent-soft' : d === today ? 'border-warn/50 bg-warn-soft/30' : 'border-line bg-surface-solid'}`}>
+              <div className="pb-1 text-center text-[11px] font-bold uppercase tracking-wide text-ink-faint">{fmtDayMonth(d)}{d === today ? ' · today' : ''}</div>
               {pills(d).map(([brand, list, key]) => {
                 const k = `${d}|${key}`, units = list.reduce((a, p) => a + p.units, 0), grey = list.every(closedShort), expired = list.every(p => p.status === 'expired')
                 const moved = list.some(p => p.movedFrom), late = list.some(p => movable(p) && p.expiry && p.expiry < d)
@@ -131,14 +131,14 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
                 return (
                   <div key={k} className="flex flex-col items-stretch">
                     <button type="button" draggable={dragOk} onDragStart={drag(ids)} onClick={() => setOpen(o => (o === k ? null : k))}
-                      className={`planner-flag text-left ${grey ? 'po-closed' : expired ? 'po-expired' : fillClass(shipped, ordered)} ${dragOk ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                      className={`planner-flag po-pill text-left ${grey ? 'po-closed' : expired ? 'po-expired' : fillClass(shipped, ordered)} ${dragOk ? 'cursor-grab active:cursor-grabbing' : ''}`}
                       title={[`${grey ? 'CLOSED — not planned. ' : expired ? 'EXPIRED — the PO lapsed. ' : ''}${brand}: ${count} PO${count === 1 ? '' : 's'}, ${n(units)} units due ${fmtDayMonth(d)} — ${n(shipped)} shipped (${pct(shipped, ordered)}%).${dragOk ? ' Drag to another day to move the open ones; click to see each.' : ''}`,
                         ...list.flatMap(p => (p.members?.length ? p.members.map(m => memberLine(p, m)) : [`• ${poList(p)} · ${n(p.units)} · ${STATUS[p.status] ?? p.status}`])
                           .map(line => `${line}${p.movedFrom ? ` · moved by hand from ${fmtDayMonth(p.movedFrom)}` : ''}${p.expiry ? ` · expires ${fmtDayMonth(p.expiry)}` : ''}`))].join('\n')}>
                       {moved && <span aria-label="moved by hand">✋ </span>}{late && <span aria-label="past expiry">⏳ </span>}⚑ {brand} · {count} PO{count === 1 ? '' : 's'} · {n(units)}
                     </button>
                     {open === k && (
-                      <ul className="mt-0.5 flex flex-col gap-0.5 rounded-lg border border-line bg-surface px-1.5 py-1 text-[11px]">
+                      <ul className="mt-1.5 flex flex-col gap-2 rounded-lg border border-line bg-surface px-2 py-2 text-[11px] leading-relaxed">
                         {list.length > 1 && <li><CopyPos poNumbers={[...new Set(list.flatMap(p => p.poNumbers))]} label={`Copy all ${new Set(list.flatMap(p => p.poNumbers)).size} PO numbers`} /></li>}
                         {list.map(p => (
                           <li key={p.draftId} draggable={canMove && movable(p)} onDragStart={drag([p.draftId])} className={canMove && movable(p) ? 'cursor-grab' : ''}
