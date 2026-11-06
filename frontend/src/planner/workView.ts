@@ -1,0 +1,97 @@
+import type { DispatchRow } from './dispatchView'
+import type { FamilyLite, PlannerResponse, PlannerRow, Step } from './types'
+
+// The Work tab's numbers (Tahsin 2026-11-06), worked out from the planner grid. No React here. Sections run in work order.
+export interface WorkTarget { ourSku: string; step: Step; units: number }
+export interface SectionDef { key: string; name: string; step: Step; filling?: FamilyLite['filling'] }
+export const SECTIONS: SectionDef[] = [
+  { key: 'stickering', name: 'Stickering', step: 'stickering' },
+  { key: 'batch_coding', name: 'Batch-coding', step: 'batch_coding' },
+  { key: 'grinding', name: 'Grinding', step: 'grinding' },
+  { key: 'mixing', name: 'Mixing', step: 'mixing' },
+  { key: 'making', name: 'Making', step: 'making' },
+  { key: 'ffs', name: 'Filling, FFS machine', step: 'filling_casing', filling: 'ffs' },
+  { key: 'small', name: 'Filling, small machine', step: 'filling_casing', filling: 'small' },
+  { key: 'hand', name: 'Filling, by hand', step: 'filling_casing', filling: 'hand' },
+]
+
+export interface WorkDay { date: string; planned: number; done: number | null; split: boolean }
+export interface WorkRow {
+  key: string; section: string; ourSku: string; name: string; packSizeGrams: number | null; step: Step
+  needed: number; poQty: number; targetEdited: boolean; canEditTarget: boolean
+  left: number; late: boolean; days: WorkDay[]; channels: string[]
+}
+
+// Stickering and batch-coding don't apply to rolls, or to Sharbati 5 kg (backend plannerMath.needsPouchPrep).
+const pouchPrep = (s: Step) => s === 'stickering' || s === 'batch_coding'
+const needsPouchPrep = (r: PlannerRow) => !r.onRolls && !r.ourSku.endsWith('~roll') && !(/sharbati/i.test(r.displayName) && r.packSizeGrams === 5000)
+
+const planOf = (r: PlannerRow | undefined, step: Step, date: string) => r?.steps.find(s => s.step === step)?.cells.find(c => c.date === date)
+
+/** One product's line for a step. Anything already shipped must have been done, so it counts towards the step. */
+export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefined, dates: string[], target: number | undefined, mode: 'plan' | 'actual'): WorkRow {
+  const days: WorkDay[] = dates.map(date => {
+    const c = planOf(r, sec.step, date)
+    return { date, planned: c?.plannedUnits ?? 0, done: c?.doneUnits ?? null, split: !!c?.shares?.length }
+  })
+  const poQty = d?.ordered ?? 0
+  const prep = pouchPrep(sec.step)
+  const needed = prep ? target ?? poQty : d?.planned ?? dates.reduce((a, x) => a + (planOf(r, 'dispatch', x)?.plannedUnits ?? 0), 0)
+  const shipped = d?.shipped ?? 0
+  const covered = days.reduce((a, x) => a + (mode === 'actual' ? x.done ?? 0 : x.planned), 0)
+  // Too late: enough is placed overall, but by some day it is behind the work that depends on it. Filling answers to
+  // dispatch, every other step to filling. Not enough placed at all is simply what's left, not late.
+  const after = sec.step === 'filling_casing' ? 'dispatch' : 'filling_casing'
+  let mine = 0, later = 0, late = false
+  for (const date of dates) {
+    mine += planOf(r, sec.step, date)?.plannedUnits ?? 0
+    later += planOf(r, after, date)?.plannedUnits ?? 0
+    if (mine < later && mine < needed) late = true
+  }
+  if (mine < Math.min(later, needed)) late = false
+  return {
+    key: `${sec.key}|${r.ourSku}`, section: sec.key, ourSku: r.ourSku, name: r.displayName, packSizeGrams: r.packSizeGrams, step: sec.step,
+    needed, poQty, targetEdited: target != null, canEditTarget: prep,
+    left: Math.max(0, needed - Math.max(covered, shipped)), late: late && mode === 'plan', days,
+    channels: d?.orders.map(o => o.channelKey) ?? [],
+  }
+}
+
+export interface WorkSection { def: SectionDef; rows: WorkRow[] }
+export function workSections(data: PlannerResponse, dispatch: DispatchRow[], targets: WorkTarget[], mode: 'plan' | 'actual'): WorkSection[] {
+  const fam = new Map(data.families.map(f => [f.id, f]))
+  const dOf = new Map(dispatch.map(x => [x.ourSku, x]))
+  const tOf = new Map(targets.map(t => [`${t.ourSku}|${t.step}`, t.units]))
+  return SECTIONS.map(def => {
+    const rows = data.products
+      .filter(r => r.inCatalog && r.steps.some(s => s.step === def.step && s.on))
+      .filter(r => !pouchPrep(def.step) || needsPouchPrep(r))
+      .filter(r => !def.filling || (r.familyId ? fam.get(r.familyId)?.filling ?? 'hand' : 'hand') === def.filling)
+      .map(r => workRow(def, r, dOf.get(r.ourSku), data.dates, tOf.get(`${r.ourSku}|${def.step}`), mode))
+      .filter(w => w.needed > 0 || w.days.some(x => x.planned > 0 || x.done != null))
+      .sort((a, b) => a.name.localeCompare(b.name) || (a.packSizeGrams ?? 0) - (b.packSizeGrams ?? 0))
+    return { def, rows }
+  }).filter(s => s.rows.length > 0)
+}
+
+/** A product whose work doesn't yet cover what's needed, or is planned too late. Drives Dispatch's "work not covered" tag. */
+export function uncoveredSkus(sections: WorkSection[]): Set<string> {
+  return new Set(sections.flatMap(s => s.rows).filter(r => r.left > 0 || r.late).map(r => r.ourSku))
+}
+
+/** "Put all here": what each row still needs added to one day. Rows with nothing left, or split by person, are skipped. */
+export function putAllPatches(rows: WorkRow[], date: string): { ourSku: string; step: Step; date: string; plannedUnits: number }[] {
+  return rows.flatMap(r => {
+    const day = r.days.find(d => d.date === date)
+    if (r.left <= 0 || !day || day.split) return []
+    return [{ ourSku: r.ourSku, step: r.step, date, plannedUnits: day.planned + r.left }]
+  })
+}
+
+/** Pasted text: lines go down the rows from here, tabs go across the days. Commas and sums are understood; empty is 0. */
+export function parsePaste(text: string): number[][] {
+  return text.replace(/\r/g, '').replace(/\n$/, '').split('\n').map(line => line.split('\t').map(v => {
+    const n = v.replace(/,/g, '').split('+').reduce((a, p) => a + (Number(p.trim()) || 0), 0)
+    return Math.max(0, Math.round(n))
+  }))
+}

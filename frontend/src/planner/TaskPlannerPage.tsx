@@ -11,6 +11,7 @@ import ProgressView from './ProgressView'
 import OverflowPanel from './OverflowPanel'
 import TaskEditor from './TaskEditor'
 import DispatchSheet from './DispatchSheet'
+import WorkSheet from './WorkSheet'
 import PlanWeek from './PlanWeek'
 import WeekCompare from './WeekCompare'
 import DemandPos from './DemandPos'
@@ -27,13 +28,14 @@ import './planner.css'
 // The views, grouped by what each is for. By product and By person are two views of the same plan.
 const TAB_GROUPS: { label: string; tabs: { value: Tab; label: string }[] }[] = [
   { label: '', tabs: [{ value: 'demand', label: 'Incoming demand' }] },
-  { label: 'Plan', tabs: [{ value: 'dispatch', label: 'Dispatch' }, { value: 'grid', label: 'By product' }, { value: 'board', label: 'By person' }] },
+  { label: 'Plan', tabs: [{ value: 'dispatch', label: 'Dispatch' }, { value: 'work', label: 'Work' }, { value: 'grid', label: 'By product' }, { value: 'board', label: 'By person' }] },
   { label: 'Act', tabs: [{ value: 'sheet', label: 'Task sheet' }] },
   { label: 'Track', tabs: [{ value: 'progress', label: 'Progress' }] },
 ]
 const TAB_SAYS: Record<Tab, string> = {
   demand: 'Incoming demand: units ordered by category this week against last — where the load went up, and where it eased',
   dispatch: 'Dispatch: what ships when, what is still to plan, and what has gone',
+  work: 'Work: stickering, batch-coding, mixing, filling and the rest, with a count per day',
   grid: 'Plan by product: what each product needs, day by day, and what is still short for its orders · milling is planned in the Milling Planner',
   board: 'Plan by person: give people work, move it between days, see their hours and overtime, tick off what was done',
   progress: 'Track: what was packed and shipped against the plan and the orders',
@@ -42,8 +44,8 @@ const TAB_SAYS: Record<Tab, string> = {
 const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still short'], ['soon', 'Due in next 3 days'], ['behind', 'Behind or missing actuals'], ['today', 'Dispatch today']]
 // The tab is in the address (?view=roster, ?view=sheet&date=…) so a view can be bookmarked or shared and
 // back / forward step between tabs (Tahsin 2026-10-17). No view in the address = the tab you were last on.
-type Tab = 'demand' | 'dispatch' | 'grid' | 'sheet' | 'board' | 'progress'
-const VIEW: Record<Tab, string> = { demand: 'demand', dispatch: 'dispatch', grid: 'grid', board: 'roster', sheet: 'sheet', progress: 'progress' }
+type Tab = 'demand' | 'dispatch' | 'work' | 'grid' | 'sheet' | 'board' | 'progress'
+const VIEW: Record<Tab, string> = { demand: 'demand', dispatch: 'dispatch', work: 'work', grid: 'grid', board: 'roster', sheet: 'sheet', progress: 'progress' }
 const tabOfView = (v: string | null): Tab | null => (Object.keys(VIEW) as Tab[]).find(t => VIEW[t] === v) ?? null
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s)
 const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
@@ -309,7 +311,7 @@ export default function TaskPlannerPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (offWarn) { if (e.key === 'Escape') setOffWarn(null); return }   // the rhythm warning is open: no grid keys behind it
-      if ((tab !== 'grid' && tab !== 'dispatch') || editing || typing()) return   // the editor and inputs keep their own keys (incl. undo)
+      if ((tab !== 'grid' && tab !== 'dispatch' && tab !== 'work') || editing || typing()) return   // the editor and inputs keep their own keys (incl. undo)
       const mod = e.ctrlKey || e.metaKey
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); void undo() }
       else if (mod && e.key.toLowerCase() === 'c' && selected.size) { e.preventDefault(); copySel() }
@@ -693,20 +695,29 @@ export default function TaskPlannerPage() {
         </section>
       )}
 
-      {tab === 'dispatch' && (
-        <DispatchSheet data={data}
-          onSave={(sku, date, units) => {
-            const row = data.products.find(r => r.ourSku === sku)
-            const c = row && cellOf(row, 'dispatch', date)
-            saveCell({ plannedUnits: units, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] }, cellKey(sku, 'dispatch', date), true)
-          }}
-          windowControls={(<>
-            <button type="button" className={btn} aria-label="Previous 7 days" title="The 7 days before" onClick={() => void load(addDays(data.start, -7))}>‹</button>
-            <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>Start <input type="date" className={field} value={data.start} onChange={e => e.target.value && void load(e.target.value)} /></label>
-            <span className="font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
-            <button type="button" className={btn} aria-label="Next 7 days" title="The next 7 days" onClick={() => void load(addDays(data.start, 7))}>›</button>
-          </>)} />
-      )}
+      {(tab === 'dispatch' || tab === 'work') && (() => {
+        const windowControls = (<>
+          <button type="button" className={btn} aria-label="Previous 7 days" title="The 7 days before" onClick={() => void load(addDays(data.start, -7))}>‹</button>
+          <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>Start <input type="date" className={field} value={data.start} onChange={e => e.target.value && void load(e.target.value)} /></label>
+          <span className="font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
+          <button type="button" className={btn} aria-label="Next 7 days" title="The next 7 days" onClick={() => void load(addDays(data.start, 7))}>›</button>
+        </>)
+        // Neither tab places anything by itself, so these saves bring no automatic prep or dispatch.
+        const assigneesOf = (sku: string, step: Step, date: string) => { const r = data.products.find(x => x.ourSku === sku); return (r && cellOf(r, step, date)?.assignees) ?? [] }
+        return tab === 'dispatch' ? (
+          <DispatchSheet data={data} windowControls={windowControls}
+            onOpenWork={product => { writePersisted('wrk-search', product); setTab('work') }}
+            onSave={(sku, date, units) => {
+              const row = data.products.find(r => r.ourSku === sku)
+              const c = row && cellOf(row, 'dispatch', date)
+              saveCell({ plannedUnits: units, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] }, cellKey(sku, 'dispatch', date), true)
+            }} />
+        ) : (
+          <WorkSheet data={data} windowControls={windowControls}
+            onSave={v => saveCell({ plannedUnits: v.plannedUnits, doneUnits: v.doneUnits, assignees: assigneesOf(v.ourSku, v.step, v.date) }, cellKey(v.ourSku, v.step, v.date), true)}
+            onBatch={(patches, done, label) => void runBatch(patches, done, label)} />
+        )
+      })()}
 
       {tab === 'board' && <WeekBoard data={data} onDone={saveDone} onTaskDone={taskDone} onTaskCount={taskCount} onAddWork={addWork} onAddTask={addTask}
         onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d, cut) => void pasteLine(l, p, d, cut)} onStart={s => void load(s)} onLikeLastWeek={() => setLikeOpen(true)} />}

@@ -6,6 +6,7 @@ import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, field, withPack } from './ui'
 import { dispatchRows, dispatchSummary, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
+import { uncoveredSkus, workSections, type WorkTarget } from './workView'
 import type { PlannerResponse } from './types'
 
 // Dispatch (Tahsin 2026-11-06): one row per product, one number per day, and everything about what is planned and what
@@ -84,7 +85,7 @@ function DayCell({ row, day, index, today, rowsRef, dimmed, onSave, onTag, onTag
   )
 }
 
-function Menu({ label, active, wide, children }: { label: string; active: boolean; wide?: boolean; children: (close: () => void) => React.ReactNode }) {
+export function Menu({ label, active, wide, children }: { label: string; active: boolean; wide?: boolean; children: (close: () => void) => React.ReactNode }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -104,8 +105,8 @@ function Menu({ label, active, wide, children }: { label: string; active: boolea
 const rowBtn = 'block w-full border-b border-line-soft px-3 py-2 text-left hover:bg-surface-alt'
 const groupHead = 'border-b border-line-soft bg-surface-alt px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-soft'
 
-export default function DispatchSheet({ data, onSave, windowControls }: {
-  data: PlannerResponse; windowControls: React.ReactNode
+export default function DispatchSheet({ data, onSave, onOpenWork, windowControls }: {
+  data: PlannerResponse; windowControls: React.ReactNode; onOpenWork: (product: string) => void
   onSave: (sku: string, date: string, units: number) => void
 }) {
   const [orders, setOrders] = useState<{ start: string; rows: DispatchOrderRow[] } | null>(null)
@@ -117,6 +118,13 @@ export default function DispatchSheet({ data, onSave, windowControls }: {
     return () => { live = false }
   }, [data.start])
 
+  const [workTargets, setWorkTargets] = useState<WorkTarget[] | null>(null)
+  useEffect(() => {
+    let live = true
+    setWorkTargets(null)
+    apiGet<WorkTarget[]>(`/planner/targets?start=${data.start}`).then(r => { if (live) setWorkTargets(r) }, () => {})
+    return () => { live = false }
+  }, [data.start])
   const [channels, setChannels] = usePersisted<string[]>('dsp-channels', [])
   const [status, setStatus] = useState<{ key: string; ids: string[] } | null>(null)
   const [dayFilter, setDayFilter] = useState<{ date: string; ids: string[] } | null>(null)
@@ -157,6 +165,7 @@ export default function DispatchSheet({ data, onSave, windowControls }: {
   const filtered = hasChannel || !!poTicks.length || !!status || !!dayFilter || !!tokens.length
   const tagDim = (o: DispatchOrder) => (hasChannel && !channels.includes(o.channelKey)) || (!!poTicks.length && !o.poNumbers.some(p => poTicks.includes(p)))
 
+  const uncovered = useMemo(() => (orders?.start === data.start && workTargets ? uncoveredSkus(workSections(data, rows, workTargets, 'plan')) : new Set<string>()), [data, orders, rows, workTargets])
   const orderScoped = hasChannel || poTicks.length > 0
   const summary = dispatchSummary(visible, o => !tagDim(o), orderScoped)
 
@@ -356,6 +365,7 @@ export default function DispatchSheet({ data, onSave, windowControls }: {
                     <tr key={r.ourSku}>
                       <th scope="row" className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left font-semibold">
                         <span className="block max-w-[300px] truncate" title={r.canPlan ? withPack(r.name, r.packSizeGrams) : `${r.name}: no SKU mapping yet, so it can't be planned`}>{withPack(r.name, r.packSizeGrams)}</span>
+                        {uncovered.has(r.ourSku) && r.planned > 0 && <button type="button" className="mt-0.5 block whitespace-nowrap rounded bg-warn-soft px-1 text-[10px] font-bold text-warn" title="Filling or a step doesn't cover this yet, or is too late. Open it on the Work tab." onClick={() => onOpenWork(withPack(r.name, r.packSizeGrams))}>work not covered</button>}
                       </th>
                       <td className="border-b border-r border-line-soft px-2 text-right">{num(r.ordered)}</td>
                       <td className="border-b border-r border-line-soft px-2 text-right">{num(r.planned)}</td>

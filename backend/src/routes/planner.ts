@@ -5,11 +5,12 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { isOptionalStep, isStep, isDateKey, daysBetween, weekStartFor } from '../services/plannerMath'
 import { shiftDate } from '../services/attendanceCalendar'
 import { buildPlanner, buildDaySheet, plannerToday } from '../services/plannerBoard'
-import { parsePatch, applyPatches, moveCell, MAX_BATCH, type PatchError, type MoveError } from '../services/plannerCells'
+import { parsePatch, applyPatches, moveCell, MAX_BATCH, MAX_UNITS, type PatchError, type MoveError } from '../services/plannerCells'
 import { runFill } from '../services/plannerFill'
 import { planWeek } from '../services/plannerLikeLastWeek'
 import { demandTrend } from '../services/plannerDemandTrend'
 import { dispatchOrders } from '../services/plannerDispatch'
+import PlanTarget from '../models/PlanTarget'
 import { buildProgress } from '../services/plannerProgress'
 import PlanTask from '../models/PlanTask'
 import PlannerFamily from '../models/PlannerFamily'
@@ -261,6 +262,33 @@ router.post('/families/:id/material', requireAuth, async (req, res) => {
     const t = await PlanTask.create({ ...key, date: today, task: label, assignees: buyer ? [buyer] : [], hours: 0.5, neededBy, source: 'auto', updatedBy: res.locals.uid })
     res.json({ ok: true, task: taskDto(t) })
   } catch (err) { console.error('[planner] material box failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
+})
+
+// Edited Needed counts on the Work tab, for one window. Anything not listed still uses its PO quantity.
+router.get('/targets', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const start = req.query.start
+  if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
+  try {
+    const rows = await PlanTarget.find({ orgId: res.locals.orgId, windowStart: start }).select('ourSku step units').lean() as any[]
+    res.json(rows.map(r => ({ ourSku: r.ourSku, step: r.step, units: r.units })))
+  } catch (err) { console.error('[planner] targets failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
+})
+
+// units null = back to the PO quantity.
+router.put('/targets', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const { ourSku, step, start, units } = req.body ?? {}
+  if (typeof ourSku !== 'string' || !ourSku.trim() || ourSku.length > 200) return res.status(400).json({ error: 'invalid_value' })
+  if (step !== 'stickering' && step !== 'batch_coding') return res.status(400).json({ error: 'invalid_value' })
+  if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
+  if (units !== null && !(Number.isFinite(units) && units >= 0 && units <= MAX_UNITS)) return res.status(400).json({ error: 'invalid_value' })
+  const key = { orgId: res.locals.orgId, ourSku, step, windowStart: start }
+  try {
+    if (units === null) await PlanTarget.deleteOne(key)
+    else await PlanTarget.updateOne(key, { $set: { units: Math.round(units), updatedBy: res.locals.uid } }, { upsert: true })
+    res.json({ ok: true })
+  } catch (err) { console.error('[planner] target save failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
 })
 
 // Every order due in a window, shipped or not: the Dispatch tab's Ordered and Shipped.

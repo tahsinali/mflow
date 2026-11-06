@@ -1,0 +1,76 @@
+import { expect, test } from 'vitest'
+import { parsePaste, putAllPatches, SECTIONS, uncoveredSkus, workRow, workSections } from './workView'
+import type { DispatchRow } from './dispatchView'
+import type { PlannerResponse, PlannerRow } from './types'
+
+const dates = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-10']
+const cells = (m: Record<string, number>, done: Record<string, number> = {}) => Object.keys({ ...m, ...done }).map(date => ({ date, plannedUnits: m[date] ?? 0, doneUnits: done[date] ?? null, assignees: [] }))
+const product = (over: Omit<Partial<PlannerRow>, 'steps'> & { steps?: unknown[] }) => ({
+  ourSku: 'A', displayName: 'Ragi Flour', packSizeGrams: 500, familyId: 'f', inCatalog: true, onRolls: false, steps: [], ...over,
+}) as unknown as PlannerRow
+const step = (name: string, on: boolean, c = cells({})) => ({ step: name, on, cells: c })
+const disp = (over: Partial<DispatchRow> = {}) => ({ ourSku: 'A', ordered: 1000, planned: 800, shipped: 0, orders: [{ channelKey: 'F' }], ...over }) as unknown as DispatchRow
+const sec = (k: string) => SECTIONS.find(s => s.key === k)!
+
+test('stickering needs the PO quantity, an edited target replaces it, and what shipped counts as done', () => {
+  const r = product({ steps: [step('stickering', true, cells({ '2026-11-05': 300 }))] })
+  const a = workRow(sec('stickering'), r, disp(), dates, undefined, 'plan')
+  expect([a.needed, a.left, a.canEditTarget, a.targetEdited]).toEqual([1000, 700, true, false])
+  expect(workRow(sec('stickering'), r, disp(), dates, 400, 'plan')).toMatchObject({ needed: 400, left: 100, targetEdited: true })
+  expect(workRow(sec('stickering'), r, disp({ shipped: 600 }), dates, undefined, 'plan').left).toBe(400)
+})
+
+test('filling needs the planned dispatch, and Actual measures counts rather than plans', () => {
+  const r = product({ steps: [step('filling_casing', true, cells({ '2026-11-05': 500 }, { '2026-11-05': 200 }))] })
+  expect(workRow(sec('ffs'), r, disp(), dates, undefined, 'plan')).toMatchObject({ needed: 800, left: 300, canEditTarget: false })
+  expect(workRow(sec('ffs'), r, disp(), dates, undefined, 'actual').left).toBe(600)
+})
+
+test('too late: filling after its dispatch, or a step after its filling; same day is on time', () => {
+  const late = product({ steps: [step('filling_casing', true, cells({ '2026-11-09': 800 })), step('dispatch', true, cells({ '2026-11-07': 800 }))] })
+  expect(workRow(sec('ffs'), late, disp(), dates, undefined, 'plan').late).toBe(true)
+  const same = product({ steps: [step('filling_casing', true, cells({ '2026-11-07': 800 })), step('dispatch', true, cells({ '2026-11-07': 800 }))] })
+  expect(workRow(sec('ffs'), same, disp(), dates, undefined, 'plan').late).toBe(false)
+  const prep = product({ steps: [step('mixing', true, cells({ '2026-11-08': 800 })), step('filling_casing', true, cells({ '2026-11-07': 800 }))] })
+  expect(workRow(sec('mixing'), prep, disp(), dates, undefined, 'plan').late).toBe(true)
+  expect(workRow(sec('mixing'), prep, disp(), dates, undefined, 'actual').late).toBe(false)
+})
+
+test('not enough placed is what is left, not too late', () => {
+  const none = product({ steps: [step('filling_casing', true), step('dispatch', true, cells({ '2026-11-07': 800 }))] })
+  expect(workRow(sec('ffs'), none, disp(), dates, undefined, 'plan')).toMatchObject({ late: false, left: 800 })
+  const part = product({ steps: [step('stickering', true, cells({ '2026-11-05': 400 })), step('filling_casing', true, cells({ '2026-11-04': 800 }))] })
+  expect(workRow(sec('stickering'), part, disp(), dates, 800, 'plan')).toMatchObject({ late: false, left: 400 })
+})
+
+test('sections hold only products that need the task, by how they are filled, in work order', () => {
+  const data = { dates, families: [{ id: 'f', filling: 'ffs' }, { id: 'h', filling: 'hand' }], products: [
+    product({ steps: [step('stickering', true), step('filling_casing', true)] }),
+    product({ ourSku: 'B~roll', displayName: 'Roll', steps: [step('stickering', true), step('filling_casing', true)] }),      // rolls: no stickers
+    product({ ourSku: 'C', displayName: 'Sharbati Atta', packSizeGrams: 5000, steps: [step('stickering', true), step('filling_casing', true)] }),  // 5 kg: no stickers
+    product({ ourSku: 'D', displayName: 'Mix', familyId: 'h', steps: [step('stickering', false), step('filling_casing', true)] }),                // stickering off
+    product({ ourSku: 'E', displayName: 'No demand', steps: [step('filling_casing', true)] }),
+    product({ ourSku: 'U', inCatalog: false, steps: [step('filling_casing', true)] }),
+  ] } as unknown as PlannerResponse
+  const dispatch = ['A', 'B~roll', 'C', 'D', 'U'].map(ourSku => disp({ ourSku }))
+  const out = workSections(data, dispatch, [], 'plan')
+  expect(out.map(s => [s.def.key, s.rows.map(r => r.ourSku)])).toEqual([
+    ['stickering', ['A']],
+    ['ffs', ['A', 'C', 'B~roll'].sort((x, y) => ({ A: 'Ragi Flour', C: 'Sharbati Atta', 'B~roll': 'Roll' } as Record<string, string>)[x].localeCompare(({ A: 'Ragi Flour', C: 'Sharbati Atta', 'B~roll': 'Roll' } as Record<string, string>)[y]))],
+    ['hand', ['D']],
+  ])
+  expect(uncoveredSkus(out).has('A')).toBe(true)
+})
+
+test('put all here adds what is left to that day, and skips rows with nothing left or split by person', () => {
+  const day = (date: string, planned: number, split = false) => ({ date, planned, done: null, split })
+  const row = (ourSku: string, left: number, days: ReturnType<typeof day>[]) => ({ ourSku, step: 'stickering', left, days }) as never
+  expect(putAllPatches([row('A', 300, [day('d1', 100)]), row('B', 0, [day('d1', 50)]), row('C', 40, [day('d1', 10, true)])], 'd1'))
+    .toEqual([{ ourSku: 'A', step: 'stickering', date: 'd1', plannedUnits: 400 }])
+})
+
+test('pasted text goes down by line and across by tab', () => {
+  expect(parsePaste('1,000\n480\n')).toEqual([[1000], [480]])
+  expect(parsePaste('10\t20\r\n\t5')).toEqual([[10, 20], [0, 5]])
+  expect(parsePaste('24+24')).toEqual([[48]])
+})
