@@ -73,8 +73,10 @@ function billingFields(l: any, headerInvoiceNo: string | null): Partial<ParsedGr
   const qty = Number(l.receivedQty)
   if (gst == null && gstAmt != null && rate && qty > 0) gst = r2(gstAmt / (qty * rate) * 100)
   if (gst != null && gst >= 0 && gst <= 40) out.gstRate = gst
+  // A printed 0.00 is a real total — a line accepted at zero (all units rejected) — not a missing one. Dropping it
+  // let the value fall back to qty × rate and count rejected stock (FirstClub GRN 1000018359, 2026-11-06).
   const amt = normMoney(l.lineAmount)
-  if (amt != null && amt > 0) out.lineAmount = amt
+  if (amt != null && amt >= 0) out.lineAmount = amt
   return out
 }
 
@@ -182,7 +184,7 @@ export async function parseGrnPdf(base64Pdf: string): Promise<ParsedGrn> {
             "gstin": string|null},   // the RECEIVING client's GSTIN (the buyer issuing this GRN, not the supplier), if shown
  "lines": [{"clientSku": string,     // the SKU / item code received
             "batchCode": string|null,
-            "receivedQty": number,    // units actually received/accepted (integer) — the quantity the client will pay for
+            "receivedQty": number,    // units ACCEPTED (integer) — the quantity the client will pay for. When the GRN has both a Received and an Accepted column, use ACCEPTED (received minus short and rejected); a fully rejected line is 0
             "damagedQty": number|null,
             "rejectedQty": number|null,
             "invoiceNo": string|null, // the supplier invoice number THIS line belongs to, exactly as printed
@@ -190,7 +192,7 @@ export async function parseGrnPdf(base64Pdf: string): Promise<ParsedGrn> {
             "unitRate": number|null,  // per-unit price EXCLUDING GST, in rupees (the basic/unit rate column)
             "gstRate": number|null,   // total GST percent for the line (IGST, or CGST+SGST added together), e.g. 5
             "gstAmount": number|null, // total GST rupees for the line, if printed
-            "lineAmount": number|null}]} // the line's total value INCLUDING GST, if printed
+            "lineAmount": number|null}]} // the line's total value INCLUDING GST, if printed — a printed 0.00 is 0, not null
 Quantities are integers. Dates on these documents are day-first (DD/MM/YYYY). Copy numbers exactly; never compute a
 value that isn't printed. If a column is absent, use null.`
 

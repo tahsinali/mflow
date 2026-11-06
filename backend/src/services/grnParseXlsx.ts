@@ -47,6 +47,8 @@ const SKU_HEADERS = new Set(['item code', 'sku', 'client sku', 'clientsku', 'ite
 const QTY_HEADERS = new Set(['quantity - grn', 'quantity', 'qty', 'received', 'received qty', 'receivedqty', 'grn qty'])
 const PO_HEADERS = new Set(['po_number', 'po number', 'po', 'ponumber', 'po no', 'po_no'])
 const BATCH_HEADERS = new Set(['batch', 'batch code', 'batchcode', 'lot', 'lot number', 'batch no'])
+// An Accepted column beats Received: rejected units are not paid for, and the GRN's received column counts them.
+const ACCEPTED_HEADERS = new Set(['accepted', 'accepted qty', 'accepted quantity', 'accepted_qty', 'qty accepted'])
 const DMG_HEADERS = new Set(['damaged', 'damaged qty', 'damage', 'damaged quantity'])
 const REJ_HEADERS = new Set(['rejected', 'rejected qty', 'reject', 'rejected quantity'])
 // Our (supplier) invoice number as the client records it. Never the GRN/ASN id — those aren't ours.
@@ -71,7 +73,7 @@ const GRN_DATE_HEADERS = new Set(['grn date', 'grn_date', 'received date', 'rece
 const GSTIN_HEADERS = new Set(['gstin', 'buyer gstin', 'client gstin', 'customer gstin', 'gstin no', 'buyer_gstin'])
 
 interface GrnCols {
-  sku: number; qty: number; po?: number; batch?: number; damaged?: number; rejected?: number; invoice?: number
+  sku: number; qty: number; accepted?: number; po?: number; batch?: number; damaged?: number; rejected?: number; invoice?: number
   rate?: number; gst?: number; amount?: number; inclRate?: number; unitTax?: number; invoiceDate?: number; grnNo?: number; grnDate?: number; gstin?: number
 }
 
@@ -83,7 +85,8 @@ function findGrnColumns(ws: ExcelJS.Worksheet): GrnCols | null {
   ws.getRow(1).eachCell({ includeEmpty: false }, (cell, c) => {
     const h = normHeader(cellText(cell.value))
     if (SKU_HEADERS.has(h) && (col.sku == null || h === 'item code')) col.sku = c
-    if (QTY_HEADERS.has(h) && (col.qty == null || h === 'quantity - grn')) col.qty = c
+    if (QTY_HEADERS.has(h) && (col.qty == null || h === 'quantity - grn') && col.accepted == null) col.qty = c
+    if (ACCEPTED_HEADERS.has(h) && col.accepted == null) { col.accepted = c; col.qty = c }
     if (PO_HEADERS.has(h) && (col.po == null || h === 'po_number')) col.po = c
     if (BATCH_HEADERS.has(h) && col.batch == null) col.batch = c
     if (DMG_HEADERS.has(h) && col.damaged == null) col.damaged = c

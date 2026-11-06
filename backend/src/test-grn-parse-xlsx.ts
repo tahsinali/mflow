@@ -93,7 +93,7 @@ test('parseGrnXlsx: skips blank rows and rows missing a SKU or quantity', async 
     ],
   }))
   expect(out.lines).toEqual([
-    { clientSku: '10223805', batchCode: null, receivedQty: 15, damagedQty: null, rejectedQty: null },
+    { clientSku: '10223805', batchCode: null, receivedQty: 15, damagedQty: null, rejectedQty: null, lineAmount: 0 },   // the filler 0 in Total GRN Amount is a printed total
   ])
 })
 
@@ -112,7 +112,7 @@ test('parseGrnXlsx: sheet scan — finds the GRN tab even behind a leading cover
     rows: [[10223805, '41693910005202', 'upc', 'desc', 0, 0, 0, 0, 15, 15, 100, 0, 0]],
   }))
   expect(out.poNumber).toBe('41693910005202')
-  expect(out.lines).toEqual([{ clientSku: '10223805', batchCode: null, receivedQty: 15, damagedQty: null, rejectedQty: null }])
+  expect(out.lines).toEqual([{ clientSku: '10223805', batchCode: null, receivedQty: 15, damagedQty: null, rejectedQty: null, lineAmount: 0 }])
 })
 
 test('parseGrnXlsx: multi-PO guard — a sheet spanning >1 po_number nulls the PO (routes to review), keeps lines', async () => {
@@ -161,4 +161,13 @@ test('parseGrnCsv: Hyperpure-style headers work; multi-PO nulls the PO for human
 test('parseGrnCsv: an unrecognized sheet (no SKU/qty columns) yields zero lines → review', async () => {
   const out = await parseGrnCsv(csvB64('Foo,Bar\n1,2\n'))
   expect(out.lines).toEqual([])
+})
+
+test('parseGrnXlsx: an Accepted column beats Received, whichever comes first', async () => {
+  for (const headers of [['SKU', 'Received Qty', 'Accepted Qty', 'Rejected Qty'], ['SKU', 'Accepted Qty', 'Received Qty', 'Rejected Qty']]) {
+    const acc = headers.indexOf('Accepted Qty'), rec = headers.indexOf('Received Qty')
+    const row: any[] = ['SKU254028302', null, null, 10]; row[acc] = 190; row[rec] = 200
+    const out = await parseGrnXlsx(await xlsxBase64({ headers, rows: [row] }))
+    expect(out.lines[0]).toMatchObject({ clientSku: 'SKU254028302', receivedQty: 190, rejectedQty: 10 })
+  }
 })

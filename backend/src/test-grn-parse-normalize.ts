@@ -52,3 +52,8 @@ test('normalizeParsedGrn: billing fields per line; header invoice applies to lin
   expect(out.lines[1]).toMatchObject({ invoiceNo: 'MS/2', unitRate: 50, gstRate: 18 })
   expect(out.lines[1].invoiceDate).toBeUndefined()
 })
+
+test('normalizeParsedGrn: a printed 0.00 line total is kept as 0 (a fully rejected line), not dropped as missing', () => {
+  const out = normalizeParsedGrn({ lines: [{ clientSku: 'SKU253723405', receivedQty: 0, rejectedQty: 17, unitRate: 62, lineAmount: '0.00' }] })
+  expect(out.lines[0]).toMatchObject({ receivedQty: 0, rejectedQty: 17, unitRate: 62, lineAmount: 0 })
+})
