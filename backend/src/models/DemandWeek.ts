@@ -23,6 +23,14 @@ const DemandWeekSchema = new mongoose.Schema({
     }, { _id: false }),
     default: undefined,
   },
+  // The same, but what has shipped against the POs due in this window, whenever it left. It can never exceed what was ordered.
+  shippedByDue: {
+    type: new mongoose.Schema({
+      units: Number, kg: Number, unsizedUnits: Number,
+      byChannel: [{ _id: false, key: String, label: String, units: Number, kg: Number }],
+    }, { _id: false }),
+    default: undefined,
+  },
   computedAt: { type: Date, required: true },
 }, { timestamps: true })
 

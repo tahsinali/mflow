@@ -10,16 +10,19 @@ import { usePersisted } from './persist'
 // planner.css), never its rank; Total is ink. The open window is hollow on a dashed segment — it can still grow.
 interface Channel { key: string; label: string; units: number; kg: number }
 interface Totals { units: number; kg: number; unsizedUnits: number; byChannel: Channel[] }
-interface Week extends Totals { start: string; end: string; partial: boolean; shipped: Totals }
+interface Week extends Totals { start: string; end: string; partial: boolean; shipped: Totals; shippedByDue: Totals }
 interface Series { key: string; label: string; color: string; width: number; at: (w: Week) => number }
 
 const SLOTS = 4   // validated categorical slots; more channels fold into "Other"
 
 type Metric = 'units' | 'kg'
 const METRICS: [Metric, string][] = [['units', 'Units'], ['kg', 'Weight']]
+type Basis = 'due' | 'left'
+const BASES: [Basis, string][] = [['due', 'By PO due date'], ['left', 'By day it left']]
 
 export default function DemandTrend({ start }: { start: string }) {
   const [metric, setMetric] = usePersisted<Metric>('trendMetric', 'units')
+  const [basis, setBasis] = usePersisted<Basis>('trendBasis', 'due')
   const [hover, setHover] = useState<number | null>(null)
   const [weeks, setWeeks] = useState<{ start: string; data: Week[] } | null>(null)
   const [err, setErr] = useState(false)
@@ -32,7 +35,7 @@ export default function DemandTrend({ start }: { start: string }) {
   if (err) return <p className="text-xs text-bad">Could not load the 8-week trend.</p>
   // Channels across the 8 weeks, alphabetical: a fixed colour each, whatever the week.
   const labels = new Map<string, string>()
-  for (const w of data ?? []) for (const c of [...(w.byChannel ?? []), ...(w.shipped?.byChannel ?? [])]) labels.set(c.key, c.label)
+  for (const w of data ?? []) for (const c of [...(w.byChannel ?? []), ...(w.shipped?.byChannel ?? []), ...(w.shippedByDue?.byChannel ?? [])]) labels.set(c.key, c.label)
   const keys = [...labels].sort((a, b) => a[1].localeCompare(b[1])).map(([k]) => k)
   const shown = keys.slice(0, keys.length > SLOTS ? SLOTS - 1 : SLOTS), rest = keys.slice(shown.length)
   // The same channels and colours in both charts; `of` picks ordered or dispatched from a week.
@@ -42,7 +45,8 @@ export default function DemandTrend({ start }: { start: string }) {
     ...shown.map((k, i) => ({ key: k, label: labels.get(k)!, color: `var(--series-${i + 1})`, width: 1.25, at: (w: Week) => of(w)?.byChannel?.find(c => c.key === k)?.[metric] ?? 0 })),
     ...(rest.length ? [{ key: 'other', label: 'Other', color: `var(--series-${SLOTS})`, width: 1.25, at: (w: Week) => (of(w)?.byChannel ?? []).filter(c => rest.includes(c.key)).reduce((a, c) => a + c[metric], 0) }] : []),
   ]
-  const ordered = series(w => w), dispatched = series(w => w.shipped)
+  const sentOf = (w: Week) => (basis === 'due' ? w.shippedByDue : w.shipped)
+  const ordered = series(w => w), dispatched = series(sentOf)
   const top = data ? Math.max(...[...ordered, ...dispatched].flatMap(s => data.map(s.at))) : 0
   const fmt = metric === 'units' ? (n: number) => Math.round(n).toLocaleString('en-IN') : (n: number) => `${Math.round(n).toLocaleString('en-IN')} kg`
   const unit = metric === 'units' ? 'units' : 'kg'
@@ -52,7 +56,13 @@ export default function DemandTrend({ start }: { start: string }) {
   }
   return (
     <div className="planner-viz">
-      <div className="mb-2 flex justify-end">
+      <div className="mb-2 flex flex-wrap items-center justify-end gap-3">
+        <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Count Dispatched by">
+          {BASES.map(([k, label]) => (
+            <button key={k} type="button" role="radio" aria-checked={basis === k} onClick={() => setBasis(k)}
+              className={`rounded-full px-3 py-1 text-xs font-bold ${basis === k ? 'bg-accent text-white' : 'bg-surface-alt text-ink-soft hover:text-ink'}`}>{label}</button>
+          ))}
+        </div>
         <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Units or weight">
           {METRICS.map(([k, label]) => (
             <button key={k} type="button" role="radio" aria-checked={metric === k} onClick={() => setMetric(k)}
@@ -64,7 +74,7 @@ export default function DemandTrend({ start }: { start: string }) {
         <Line title="Ordered · last 8 weeks" weeks={data} series={ordered} fmt={fmt} unit={unit} top={top} hover={hover} setHover={setHover}
           basis="By the PO's due date." note={noSize(w => w)} />
         <Line title="Dispatched · last 8 weeks" weeks={data} series={dispatched} fmt={fmt} unit={unit} top={top} hover={hover} setHover={setHover}
-          basis="By the day it left, from challans, so a late shipment counts in a later week." note={noSize(w => w.shipped)} />
+          basis={basis === 'due' ? 'From challans, counted in the week its PO was due, so it never exceeds Ordered. A week can still grow as late shipments go out.' : 'From challans, by the day it left, so a late shipment counts in a later week and a week can exceed Ordered.'} note={noSize(sentOf)} />
       </div>
     </div>
   )
