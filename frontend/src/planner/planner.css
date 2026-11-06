@@ -49,3 +49,20 @@
   :root:not([data-theme='light']) .planner-viz { --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500; }
 }
 :root[data-theme='dark'] .planner-viz { --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500; }
+
+/* Dispatch tab. Sticky cells must be opaque, or rows show through as they scroll under them. */
+.dsp-head { background-color: var(--color-surface-solid); background-image: linear-gradient(rgba(127, 127, 127, 0.12), rgba(127, 127, 127, 0.12)); }
+.dsp-head-today { background-color: var(--color-surface-solid); background-image: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)); }
+.dsp-fam { color: var(--color-ink); }
+.dsp-fam-0 { background-color: #bcd8f3; } .dsp-fam-1 { background-color: #c5e6c0; } .dsp-fam-2 { background-color: #f8d79f; } .dsp-fam-3 { background-color: #f4c0b2; }
+.dsp-fam-4 { background-color: #d8c8f0; } .dsp-fam-5 { background-color: #c9e4dc; } .dsp-fam-6 { background-color: #ece0a8; } .dsp-fam-7 { background-color: #f0c9e0; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .dsp-fam-0 { background-color: #1f3f5f; } :root:not([data-theme='light']) .dsp-fam-1 { background-color: #27492a; }
+  :root:not([data-theme='light']) .dsp-fam-2 { background-color: #54401a; } :root:not([data-theme='light']) .dsp-fam-3 { background-color: #5a2e23; }
+  :root:not([data-theme='light']) .dsp-fam-4 { background-color: #3e2f5c; } :root:not([data-theme='light']) .dsp-fam-5 { background-color: #1f4a42; }
+  :root:not([data-theme='light']) .dsp-fam-6 { background-color: #4a4418; } :root:not([data-theme='light']) .dsp-fam-7 { background-color: #5a2a48; }
+}
+:root[data-theme='dark'] .dsp-fam-0 { background-color: #1f3f5f; } :root[data-theme='dark'] .dsp-fam-1 { background-color: #27492a; }
+:root[data-theme='dark'] .dsp-fam-2 { background-color: #54401a; } :root[data-theme='dark'] .dsp-fam-3 { background-color: #5a2e23; }
+:root[data-theme='dark'] .dsp-fam-4 { background-color: #3e2f5c; } :root[data-theme='dark'] .dsp-fam-5 { background-color: #1f4a42; }
+:root[data-theme='dark'] .dsp-fam-6 { background-color: #4a4418; } :root[data-theme='dark'] .dsp-fam-7 { background-color: #5a2a48; }

@@ -1,0 +1,71 @@
+import { expect, test } from 'vitest'
+import { dispatchRow, nextSort, type DispatchOrder, type DispatchOrderRow } from './dispatchView'
+import type { PlannerRow } from './types'
+
+const dates = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-10']
+const today = '2026-11-06'
+const order = (target: string, ordered: number, shipped = 0, extra: Partial<DispatchOrder> = {}): DispatchOrder => ({
+  key: `${target}-${ordered}`, soCode: 'S', poNumbers: ['PO1'], target, channelKey: 'F', channel: 'FirstClub', brand: 'FirstClub', ordered, shipped, closed: false, expired: false, ...extra,
+})
+const orderRow = (orders: DispatchOrder[]): DispatchOrderRow => ({ ourSku: 'A', label: 'A', packSizeGrams: 500, inCatalog: true, orders })
+const row = (cells: { date: string; plannedUnits: number; doneUnits?: number | null; shipped?: boolean }[]) => ({
+  ourSku: 'A', displayName: 'A', packSizeGrams: 500, familyId: null, inCatalog: true,
+  steps: [{ step: 'dispatch', cells: cells.map(c => ({ assignees: [], doneUnits: null, ...c })) }],
+}) as unknown as PlannerRow
+
+test('nothing planned: still to plan and still to deliver both equal the order', () => {
+  const r = dispatchRow(row([]), orderRow([order('2026-11-09', 300)]), dates, today)
+  expect([r.ordered, r.planned, r.shipped, r.stillToPlan, r.stillToDeliver]).toEqual([300, 0, 0, 300, 300])
+  expect([r.plan, r.ship, r.missed]).toEqual(['none', 'noship', false])
+  expect(r.days[5].dues[0].short).toBe(300)
+})
+
+test('an order split over two days is fully planned', () => {
+  const r = dispatchRow(row([{ date: '2026-11-07', plannedUnits: 120 }, { date: '2026-11-09', plannedUnits: 180 }]), orderRow([order('2026-11-09', 300)]), dates, today)
+  expect([r.planned, r.stillToPlan, r.plan]).toEqual([300, 0, 'full'])
+  expect(r.days[5].dues[0].short).toBe(0)
+})
+
+test('planned after the due date is still short on the date, even though the total covers it', () => {
+  const r = dispatchRow(row([{ date: '2026-11-10', plannedUnits: 300 }]), orderRow([order('2026-11-09', 300)]), dates, today)
+  expect(r.stillToPlan).toBe(300)
+  expect(r.plan).toBe('part')
+  expect(r.days[5].dues[0].short).toBe(300)
+})
+
+test('a past short shipment comes back as still to plan and shows as missed', () => {
+  const r = dispatchRow(row([{ date: '2026-11-05', plannedUnits: 400, doneUnits: 380, shipped: true }]), orderRow([order('2026-11-05', 400, 380)]), dates, today)
+  expect([r.shipped, r.stillToPlan, r.stillToDeliver, r.ship, r.missed]).toEqual([380, 20, 20, 'partship', true])
+  expect(r.days[1].dues[0].short).toBe(20)
+  expect(r.days[1].locked).toBe(true)
+  expect(r.days[2].locked).toBe(false)
+})
+
+test("today's plan only covers what has not already left today", () => {
+  const r = dispatchRow(row([{ date: today, plannedUnits: 100, doneUnits: 60, shipped: true }]), orderRow([order(today, 100, 60)]), dates, today)
+  expect([r.stillToPlan, r.stillToDeliver, r.plan]).toEqual([0, 40, 'full'])
+})
+
+test('a closed or expired PO needs no more plan but still counts as ordered', () => {
+  const r = dispatchRow(row([]), orderRow([order('2026-11-09', 300, 100, { closed: true }), order('2026-11-10', 50, 0, { expired: true })]), dates, today)
+  expect([r.ordered, r.stillToPlan, r.stillToDeliver, r.plan]).toEqual([350, 0, 0, 'full'])
+})
+
+test('all shipped', () => {
+  const r = dispatchRow(row([{ date: '2026-11-05', plannedUnits: 100, doneUnits: 100, shipped: true }]), orderRow([order('2026-11-10', 100, 100)]), dates, today)
+  expect([r.ship, r.stillToDeliver, r.stillToPlan, r.missed]).toEqual(['allship', 0, 0, false])
+})
+
+test('a planned dispatch with no order still shows, with nothing owed', () => {
+  const r = dispatchRow(row([{ date: '2026-11-09', plannedUnits: 40 }]), undefined, dates, today)
+  expect([r.ordered, r.planned, r.stillToPlan]).toEqual([0, 40, 0])
+})
+
+test('the three-click sort', () => {
+  const a = nextSort(null, 'ordered')
+  expect(a).toEqual({ key: 'ordered', dir: 'desc' })
+  const b = nextSort(a, 'ordered')
+  expect(b).toEqual({ key: 'ordered', dir: 'asc' })
+  expect(nextSort(b, 'ordered')).toBe(null)
+  expect(nextSort(b, 'shipped')).toEqual({ key: 'shipped', dir: 'desc' })
+})

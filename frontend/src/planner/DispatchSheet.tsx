@@ -1,0 +1,424 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { apiGet } from '../api/client'
+import { fmtDay, fmtDayMonth } from './dates'
+import { clientCode } from './PlanGrid'
+import { usePersisted } from './persist'
+import { sumOf, sumTyping } from './sum'
+import { btn, field, withPack } from './ui'
+import { dispatchRows, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
+import type { PlannerResponse } from './types'
+
+// Dispatch (Tahsin 2026-11-06): one row per product, one number per day, and everything about what is planned and what
+// has gone in one view. Shipped comes from challans, so past days are locked. Filters use the list taken when clicked,
+// so a row never vanishes or jumps while someone types in it.
+const num = (n: number) => n.toLocaleString('en-IN')
+const COLUMNS: [SortKey, string][] = [['ordered', 'Ordered'], ['planned', 'Planned'], ['shipped', 'Shipped'], ['stillToPlan', 'Still to plan'], ['stillToDeliver', 'Still to deliver']]
+const SORT_HELP = 'Click: biggest first. Again: smallest first. Again: back to normal.'
+
+const moveTo = (sku: string, dayIndex: number, dr: number, dc: number, rows: string[]) => {
+  let r = rows.indexOf(sku) + dr, c = dayIndex + dc
+  while (r >= 0 && r < rows.length && c >= 0 && c <= 6) {
+    const el = document.getElementById(`dsp-${rows[r]}-${c}`) as HTMLInputElement | null
+    if (el && !el.disabled) { el.focus(); return }
+    r += dr; c += dc
+  }
+}
+
+type Pop = { order: DueOrder; product: string; x: number; y: number }
+
+function DayCell({ row, day, index, today, rowsRef, dimmed, onSave, onTag, onTagLeave }: {
+  row: DispatchRow; day: DispatchDay; index: number; today: string; rowsRef: { current: string[] }; dimmed: (o: DispatchOrder) => boolean
+  onSave: (sku: string, date: string, units: number) => void
+  onTag: (o: DueOrder, product: string, el: HTMLElement) => void; onTagLeave: () => void
+}) {
+  const value = day.planned ? String(day.planned) : ''
+  const [text, setText] = useState(value)
+  const focused = useRef(false)
+  useEffect(() => { if (!focused.current) setText(value) }, [value])
+  const commit = () => {
+    const n = text.trim() === '' ? 0 : sumOf(text)
+    if (n == null || n < 0) { setText(value); return }
+    const units = Math.round(n)
+    setText(units ? String(units) : '')
+    if (units !== day.planned) onSave(row.ourSku, day.date, units)
+  }
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    const m = ({ ArrowDown: [1, 0], Enter: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] } as Record<string, [number, number]>)[e.key]
+    if (e.key === 'Escape') { setText(value); e.currentTarget.blur(); return }
+    if (m) { e.preventDefault(); e.currentTarget.blur(); moveTo(row.ourSku, index, m[0], m[1], rowsRef.current) }
+  }
+  const locked = day.locked || !row.canPlan
+  const shipped = day.shipped
+  const underPast = day.locked && day.planned > (shipped ?? 0)
+  const tone = shipped != null && shipped >= day.planned && day.planned > 0 ? 'text-good-ink' : underPast ? 'text-warn' : 'text-ink-soft'
+  return (
+    <td className={`border-b border-r border-line-soft px-1 py-0.5 align-middle ${day.date === today ? 'bg-accent-soft/40' : ''}`}>
+      <div className="flex min-h-7 flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
+        {day.dues.map(o => (
+          <button key={o.key} type="button" onMouseEnter={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)} onFocus={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)}
+            onClick={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)} onMouseLeave={onTagLeave} onBlur={onTagLeave}
+            className={`mr-auto rounded px-1 font-mono text-[10px] font-bold leading-4 ${dimmed(o) ? 'bg-surface-alt text-ink-soft' : o.short > 0 ? 'bg-bad text-white' : 'bg-accent-soft text-accent-ink'}`}>
+            {clientCode(o.channel)} {num(o.ordered)}
+          </button>
+        ))}
+        <span className="flex items-center font-mono text-[13px] tabular-nums">
+          {(shipped != null || underPast) && <span className={`font-bold ${tone}`}>{shipped != null ? num(shipped) : '–'}/</span>}
+          <input id={`dsp-${row.ourSku}-${index}`} inputMode="numeric" disabled={locked} value={locked ? (day.planned ? num(day.planned) : '') : text}
+            aria-label={`${withPack(row.name, row.packSizeGrams)}, ${fmtDayMonth(day.date)}, packs to dispatch`}
+            title={locked ? (day.locked ? 'A past day: what shipped comes from challans' : 'This product has no SKU mapping yet') : 'Type packs. = takes the balance. 24+24= adds up.'}
+            style={{ width: `${Math.max((locked ? (day.planned ? num(day.planned) : '') : text).length, 3) + 1.5}ch` }}
+            className="rounded border-0 bg-transparent px-0.5 py-0.5 text-right font-mono text-[13px] font-semibold text-ink outline-none focus:ring-2 focus:ring-accent disabled:cursor-not-allowed disabled:font-normal disabled:text-ink-soft"
+            onFocus={e => { focused.current = true; e.target.select() }}
+            onChange={e => {
+              const raw = e.target.value
+              // A bare "=" takes the balance on top of what the cell holds.
+              if (raw.trim() === '=') { setText(String(day.planned + row.stillToPlan)); return }
+              setText(sumTyping(raw))
+            }}
+            onBlur={() => { focused.current = false; commit() }}
+            onKeyDown={onKey} />
+        </span>
+      </div>
+    </td>
+  )
+}
+
+function Menu({ label, active, wide, children }: { label: string; active: boolean; wide?: boolean; children: (close: () => void) => React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', out); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', out); document.removeEventListener('keydown', esc) }
+  }, [open])
+  return (
+    <div ref={box} className="relative">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className={`${field} !py-1.5 font-bold ${active ? '!border-accent text-accent-ink' : ''}`}>{label} ▾</button>
+      {open && <div className={`absolute left-0 z-40 mt-1 max-h-80 overflow-y-auto rounded-xl border border-line bg-surface-solid text-xs shadow-xl ${wide ? 'w-80' : 'w-56'}`}>{children(() => setOpen(false))}</div>}
+    </div>
+  )
+}
+const rowBtn = 'block w-full border-b border-line-soft px-3 py-2 text-left hover:bg-surface-alt'
+const groupHead = 'border-b border-line-soft bg-surface-alt px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-soft'
+
+export default function DispatchSheet({ data, onSave, windowControls }: {
+  data: PlannerResponse; windowControls: React.ReactNode
+  onSave: (sku: string, date: string, units: number) => void
+}) {
+  const [orders, setOrders] = useState<{ start: string; rows: DispatchOrderRow[] } | null>(null)
+  const [loadErr, setLoadErr] = useState(false)
+  useEffect(() => {
+    let live = true
+    setLoadErr(false)
+    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${data.start}`).then(r => { if (live) setOrders({ start: data.start, rows: r }) }, () => { if (live) setLoadErr(true) })
+    return () => { live = false }
+  }, [data.start])
+
+  const [channels, setChannels] = usePersisted<string[]>('dsp-channels', [])
+  const [status, setStatus] = useState<{ key: string; ids: string[] } | null>(null)
+  const [dayFilter, setDayFilter] = useState<{ date: string; ids: string[] } | null>(null)
+  const [product, setProduct] = usePersisted('dsp-product', '')
+  const [poTicks, setPoTicks] = useState<string[]>([])
+  const [poQuery, setPoQuery] = useState('')
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir; order: string[] } | null>(null)
+  const [closed, setClosed] = usePersisted<string[]>('dsp-closed', [])
+  const [pop, setPop] = useState<Pop | null>(null)
+  const [copied, setCopied] = useState(false)
+  const popTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const rows = useMemo(() => (orders?.start === data.start ? dispatchRows(data, orders.rows) : []), [data, orders])
+  const allOrders = useMemo(() => rows.flatMap(r => r.orders.map(o => ({ ...o, sku: r.ourSku }))), [rows])
+  const channelList = useMemo(() => {
+    const m = new Map<string, { key: string; label: string; pos: Set<string>; skus: Set<string> }>()
+    for (const o of allOrders) {
+      const c = m.get(o.channelKey) ?? { key: o.channelKey, label: o.channel, pos: new Set(), skus: new Set() }
+      o.poNumbers.forEach(p => c.pos.add(p)); c.skus.add(o.sku); m.set(o.channelKey, c)
+    }
+    return [...m.values()].sort((a, b) => a.label.localeCompare(b.label))
+  }, [allOrders])
+  const poList = useMemo(() => {
+    const m = new Map<string, { po: string; date: string; channel: string; channelKey: string }>()
+    for (const o of allOrders) for (const po of o.poNumbers) m.set(`${po}|${o.target}`, { po, date: o.target, channel: o.channel, channelKey: o.channelKey })
+    return [...m.values()].sort((a, b) => a.date.localeCompare(b.date) || a.po.localeCompare(b.po))
+  }, [allOrders])
+
+  const tokens = product.toLowerCase().split(/\s+/).filter(Boolean)
+  const hasChannel = channels.length > 0
+  const passes = (r: DispatchRow) =>
+    tokens.every(t => withPack(r.name, r.packSizeGrams).toLowerCase().includes(t)) &&
+    (!hasChannel || r.orders.some(o => channels.includes(o.channelKey))) &&
+    (!poTicks.length || r.orders.some(o => o.poNumbers.some(p => poTicks.includes(p)))) &&
+    (!status || status.ids.includes(r.ourSku)) &&
+    (!dayFilter || dayFilter.ids.includes(r.ourSku))
+  const visible = rows.filter(passes)
+  const filtered = hasChannel || !!poTicks.length || !!status || !!dayFilter || !!tokens.length
+  const tagDim = (o: DispatchOrder) => (hasChannel && !channels.includes(o.channelKey)) || (!!poTicks.length && !o.poNumbers.some(p => poTicks.includes(p)))
+
+  const famName = new Map(data.families.map(f => [f.id, f.name]))
+  const famIndex = new Map(data.families.map((f, i) => [f.id, i]))
+  const byId = new Map(rows.map(r => [r.ourSku, r]))
+  const sections: { id: string; name: string; colour: number; rows: DispatchRow[] }[] = sort
+    ? [{ id: '_sorted', name: `All products, ${sort.dir === 'desc' ? 'biggest' : 'smallest'} ${COLUMNS.find(c => c[0] === sort.key)![1]} first`, colour: -1,
+        rows: sort.order.map(s => byId.get(s)).filter((r): r is DispatchRow => !!r && passes(r)) }]
+    : [...data.families.map(f => f.id), null].map(id => ({
+        id: id ?? '_none', name: id ? famName.get(id) ?? '' : 'No family', colour: id ? (famIndex.get(id) ?? 0) % 8 : -1,
+        rows: visible.filter(r => r.familyId === id),
+      })).filter(s => s.rows.length)
+  const rowsRef = useRef<string[]>([])
+  rowsRef.current = sections.flatMap(s => (closed.includes(s.id) ? [] : s.rows.map(r => r.ourSku)))
+
+  const clickSort = (key: SortKey) => {
+    const n = nextSort(sort && { key: sort.key, dir: sort.dir }, key)
+    if (!n) { setSort(null); return }
+    const sign = n.dir === 'desc' ? -1 : 1
+    setSort({ ...n, order: [...rows].sort((a, b) => sign * (a[key] - b[key])).map(r => r.ourSku) })
+  }
+  const pickStatus = (key: string | null, close: () => void) => {
+    const item = key ? statusItem(key) : null
+    setStatus(item ? { key: item.key, ids: rows.filter(item.hit).map(r => r.ourSku) } : null)
+    close()
+  }
+  const pickDay = (date: string | null, close: () => void) => {
+    setDayFilter(date ? { date, ids: rows.filter(r => r.days.find(d => d.date === date)?.planned).map(r => r.ourSku) } : null)
+    close()
+  }
+  const clearAll = () => { setChannels([]); setStatus(null); setDayFilter(null); setProduct(''); setPoTicks([]); setPoQuery('') }
+
+  const showPop = (order: DueOrder, productName: string, el: HTMLElement) => {
+    clearTimeout(popTimer.current)
+    const r = el.getBoundingClientRect()
+    setCopied(false)
+    setPop({ order, product: productName, x: Math.min(r.left, window.innerWidth - 300), y: r.bottom + 3 })
+  }
+  const hidePop = () => { clearTimeout(popTimer.current); popTimer.current = setTimeout(() => setPop(null), 250) }
+  const copyPos = async () => {
+    if (!pop) return
+    try { await navigator.clipboard.writeText(pop.order.poNumbers.join('\n')); setCopied(true) } catch { /* the numbers can still be selected by hand */ }
+  }
+  // A scroll would leave the pop-up behind its tag.
+  useEffect(() => { const off = () => setPop(null); window.addEventListener('scroll', off, true); return () => window.removeEventListener('scroll', off, true) }, [])
+
+  const totalToPlan = rows.reduce((a, r) => a + r.stillToPlan, 0)
+  const totalToDeliver = rows.reduce((a, r) => a + r.stillToDeliver, 0)
+  const notStarted = rows.filter(r => r.plan === 'none').length
+  const statusName = status ? statusItem(status.key)!.label : null
+  const allClosed = sections.length > 0 && sections.every(s => closed.includes(s.id))
+  const shownPos = poList.filter(p => (!hasChannel || channels.includes(p.channelKey)) && (!poQuery || p.po.toLowerCase().includes(poQuery.toLowerCase()) || p.channel.toLowerCase().includes(poQuery.toLowerCase())))
+  const poDates = [...new Set(shownPos.map(p => p.date))]
+  const productNames = [...new Set(rows.map(r => withPack(r.name, r.packSizeGrams)))]
+  const productHits = productNames.filter(n => tokens.every(t => n.toLowerCase().includes(t)))
+  const [productOpen, setProductOpen] = useState(false)
+
+  if (loadErr) return <p className="text-sm text-bad">Could not load this week's orders.</p>
+  if (!orders || orders.start !== data.start) return <p className="text-sm text-ink-faint">Loading orders…</p>
+
+  return (
+    <section className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2 print:hidden">
+        <Menu label={hasChannel ? `Channel: ${channelList.filter(c => channels.includes(c.key)).map(c => c.label).join(', ')}` : 'Channel'} active={hasChannel}>
+          {() => (<>
+            {channelList.map(c => (
+              <label key={c.key} className="flex cursor-pointer items-start gap-2 border-b border-line-soft px-3 py-2 hover:bg-surface-alt">
+                <input type="checkbox" className="mt-0.5" checked={channels.includes(c.key)} onChange={e => setChannels(e.target.checked ? [...channels, c.key] : channels.filter(k => k !== c.key))} />
+                <span><b>{c.label}</b><span className="block text-[11px] text-ink-soft">{c.pos.size} PO{c.pos.size === 1 ? '' : 's'} · {c.skus.size} product{c.skus.size === 1 ? '' : 's'}</span></span>
+              </label>
+            ))}
+            {!channelList.length && <p className="px-3 py-2 text-ink-soft">No orders in these days.</p>}
+          </>)}
+        </Menu>
+        <Menu label={statusName ? `Status: ${statusName}` : 'Status'} active={!!status}>
+          {close => (<>
+            <button type="button" className={`${rowBtn} font-bold`} onClick={() => pickStatus(null, close)}>{!status ? '✓ ' : ''}All products <span className="block text-[11px] font-normal text-ink-soft">{rows.length} products</span></button>
+            {STATUS_OPTIONS.map(g => (
+              <div key={g.group}>
+                <div className={groupHead}>{g.group}</div>
+                {g.items.map(i => (
+                  <button key={i.key} type="button" className={`${rowBtn} font-bold`} onClick={() => pickStatus(i.key, close)}>
+                    {status?.key === i.key ? '✓ ' : ''}{i.label}<span className="block text-[11px] font-normal text-ink-soft">{rows.filter(i.hit).length} products</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </>)}
+        </Menu>
+        <div className="relative">
+          <input type="search" className={`${field} !py-1.5 w-52`} placeholder="Product: all" aria-label="Filter by product" value={product}
+            onChange={e => { setProduct(e.target.value); setProductOpen(true) }} onFocus={() => setProductOpen(true)} onBlur={() => setTimeout(() => setProductOpen(false), 120)} />
+          {productOpen && productHits.length > 0 && (
+            <div className="absolute left-0 z-40 mt-1 max-h-72 w-72 overflow-y-auto rounded-xl border border-line bg-surface-solid text-xs shadow-xl">
+              {productHits.map(n => <button key={n} type="button" className={`${rowBtn} font-bold`} onMouseDown={e => { e.preventDefault(); setProduct(n); setProductOpen(false) }}>{n}</button>)}
+            </div>
+          )}
+        </div>
+        <Menu label={poTicks.length ? `PO: ${poTicks.length === 1 ? poTicks[0] : `${poTicks.length} ticked`}` : 'PO'} active={!!poTicks.length} wide>
+          {() => (<>
+            <div className="sticky top-0 border-b border-line bg-surface-solid p-2">
+              <input type="search" className={`${field} w-full`} placeholder="Search PO number or client" aria-label="Search POs" value={poQuery} onChange={e => setPoQuery(e.target.value)} />
+            </div>
+            {poDates.map(d => {
+              const here = poList.filter(p => p.date === d)
+              const ticked = here.filter(p => poTicks.includes(p.po)).length
+              return (
+                <div key={d}>
+                  <label className={`${groupHead} flex cursor-pointer items-center gap-2 !text-[11px] !normal-case !tracking-normal`}>
+                    <input type="checkbox" checked={ticked === here.length} onChange={() => {
+                      const pos = here.map(p => p.po)
+                      setPoTicks(ticked === here.length ? poTicks.filter(p => !pos.includes(p)) : [...new Set([...poTicks, ...pos])])
+                    }} />
+                    {fmtDayMonth(d)}{d === data.today ? ' · today' : ''} ({here.length}){ticked && ticked < here.length ? ` · ${ticked} ticked` : ''}
+                  </label>
+                  {shownPos.filter(p => p.date === d).map(p => (
+                    <label key={p.po} className="flex cursor-pointer items-start gap-2 border-b border-line-soft py-1.5 pl-6 pr-3 hover:bg-surface-alt">
+                      <input type="checkbox" className="mt-0.5" checked={poTicks.includes(p.po)} onChange={e => setPoTicks(e.target.checked ? [...poTicks, p.po] : poTicks.filter(x => x !== p.po))} />
+                      <span><b className="font-mono">{p.po}</b><span className="block text-[11px] text-ink-soft">{p.channel}</span></span>
+                    </label>
+                  ))}
+                </div>
+              )
+            })}
+            {!poDates.length && <p className="px-3 py-2 text-ink-soft">No POs match.</p>}
+          </>)}
+        </Menu>
+        <Menu label={dayFilter ? `Dispatching on: ${fmtDayMonth(dayFilter.date)}` : 'Dispatching on'} active={!!dayFilter}>
+          {close => (<>
+            <button type="button" className={`${rowBtn} font-bold`} onClick={() => pickDay(null, close)}>{!dayFilter ? '✓ ' : ''}All days</button>
+            {data.dates.map(d => (
+              <button key={d} type="button" className={`${rowBtn} font-bold`} onClick={() => pickDay(d, close)}>
+                {dayFilter?.date === d ? '✓ ' : ''}{fmtDayMonth(d)}{d === data.today ? ' · today' : ''}
+                <span className="block text-[11px] font-normal text-ink-soft">{rows.filter(r => r.days.find(x => x.date === d)?.planned).length} products</span>
+              </button>
+            ))}
+          </>)}
+        </Menu>
+        <button type="button" className={btn} onClick={() => setClosed(allClosed ? [] : sections.map(s => s.id))}>{allClosed ? 'Expand all' : 'Collapse all'}</button>
+        <span className="ml-auto flex flex-wrap items-center gap-2">{windowControls}</span>
+      </div>
+
+      <p className="text-xs font-bold text-ink-soft">
+        {notStarted ? `${notStarted} product${notStarted === 1 ? '' : 's'} not started · ` : ''}
+        {totalToPlan ? `${num(totalToPlan)} packs still to plan` : 'Everything is planned'} · {totalToDeliver ? `${num(totalToDeliver)} still to deliver` : 'everything shipped'}
+      </p>
+
+      {filtered && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <b>Showing {visible.length} of {rows.length} products</b>
+          {[
+            statusName && { label: statusName, off: () => setStatus(null) },
+            tokens.length > 0 && { label: `Product: ${product}`, off: () => setProduct('') },
+            hasChannel && { label: `Channel: ${channelList.filter(c => channels.includes(c.key)).map(c => c.label).join(', ')}`, off: () => setChannels([]) },
+            poTicks.length > 0 && { label: poTicks.length === 1 ? `PO: ${poTicks[0]}` : `PO: ${poTicks.length} ticked`, off: () => setPoTicks([]) },
+            dayFilter && { label: `Dispatching on: ${fmtDayMonth(dayFilter.date)}`, off: () => setDayFilter(null) },
+          ].filter((x): x is { label: string; off: () => void } => !!x).map(f => (
+            <button key={f.label} type="button" aria-label={`Remove filter ${f.label}`} onClick={f.off} className="rounded-md border border-accent bg-accent-soft px-2 py-1 font-bold text-accent-ink">{f.label} ×</button>
+          ))}
+          <button type="button" className={btn} onClick={clearAll}>Clear all</button>
+          {(hasChannel || poTicks.length > 0) && <span className="basis-full text-[11px] text-ink-soft">Columns are for the whole product, because plans are per product. Tags show the chosen orders; other orders are grey.</span>}
+        </div>
+      )}
+
+      <div className="max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid">
+        <table className="w-full min-w-[1180px] border-separate border-spacing-0 text-[13px] tabular-nums">
+          <thead>
+            <tr className="text-[11px] font-bold text-ink-soft">
+              <th scope="col" className="sticky left-0 top-0 z-30 border-b border-r border-line dsp-head px-3 py-2 text-left">Product</th>
+              {COLUMNS.map(([k, label]) => (
+                <th key={k} scope="col" aria-sort={sort?.key === k ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none'} className="sticky top-0 z-20 w-[68px] border-b border-r border-line dsp-head px-2 py-2 text-right">
+                  <button type="button" title={SORT_HELP} className="font-bold hover:underline" onClick={() => clickSort(k)}>{label}{sort?.key === k ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : ''}</button>
+                </th>
+              ))}
+              {data.dates.map(d => {
+                const due = allOrders.filter(o => o.target === d).reduce((a, o) => a + o.ordered, 0)
+                return (
+                  <th key={d} scope="col" className={`sticky top-0 z-20 min-w-[116px] border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>
+                    {fmtDay(d)}{d === data.today ? ' · today' : ''}
+                    <span className="block text-[10px] font-semibold">{due ? `${num(due)} due` : 'nothing due'}</span>
+                  </th>
+                )
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {sections.map(s => {
+              const isClosed = closed.includes(s.id)
+              const sum = (f: (r: DispatchRow) => number) => num(s.rows.reduce((a, r) => a + f(r), 0))
+              const toneClass = s.colour >= 0 ? `dsp-fam dsp-fam-${s.colour}` : 'dsp-head'
+              return (
+                <FamilyRows key={s.id} toneClass={toneClass} name={s.name} isClosed={isClosed} sum={sum} dates={data.dates} rows={s.rows}
+                  onToggle={() => setClosed(isClosed ? closed.filter(x => x !== s.id) : [...closed, s.id])}>
+                  {!isClosed && s.rows.map(r => (
+                    <tr key={r.ourSku}>
+                      <th scope="row" className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left font-semibold">
+                        <span className="block max-w-[300px] truncate" title={r.canPlan ? withPack(r.name, r.packSizeGrams) : `${r.name}: no SKU mapping yet, so it can't be planned`}>{withPack(r.name, r.packSizeGrams)}</span>
+                      </th>
+                      <td className="border-b border-r border-line-soft px-2 text-right">{num(r.ordered)}</td>
+                      <td className="border-b border-r border-line-soft px-2 text-right">{num(r.planned)}</td>
+                      <td className="border-b border-r border-line-soft px-2 text-right">{r.ordered > 0 && r.ship === 'allship' ? <span className="text-ink-faint">✓</span> : num(r.shipped)}</td>
+                      <td className="border-b border-r border-line-soft px-2 text-right">
+                        {r.plan === 'none' ? <span className="whitespace-nowrap font-bold text-bad">None yet</span> : r.stillToPlan ? <b className="text-warn">{num(r.stillToPlan)}</b> : <span className="text-ink-faint">✓</span>}
+                      </td>
+                      <td className="border-b border-r border-line-soft px-2 text-right">{r.stillToDeliver ? <b className="text-warn">{num(r.stillToDeliver)}</b> : <span className="text-ink-faint">✓</span>}</td>
+                      {r.days.map((d, i) => (
+                        <DayCell key={d.date} row={r} day={d} index={i} today={data.today} rowsRef={rowsRef} dimmed={tagDim} onSave={onSave} onTag={showPop} onTagLeave={hidePop} />
+                      ))}
+                    </tr>
+                  ))}
+                </FamilyRows>
+              )
+            })}
+            {!sections.length && <tr><td colSpan={13} className="px-3 py-6 text-center text-ink-soft">{rows.length ? 'No products match these filters.' : 'No orders or planned dispatches in these days.'}</td></tr>}
+          </tbody>
+          {!filtered && rows.length > 0 && (
+            <tfoot>
+              <tr className="font-bold">
+                <th scope="row" className="sticky bottom-0 left-0 z-20 border-r border-t border-line dsp-head px-3 py-1.5 text-left text-xs">Dispatch shipped / planned</th>
+                {([['ordered'], ['planned'], ['shipped'], ['stillToPlan'], ['stillToDeliver']] as [SortKey][]).map(([k]) => (
+                  <td key={k} className="sticky bottom-0 z-10 border-r border-t border-line dsp-head px-2 text-right">{num(rows.reduce((a, r) => a + r[k], 0))}</td>
+                ))}
+                {data.dates.map((d, i) => {
+                  const plan = rows.reduce((a, r) => a + r.days[i].planned, 0), went = rows.reduce((a, r) => a + (r.days[i].shipped ?? 0), 0)
+                  return <td key={d} className="sticky bottom-0 z-10 border-r border-t border-line dsp-head px-2 text-right">{d <= data.today && (plan || went) ? `${num(went)} / ${num(plan)}` : plan ? num(plan) : ''}</td>
+                })}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+      <p className="text-[11px] text-ink-soft print:hidden">Type packs on today or later; = takes the balance. Cells show shipped/planned; shipped comes from challans, and past days are locked. A tag is an order due that day: red means it isn't covered by then. Hover a tag for its PO numbers.</p>
+
+      {pop && (
+        <div role="tooltip" onMouseEnter={() => clearTimeout(popTimer.current)} onMouseLeave={hidePop}
+          className="fixed z-50 w-72 select-text rounded-xl border border-line bg-surface-solid p-3 text-xs shadow-xl" style={{ left: Math.max(8, pop.x), top: pop.y }}>
+          <b className="block text-sm">{pop.order.channel}</b>
+          <span className="block text-ink-soft">{pop.product} · due {fmtDayMonth(pop.order.target)}</span>
+          <span className="mt-1 block">{num(pop.order.ordered)} ordered · {num(pop.order.shipped)} shipped</span>
+          <span className="mt-1.5 block font-mono font-bold">{pop.order.poNumbers.map(p => <span key={p} className="block">{p}</span>)}</span>
+          {pop.order.short > 0 && <span className="mt-1 block font-bold text-bad">Short by {num(pop.order.short)}</span>}
+          <button type="button" className={`${btn} mt-2`} onClick={() => void copyPos()}>{copied ? 'Copied' : pop.order.poNumbers.length > 1 ? 'Copy PO numbers' : 'Copy PO number'}</button>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function FamilyRows({ toneClass, name, isClosed, sum, dates, rows, onToggle, children }: {
+  toneClass: string; name: string; isClosed: boolean; sum: (f: (r: DispatchRow) => number) => string; dates: string[]; rows: DispatchRow[]; onToggle: () => void; children: React.ReactNode
+}) {
+  return (
+    <>
+      <tr className={`font-bold ${toneClass}`}>
+        <th scope="rowgroup" className={`sticky left-0 z-10 border-b border-r border-line px-2 py-1 text-left ${toneClass}`}>
+          <button type="button" className="inline-flex items-center gap-1.5 font-bold" aria-expanded={!isClosed} onClick={onToggle}><span aria-hidden className="w-4 text-sm">{isClosed ? '▸' : '▾'}</span>{name}</button>
+        </th>
+        <td className="border-b border-r border-line px-2 text-right">{sum(r => r.ordered)}</td>
+        <td className="border-b border-r border-line px-2 text-right">{sum(r => r.planned)}</td>
+        <td className="border-b border-r border-line px-2 text-right">{sum(r => r.shipped)}</td>
+        <td className="border-b border-r border-line px-2 text-right">{sum(r => r.stillToPlan)}</td>
+        <td className="border-b border-r border-line px-2 text-right">{sum(r => r.stillToDeliver)}</td>
+        {dates.map((d, i) => <td key={d} className="border-b border-r border-line px-2 text-right">{(t => (t ? num(t) : ''))(rows.reduce((a, r) => a + r.days[i].planned, 0))}</td>)}
+      </tr>
+      {children}
+    </>
+  )
+}

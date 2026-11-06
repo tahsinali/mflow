@@ -9,6 +9,7 @@ import { parsePatch, applyPatches, moveCell, MAX_BATCH, type PatchError, type Mo
 import { runFill } from '../services/plannerFill'
 import { planWeek } from '../services/plannerLikeLastWeek'
 import { demandTrend } from '../services/plannerDemandTrend'
+import { dispatchOrders } from '../services/plannerDispatch'
 import { buildProgress } from '../services/plannerProgress'
 import PlanTask from '../models/PlanTask'
 import PlannerFamily from '../models/PlannerFamily'
@@ -260,6 +261,15 @@ router.post('/families/:id/material', requireAuth, async (req, res) => {
     const t = await PlanTask.create({ ...key, date: today, task: label, assignees: buyer ? [buyer] : [], hours: 0.5, neededBy, source: 'auto', updatedBy: res.locals.uid })
     res.json({ ok: true, task: taskDto(t) })
   } catch (err) { console.error('[planner] material box failed', err); res.status(500).json({ error: 'planner_task_failed' }) }
+})
+
+// Every order due in a window, shipped or not: the Dispatch tab's Ordered and Shipped.
+router.get('/dispatch-orders', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const start = req.query.start
+  if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
+  try { res.json(await dispatchOrders(res.locals.orgId, start)) }
+  catch (err) { console.error('[planner] dispatch orders failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 
 // Progress: packed vs planned and dispatched over [from, to] (default yesterday), and open orders on track.
