@@ -5,7 +5,7 @@ import { clientCode } from './PlanGrid'
 import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, field, withPack } from './ui'
-import { dispatchRows, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
+import { dispatchRows, dispatchSummary, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
 import type { PlannerResponse } from './types'
 
 // Dispatch (Tahsin 2026-11-06): one row per product, one number per day, and everything about what is planned and what
@@ -156,6 +156,9 @@ export default function DispatchSheet({ data, onSave, windowControls }: {
   const visible = rows.filter(passes)
   const filtered = hasChannel || !!poTicks.length || !!status || !!dayFilter || !!tokens.length
   const tagDim = (o: DispatchOrder) => (hasChannel && !channels.includes(o.channelKey)) || (!!poTicks.length && !o.poNumbers.some(p => poTicks.includes(p)))
+
+  const orderScoped = hasChannel || poTicks.length > 0
+  const summary = dispatchSummary(visible, o => !tagDim(o), orderScoped)
 
   const famName = new Map(data.families.map(f => [f.id, f.name]))
   const famIndex = new Map(data.families.map((f, i) => [f.id, i]))
@@ -371,16 +374,18 @@ export default function DispatchSheet({ data, onSave, windowControls }: {
             })}
             {!sections.length && <tr><td colSpan={13} className="px-3 py-6 text-center text-ink-soft">{rows.length ? 'No products match these filters.' : 'No orders or planned dispatches in these days.'}</td></tr>}
           </tbody>
-          {!filtered && rows.length > 0 && (
+          {visible.length > 0 && (
             <tfoot>
               <tr className="font-bold">
-                <th scope="row" className="sticky bottom-0 left-0 z-20 border-r border-t border-line dsp-head px-3 py-1.5 text-left text-xs">Dispatch shipped / planned</th>
-                {([['ordered'], ['planned'], ['shipped'], ['stillToPlan'], ['stillToDeliver']] as [SortKey][]).map(([k]) => (
-                  <td key={k} className="sticky bottom-0 z-10 border-r border-t border-line dsp-head px-2 text-right">{num(rows.reduce((a, r) => a + r[k], 0))}</td>
+                <th scope="row" className="sticky bottom-0 left-0 z-20 border-r border-t border-line dsp-head px-3 py-1.5 text-left text-xs">
+                  {filtered ? `Total for ${visible.length} product${visible.length === 1 ? '' : 's'} shown` : 'Total'}{summary.pctShipped != null ? ` · ${summary.pctShipped}% shipped` : ''}
+                </th>
+                {[summary.ordered, summary.planned, summary.shipped, summary.stillToPlan, summary.stillToDeliver].map((v, i) => (
+                  <td key={i} title={v == null ? 'Plans are per product, so they cannot be split by channel or PO' : undefined} className="sticky bottom-0 z-10 border-r border-t border-line dsp-head px-2 text-right">{v == null ? '–' : num(v)}</td>
                 ))}
                 {data.dates.map((d, i) => {
-                  const plan = rows.reduce((a, r) => a + r.days[i].planned, 0), went = rows.reduce((a, r) => a + (r.days[i].shipped ?? 0), 0)
-                  return <td key={d} className="sticky bottom-0 z-10 border-r border-t border-line dsp-head px-2 text-right">{d <= data.today && (plan || went) ? `${num(went)} / ${num(plan)}` : plan ? num(plan) : ''}</td>
+                  const plan = visible.reduce((a, r) => a + r.days[i].planned, 0), went = visible.reduce((a, r) => a + (r.days[i].shipped ?? 0), 0)
+                  return <td key={d} className="sticky bottom-0 z-10 border-r border-t border-line dsp-head px-2 text-right">{orderScoped ? '' : d <= data.today && (plan || went) ? `${num(went)} / ${num(plan)}` : plan ? num(plan) : ''}</td>
                 })}
               </tr>
             </tfoot>

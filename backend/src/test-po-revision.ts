@@ -490,7 +490,10 @@ describe('processInboundPo — a PO number we already hold', () => {
     const fresh = await PoDraft.findById(draft._id)
     const r = await recordExpiryExtension(fresh, 'PO-REV-1', new Date('2026-08-31T00:00:00Z'), 'test', '29ZZZZZ9999Z1Z5')
     expect(r && r.newTarget).toBe(null)
-    expect(r && r.held).toMatch(/different company/)
+    expect(r && r.held).toMatch(/same company/)
+    await reset()
+    const noGstin = await recordExpiryExtension(await PoDraft.findById(draft._id), 'PO-REV-1', new Date('2026-08-31T00:00:00Z'), 'test', null)
+    expect(noGstin && noGstin.newTarget).toBe(null)
   })
 
   it('a shorter expiry by email does not touch the batch expiry or the ship date', async () => {

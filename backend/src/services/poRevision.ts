@@ -316,8 +316,10 @@ export async function recordExpiryExtension(draft: any, poNumber: string, newExp
   const company = (g: unknown) => String(g ?? '').slice(2, 12)
   const priorTarget = draft.get('dispatchTargetDate') as Date | null
   const jumpDays = proposed && priorTarget ? (proposed.getTime() - new Date(priorTarget).getTime()) / (24 * 60 * 60 * 1000) : 0
+  // Fails closed: a PDF that doesn't confirm the company does not get to move a ship date.
+  const orderCompany = company(draft.get('clientGstin'))
   const held = !proposed ? null
-    : parsedGstin && company(parsedGstin) !== company(draft.get('clientGstin')) ? 'the PDF names a different company than this order'
+    : !orderCompany || company(parsedGstin) !== orderCompany ? 'the PDF does not confirm it is the same company as this order'
     : jumpDays > MAX_AUTO_EXTENSION_DAYS ? `it would move more than ${MAX_AUTO_EXTENSION_DAYS} days in one go`
     : null
   const newTarget = held ? null : proposed

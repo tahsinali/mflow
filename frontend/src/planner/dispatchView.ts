@@ -84,6 +84,20 @@ export function dispatchRows(data: PlannerResponse, orderRows: DispatchOrderRow[
     .sort((a, b) => a.name.localeCompare(b.name) || (a.packSizeGrams ?? 0) - (b.packSizeGrams ?? 0))
 }
 
+// The summary row, for what the filters show. Orders are per channel and PO, so those totals follow a channel or PO filter.
+// Plans are per product and can't be split that way, so Planned and Still to plan are null then, not a guess.
+export interface DispatchSummary { ordered: number; shipped: number; stillToDeliver: number; planned: number | null; stillToPlan: number | null; pctShipped: number | null }
+export function dispatchSummary(rows: DispatchRow[], chosen: (o: DispatchOrder) => boolean, byOrder: boolean): DispatchSummary {
+  const orders = rows.flatMap(r => r.orders).filter(chosen)
+  const ordered = orders.reduce((a, o) => a + o.ordered, 0), shipped = orders.reduce((a, o) => a + o.shipped, 0)
+  return {
+    ordered, shipped, stillToDeliver: orders.reduce((a, o) => a + o.owed, 0),
+    planned: byOrder ? null : rows.reduce((a, r) => a + r.planned, 0),
+    stillToPlan: byOrder ? null : rows.reduce((a, r) => a + r.stillToPlan, 0),
+    pctShipped: ordered > 0 ? Math.round((shipped / ordered) * 100) : null,
+  }
+}
+
 export const STATUS_OPTIONS: { group: string; items: { key: string; label: string; hit: (r: DispatchRow) => boolean }[] }[] = [
   { group: 'Planning', items: [
     { key: 'none', label: 'None yet', hit: r => r.plan === 'none' },

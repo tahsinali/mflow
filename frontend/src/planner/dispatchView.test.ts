@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { dispatchRow, nextSort, type DispatchOrder, type DispatchOrderRow } from './dispatchView'
+import { dispatchRow, dispatchSummary, nextSort, type DispatchOrder, type DispatchOrderRow } from './dispatchView'
 import type { PlannerRow } from './types'
 
 const dates = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-10']
@@ -73,4 +73,11 @@ test('the three-click sort', () => {
   expect(b).toEqual({ key: 'ordered', dir: 'asc' })
   expect(nextSort(b, 'ordered')).toBe(null)
   expect(nextSort(b, 'shipped')).toEqual({ key: 'shipped', dir: 'desc' })
+})
+
+test('the summary row: a channel filter totals its own orders, and leaves plans blank rather than guessing', () => {
+  const fc = order('2026-11-09', 1000, 600), bk = order('2026-11-09', 500, 100, { channelKey: 'B', channel: 'Blinkit' })
+  const r = dispatchRow(row([{ date: '2026-11-09', plannedUnits: 800 }]), orderRow([fc, bk]), dates, today)
+  expect(dispatchSummary([r], o => o.channelKey === 'F', true)).toEqual({ ordered: 1000, shipped: 600, stillToDeliver: 400, planned: null, stillToPlan: null, pctShipped: 60 })
+  expect(dispatchSummary([r], () => true, false)).toMatchObject({ ordered: 1500, shipped: 700, stillToDeliver: 800, planned: 800, stillToPlan: 0, pctShipped: 47 })
 })
