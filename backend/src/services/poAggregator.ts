@@ -51,7 +51,9 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
   return drafts.map(d => {
     const raw = d.toObject() as any
     const sourcePos = (raw.sourcePos as any[] | undefined) ?? []
-    const expiries = [day(raw.poExpiryDate), ...sourcePos.map(m => day(m.parsedExpiryDate))].filter((x): x is string => !!x).sort()
+    // A PO's own expiry wins over the batch's: a client's extension only moves the PO's (Tahsin 2026-11-06).
+    const ownExpiries = sourcePos.map(m => day(m.parsedExpiryDate)).filter((x): x is string => !!x).sort()
+    const expiries = ownExpiries.length ? ownExpiries : [day(raw.poExpiryDate)].filter((x): x is string => !!x)
     const members: AggregatorMember[] = (memberOf.get(String(d._id)) ?? []).map(m => {
       const out = sent.get(poKey(m.poNumber, m.clientGstin))
       let ordered = 0, shipped = 0

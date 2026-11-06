@@ -31,6 +31,26 @@ describe('POST /api/po/:id/extend', () => {
     expect(new Date((await PoDraft.findById(po._id))!.get('poExpiryDate') as Date).toDateString()).toBe(to.toDateString())
   })
 
+  it('moves the ship date by as many days as the expiry moved, unless it was moved by hand', async () => {
+    const org = await makeOrg()
+    const target = new Date(Date.now() + 5 * DAY), expiry = new Date(Date.now() + 6 * DAY)
+    const po = await mkPo(org)
+    await PoDraft.updateOne({ _id: po._id }, { $set: { dispatchTargetDate: target, poExpiryDate: expiry } })
+    expect((await extend(org, 'supervisor', String(po._id), new Date(expiry.getTime() + 10 * DAY).toISOString())).status).toBe(200)
+    const after = await PoDraft.findById(po._id)
+    expect((after!.get('dispatchTargetDate') as Date).getTime()).toBe(target.getTime() + 10 * DAY)
+
+    // A shorter expiry leaves the ship date alone.
+    await extend(org, 'supervisor', String(po._id), new Date(Date.now() + 2 * DAY).toISOString())
+    expect(((await PoDraft.findById(po._id))!.get('dispatchTargetDate') as Date).getTime()).toBe(target.getTime() + 10 * DAY)
+
+    // A date moved by hand stays.
+    const moved = await mkPo(org)
+    await PoDraft.updateOne({ _id: moved._id }, { $set: { dispatchTargetDate: target, poExpiryDate: expiry, targetMoved: { from: target, at: new Date(), by: 'u' } } })
+    await extend(org, 'supervisor', String(moved._id), new Date(expiry.getTime() + 10 * DAY).toISOString())
+    expect(((await PoDraft.findById(moved._id))!.get('dispatchTargetDate') as Date).getTime()).toBe(target.getTime())
+  })
+
   it('lets managers do it too', async () => {
     const org = await makeOrg()
     for (const role of ['plant_manager', 'ops_manager']) {

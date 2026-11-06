@@ -8,7 +8,8 @@ import { normalizeGstInclusivePrices } from '../services/poPriceGst'
 import { pdfHash, dedupAction } from '../services/poDedup'
 import { ensureProductConfig, resolveNewSkuFlags } from '../services/skuDetermination'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from '../services/poRun'
-import { parseDispatchTarget, isRush, dueDateFromParsed } from '../services/poDates'
+import { parseDispatchTarget, isRush, dueDateFromParsed, targetAfterExtension } from '../services/poDates'
+import { propagateDispatchDate } from '../services/poAggregator'
 import { fixedPoDate, hasFixedPoDate } from '../services/clientPoDates'
 import { promoteBufferedPos, promoteBufferedPosAllOrgs } from '../services/inboundPoPromote'
 import { rescheduleJobTasks } from '../services/taskEngine'
@@ -750,12 +751,10 @@ router.delete('/:id', requireAuth, async (req, res) => {
   }
 })
 
-// Extend (or correct) a Sales Order's expiry date. Deliberately NARROWER than PATCH /:id: that one
-// also moves dispatchTargetDate, which reschedules every job on the order, and can rename the PO while
-// it is in review — and poNumber is the key GRNs match on. Moving the customer's deadline is a
-// dispatch-desk act, so supervisors may do it; rescheduling production and renaming orders stay with
-// managers. Reachable from the dispatch screen itself, so an expired order can be extended and shipped
-// without leaving the page.
+// Extend (or correct) a Sales Order's expiry date. Narrower than PATCH /:id, which can rename the PO while it is in review
+// (poNumber is the key GRNs match on). Moving the customer's deadline is a dispatch-desk act, so supervisors may do it. A
+// later expiry moves the ship date by as many days (Tahsin 2026-11-06), unless the date was moved by hand. Reachable from
+// the dispatch screen itself, so an expired order can be extended and shipped without leaving the page.
 //
 // Any valid date is accepted, not only a later one — the date is usually an unconfirmed parse of the
 // customer's PDF, so correcting it backwards is as legitimate as extending it forwards.
@@ -764,13 +763,22 @@ router.post('/:id/extend', requireAuth, async (req, res) => {
   const raw = req.body?.poExpiryDate
   const d = raw ? new Date(String(raw)) : new Date(NaN)
   if (isNaN(d.getTime())) return res.status(400).json({ error: 'invalid_expiry_date' })
-  const draft = await PoDraft.findOneAndUpdate(
-    { _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering', 'created'] } },
-    { $set: { poExpiryDate: d } },
-    { returnDocument: 'after' },
-  )
+  const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering', 'created'] } })
   if (!draft) return res.status(404).json({ error: 'not_found' })
-  res.json({ ok: true, poExpiryDate: draft.get('poExpiryDate') })
+  try {
+    const members = ((draft.get('sourcePos') as any[]) ?? []).map((m: any) => (m.toObject ? m.toObject() : m))
+    const own = members.map(m => m.parsedExpiryDate).filter(Boolean).map((x: any) => new Date(x)).sort((a: Date, b: Date) => a.getTime() - b.getTime())
+    const before: Date | null = own[0] ?? (draft.get('poExpiryDate') as Date | null) ?? null
+    const newTarget = draft.get('targetMoved') ? null : targetAfterExtension(draft.get('dispatchTargetDate') as Date | null, before, d)
+    // The order's expiry is the one the person set, so every PO on it takes it: the POs' own dates decide "past expiry".
+    if (members.length) { draft.set({ sourcePos: members.map(m => ({ ...m, parsedExpiryDate: d })) }); draft.markModified('sourcePos') }
+    draft.set({ poExpiryDate: d, parsedExpiryDate: d })
+    if (newTarget) draft.set({ dispatchTargetDate: newTarget, rush: isRush(newTarget, new Date()) })
+    await draft.save()
+    if (newTarget) await propagateDispatchDate(res.locals.orgId, draft)
+    forgetPlannerOrders(res.locals.orgId)
+    res.json({ ok: true, poExpiryDate: draft.get('poExpiryDate'), dispatchTargetDate: draft.get('dispatchTargetDate') })
+  } catch (err) { console.error('[po extend] failed', err); res.status(500).json({ error: 'po_extend_failed' }) }
 })
 
 router.post('/:id/reopen', requireAuth, async (req, res) => {

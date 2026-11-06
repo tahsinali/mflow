@@ -42,3 +42,18 @@ export function dueDateFromParsed(dispatchDate: Date | null, expiryDate: Date | 
   if (expiryDate) return new Date(expiryDate.getTime() - DAY_MS)
   return dispatchDate
 }
+
+/**
+ * Where the ship date goes when a client extends a PO (Tahsin 2026-11-06): later by as many days as the expiry moved, so
+ * the gap between them stays the same. With no earlier expiry to measure from, the day before the new one. null = leave
+ * it: there is no ship date yet, or the expiry did not move later (a shortened expiry is only reported).
+ */
+export function targetAfterExtension(target: Date | null, oldExpiry: Date | null, newExpiry: Date): Date | null {
+  if (!target) return null
+  if (!oldExpiry) {
+    const dayBefore = new Date(newExpiry.getTime() - 24 * 60 * 60 * 1000)
+    return dayBefore > target ? dayBefore : null
+  }
+  const moved = newExpiry.getTime() - oldExpiry.getTime()
+  return moved > 0 ? new Date(target.getTime() + moved) : null
+}

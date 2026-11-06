@@ -438,7 +438,7 @@ describe('processInboundPo — a PO number we already hold', () => {
     spy.mockRestore()
   })
 
-  it('an expiry-only re-send writes ONLY the expiry — never the address or a buffering run\'s dispatch target', async () => {
+  it('an expiry-only re-send moves the expiry and the ship date, never the address', async () => {
     await seedInboundOrg()
     const draft = await seedRun('buffering')
     await PoDraft.updateOne({ _id: draft._id }, { $set: { 'sourcePos.0.deliveryAddress': 'Old warehouse' } })
@@ -451,8 +451,26 @@ describe('processInboundPo — a PO number we already hold', () => {
     const after = await PoDraft.findById(draft._id).lean() as any
     expect(new Date(after.sourcePos[0].parsedExpiryDate).toISOString().slice(0, 10)).toBe('2026-08-30')
     expect(after.sourcePos[0].deliveryAddress).toBe('Old warehouse')
-    expect(new Date(after.dispatchTargetDate).toISOString().slice(0, 10)).toBe('2026-08-20')
+    expect(new Date(after.dispatchTargetDate).toISOString().slice(0, 10)).toBe('2026-08-29')   // no earlier expiry: the day before the new one
     expect(after.revisions[0].summary).toMatch(/expiry extended/)
+  })
+
+  it('an extension moves the ship date by the same days, and a date moved by hand stays', async () => {
+    await seedInboundOrg()
+    const draft = await seedRun('review')
+    await PoDraft.updateOne({ _id: draft._id }, { $set: { 'sourcePos.0.parsedExpiryDate': new Date('2026-08-21T00:00:00Z'), parsedExpiryDate: new Date('2026-08-21T00:00:00Z') } })
+    const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+    await processInboundPo({ emailId: 'e-rev8b', from, to, subject: 'PO-REV-1' }, deps({ ...parsedPo([{ clientSku: 'ATTA-1KG', qty: 216 }]), expiryDate: '2026-08-31' }))
+    const after = await PoDraft.findById(draft._id).lean() as any
+    expect(new Date(after.dispatchTargetDate).toISOString().slice(0, 10)).toBe('2026-08-30')   // was 20 Aug, expiry moved 10 days
+    expect(spy.mock.calls[0][3]).toMatch(/Ship date moved by the same number of days/)
+    spy.mockRestore()
+
+    const held = await PoDraft.findByIdAndUpdate(draft._id, { $set: { dispatchTargetDate: new Date('2026-08-20T00:00:00Z'), targetMoved: { from: new Date('2026-08-19T00:00:00Z'), at: new Date(), by: 'u' } } })
+    await processInboundPo({ emailId: 'e-rev8c', from, to, subject: 'PO-REV-1' }, deps({ ...parsedPo([{ clientSku: 'ATTA-1KG', qty: 216 }]), expiryDate: '2026-09-15' }))
+    const after2 = await PoDraft.findById(held!._id).lean() as any
+    expect(new Date(after2.dispatchTargetDate).toISOString().slice(0, 10)).toBe('2026-08-20')
+    expect(new Date(after2.sourcePos[0].parsedExpiryDate).toISOString().slice(0, 10)).toBe('2026-09-15')
   })
 
   it('names a moved date in "What changed" and stays quiet about a date that did not move', async () => {

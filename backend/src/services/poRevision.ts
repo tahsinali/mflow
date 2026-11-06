@@ -5,8 +5,9 @@ import Task from '../models/Task'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import { aggregatePoLines, allocationsForSku, determineLines, rawLine, type SourcePo } from './poRun'
 import { cancelJobWithCleanup } from './makeup'
-import { dueDateFromParsed, isRush } from './poDates'
+import { dueDateFromParsed, isRush, targetAfterExtension } from './poDates'
 import { hasFixedPoDate } from './clientPoDates'
+import { propagateDispatchDate } from './poAggregator'
 import { expectedMinutesFor, loadDurationOverrides, taskVolume } from './durations'
 import { emitFlag } from './flags'
 import { flagPoPriceMismatches } from './priceDiscrepancies'
@@ -275,15 +276,21 @@ export function findMember(draft: any, poNumber: string): { idx: number; legacy:
 
 /**
  * A client extending an unfilled PO's validity (same lines, same delivery date, later expiry). Writes ONLY
- * that member's expiry + an audit row — never the lines, addresses, or the run's dispatch target, because
- * this path runs without a human seeing it. Anything else in the re-sent document is ignored, exactly as
- * an identical re-forward is.
+ * that member's expiry + an audit row, and moves the run's dispatch target by as many days as its earliest open expiry
+ * moved (Tahsin 2026-11-06; targetAfterExtension). A client's fixed "N days" rule does not stop this; a date moved by hand
+ * does. Never the lines or addresses. Anything else in the re-sent document is ignored, exactly as an identical re-forward
+ * is. Returns false if the order cannot take it, else the new ship date (null = it stayed).
  */
-export async function recordExpiryExtension(draft: any, poNumber: string, newExpiry: Date, actor: string): Promise<boolean> {
+export async function recordExpiryExtension(draft: any, poNumber: string, newExpiry: Date, actor: string): Promise<false | { newTarget: Date | null }> {
   const status = draft.get('status') as string
   if (!['buffering', 'review', 'created'].includes(status)) return false
   const { idx, legacy, lines, dispatchDate, expiryDate } = findMember(draft, poNumber)
   if (idx < 0 && !legacy) return false
+  // The run has one ship date, so the earliest expiry among its POs still open sets it. A closed PO has no say.
+  const closed = new Set((await PoCloseout.find({ orgId: draft.get('orgId') }).where('poNumber').in(((draft.get('sourcePos') as any[]) ?? []).map(m => m.poNumber)).select('poNumber').lean() as any[]).map(c => c.poNumber as string))
+  const earliestOpen = (list: { poNumber?: string; parsedExpiryDate?: Date | null }[]) =>
+    list.filter(m => !closed.has(String(m.poNumber)) && m.parsedExpiryDate).map(m => new Date(m.parsedExpiryDate as Date)).sort((a, b) => a.getTime() - b.getTime())[0] ?? null
+  const before = idx >= 0 ? earliestOpen(((draft.get('sourcePos') as any[]) ?? []).map(plain)) : expiryDate
   const revisions = ((draft.get('revisions') as any[]) ?? []).map(plain)
   revisions.push({
     poNumber, revisedAt: new Date(), appliedBy: actor, draftStatus: status,
@@ -295,13 +302,17 @@ export async function recordExpiryExtension(draft: any, poNumber: string, newExp
     const members: any[] = ((draft.get('sourcePos') as any[]) ?? []).map(plain)
     members[idx] = { ...members[idx], parsedExpiryDate: newExpiry }
     draft.set({ sourcePos: members }); draft.markModified('sourcePos')
-    if (members.length === 1) draft.set({ parsedExpiryDate: newExpiry })
+    if (members.length === 1) draft.set({ parsedExpiryDate: newExpiry, poExpiryDate: newExpiry })
   } else {
-    draft.set({ parsedExpiryDate: newExpiry })
+    draft.set({ parsedExpiryDate: newExpiry, poExpiryDate: newExpiry })
   }
+  const after = idx >= 0 ? earliestOpen(((draft.get('sourcePos') as any[]) ?? []).map(plain)) : newExpiry
+  const newTarget = after && !draft.get('targetMoved') ? targetAfterExtension(draft.get('dispatchTargetDate') as Date | null, before, after) : null
+  if (newTarget) draft.set({ dispatchTargetDate: newTarget, rush: isRush(newTarget, new Date()) })
   draft.set({ revisions }); draft.markModified('revisions')
   await draft.save()
-  return true
+  if (newTarget) await propagateDispatchDate(draft.get('orgId') as string, draft)
+  return { newTarget }
 }
 
 /**

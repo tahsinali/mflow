@@ -346,12 +346,14 @@ async function handleRepeatPoNumber(
   // filled yet — Hyperpure re-sends the whole PO every time it does. Recorded without asking for intent
   // (member expiry + revision history only; nothing else in the document is written), and reported.
   if (!hasLineChanges(lineDiff) && !dateDiff.dispatchMoved && revised.expiryDate) {
-    const ok = await recordExpiryExtension(draft, poNumber, revised.expiryDate, 'inbound-email')
-    if (!ok) return { status: 'skipped', reason: 'duplicate', poNumber, draftId: String(draft._id) }
+    const recorded = await recordExpiryExtension(draft, poNumber, revised.expiryDate, 'inbound-email')
+    if (!recorded) return { status: 'skipped', reason: 'duplicate', poNumber, draftId: String(draft._id) }
     await notify(org.settings, `PO expiry changed — ${clientName} (${poNumber})`, [
       `${who} re-sent PO ${poNumber} (${clientName}, run "${runLabel}") with a new expiry date. MFlow has recorded it.`,
       'What changed:', ...delta,
-      `Nothing else changed — same items, quantities, prices and delivery date (${fmtDate(dateDiff.oldDispatch)}).`,
+      recorded.newTarget
+        ? `Ship date moved by the same number of days, to ${fmtDate(recorded.newTarget)}. Nothing else changed: same items, quantities and prices.`
+        : `Ship date unchanged. Nothing else changed: same items, quantities and prices.`,
     ], link)
     return { status: 'revised', reason: 'expiry_changed', poNumber, draftId: String(draft._id) }
   }
