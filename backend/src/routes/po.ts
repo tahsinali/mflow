@@ -472,7 +472,15 @@ router.patch('/:id', requireAuth, async (req, res) => {
   const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering', 'created'] } })
   if (!draft) return res.status(404).json({ error: 'not_found' })
   const dispatchChanged = !!req.body?.dispatchTargetDate
-  if (req.body?.dispatchTargetDate) draft.set('dispatchTargetDate', parseDispatchTarget(String(req.body.dispatchTargetDate)))
+  if (req.body?.dispatchTargetDate) {
+    const next = parseDispatchTarget(String(req.body.dispatchTargetDate))
+    const old = draft.get('dispatchTargetDate') as Date | null
+    // A person set this date, so nothing automatic may move it later (same mark as the PO aggregator's move).
+    if (!old || new Date(old).toISOString().slice(0, 10) !== new Date(next).toISOString().slice(0, 10)) {
+      draft.set('targetMoved', { from: draft.get('targetMoved')?.from ?? old ?? undefined, at: new Date(), by: res.locals.uid })
+    }
+    draft.set('dispatchTargetDate', next)
+  }
   if (req.body?.poExpiryDate) draft.set('poExpiryDate', new Date(req.body.poExpiryDate))
 
   // Header edits — fixable while a draft is still being reviewed (a misread PO number / client), before
@@ -767,13 +775,22 @@ router.post('/:id/extend', requireAuth, async (req, res) => {
   if (!draft) return res.status(404).json({ error: 'not_found' })
   try {
     const members = ((draft.get('sourcePos') as any[]) ?? []).map((m: any) => (m.toObject ? m.toObject() : m))
-    const own = members.map(m => m.parsedExpiryDate).filter(Boolean).map((x: any) => new Date(x)).sort((a: Date, b: Date) => a.getTime() - b.getTime())
+    // A closed PO keeps its dates and has no say in the ship date, as with an emailed extension.
+    const closed = new Set((await PoCloseout.find({ orgId: res.locals.orgId, poNumber: { $in: members.map(m => m.poNumber) } }).select('poNumber').lean() as any[]).map(c => c.poNumber as string))
+    const own = members.filter(m => !closed.has(m.poNumber) && m.parsedExpiryDate).map((m: any) => new Date(m.parsedExpiryDate)).sort((a: Date, b: Date) => a.getTime() - b.getTime())
     const before: Date | null = own[0] ?? (draft.get('poExpiryDate') as Date | null) ?? null
-    const newTarget = draft.get('targetMoved') ? null : targetAfterExtension(draft.get('dispatchTargetDate') as Date | null, before, d)
-    // The order's expiry is the one the person set, so every PO on it takes it: the POs' own dates decide "past expiry".
-    if (members.length) { draft.set({ sourcePos: members.map(m => ({ ...m, parsedExpiryDate: d })) }); draft.markModified('sourcePos') }
+    const priorTarget = draft.get('dispatchTargetDate') as Date | null
+    const newTarget = draft.get('targetMoved') ? null : targetAfterExtension(priorTarget, before, d)
+    // The order's expiry is the one the person set, so every open PO on it takes it: the POs' own dates decide "past expiry".
+    if (members.length) { draft.set({ sourcePos: members.map(m => (closed.has(m.poNumber) ? m : { ...m, parsedExpiryDate: d })) }); draft.markModified('sourcePos') }
     draft.set({ poExpiryDate: d, parsedExpiryDate: d })
     if (newTarget) draft.set({ dispatchTargetDate: newTarget, rush: isRush(newTarget, new Date()) })
+    // On the order's history: who did it, and what it was before.
+    const day = (x: Date | null) => (x ? new Date(x).toISOString().slice(0, 10) : 'unset')
+    const revisions = ((draft.get('revisions') as any[]) ?? []).map((r: any) => (r.toObject ? r.toObject() : r))
+    revisions.push({ poNumber: draft.get('poNumber'), revisedAt: new Date(), appliedBy: res.locals.uid, draftStatus: draft.get('status'),
+      summary: `expiry ${day(before)} → ${day(d)}${newTarget ? `; ship date ${day(priorTarget)} → ${day(newTarget)}` : ''}`, priorDispatchDate: priorTarget ?? undefined, priorExpiryDate: before ?? undefined, priorLines: [] })
+    draft.set({ revisions }); draft.markModified('revisions')
     await draft.save()
     if (newTarget) await propagateDispatchDate(res.locals.orgId, draft)
     forgetPlannerOrders(res.locals.orgId)

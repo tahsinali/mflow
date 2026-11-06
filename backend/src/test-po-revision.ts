@@ -473,6 +473,36 @@ describe('processInboundPo — a PO number we already hold', () => {
     expect(new Date(after2.sourcePos[0].parsedExpiryDate).toISOString().slice(0, 10)).toBe('2026-09-15')
   })
 
+  it('an emailed extension holds the ship date when the jump is too big or the PDF names another company', async () => {
+    await seedInboundOrg()
+    const draft = await seedRun('review')
+    const reset = () => PoDraft.updateOne({ _id: draft._id }, { $set: { 'sourcePos.0.parsedExpiryDate': new Date('2026-08-21T00:00:00Z'), poExpiryDate: new Date('2026-08-21T00:00:00Z'), dispatchTargetDate: new Date('2026-08-20T00:00:00Z') } })
+    await reset()
+    const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+    await processInboundPo({ emailId: 'e-rev9', from, to, subject: 'PO-REV-1' }, deps({ ...parsedPo([{ clientSku: 'ATTA-1KG', qty: 216 }]), expiryDate: '2026-12-31' }))
+    const far = await PoDraft.findById(draft._id).lean() as any
+    expect(new Date(far.dispatchTargetDate).toISOString().slice(0, 10)).toBe('2026-08-20')
+    expect(spy.mock.calls[0][3]).toMatch(/Ship date NOT moved/)
+    spy.mockRestore()
+
+    await reset()
+    const { recordExpiryExtension } = await import('./services/poRevision')
+    const fresh = await PoDraft.findById(draft._id)
+    const r = await recordExpiryExtension(fresh, 'PO-REV-1', new Date('2026-08-31T00:00:00Z'), 'test', '29ZZZZZ9999Z1Z5')
+    expect(r && r.newTarget).toBe(null)
+    expect(r && r.held).toMatch(/different company/)
+  })
+
+  it('a shorter expiry by email does not touch the batch expiry or the ship date', async () => {
+    await seedInboundOrg()
+    const draft = await seedRun('review')
+    await PoDraft.updateOne({ _id: draft._id }, { $set: { 'sourcePos.0.parsedExpiryDate': new Date('2026-08-25T00:00:00Z'), poExpiryDate: new Date('2026-08-25T00:00:00Z') } })
+    await processInboundPo({ emailId: 'e-rev10', from, to, subject: 'PO-REV-1' }, deps({ ...parsedPo([{ clientSku: 'ATTA-1KG', qty: 216 }]), expiryDate: '2026-08-22' }))
+    const after = await PoDraft.findById(draft._id).lean() as any
+    expect(new Date(after.poExpiryDate).toISOString().slice(0, 10)).toBe('2026-08-25')
+    expect(new Date(after.dispatchTargetDate).toISOString().slice(0, 10)).toBe('2026-08-20')
+  })
+
   it('names a moved date in "What changed" and stays quiet about a date that did not move', async () => {
     await seedInboundOrg()
     await seedRun('review')

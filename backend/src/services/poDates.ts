@@ -55,5 +55,12 @@ export function targetAfterExtension(target: Date | null, oldExpiry: Date | null
     return dayBefore > target ? dayBefore : null
   }
   const moved = newExpiry.getTime() - oldExpiry.getTime()
-  return moved > 0 ? new Date(target.getTime() + moved) : null
+  if (moved <= 0) return null
+  // Never past the new expiry. A ship date already beyond it stays where it is.
+  const next = Math.min(target.getTime() + moved, newExpiry.getTime())
+  return next > target.getTime() ? new Date(next) : null
 }
+
+// An email moves a ship date with nobody checking, from a date an LLM read off a PDF, so a jump beyond this is reported
+// for a person instead of applied.
+export const MAX_AUTO_EXTENSION_DAYS = 60

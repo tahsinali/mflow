@@ -1,3 +1,4 @@
+import PoCloseout from './models/PoCloseout'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { connectDB } from './db'
 import { as, makeOrg } from './test/http'
@@ -49,6 +50,34 @@ describe('POST /api/po/:id/extend', () => {
     await PoDraft.updateOne({ _id: moved._id }, { $set: { dispatchTargetDate: target, poExpiryDate: expiry, targetMoved: { from: target, at: new Date(), by: 'u' } } })
     await extend(org, 'supervisor', String(moved._id), new Date(expiry.getTime() + 10 * DAY).toISOString())
     expect(((await PoDraft.findById(moved._id))!.get('dispatchTargetDate') as Date).getTime()).toBe(target.getTime())
+  })
+
+  it('records who extended it on the order, and leaves a closed PO in the batch alone', async () => {
+    const org = await makeOrg()
+    const po = await mkPo(org)
+    const target = new Date(Date.now() + 5 * DAY), open = new Date(Date.now() + 6 * DAY), shut = new Date(Date.now() + 1 * DAY)
+    await PoDraft.updateOne({ _id: po._id }, { $set: { dispatchTargetDate: target, sourcePos: [
+      { poNumber: 'OPEN-1', clientGstin: 'G', parsedExpiryDate: open, lines: [] }, { poNumber: 'SHUT-1', clientGstin: 'G', parsedExpiryDate: shut, lines: [] },
+    ] } })
+    await PoCloseout.create({ orgId: org, poNumber: 'SHUT-1', clientGstin: 'G', closedBy: 'u', closedAt: new Date(), draftId: po._id, closeReason: 'expired' } as any)
+    expect((await extend(org, 'supervisor', String(po._id), new Date(open.getTime() + 3 * DAY).toISOString())).status).toBe(200)
+    const after = await PoDraft.findById(po._id).lean() as any
+    expect(new Date(after.dispatchTargetDate).getTime()).toBe(target.getTime() + 3 * DAY)   // measured from the open PO, not the closed one
+    expect(new Date(after.sourcePos.find((m: any) => m.poNumber === 'SHUT-1').parsedExpiryDate).getTime()).toBe(shut.getTime())
+    expect(after.revisions.at(-1).summary).toMatch(/ship date/)
+  })
+
+  it('a date set by hand on the Sales Order is not moved by a later extension', async () => {
+    const org = await makeOrg()
+    const po = await mkPo(org)
+    const expiry = new Date(Date.now() + 6 * DAY), set = new Date(Date.now() + 4 * DAY)
+    await PoDraft.updateOne({ _id: po._id }, { $set: { dispatchTargetDate: new Date(Date.now() + 5 * DAY), poExpiryDate: expiry } })
+    const key = set.toISOString().slice(0, 10)
+    expect((await as(ROLE(org, 'plant_manager')).patch(`/api/po/${po._id}`).send({ dispatchTargetDate: key })).status).toBe(200)
+    await extend(org, 'supervisor', String(po._id), new Date(expiry.getTime() + 10 * DAY).toISOString())
+    const after = await PoDraft.findById(po._id).lean() as any
+    expect(new Date(after.dispatchTargetDate).toISOString().slice(0, 10)).toBe(key)
+    expect(after.targetMoved).toBeTruthy()
   })
 
   it('lets managers do it too', async () => {

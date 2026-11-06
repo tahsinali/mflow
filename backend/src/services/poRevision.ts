@@ -5,7 +5,7 @@ import Task from '../models/Task'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import { aggregatePoLines, allocationsForSku, determineLines, rawLine, type SourcePo } from './poRun'
 import { cancelJobWithCleanup } from './makeup'
-import { dueDateFromParsed, isRush, targetAfterExtension } from './poDates'
+import { dueDateFromParsed, isRush, MAX_AUTO_EXTENSION_DAYS, targetAfterExtension } from './poDates'
 import { hasFixedPoDate } from './clientPoDates'
 import { propagateDispatchDate } from './poAggregator'
 import { expectedMinutesFor, loadDurationOverrides, taskVolume } from './durations'
@@ -279,9 +279,10 @@ export function findMember(draft: any, poNumber: string): { idx: number; legacy:
  * that member's expiry + an audit row, and moves the run's dispatch target by as many days as its earliest open expiry
  * moved (Tahsin 2026-11-06; targetAfterExtension). A client's fixed "N days" rule does not stop this; a date moved by hand
  * does. Never the lines or addresses. Anything else in the re-sent document is ignored, exactly as an identical re-forward
- * is. Returns false if the order cannot take it, else the new ship date (null = it stayed).
+ * is. The ship date stays, and held says why, if the PDF names another company or the jump is too big to trust unchecked.
+ * Returns false if the order cannot take it, else the new ship date (null = it stayed).
  */
-export async function recordExpiryExtension(draft: any, poNumber: string, newExpiry: Date, actor: string): Promise<false | { newTarget: Date | null }> {
+export async function recordExpiryExtension(draft: any, poNumber: string, newExpiry: Date, actor: string, parsedGstin?: string | null): Promise<false | { newTarget: Date | null; held: string | null }> {
   const status = draft.get('status') as string
   if (!['buffering', 'review', 'created'].includes(status)) return false
   const { idx, legacy, lines, dispatchDate, expiryDate } = findMember(draft, poNumber)
@@ -302,17 +303,32 @@ export async function recordExpiryExtension(draft: any, poNumber: string, newExp
     const members: any[] = ((draft.get('sourcePos') as any[]) ?? []).map(plain)
     members[idx] = { ...members[idx], parsedExpiryDate: newExpiry }
     draft.set({ sourcePos: members }); draft.markModified('sourcePos')
-    if (members.length === 1) draft.set({ parsedExpiryDate: newExpiry, poExpiryDate: newExpiry })
+    if (members.length === 1) draft.set({ parsedExpiryDate: newExpiry })
   } else {
-    draft.set({ parsedExpiryDate: newExpiry, poExpiryDate: newExpiry })
+    draft.set({ parsedExpiryDate: newExpiry })
   }
+  // The batch's own expiry only ever moves later here. A shorter date from an email waits for a person.
+  const runExpiry = draft.get('poExpiryDate') as Date | null
+  const soleMember = idx < 0 || ((draft.get('sourcePos') as any[]) ?? []).length === 1
+  if (soleMember && (!runExpiry || newExpiry > new Date(runExpiry))) draft.set({ poExpiryDate: newExpiry })
   const after = idx >= 0 ? earliestOpen(((draft.get('sourcePos') as any[]) ?? []).map(plain)) : newExpiry
-  const newTarget = after && !draft.get('targetMoved') ? targetAfterExtension(draft.get('dispatchTargetDate') as Date | null, before, after) : null
-  if (newTarget) draft.set({ dispatchTargetDate: newTarget, rush: isRush(newTarget, new Date()) })
+  const proposed = after && !draft.get('targetMoved') ? targetAfterExtension(draft.get('dispatchTargetDate') as Date | null, before, after) : null
+  const company = (g: unknown) => String(g ?? '').slice(2, 12)
+  const priorTarget = draft.get('dispatchTargetDate') as Date | null
+  const jumpDays = proposed && priorTarget ? (proposed.getTime() - new Date(priorTarget).getTime()) / (24 * 60 * 60 * 1000) : 0
+  const held = !proposed ? null
+    : parsedGstin && company(parsedGstin) !== company(draft.get('clientGstin')) ? 'the PDF names a different company than this order'
+    : jumpDays > MAX_AUTO_EXTENSION_DAYS ? `it would move more than ${MAX_AUTO_EXTENSION_DAYS} days in one go`
+    : null
+  const newTarget = held ? null : proposed
+  if (newTarget) {
+    draft.set({ dispatchTargetDate: newTarget, rush: isRush(newTarget, new Date()) })
+    revisions[revisions.length - 1].summary += `; ship date ${dayOf(priorTarget)} → ${dayOf(newTarget)}`
+  }
   draft.set({ revisions }); draft.markModified('revisions')
   await draft.save()
   if (newTarget) await propagateDispatchDate(draft.get('orgId') as string, draft)
-  return { newTarget }
+  return { newTarget, held }
 }
 
 /**
