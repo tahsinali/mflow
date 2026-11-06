@@ -330,7 +330,8 @@ export default function DispatchSheet({ data, onSave, windowControls }: {
                 </th>
               ))}
               {data.dates.map(d => {
-                const due = allOrders.filter(o => o.target === d).reduce((a, o) => a + o.ordered, 0)
+                // Follows the filters: only the rows showing, and of those only the chosen channels' and POs' orders.
+                const due = visible.flatMap(r => r.orders).filter(o => o.target === d && !tagDim(o)).reduce((a, o) => a + o.ordered, 0)
                 return (
                   <th key={d} scope="col" className={`sticky top-0 z-20 min-w-[116px] border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>
                     {fmtDay(d)}{d === data.today ? ' · today' : ''}
