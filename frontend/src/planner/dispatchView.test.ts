@@ -5,7 +5,7 @@ import type { PlannerRow } from './types'
 const dates = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-10']
 const today = '2026-11-06'
 const order = (target: string, ordered: number, shipped = 0, extra: Partial<DispatchOrder> = {}): DispatchOrder => ({
-  key: `${target}-${ordered}`, soCode: 'S', poNumbers: ['PO1'], target, channelKey: 'F', channel: 'FirstClub', brand: 'FirstClub', ordered, shipped, closed: false, expired: false, ...extra,
+  key: `${target}-${ordered}`, soCode: 'S', poNumbers: ['PO1'], target, channelKey: 'F', channel: 'FirstClub', brand: 'FirstClub', ordered, shipped, owed: Math.max(0, ordered - shipped), ...extra,
 })
 const orderRow = (orders: DispatchOrder[]): DispatchOrderRow => ({ ourSku: 'A', label: 'A', packSizeGrams: 500, inCatalog: true, orders })
 const row = (cells: { date: string; plannedUnits: number; doneUnits?: number | null; shipped?: boolean }[]) => ({
@@ -47,8 +47,13 @@ test("today's plan only covers what has not already left today", () => {
 })
 
 test('a closed or expired PO needs no more plan but still counts as ordered', () => {
-  const r = dispatchRow(row([]), orderRow([order('2026-11-09', 300, 100, { closed: true }), order('2026-11-10', 50, 0, { expired: true })]), dates, today)
+  const r = dispatchRow(row([]), orderRow([order('2026-11-09', 300, 100, { owed: 0 }), order('2026-11-10', 50, 0, { owed: 0 })]), dates, today)
   expect([r.ordered, r.stillToPlan, r.stillToDeliver, r.plan]).toEqual([350, 0, 0, 'full'])
+})
+
+test('something already shipped is part way, not None yet', () => {
+  const r = dispatchRow(row([{ date: '2026-11-05', plannedUnits: 0, doneUnits: 700, shipped: true }]), orderRow([order('2026-11-05', 700, 700), order('2026-11-09', 500)]), dates, today)
+  expect([r.planned, r.shipped, r.stillToPlan, r.plan]).toEqual([0, 700, 500, 'part'])
 })
 
 test('all shipped', () => {

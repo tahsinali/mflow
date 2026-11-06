@@ -4,7 +4,7 @@ import type { PlannerResponse, PlannerRow } from './types'
 export interface DispatchOrder {
   key: string; soCode: string; poNumbers: string[]; target: string
   channelKey: string; channel: string; brand: string
-  ordered: number; shipped: number; closed: boolean; expired: boolean
+  ordered: number; shipped: number; owed: number
 }
 export interface DispatchOrderRow { ourSku: string; label: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[] }
 
@@ -19,8 +19,8 @@ export interface DispatchRow {
   orders: DispatchOrder[]; days: DispatchDay[]
 }
 
-// Closed or expired: what was not shipped will not ship, so it needs no plan. It still counts as ordered (demand is demand).
-const stillOwed = (o: DispatchOrder) => (o.closed || o.expired ? 0 : Math.max(0, o.ordered - o.shipped))
+// A closed or lapsed PO owes nothing, so it needs no plan. It still counts as ordered (demand is demand).
+const stillOwed = (o: DispatchOrder) => o.owed
 
 export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrderRow | undefined, dates: string[], today: string): DispatchRow {
   const orders = [...(orderRow?.orders ?? [])].sort((a, b) => a.target.localeCompare(b.target))
@@ -45,7 +45,6 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
   const shipped = orders.reduce((a, o) => a + o.shipped, 0)
   const owed = orders.reduce((a, o) => a + stillOwed(o), 0)
   const planned = dates.reduce((a, d) => a + (cellOn(d)?.plannedUnits ?? 0), 0)
-  const planAhead = dates.reduce((a, d) => a + ahead(d), 0)
 
   return {
     ourSku: row?.ourSku ?? orderRow!.ourSku,
@@ -54,8 +53,9 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
     familyId: row?.familyId ?? null,
     canPlan: row?.inCatalog ?? orderRow?.inCatalog ?? false,
     ordered, planned, shipped, stillToPlan, stillToDeliver: owed,
-    plan: stillToPlan === 0 ? 'full' : planAhead === 0 ? 'none' : 'part',
-    ship: ordered > 0 && owed === 0 && shipped >= ordered ? 'allship' : shipped > 0 ? 'partship' : 'noship',
+    // None yet = nothing planned and nothing gone. Something already shipped is part way, whatever is planned ahead.
+    plan: stillToPlan === 0 ? 'full' : planned === 0 && shipped === 0 ? 'none' : 'part',
+    ship: ordered > 0 && shipped >= ordered ? 'allship' : shipped > 0 ? 'partship' : 'noship',
     missed: dates.some(d => {
       const c = cellOn(d)
       return d < today && !!c && c.plannedUnits > (c.shipped ? c.doneUnits ?? 0 : 0)

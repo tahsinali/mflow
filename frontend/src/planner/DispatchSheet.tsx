@@ -50,6 +50,7 @@ function DayCell({ row, day, index, today, rowsRef, dimmed, onSave, onTag, onTag
   const locked = day.locked || !row.canPlan
   const shipped = day.shipped
   const underPast = day.locked && day.planned > (shipped ?? 0)
+  const shownText = locked ? (day.planned ? num(day.planned) : shipped != null ? '–' : '') : text
   const tone = shipped != null && shipped >= day.planned && day.planned > 0 ? 'text-good-ink' : underPast ? 'text-warn' : 'text-ink-soft'
   return (
     <td className={`border-b border-r border-line-soft px-1 py-0.5 align-middle ${day.date === today ? 'bg-accent-soft/40' : ''}`}>
@@ -57,16 +58,16 @@ function DayCell({ row, day, index, today, rowsRef, dimmed, onSave, onTag, onTag
         {day.dues.map(o => (
           <button key={o.key} type="button" onMouseEnter={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)} onFocus={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)}
             onClick={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)} onMouseLeave={onTagLeave} onBlur={onTagLeave}
-            className={`mr-auto rounded px-1 font-mono text-[10px] font-bold leading-4 ${dimmed(o) ? 'bg-surface-alt text-ink-soft' : o.short > 0 ? 'bg-bad text-white' : 'bg-accent-soft text-accent-ink'}`}>
+            className={`mr-auto rounded px-1 font-mono text-[10px] font-bold leading-4 ${dimmed(o) || (o.owed === 0 && o.shipped < o.ordered) ? 'bg-surface-alt text-ink-soft' : o.short > 0 ? 'bg-bad text-white' : 'bg-accent-soft text-accent-ink'}`}>
             {clientCode(o.channel)} {num(o.ordered)}
           </button>
         ))}
         <span className="flex items-center font-mono text-[13px] tabular-nums">
           {(shipped != null || underPast) && <span className={`font-bold ${tone}`}>{shipped != null ? num(shipped) : '–'}/</span>}
-          <input id={`dsp-${row.ourSku}-${index}`} inputMode="numeric" disabled={locked} value={locked ? (day.planned ? num(day.planned) : '') : text}
+          <input id={`dsp-${row.ourSku}-${index}`} inputMode="numeric" disabled={locked} value={shownText}
             aria-label={`${withPack(row.name, row.packSizeGrams)}, ${fmtDayMonth(day.date)}, packs to dispatch`}
             title={locked ? (day.locked ? 'A past day: what shipped comes from challans' : 'This product has no SKU mapping yet') : 'Type packs. = takes the balance. 24+24= adds up.'}
-            style={{ width: `${Math.max((locked ? (day.planned ? num(day.planned) : '') : text).length, 3) + 1.5}ch` }}
+            style={{ width: `${Math.max(shownText.length, 3) + 1.5}ch` }}
             className="rounded border-0 bg-transparent px-0.5 py-0.5 text-right font-mono text-[13px] font-semibold text-ink outline-none focus:ring-2 focus:ring-accent disabled:cursor-not-allowed disabled:font-normal disabled:text-ink-soft"
             onFocus={e => { focused.current = true; e.target.select() }}
             onChange={e => {
@@ -392,7 +393,7 @@ export default function DispatchSheet({ data, onSave, windowControls }: {
           className="fixed z-50 w-72 select-text rounded-xl border border-line bg-surface-solid p-3 text-xs shadow-xl" style={{ left: Math.max(8, pop.x), top: pop.y }}>
           <b className="block text-sm">{pop.order.channel}</b>
           <span className="block text-ink-soft">{pop.product} · due {fmtDayMonth(pop.order.target)}</span>
-          <span className="mt-1 block">{num(pop.order.ordered)} ordered · {num(pop.order.shipped)} shipped</span>
+          <span className="mt-1 block">{num(pop.order.ordered)} ordered · {num(pop.order.shipped)} shipped{pop.order.owed === 0 && pop.order.shipped < pop.order.ordered ? ' · PO closed or lapsed' : ''}</span>
           <span className="mt-1.5 block font-mono font-bold">{pop.order.poNumbers.map(p => <span key={p} className="block">{p}</span>)}</span>
           {pop.order.short > 0 && <span className="mt-1 block font-bold text-bad">Short by {num(pop.order.short)}</span>}
           <button type="button" className={`${btn} mt-2`} onClick={() => void copyPos()}>{copied ? 'Copied' : pop.order.poNumbers.length > 1 ? 'Copy PO numbers' : 'Copy PO number'}</button>
