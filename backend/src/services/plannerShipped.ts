@@ -10,7 +10,7 @@ import { ROLL_SUFFIX } from './plannerMath'
 // from rolls lands on the '~roll' row; one with no SKU mapping on 'unmapped:<gstin>:<sku>'. Shared by Progress
 // (dispatched per client) and the plan grid (a Dispatch cell's actual — Tahsin 2026-10-17: NOICE shipped and its
 // PO closed, but the grid still waited for someone to type the dispatch count).
-export interface ShippedLine { key: string; date: string; brand: string; units: number; label: string | null; gstin: string; packSizeGrams: number | null }
+export interface ShippedLine { key: string; date: string; brand: string; units: number; label: string | null }
 
 export async function shippedLines(orgId: string, tz: string, from: string, to: string): Promise<ShippedLine[]> {
   if (from > to) return []
@@ -25,7 +25,7 @@ export async function shippedLines(orgId: string, tz: string, from: string, to: 
   })
   if (!pairs.length) return []
   const [maps, shortNames] = await Promise.all([
-    ClientSkuMapping.find({ orgId, clientSku: { $in: [...new Set(pairs.map(p => p.sku))] } }).select('clientGstin clientSku ourSku onRolls productLabel packSizeGrams').lean() as Promise<any[]>,
+    ClientSkuMapping.find({ orgId, clientSku: { $in: [...new Set(pairs.map(p => p.sku))] } }).select('clientGstin clientSku ourSku onRolls productLabel').lean() as Promise<any[]>,
     shortNameMap(orgId),
   ])
   const mapOf = new Map(maps.map(m => [`${m.clientGstin}|${m.clientSku}`, m]))
@@ -34,7 +34,6 @@ export async function shippedLines(orgId: string, tz: string, from: string, to: 
     return {
       key: m?.ourSku ? `${m.ourSku}${m.onRolls ? ROLL_SUFFIX : ''}` : `unmapped:${p.gstin}:${p.sku}`,
       date: p.date, brand: shortNames.get(p.gstin) || tidyClientName(p.gstin), units: p.units, label: m?.productLabel ?? null,
-      gstin: p.gstin, packSizeGrams: m?.packSizeGrams ?? null,
     }
   })
 }

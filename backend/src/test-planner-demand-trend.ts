@@ -20,7 +20,7 @@ test('demand trend: 8 windows of units + kg ordered, stored; a past window is no
   const r = await demandTrend(ORG, '2026-10-14', NOW)
   expect(r).toHaveLength(8)
   expect(r[0].start).toBe('2026-08-26')
-  expect(r[6]).toEqual({ start: '2026-10-07', end: '2026-10-13', units: 100, kg: 50, unsizedUnits: 0, partial: false, byChannel: [{ key: 'C', label: 'C', units: 100, kg: 50 }], shipped: { units: 0, kg: 0, unsizedUnits: 0, byChannel: [] }, shippedByDue: { units: 0, kg: 0, unsizedUnits: 0, byChannel: [{ key: 'C', label: 'C', units: 0, kg: 0 }] } })
+  expect(r[6]).toEqual({ start: '2026-10-07', end: '2026-10-13', units: 100, kg: 50, unsizedUnits: 0, partial: false, byChannel: [{ key: 'C', label: 'C', units: 100, kg: 50 }], shippedByDue: { units: 0, kg: 0, unsizedUnits: 0, byChannel: [{ key: 'C', label: 'C', units: 0, kg: 0 }] } })
   expect(r[7]).toMatchObject({ start: '2026-10-14', units: 50, kg: 20, unsizedUnits: 10, partial: true })
   expect(await DemandWeek.countDocuments({ orgId: ORG })).toBe(8)
 
@@ -30,32 +30,7 @@ test('demand trend: 8 windows of units + kg ordered, stored; a past window is no
   expect((await demandTrend(ORG, '2026-10-14', new Date(NOW.getTime() + 25 * 60 * 60 * 1000)))[6].units).toBe(300)
 })
 
-test('demand trend: dispatched counts challans by the day they left, with kg and channel, apart from what was ordered', async () => {
-  await connectDB()
-  const O = 'planner-trend-ship'
-  await ClientSkuMapping.create({ orgId: O, clientGstin: '29ABCDE1234F1Z5', clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
-  await ClientSkuMapping.create({ orgId: O, clientGstin: '36ABCDE1234F1Z5', clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
-  await PoDraft.create({ orgId: O, clientName: 'FirstClub Bangalore', clientGstin: '29ABCDE1234F1Z5', status: 'review', createdBy: 's', poNumber: 'D1', dispatchTargetDate: new Date('2026-10-09T07:30:00Z'), lines: [{ clientSku: 'A', qty: 100, packSizeGrams: 500 }] })
-  const ship = (gstin: string, at: string, sku: string, units: number, status = 'dispatched') =>
-    Challan.create({ orgId: O, clientGstin: gstin, poNumbers: ['D1'], status, createdBy: 's', dispatchedAt: new Date(at), lines: [{ clientSku: sku, dispatchedUnits: units }] } as any)
-  await ship('29ABCDE1234F1Z5', '2026-10-08T09:00:00Z', 'A', 30)     // the window ending 13 Oct
-  await ship('36ABCDE1234F1Z5', '2026-10-15T09:00:00Z', 'A', 40)     // same company, the open window: a late shipment lands where it left
-  await ship('29ABCDE1234F1Z5', '2026-10-15T10:00:00Z', 'NOPE', 5)   // no SKU mapping: counted in units, not in kg
-  await ship('29ABCDE1234F1Z5', '2026-10-15T11:00:00Z', 'A', 999, 'draft')   // not dispatched: left out
-  const r = await demandTrend(O, '2026-10-14', NOW)
-  expect(r[6].units).toBe(100)
-  expect(r[6].shipped.units).toBe(30)
-  expect(r[6].shipped.kg).toBe(15)
-  expect(r[7].shipped).toMatchObject({ units: 45, kg: 20, unsizedUnits: 5 })
-  expect(r[7].shipped.byChannel.map(c => c.key)).toEqual(['ABCDE1234F'])
-  expect(r[7].units).toBe(0)
-  // A window stored before dispatch numbers existed is counted again, not read back as zero.
-  await DemandWeek.updateOne({ orgId: O, start: '2026-10-07' }, { $unset: { shipped: 1 }, $set: { computedAt: NOW } })
-  await ship('29ABCDE1234F1Z5', '2026-10-09T09:00:00Z', 'A', 10)
-  expect((await demandTrend(O, '2026-10-14', NOW))[6].shipped.units).toBe(40)
-})
-
-test('demand trend: by PO due date, a late shipment counts in the week its PO was due, never above what was ordered', async () => {
+test('demand trend: a late shipment counts in the week its PO was due, never above what was ordered', async () => {
   await connectDB()
   const O = 'planner-trend-due'
   await ClientSkuMapping.create({ orgId: O, clientGstin: '29ABCDE1234F1Z5', clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
@@ -63,7 +38,6 @@ test('demand trend: by PO due date, a late shipment counts in the week its PO wa
   await Challan.create({ orgId: O, clientGstin: '29ABCDE1234F1Z5', poNumbers: ['D'], status: 'dispatched', createdBy: 's', dispatchedAt: new Date('2026-10-15T09:00:00Z'), lines: [{ clientSku: 'A', dispatchedUnits: 80 }] } as any)
   const r = await demandTrend(O, '2026-10-14', NOW)
   // Left in the open week; due in the week before.
-  expect([r[6].shipped.units, r[7].shipped.units]).toEqual([0, 80])
   expect([r[6].shippedByDue.units, r[7].shippedByDue.units]).toEqual([80, 0])
   expect(r[6].shippedByDue.kg).toBe(40)
   expect(r[6].shippedByDue.byChannel.map(c => c.units)).toEqual([80])
