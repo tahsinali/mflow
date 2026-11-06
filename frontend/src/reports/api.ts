@@ -32,10 +32,17 @@ export interface UnloggedBlock {
   applied: boolean
   total: number; rows: UnloggedExpense[]
 }
+// A GRN-backed line whose GRN price differs from the price we invoiced (revenue stays at ours — this is the
+// cross-check). grnShowsGst false ⇒ the GRN printed no GST %, so its rate was also tried as GST-inclusive.
+export interface PriceCheckFlag {
+  clientGstin: string; clientName: string; poNumber: string; clientSku: string
+  units: number; invoicePrice: number; grnRates: number[]; grnShowsGst: boolean; grnNumbers: string[]
+}
 export interface PnlReport {
   month: string; compareMonth: string | null
   channels: PnlChannel[]
-  revenue: { cells: Record<string, number>; combined: number }
+  // Ex-GST. `gst` = GST charged on it; optional so the page renders against an older API.
+  revenue: { cells: Record<string, number>; combined: number; gst?: { cells: Record<string, number>; combined: number } }
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
   labourSource: 'actual' | 'estimate'
@@ -47,6 +54,7 @@ export interface PnlReport {
   unlogged?: UnloggedBlock
   // GRN-basis revenue: this month's dispatches held out (revenue AND cost) because their PO has no GRN yet.
   awaitingGrn?: { lines: number; value: number }
+  priceChecks?: PriceCheckFlag[]
 }
 export type PnlOverrides = Record<string, Record<string, number>>   // lineKey -> channelKey -> ₹
 
