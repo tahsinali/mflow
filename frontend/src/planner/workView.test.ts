@@ -14,33 +14,41 @@ const sec = (k: string) => SECTIONS.find(s => s.key === k)!
 
 test('stickering needs the PO quantity, an edited target replaces it, and what shipped counts as done', () => {
   const r = product({ steps: [step('stickering', true, cells({ '2026-11-05': 300 }))] })
-  const a = workRow(sec('stickering'), r, disp(), dates, undefined, 'plan')
+  const a = workRow(sec('stickering'), r, disp(), dates, undefined, 'plan', dates[0])
   expect([a.needed, a.left, a.canEditTarget, a.targetEdited]).toEqual([1000, 700, true, false])
-  expect(workRow(sec('stickering'), r, disp(), dates, 400, 'plan')).toMatchObject({ needed: 400, left: 100, targetEdited: true })
-  expect(workRow(sec('stickering'), r, disp({ shipped: 600 }), dates, undefined, 'plan').left).toBe(400)
+  expect(workRow(sec('stickering'), r, disp(), dates, 400, 'plan', dates[0])).toMatchObject({ needed: 400, left: 100, targetEdited: true })
+  expect(workRow(sec('stickering'), r, disp({ shipped: 600 }), dates, undefined, 'plan', dates[0]).left).toBe(400)
 })
 
 test('filling needs the planned dispatch, and Actual measures counts rather than plans', () => {
   const r = product({ steps: [step('filling_casing', true, cells({ '2026-11-05': 500 }, { '2026-11-05': 200 }))] })
-  expect(workRow(sec('ffs'), r, disp(), dates, undefined, 'plan')).toMatchObject({ needed: 800, left: 300, canEditTarget: false })
-  expect(workRow(sec('ffs'), r, disp(), dates, undefined, 'actual').left).toBe(600)
+  expect(workRow(sec('ffs'), r, disp(), dates, undefined, 'plan', dates[0])).toMatchObject({ needed: 800, left: 300, canEditTarget: false })
+  expect(workRow(sec('ffs'), r, disp(), dates, undefined, 'actual', dates[0]).left).toBe(600)
 })
 
 test('too late: filling after its dispatch, or a step after its filling; same day is on time', () => {
   const late = product({ steps: [step('filling_casing', true, cells({ '2026-11-09': 800 })), step('dispatch', true, cells({ '2026-11-07': 800 }))] })
-  expect(workRow(sec('ffs'), late, disp(), dates, undefined, 'plan').late).toBe(true)
+  expect(workRow(sec('ffs'), late, disp(), dates, undefined, 'plan', dates[0]).late).toBe(true)
   const same = product({ steps: [step('filling_casing', true, cells({ '2026-11-07': 800 })), step('dispatch', true, cells({ '2026-11-07': 800 }))] })
-  expect(workRow(sec('ffs'), same, disp(), dates, undefined, 'plan').late).toBe(false)
+  expect(workRow(sec('ffs'), same, disp(), dates, undefined, 'plan', dates[0]).late).toBe(false)
   const prep = product({ steps: [step('mixing', true, cells({ '2026-11-08': 800 })), step('filling_casing', true, cells({ '2026-11-07': 800 }))] })
-  expect(workRow(sec('mixing'), prep, disp(), dates, undefined, 'plan').late).toBe(true)
-  expect(workRow(sec('mixing'), prep, disp(), dates, undefined, 'actual').late).toBe(false)
+  expect(workRow(sec('mixing'), prep, disp(), dates, undefined, 'plan', dates[0]).late).toBe(true)
+  expect(workRow(sec('mixing'), prep, disp(), dates, undefined, 'actual', dates[0]).late).toBe(false)
+})
+
+test('too late only looks at today and later: a day gone by is locked, so it cannot be fixed', () => {
+  // The Cheeni Thekua case: behind filling on Wed and Thu, but all that is needed is placed by Fri.
+  const r = product({ steps: [step('making', true, cells({ '2026-11-04': 40, '2026-11-05': 40, '2026-11-06': 20 })), step('filling_casing', true, cells({ '2026-11-04': 50, '2026-11-05': 60 }))] })
+  const need = disp({ planned: 100 })
+  expect(workRow(sec('making'), r, need, dates, undefined, 'plan', '2026-11-06').late).toBe(false)
+  expect(workRow(sec('making'), r, need, dates, undefined, 'plan', '2026-11-04').late).toBe(true)
 })
 
 test('not enough placed is what is left, not too late', () => {
   const none = product({ steps: [step('filling_casing', true), step('dispatch', true, cells({ '2026-11-07': 800 }))] })
-  expect(workRow(sec('ffs'), none, disp(), dates, undefined, 'plan')).toMatchObject({ late: false, left: 800 })
+  expect(workRow(sec('ffs'), none, disp(), dates, undefined, 'plan', dates[0])).toMatchObject({ late: false, left: 800 })
   const part = product({ steps: [step('stickering', true, cells({ '2026-11-05': 400 })), step('filling_casing', true, cells({ '2026-11-04': 800 }))] })
-  expect(workRow(sec('stickering'), part, disp(), dates, 800, 'plan')).toMatchObject({ late: false, left: 400 })
+  expect(workRow(sec('stickering'), part, disp(), dates, 800, 'plan', dates[0])).toMatchObject({ late: false, left: 400 })
 })
 
 test('sections hold only products that need the task, by how they are filled, in work order', () => {

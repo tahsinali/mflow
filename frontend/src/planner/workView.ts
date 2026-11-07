@@ -29,7 +29,7 @@ const needsPouchPrep = (r: PlannerRow) => !r.onRolls && !r.ourSku.endsWith('~rol
 const planOf = (r: PlannerRow | undefined, step: Step, date: string) => r?.steps.find(s => s.step === step)?.cells.find(c => c.date === date)
 
 /** One product's line for a step. Anything already shipped must have been done, so it counts towards the step. */
-export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefined, dates: string[], target: number | undefined, mode: 'plan' | 'actual'): WorkRow {
+export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefined, dates: string[], target: number | undefined, mode: 'plan' | 'actual', today: string): WorkRow {
   const days: WorkDay[] = dates.map(date => {
     const c = planOf(r, sec.step, date)
     return { date, planned: c?.plannedUnits ?? 0, done: c?.doneUnits ?? null, split: !!c?.shares?.length }
@@ -39,14 +39,15 @@ export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefin
   const needed = prep ? target ?? poQty : d?.planned ?? dates.reduce((a, x) => a + (planOf(r, 'dispatch', x)?.plannedUnits ?? 0), 0)
   const shipped = d?.shipped ?? 0
   const covered = days.reduce((a, x) => a + (mode === 'actual' ? x.done ?? 0 : x.planned), 0)
-  // Too late: enough is placed overall, but by some day it is behind the work that depends on it. Filling answers to
-  // dispatch, every other step to filling. Not enough placed at all is simply what's left, not late.
+  // Too late: enough is placed overall, but by today or a later day it is behind the work that depends on it. Filling
+  // answers to dispatch, every other step to filling. Days gone by are locked, so a miss there can't be fixed and isn't
+  // flagged (Tahsin 2026-11-07); Left and Dispatch's Missed show those. Not enough placed at all is simply what's left.
   const after = sec.step === 'filling_casing' ? 'dispatch' : 'filling_casing'
   let mine = 0, later = 0, late = false
   for (const date of dates) {
     mine += planOf(r, sec.step, date)?.plannedUnits ?? 0
     later += planOf(r, after, date)?.plannedUnits ?? 0
-    if (mine < later && mine < needed) late = true
+    if (date >= today && mine < later && mine < needed) late = true
   }
   if (mine < Math.min(later, needed)) late = false
   return {
@@ -67,7 +68,7 @@ export function workSections(data: PlannerResponse, dispatch: DispatchRow[], tar
       .filter(r => r.inCatalog && r.steps.some(s => s.step === def.step && s.on))
       .filter(r => !pouchPrep(def.step) || needsPouchPrep(r))
       .filter(r => !def.filling || (r.familyId ? fam.get(r.familyId)?.filling ?? 'hand' : 'hand') === def.filling)
-      .map(r => workRow(def, r, dOf.get(r.ourSku), data.dates, tOf.get(`${r.ourSku}|${def.step}`), mode))
+      .map(r => workRow(def, r, dOf.get(r.ourSku), data.dates, tOf.get(`${r.ourSku}|${def.step}`), mode, data.today))
       .filter(w => w.needed > 0 || w.days.some(x => x.planned > 0 || x.done != null))
       .sort((a, b) => a.name.localeCompare(b.name) || (a.packSizeGrams ?? 0) - (b.packSizeGrams ?? 0))
     return { def, rows }
