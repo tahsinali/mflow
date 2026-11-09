@@ -88,6 +88,9 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   const challans = allChallans.filter(inScope)
 
   const lines: CostLine[] = []
+  // Dispatched only. A dispatch recorded from a GRN saves no product name, so a row takes the first name
+  // it can find: any dispatch line for that client + SKU, then the mapping, then a PO line in the window.
+  const nameByKey = new Map<string, string>()
   if (basis === 'ordered') {
     for (const d of drafts) {
       const gstin: string = d.clientGstin || ''
@@ -101,8 +104,14 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
       }
     }
   } else {
-    const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' }).select('clientGstin clientSku grainVariety productionMode').lean() as any[]
-    const mapBySku = new Map(skuMaps.map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
+    const skuMaps = await ClientSkuMapping.find({ orgId }).select('clientGstin clientSku grainVariety productionMode productLabel packSizeGrams status').lean() as any[]
+    // Costing trusts confirmed mappings only, as computeBase does. Display can use a pending one's name.
+    const mapBySku = new Map(skuMaps.filter(m => m.status === 'confirmed').map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
+    const anyMapBySku = new Map(skuMaps.map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
+    const addName = (key: string, name: unknown) => { if (name && !nameByKey.has(key)) nameByKey.set(key, String(name)) }
+    for (const c of challans) for (const l of c.lines || []) addName(`${c.clientGstin || ''}::${l.clientSku}`, l.productLabel)
+    for (const m of skuMaps) addName(`${m.clientGstin}::${m.clientSku}`, m.productLabel)
+    for (const d of drafts) for (const l of d.lines || []) addName(`${d.clientGstin || ''}::${l.clientSku}`, l.productLabel)
     const jobIds = new Set<string>()
     for (const c of challans) for (const l of c.lines || []) if (l.jobId) jobIds.add(String(l.jobId))
     const jobs = jobIds.size ? await ProductionJob.find({ orgId, _id: { $in: [...jobIds] } }).select('grainVariety').lean() as any[] : []
@@ -110,10 +119,11 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     for (const c of challans) {
       const gstin: string = c.clientGstin || ''
       for (const l of c.lines || []) {
-        const map = mapBySku.get(`${gstin}::${l.clientSku}`)
+        const key = `${gstin}::${l.clientSku}`
+        const map = mapBySku.get(key)
         const job = l.jobId ? jobById.get(String(l.jobId)) : undefined
         lines.push({
-          gstin, clientName: c.clientName || gstin, clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, packSizeGrams: l.packSizeGrams || 0,
+          gstin, clientName: c.clientName || gstin, clientSku: l.clientSku, productLabel: nameByKey.get(key) || l.clientSku, packSizeGrams: l.packSizeGrams || anyMapBySku.get(key)?.packSizeGrams || 0,
           units: l.dispatchedUnits || 0, price: Number(l.unitSellPrice) || 0, finishedKg: l.dispatchedWeightKg || 0,
           variety: job?.grainVariety ?? map?.grainVariety, job, productionMode: map?.productionMode,
         })
@@ -182,6 +192,8 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   for (const c of cells.values()) {
     const clientProfit = c.revenue - c.rawCost - c.packingCost
     const row = bySku.get(c.clientSku) ?? { clientSku: c.clientSku, productLabel: c.productLabel, packSizeGrams: c.packSizeGrams, units: 0, revenue: 0, rawCost: 0, packingCost: 0, clients: [] }
+    if (row.productLabel === row.clientSku) row.productLabel = c.productLabel   // another client may have the name
+    if (!row.packSizeGrams) row.packSizeGrams = c.packSizeGrams
     row.units += c.units; row.revenue += c.revenue; row.rawCost += c.rawCost; row.packingCost += c.packingCost
     row.clients.push({ clientGstin: c.clientGstin, clientName: c.clientName, clientShortName: shortNames.get(c.clientGstin) ?? null, units: c.units, revenue: c.revenue, rawCost: c.rawCost, packingCost: c.packingCost, profit: clientProfit, marginPct: margin(c.revenue, c.rawCost + c.packingCost) })
     bySku.set(c.clientSku, row)
@@ -209,7 +221,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
       if (qty <= 0) continue
       const key = `${d.clientGstin || ''}::${l.clientSku}`
       orderedByKey.set(key, (orderedByKey.get(key) ?? 0) + qty)
-      const sku = orderedBySku.get(l.clientSku) ?? { clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, packSizeGrams: l.packSizeGrams || 0, orderedUnits: 0 }
+      const sku = orderedBySku.get(l.clientSku) ?? { clientSku: l.clientSku, productLabel: l.productLabel || nameByKey.get(key) || l.clientSku, packSizeGrams: l.packSizeGrams || 0, orderedUnits: 0 }
       sku.orderedUnits += qty
       orderedBySku.set(l.clientSku, sku)
     }

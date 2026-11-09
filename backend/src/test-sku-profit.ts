@@ -308,6 +308,56 @@ describe('computeSkuProfitReport', () => {
       expect(over.clients.map(c => c.clientGstin).sort()).toEqual(['G1', 'G2'])
     })
 
+    test('a dispatch line with no name (GRN-recorded) still shows the product name, never the SKU code when one exists', async () => {
+      await connectDB(); await wipe(); await seedRagi()
+      const dl = (clientSku: string, extra: object = {}) => ({ clientSku, packSizeGrams: 1000, dispatchedUnits: 10, dispatchedWeightKg: 10, unitSellPrice: 60, ...extra })
+      await ClientSkuMapping.updateOne({ orgId: ORG, clientGstin: 'G1', clientSku: 'RAGI-1KG' }, { productLabel: 'Ragi from mapping' })
+      await map('G1', 'NAMED-1KG', { grainVariety: 'ragi', productLabel: 'Name from mapping' })
+      await map('G1', 'PACK-1KG', { grainVariety: 'ragi', productLabel: 'Pack from mapping', packSizeGrams: 500 })
+      await map('G1', 'PENDING-1KG', { grainVariety: 'ragi', productLabel: 'Pending name', status: 'pending' })
+      await ClientSkuMapping.deleteOne({ orgId: ORG, clientGstin: 'G2', clientSku: 'RAGI-1KG' })
+      await map('G2', 'RAGI-1KG', { grainVariety: 'ragi', productLabel: 'Ragi for G2' })
+
+      await challan('G1', [
+        dl('RAGI-1KG'),                                                 // mapping
+        dl('NAMED-1KG'), dl('NAMED-1KG', { productLabel: 'Name on a later line' }),   // a dispatch line beats the mapping, in any order
+        dl('PACK-1KG', { packSizeGrams: undefined }),                   // pack size from mapping
+        dl('PENDING-1KG'),                                              // pending mapping: name yes, costing no
+        dl('NOTHING-1KG'),                                              // no name and no cost source
+      ])
+      // No mapping at all, but a job gives it a variety, so it gets a row and its name can only come from the PO.
+      const job = await ProductionJob.create({ orgId: ORG, product: 'Ragi', productCategory: 'flour', qty: 1, deliveryDeadline: new Date('2026-08-20'), grainVariety: 'ragi', createdBy: 'u' })
+      await challan('G1', [dl('JOBONLY-1KG', { jobId: job._id })])
+      await order('G1', [{ clientSku: 'JOBONLY-1KG', productLabel: 'Name from PO', qty: 10, unitPrice: 60, packSizeGrams: 1000 }])
+
+      const r = await dispatched()
+      const label = (sku: string) => r.skus.find(s => s.clientSku === sku)?.productLabel
+      expect(label('RAGI-1KG')).toBe('Ragi from mapping')
+      expect(label('NAMED-1KG')).toBe('Name on a later line')
+      expect(label('PACK-1KG')).toBe('Pack from mapping')
+      expect(r.skus.find(s => s.clientSku === 'PACK-1KG')!.packSizeGrams).toBe(500)
+      expect(label('JOBONLY-1KG')).toBe('Name from PO')
+      // These have no confirmed mapping, so they stay cost gaps; the name fix must not make them costed.
+      expect(label('PENDING-1KG')).toBeUndefined()
+      expect(r.costGapFlags.map(f => f.sku).sort()).toEqual(['NOTHING-1KG', 'PENDING-1KG'])
+    })
+
+    test('names reach the SKU row and the not-shipped note', async () => {
+      await connectDB(); await wipe(); await seedRagi()
+      await ClientSkuMapping.deleteOne({ orgId: ORG, clientGstin: 'G1', clientSku: 'RAGI-1KG' })
+      await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'G1', clientSku: 'RAGI-1KG', productLabel: 'RAGI-1KG', grainVariety: 'ragi', status: 'confirmed' })
+      await ClientSkuMapping.updateOne({ orgId: ORG, clientGstin: 'G2', clientSku: 'RAGI-1KG' }, { productLabel: 'Ragi Atta' })
+      const dl = { clientSku: 'RAGI-1KG', packSizeGrams: 1000, dispatchedUnits: 10, dispatchedWeightKg: 10, unitSellPrice: 60 }
+      await challan('G1', [dl])   // first cell only has the code
+      await challan('G2', [dl])   // second client supplies the name
+      await map('G1', 'WAITING-1KG', { productLabel: 'Waiting Atta' })
+      await order('G1', [{ clientSku: 'WAITING-1KG', qty: 5, unitPrice: 60 }])
+
+      const r = await dispatched()
+      expect(r.skus.find(s => s.clientSku === 'RAGI-1KG')!.productLabel).toBe('Ragi Atta')
+      expect(r.orderedNotShipped!.map(s => s.productLabel)).toEqual(['Waiting Atta'])
+    })
+
     test('ordered basis ignores challans and carries no shipped figures', async () => {
       await connectDB(); await wipe(); await seedRagi()
       await order('G1', [{ clientSku: 'RAGI-1KG', productLabel: 'Ragi', qty: 10, unitPrice: 60, packSizeGrams: 1000, grainVariety: 'ragi', productionMode: 'in_house' }])
