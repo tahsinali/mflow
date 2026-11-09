@@ -1,7 +1,7 @@
 // backend/src/routes/watchtower.ts
 import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { buildWatchTower, sweepWatchTower, sweepAllOrgs } from '../services/watchtowerData'
+import { buildWatchTower } from '../services/watchtowerData'
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import TaskDurationConfig from '../models/TaskDurationConfig'
@@ -28,21 +28,9 @@ router.get('/', requireAuth, async (_req, res) => {
 //      CRON_SECRET must be set in the backend .env (see .env.example).
 //   2. Manager path (unchanged): falls through to requireAuth + manager role gate +
 //      per-org sweep. A missing/invalid Firebase token still 401s; a non-manager still 403s.
-router.post('/sweep', async (req, res) => {
-  const cronSecret = process.env.CRON_SECRET
-  if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
-    res.json(await sweepAllOrgs())
-    return
-  }
-  // Not a cron request — require a valid Firebase user token + manager role.
-  requireAuth(req, res, async () => {
-    if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) {
-      res.status(403).json({ error: 'forbidden' })
-      return
-    }
-    res.json(await sweepWatchTower(res.locals.orgId))
-  })
-})
+// Retired with the Watch Tower page (Tahsin 2026-11-09: unused, and its dispatch_overdue alarm read jobs, which no
+// longer exist for new orders). Kept as a no-op so the paused Cloud Scheduler job can't raise anything if resumed.
+router.post('/sweep', (_req, res) => { res.json({ retired: true }) })
 
 // Config: get expected durations (defaults + basis + org overrides). Managers only.
 router.get('/config/durations', requireAuth, async (_req, res) => {

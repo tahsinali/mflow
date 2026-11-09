@@ -19,7 +19,8 @@ been applied: 51 packing and 39 raw materials are now negative because lifetime 
    - FG stock/value: white-label lots never debited by job-free dispatch; retire produced FG
    - MIS `pnl.ts` costing reads `job.grainVariety`; pass the SKU's variety
    - recall trace for job-free POs (decouple spec G3)
-5. **P3:** retire or repoint poMonitor/poTracer/Watch Tower, throughput/Worker Trends, coded/packed tiles, QM order
+5. **P3:** Watch Tower RETIRED 2026-11-09 (scheduler `watchtower-sweep` paused, nav + page route removed, /sweep no-op).
+   Still to retire or repoint: poMonitor/poTracer, throughput/Worker Trends, coded/packed tiles, QM order
    panels.
 
 ## BUILT, NOT DEPLOYED — 2026-09-21 leave switched on + employee leave applications + wage-type tabs

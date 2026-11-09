@@ -181,7 +181,6 @@ export const NAV: NavSectionDef[] = [
       // Per-worker output vs their own normal. Oversight sees the whole team (decliners first) and can
       // drill into anyone; a floor worker sees only their own trend (self-view via /me).
       { label: 'Worker Trends', path: '/productivity-trend', icon: TrendingUp, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager', 'miller', 'siever', 'packer'] },
-      { label: 'Watch-Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
     ],
   },
   {
