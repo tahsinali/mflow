@@ -19,6 +19,7 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DAY="$(date -u +%Y-%m-%d)"
 DOM="$(date -u +%d)"
 LOCAL="/tmp/mflow-${STAMP}.archive.gz"
+LOG="/tmp/mflow-${STAMP}.manifest.txt"
 DEST="gs://${BACKUP_BUCKET}/daily/mflow-${STAMP}.archive.gz"
 
 echo "[backup] start ${STAMP}"
@@ -26,11 +27,15 @@ echo "[backup] start ${STAMP}"
 # Dump to disk FIRST, then verify, then upload. Streaming mongodump straight into the bucket would
 # publish a truncated archive if the dump died mid-stream — this way a bad dump never reaches GCS.
 # secondaryPreferred keeps the read off the primary the app is using.
+# stderr is kept: it carries a per-collection document count, which becomes the manifest a restore
+# test compares against. Without it, verifying a restore means querying production for counts —
+# so each archive ships with its own expected answer instead.
 mongodump \
   --uri="${MONGO_URI}" \
   --readPreference=secondaryPreferred \
   --archive="${LOCAL}" \
-  --gzip
+  --gzip 2>"${LOG}" || { cat "${LOG}" >&2; exit 1; }
+cat "${LOG}" >&2
 
 SIZE="$(stat -c %s "${LOCAL}")"
 echo "[backup] archive ${SIZE} bytes"
@@ -40,6 +45,8 @@ if [ "${SIZE}" -lt "${MIN_BYTES}" ]; then
 fi
 
 gcloud storage cp "${LOCAL}" "${DEST}"
+# The manifest rides alongside the archive so a restore test has the expected counts to hand.
+gcloud storage cp "${LOG}" "${DEST%.archive.gz}.manifest.txt"
 echo "[backup] uploaded ${DEST}"
 
 # Monthly copy on the 1st, into a prefix the lifecycle rule keeps for two years. Traceability
@@ -49,5 +56,5 @@ if [ "${DOM}" = "01" ]; then
   echo "[backup] monthly copy written"
 fi
 
-rm -f "${LOCAL}"
+rm -f "${LOCAL}" "${LOG}"
 echo "[backup] done"

@@ -31,6 +31,11 @@ A dump that comes back near-empty is the classic silent backup failure, so an ar
 `MIN_BYTES` (default 10 KB) **fails the job loudly** rather than overwriting good history with
 nothing.
 
+Each archive ships with a `.manifest.txt` beside it — `mongodump`'s own log, which records a
+per-collection document count. That is the archive's **expected answer**: a restore test compares
+what it read back against the manifest, instead of having to query production for counts. The
+archive carries its own proof.
+
 ## Operating it
 
 ```bash
@@ -69,9 +74,15 @@ docker exec mflow-restore-test mongorestore \
   --archive=/data/dump.archive.gz --gzip \
   --nsFrom='mflow.*' --nsTo='verify.*'
 
-# Collection counts — compare against production before declaring success
+# What came back
 docker exec mflow-restore-test mongosh verify --quiet --eval '
-  db.getCollectionNames().sort().forEach(c => print(c, db[c].countDocuments()))'
+  const r = db.getCollectionNames().sort().map(c => ({c, n: db[c].countDocuments()}));
+  print("collections: " + r.length + "   documents: " + r.reduce((a,x)=>a+x.n,0));'
+
+# Compare against the archive's own manifest — same collection count, same per-collection counts
+gcloud storage cp "${LATEST%.archive.gz}.manifest.txt" "$TMP/manifest.txt"
+grep -c "done dumping" "$TMP/manifest.txt"
+grep "done dumping" "$TMP/manifest.txt" | sed -E 's/.*`mflow\.([^`]+)` \(([0-9]+) docu.*/\2 \1/' | sort -k2
 
 docker rm -f mflow-restore-test && rm -rf "$TMP"
 ```
@@ -85,13 +96,16 @@ Keep a line here every time a restore is actually tested. This is the record an 
 
 | Date | Archive | Result |
 |---|---|---|
-| 2026-11-09 | `mflow-20261109T173117Z.archive.gz` (4.5 MiB) | Job + scheduler chain verified end to end; restore test pending local Docker |
+| 2026-11-09 | `mflow-20261109T173117Z.archive.gz` (4.3 MiB) | **PASS.** Restored into a throwaway `mongo:8` container: 91 collections, 56,236 documents, 0 failed. Key collections all populated — 1,177 production jobs, 7,905 tasks, 873 challans, 290 grain lots, 729 FG lots, 42 users. Counts match the dump manifest exactly (e.g. tasks 7,905; systemflags 6,245; channelsales 4,964). Scheduler-triggered run also verified end to end. |
 
 ## Known gaps
 
-- **Restore is not yet automatically verified.** The job proves a dump *was written*; only the manual
-  procedure above proves it can be *read back*. A weekly Cloud Run Job that stands up a throwaway
-  `mongod` in-container, restores the latest archive and asserts collection counts would make this
-  continuous rather than a habit. Worth doing before a certification audit.
+- **The restore test is a habit, not a schedule.** The job proves a dump *was written* and the
+  manifest gives it an expected answer, but something has to actually read an archive back. A weekly
+  Cloud Run Job that stands up a throwaway `mongod` in-container, restores the latest archive and
+  asserts the manifest counts would make this continuous. Worth doing before a certification audit —
+  until then, run the procedure above by hand and add a row to the log.
 - **No encryption beyond Google-managed keys.** Fine for now; a customer-managed key is the upgrade
   if a client contract ever demands it.
+- **Only the `mflow` database is dumped** (the connection string names it). That is the production
+  data; if another database is ever added to the cluster it will not be covered until this changes.
