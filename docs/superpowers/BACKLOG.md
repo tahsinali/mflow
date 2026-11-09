@@ -2,6 +2,26 @@
 
 Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
+## NEXT — 2026-11-09 inventory follows dispatches: follow-ups (Tahsin deferred to a new session)
+
+LIVE (rev mflow-api-00566): packing and raw stock deduct per dispatch (`services/dispatchBackflush.ts`, every
+dispatch writer calls `syncChallanStock`). Grain lands only on the material's seed lot ("unassigned"); milling runs
+never change a grain total (Tahsin: the team records dispatch reliably, not milling). Catch-up since 2026-09-26 has
+been applied: 51 packing and 39 raw materials are now negative because lifetime shipped exceeds received.
+
+1. **Physical count** of the negative items (Tahsin). Then check whether receipts are being missed.
+2. **UI:** show the seed lot as "Unassigned (shipped)" wherever lots appear.
+3. **P1, one "owed per PO = qty − dispatchedByPo" helper:**
+   - flour pool + Milling Planner/Mill to stock (`services/stock.ts`, `millingDemand.ts`; deduct shipped kg)
+   - low-stock alert demand (`availability.ts`, `routes/materials.ts` alerts, `inventorySweep.ts`)
+   - Demand Dashboard (`demandDashboard.ts`) and Daily Review delivery (`deliveryOutcomeDb.ts`, `productionProgressDb.ts`)
+4. **P2:**
+   - FG stock/value: white-label lots never debited by job-free dispatch; retire produced FG
+   - MIS `pnl.ts` costing reads `job.grainVariety`; pass the SKU's variety
+   - recall trace for job-free POs (decouple spec G3)
+5. **P3:** retire or repoint poMonitor/poTracer/Watch Tower, throughput/Worker Trends, coded/packed tiles, QM order
+   panels.
+
 ## BUILT, NOT DEPLOYED — 2026-09-21 leave switched on + employee leave applications + wage-type tabs
 
 Worktree `~/code/mflow-leave-fix`, branch `feat/leave-fix`. Spec:
