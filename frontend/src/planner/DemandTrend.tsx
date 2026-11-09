@@ -3,20 +3,20 @@ import { apiGet } from '../api/client'
 import { fmtDateMonth, fmtDayMonth } from './dates'
 import { usePersisted } from './persist'
 
-// Demand and fulfilment, the last 8 windows (Tahsin 2026-11-06): ordered on the left, dispatched against those same POs on the right, with one
-// Units / Weight switch and one scale so the two can be read against each other. Each chart has the
-// total and one line per channel (a company: FirstClub Bangalore + Hyderabad = FirstClub). Stored per window on the
-// server (DemandWeek), recounted only when stale. Colour follows the channel (alphabetical, dataviz slots 1–4 in
-// planner.css), never its rank; Total is ink. The open window is hollow on a dashed segment — it can still grow.
+// Demand and fulfilment, the last 8 windows. One small chart per channel (Tahsin 2026-11-09), each with two lines: Ordered
+// and Dispatched against those same POs, so a channel's fill gap reads straight off its own chart. An "All channels"
+// chart leads. A channel is a company (FirstClub Bangalore + Hyderabad = FirstClub). Each chart has its own scale:
+// channels differ by 10x and one shared scale would flatten the small ones. Stored per window on the server (DemandWeek),
+// recounted only when stale. The open window is hollow on a dashed segment — it can still grow.
 interface Channel { key: string; label: string; units: number; kg: number }
 interface Totals { units: number; kg: number; unsizedUnits: number; byChannel: Channel[] }
 interface Week extends Totals { start: string; end: string; partial: boolean; shippedByDue: Totals }
 interface Series { key: string; label: string; color: string; width: number; at: (w: Week) => number }
 
-const SLOTS = 4   // validated categorical slots; more channels fold into "Other"
-
 type Metric = 'units' | 'kg'
 const METRICS: [Metric, string][] = [['units', 'Units'], ['kg', 'Weight']]
+// Same two colours in every chart: identity is Ordered vs Dispatched, never the channel.
+const ORDERED_COLOR = 'var(--color-ink)', DISPATCHED_COLOR = 'var(--series-1)'
 
 export default function DemandTrend({ start }: { start: string }) {
   const [metric, setMetric] = usePersisted<Metric>('trendMetric', 'units')
@@ -30,30 +30,28 @@ export default function DemandTrend({ start }: { start: string }) {
   }, [start])
   const data = weeks?.start === start ? weeks.data : null
   if (err) return <p className="text-xs text-bad">Could not load the 8-week trend.</p>
-  // Channels across the 8 weeks, alphabetical: a fixed colour each, whatever the week.
-  const labels = new Map<string, string>()
-  for (const w of data ?? []) for (const c of [...(w.byChannel ?? []), ...(w.shippedByDue?.byChannel ?? [])]) labels.set(c.key, c.label)
-  const keys = [...labels].sort((a, b) => a[1].localeCompare(b[1])).map(([k]) => k)
-  const shown = keys.slice(0, keys.length > SLOTS ? SLOTS - 1 : SLOTS), rest = keys.slice(shown.length)
-  // The same channels and colours in both charts; `of` picks ordered or dispatched from a week.
-  const series = (of: (w: Week) => Totals): Series[] => [
-    // Light channel lines (Tahsin 2026-10-18: subtler); Total bold in ink so it leads.
-    { key: 'total', label: 'Total', color: 'var(--color-ink)', width: 2.75, at: w => of(w)?.[metric] ?? 0 },
-    ...shown.map((k, i) => ({ key: k, label: labels.get(k)!, color: `var(--series-${i + 1})`, width: 1.25, at: (w: Week) => of(w)?.byChannel?.find(c => c.key === k)?.[metric] ?? 0 })),
-    ...(rest.length ? [{ key: 'other', label: 'Other', color: `var(--series-${SLOTS})`, width: 1.25, at: (w: Week) => (of(w)?.byChannel ?? []).filter(c => rest.includes(c.key)).reduce((a, c) => a + c[metric], 0) }] : []),
-  ]
-  const sentOf = (w: Week) => w.shippedByDue
-  const ordered = series(w => w), dispatched = series(sentOf)
-  const top = data ? Math.max(...[...ordered, ...dispatched].flatMap(s => data.map(s.at))) : 0
   const fmt = metric === 'units' ? (n: number) => Math.round(n).toLocaleString('en-IN') : (n: number) => `${Math.round(n).toLocaleString('en-IN')} kg`
   const unit = metric === 'units' ? 'units' : 'kg'
-  const noSize = (of: (w: Week) => Totals) => {
-    const n = metric === 'kg' ? data?.reduce((a, w) => a + (of(w)?.unsizedUnits ?? 0), 0) ?? 0 : 0
-    return n ? `${n.toLocaleString('en-IN')} units with no pack size are left out of kg.` : undefined
-  }
+  const pick = (t: Totals | undefined, key: string | null) => (key == null ? t?.[metric] ?? 0 : t?.byChannel?.find(c => c.key === key)?.[metric] ?? 0)
+  const pair = (key: string | null): Series[] => [
+    { key: 'ordered', label: 'Ordered', color: ORDERED_COLOR, width: 2.25, at: w => pick(w, key) },
+    { key: 'dispatched', label: 'Dispatched', color: DISPATCHED_COLOR, width: 2.25, at: w => pick(w.shippedByDue, key) },
+  ]
+  // Every channel seen in the 8 weeks, biggest ordered first.
+  const labels = new Map<string, string>()
+  for (const w of data ?? []) for (const c of [...(w.byChannel ?? []), ...(w.shippedByDue?.byChannel ?? [])]) labels.set(c.key, c.label)
+  const orderedSum = (k: string) => (data ?? []).reduce((a, w) => a + pick(w, k), 0)
+  const channels = [...labels.keys()].sort((a, b) => orderedSum(b) - orderedSum(a) || labels.get(a)!.localeCompare(labels.get(b)!))
+  const charts = [{ key: 'all', title: 'All channels', series: pair(null) }, ...channels.map(k => ({ key: k, title: labels.get(k)!, series: pair(k) }))]
+  const unsized = metric === 'kg' ? (data ?? []).reduce((a, w) => a + (w.unsizedUnits ?? 0) + (w.shippedByDue?.unsizedUnits ?? 0), 0) : 0
   return (
     <div className="planner-viz">
-      <div className="mb-2 flex flex-wrap items-center justify-end gap-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[11px] text-ink-faint">
+          Last 8 weeks, each point a 7-day window by its first day; hollow = still open. Ordered is by the PO's due date. Dispatched is from challans,
+          counted in the week its PO was due, so it never exceeds Ordered and can still grow as late shipments go out. Each chart has its own scale.
+          {unsized ? ` ${unsized.toLocaleString('en-IN')} units with no pack size are left out of kg.` : ''}
+        </p>
         <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Units or weight">
           {METRICS.map(([k, label]) => (
             <button key={k} type="button" role="radio" aria-checked={metric === k} onClick={() => setMetric(k)}
@@ -61,11 +59,12 @@ export default function DemandTrend({ start }: { start: string }) {
           ))}
         </div>
       </div>
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <Line title="Ordered · last 8 weeks" weeks={data} series={ordered} fmt={fmt} unit={unit} top={top} hover={hover} setHover={setHover}
-          basis="By the PO's due date." note={noSize(w => w)} />
-        <Line title="Dispatched · last 8 weeks" weeks={data} series={dispatched} fmt={fmt} unit={unit} top={top} hover={hover} setHover={setHover}
-          basis="From challans, counted in the week its PO was due, so it never exceeds Ordered. A week can still grow as late shipments go out." note={noSize(sentOf)} />
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {data && !channels.length && <p className="text-sm text-ink-faint">No orders in the last 8 weeks.</p>}
+        {(data ? charts : [{ key: 'all', title: 'All channels', series: pair(null) }]).map(c => {
+          const top = data ? Math.max(0, ...c.series.flatMap(s => data.map(s.at))) : 0
+          return <Line key={c.key} title={c.title} weeks={data} series={c.series} fmt={fmt} unit={unit} top={top} hover={hover} setHover={setHover} />
+        })}
       </div>
     </div>
   )
@@ -82,14 +81,14 @@ function ticks(v: number) {
 }
 const short = (n: number) => (n >= 1e5 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : `${Math.round(n)}`)
 
-function Line({ title, weeks, series, fmt, unit, top, hover, setHover, basis, note }: {
+function Line({ title, weeks, series, fmt, unit, top, hover, setHover }: {
   title: string; weeks: Week[] | null; series: Series[]; fmt: (n: number) => string; unit: string
-  top: number; hover: number | null; setHover: (i: number | null) => void; basis: string; note?: string
+  top: number; hover: number | null; setHover: (i: number | null) => void
 }) {
   const card = 'rounded-2xl border border-line bg-surface-solid p-3.5'
   if (!weeks) return <div className={`${card} h-[262px] text-sm text-ink-faint`}>{title}<p className="mt-2">Loading…</p></div>
   const vals = series.map(s => weeks.map(s.at))
-  const grid = ticks(top)   // one scale across both charts
+  const grid = ticks(top)   // this chart's own scale
   const max = grid[grid.length - 1]
   const x = (i: number) => L + (i * (W - L - R)) / Math.max(1, weeks.length - 1)
   const y = (v: number) => T + (H - T - B) * (1 - v / max)
@@ -126,12 +125,12 @@ function Line({ title, weeks, series, fmt, unit, top, hover, setHover, basis, no
           <text key={w.start} x={x(i)} y={H - 10} textAnchor="middle" fontSize={10} fill={i === h ? 'var(--color-ink)' : 'var(--color-ink-faint)'}>{fmtDateMonth(w.start)}</text>
         ))}
         <line x1={x(h)} x2={x(h)} y1={T} y2={H - B} stroke="var(--color-ink-faint)" strokeWidth={1} strokeDasharray="3 3" opacity={hover == null ? 0 : 0.7} />
-        {/* channels first, Total last (on top) */}
+        {/* Dispatched first, Ordered last (on top) */}
         {[...series.keys()].reverse().map(si => {
           const s = series[si], v = vals[si]
           return (
             <g key={s.key}>
-              <path d={path(v, firmIdx)} fill="none" stroke={s.color} strokeWidth={s.width} strokeOpacity={s.key === 'total' ? 1 : 0.85} strokeLinejoin="round" strokeLinecap="round" />
+              <path d={path(v, firmIdx)} fill="none" stroke={s.color} strokeWidth={s.width} strokeOpacity={1} strokeLinejoin="round" strokeLinecap="round" />
               {lastFirm != null && openIdx.length > 0 && <path d={path(v, [lastFirm, ...openIdx])} fill="none" stroke={s.color} strokeWidth={s.width} strokeOpacity={0.7} strokeDasharray="3 3" strokeLinecap="round" />}
               {/* Points only where they say something: the hovered week, and the open week (hollow). */}
               {weeks.map((w, i) => (i === h || w.partial) && (
@@ -141,14 +140,13 @@ function Line({ title, weeks, series, fmt, unit, top, hover, setHover, basis, no
             </g>
           )
         })}
-        {/* the total's latest value, labelled at its point */}
+        {/* Ordered's latest value, labelled at its point */}
         <text x={x(weeks.length - 1) - 8} y={y(vals[0][weeks.length - 1]) - 8} textAnchor="end" fontSize={11} fontWeight={700} fill="var(--color-ink)">{short(vals[0][weeks.length - 1])}</text>
         {weeks.map((w, i) => (
           <rect key={w.start} x={x(i) - col / 2} y={T} width={col} height={H - T - B} fill="transparent"
             onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} aria-label={`${fmtDayMonth(w.start)}: ${series.map((s, si) => `${s.label} ${fmt(vals[si][i])}`).join(', ')}`} />
         ))}
       </svg>
-      <p className="text-[11px] text-ink-faint">{basis} Each point is a 7-day window by its first day. Hollow = still open. {note ?? ''}</p>
       <div className="sr-only"><table>
         <caption>{title}</caption>
         <thead><tr><th>Window</th>{series.map(s => <th key={s.key}>{s.label} ({unit})</th>)}</tr></thead>
