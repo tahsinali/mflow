@@ -16,6 +16,8 @@ import ProductConfig from './models/ProductConfig'
 import ClientSkuMapping from './models/ClientSkuMapping'
 import { commitGrn } from './services/grnReceipt'
 import { STOCK_BACKFLUSH_FROM, syncChallanStock } from './services/dispatchBackflush'
+import { correctProductionRun, openGrainLotsForVariety, recordProductionRun } from './services/production'
+import { computeInventoryValuation } from './services/inventoryValuation'
 
 // Stock follows what shipped: dispatched units x BOM and recipe, once per challan, corrected by amends, and never for
 // units a job already deducted.
@@ -183,9 +185,9 @@ describe('dispatch backflush', () => {
     const link = (org: string, grainVariety: string | null, productionMode = 'in_house', grams = 1000) =>
       ClientSkuMapping.create({ orgId: org, clientGstin: GST, clientSku: SKU, grainVariety, productLabel: 'X', packSizeGrams: grams, productionMode, status: 'confirmed' } as any)
 
-    it('a milled SKU draws units x pack kg / yield, oldest lot first', async () => {
+    it('a non-grain SKU draws units x pack kg / yield, oldest lot first', async () => {
       const org = await seedOrg()
-      const wheat = await seedRaw(org, 'wheat')
+      const wheat = await seedRaw(org, 'wheat', 'other')
       await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'wheat-flour', yieldPct: 0.5, rawMaterialId: wheat._id })
       await seedLot(org, wheat, 'OLD', 15, new Date('2026-07-01'))
       await seedLot(org, wheat, 'NEW', 100, new Date('2026-08-01'))
@@ -213,9 +215,53 @@ describe('dispatch backflush', () => {
       expect(await rawOn(org, sugar._id)).toBe(-5)   // 10kg x 0.5, no yield
     })
 
-    it('what the lots cannot cover lands on the seed lot, never a real lot', async () => {
+    it('grain comes off the material but leaves real lots for the miller to name', async () => {
       const org = await seedOrg()
       const wheat = await seedRaw(org, 'wheat')
+      await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'flour', yieldPct: 1, rawMaterialId: wheat._id })
+      await seedLot(org, wheat, 'L1', 100)
+      await link(org, 'flour')
+      await syncChallanStock(org, (await challan(org))._id)
+      expect(await rawOn(org, wheat._id)).toBe(90)
+      expect(await lotOn(org, 'L1')).toBe(100)
+      expect((await GrainLot.findOne({ orgId: org, lotId: 'L1' }).lean() as any).status).toBe('open')
+    })
+
+    it('a milling run names its lot without taking the grain off stock a second time', async () => {
+      const org = await seedOrg()
+      const wheat = await seedRaw(org, 'wheat')
+      await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'flour', yieldPct: 1, rawMaterialId: wheat._id })
+      await seedLot(org, wheat, 'L1', 100)
+      await link(org, 'flour')
+      const lot = await GrainLot.findOne({ orgId: org, lotId: 'L1' }).lean() as any
+      await syncChallanStock(org, (await challan(org))._id)
+      const run = await recordProductionRun(org, 'u1', { variety: 'flour', grainLotId: String(lot._id), grainUsedKg: 10, flourKg: 9, chokerKg: 1, drumCount: 1, plannedForDay: '2026-11-09' } as any)
+      expect(await rawOn(org, wheat._id)).toBe(90)
+      expect(await lotOn(org, 'L1')).toBe(90)
+      await correctProductionRun(org, 'u1', String(run._id), { grainUsedKg: 20, flourKg: 18, chokerKg: 2 })
+      expect(await rawOn(org, wheat._id)).toBe(90)
+      expect(await lotOn(org, 'L1')).toBe(80)
+    })
+
+    it('the picker hides a seed lot in the red, and value nets it off the real lots', async () => {
+      const org = await seedOrg()
+      const wheat = await seedRaw(org, 'wheat')
+      await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'flour', yieldPct: 1, rawMaterialId: wheat._id })
+      await seedLot(org, wheat, 'L1', 100)
+      await GrainLot.updateOne({ orgId: org, lotId: 'L1' }, { $set: { unitCost: 10 } })
+      await link(org, 'flour')
+      await syncChallanStock(org, (await challan(org, {}, { dispatchedUnits: 30 }))._id)
+      expect((await openGrainLotsForVariety(org, 'flour')).map(l => l.lotId)).toEqual(['L1'])
+      expect(await rawOn(org, wheat._id)).toBe(70)
+      const v = await computeInventoryValuation(org)
+      const row = (v as any).categories.raw.items.find((i: any) => String(i.materialId) === String(wheat._id)) as any
+      expect(row.onHand).toBe(70)
+      expect(row.value).toBe(700)
+    })
+
+    it('what the lots cannot cover lands on the seed lot, never a real lot', async () => {
+      const org = await seedOrg()
+      const wheat = await seedRaw(org, 'wheat', 'other')
       await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'flour', yieldPct: 1, rawMaterialId: wheat._id })
       await seedLot(org, wheat, 'L1', 4)
       await link(org, 'flour')
@@ -226,7 +272,7 @@ describe('dispatch backflush', () => {
 
     it('an amend gives material back to the lot it came from', async () => {
       const org = await seedOrg()
-      const wheat = await seedRaw(org, 'wheat')
+      const wheat = await seedRaw(org, 'wheat', 'other')
       await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'flour', yieldPct: 1, rawMaterialId: wheat._id })
       await seedLot(org, wheat, 'L1', 100)
       await link(org, 'flour')

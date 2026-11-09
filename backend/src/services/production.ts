@@ -7,6 +7,7 @@ import { notExpiredMatch, isExpired, computeExpiry } from './expiry'
 import { lotRemaining } from './rawConsumption'
 import { subLotRemainingKg } from './intermediateConsumption'
 import { resolveRawMaterialId } from './rawIdentity'
+import { ensureSeedLot } from './reconcile/rawAdapter'
 
 // Plan-driven milling (Task 6): a siever records a production RUN — grain in, flour + choker out —
 // against the manager's daily plan, with no ProductionJob in the loop. This creates a job-less,
@@ -88,7 +89,7 @@ export async function openGrainLotsForVariety(orgId: string, variety: string): P
     .sort({ receivedAt: 1, createdAt: 1 })
     .select('_id lotId rawMaterialId receivedAt qtyReceived status expiresAt')
     .lean()
-  return Promise.all(lots.map(async l => ({
+  const items = await Promise.all(lots.map(async l => ({
     _id: String(l._id),
     lotId: l.lotId as string,
     rawMaterialId: String(l.rawMaterialId),
@@ -98,6 +99,16 @@ export async function openGrainLotsForVariety(orgId: string, variety: string): P
     expiresAt: l.expiresAt as Date | undefined,
     remaining: await lotRemaining(orgId, l.lotId as string),
   })))
+  // The seed lot carries dispatch deductions, so it is only grain a miller can pick while a count has left stock on it.
+  return items.filter(l => l.qtyReceived > 0 || l.remaining > 0)
+}
+
+async function offsetOnSeedLot(orgId: string, rawMaterialId: string, kg: number, uid: string): Promise<void> {
+  if (kg === 0) return
+  await RawMaterialLedger.create({
+    orgId, rawMaterialId, lotId: await ensureSeedLot(orgId, rawMaterialId, uid), delta: kg, reason: 'adjustment',
+    lotTransfer: true, note: 'milling run: grain comes off stock at dispatch', createdBy: uid,
+  })
 }
 
 // Creates one job-less flour SubLot and debits the grain lot it was milled from. Validates the grain
@@ -190,9 +201,12 @@ export async function recordProductionRun(orgId: string, uid: string, input: Rec
     createdBy: uid,
   })
 
+  // Grain comes off stock when the flour ships (services/dispatchBackflush.ts), so a run must not take it off again. It
+  // still draws down the lot the miller named, for the picker and for trace, and the seed lot takes the other side.
   await RawMaterialLedger.insertMany(allocations.map(a => ({
-    orgId, rawMaterialId, lotId: a.lotId, delta: -a.take, reason: 'consumption', createdBy: uid,
+    orgId, rawMaterialId, lotId: a.lotId, delta: -a.take, reason: 'consumption', lotTransfer: true, createdBy: uid,
   })))
+  await offsetOnSeedLot(orgId, rawMaterialId, input.grainUsedKg, uid)
 
   for (const a of allocations) {
     const left = (await grainRemainingKg(orgId, a.lotId))
@@ -331,6 +345,7 @@ export async function correctProductionRun(
     orgId, rawMaterialId, lotId,
     delta: originalGrainUsedKg,
     reason: 'receipt_reversal',
+    lotTransfer: true,
     createdBy: uid,
   })
 
@@ -338,8 +353,10 @@ export async function correctProductionRun(
     orgId, rawMaterialId, lotId,
     delta: -corrected.grainUsedKg,
     reason: 'consumption',
+    lotTransfer: true,
     createdBy: uid,
   })
+  await offsetOnSeedLot(orgId, rawMaterialId, corrected.grainUsedKg - originalGrainUsedKg, uid)
 
   // Re-evaluate the lot's status now both sides of the swap have posted: it may newly cross into
   // exhausted (the correction drew more grain than the original did), or newly come back under

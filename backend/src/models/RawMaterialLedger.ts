@@ -13,6 +13,9 @@ const RawMaterialLedgerSchema = new mongoose.Schema({
   poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
   challanId: { type: mongoose.Schema.Types.ObjectId, ref: 'Challan' },  // set on rows posted by services/dispatchBackflush.ts
   note: { type: String },
+  // Moves grain between a real lot and the material's seed lot, leaving the material's total alone: a milling run says
+  // which lot was used, while the dispatch that ships the flour is what takes it off stock (services/production.ts).
+  lotTransfer: { type: Boolean },
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 

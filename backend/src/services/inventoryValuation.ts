@@ -59,7 +59,7 @@ export async function computeInventoryValuation(orgId: string, asOf?: Date): Pro
   // past as-of reports. Deliberate: it keeps corrections a data edit, not a migration.
   const [remainingByLot, lots, rawMaterials] = await Promise.all([
     onHandByRawLot(orgId, cutoff),
-    GrainLot.find({ orgId }).select('lotId rawMaterialId unitCost poId').lean(),
+    GrainLot.find({ orgId }).select('lotId rawMaterialId unitCost poId qtyReceived createdAt').lean(),
     RawMaterial.find({ orgId }).select('name category unitCost').lean(),
   ])
   const rmName = new Map(rawMaterials.map(m => [String(m._id), m.name as string]))
@@ -87,6 +87,24 @@ export async function computeInventoryValuation(orgId: string, asOf?: Date): Pro
   type Acc = { onHand: number; value: number; missingOnHand: number; actualOnHand: number; standardOnHand: number }
   const rawAcc = new Map<string, Acc>()
   const intAcc = new Map<string, Acc>()
+  // A negative seed lot is stock shipped beyond what the lots say (services/dispatchBackflush.ts): real lots keep what
+  // was milled from them, so the shortfall comes off them here, oldest first, or the material values above its on-hand.
+  const owedByMat = new Map<string, number>()
+  for (const lot of lots) {
+    const r = remainingByLot[lot.lotId as string] ?? 0
+    if (Number((lot as any).qtyReceived) === 0 && r < 0) owedByMat.set(String(lot.rawMaterialId), (owedByMat.get(String(lot.rawMaterialId)) ?? 0) - r)
+  }
+  const oldestFirst = [...lots].sort((a: any, b: any) => +new Date(a.createdAt) - +new Date(b.createdAt))
+  for (const lot of oldestFirst) {
+    const matId = String(lot.rawMaterialId)
+    const owed = owedByMat.get(matId) ?? 0
+    const r = remainingByLot[lot.lotId as string] ?? 0
+    if (owed <= 0 || r <= 0) continue
+    const take = Math.min(owed, r)
+    remainingByLot[lot.lotId as string] = r - take
+    owedByMat.set(matId, owed - take)
+  }
+
   for (const lot of lots) {
     const remaining = remainingByLot[lot.lotId as string] ?? 0
     if (remaining <= 0) continue

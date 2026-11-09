@@ -281,7 +281,7 @@ export async function computeMaterialsWaste(
     const [mats, onHand, windowedLedger, openLots, discFlags] = await Promise.all([
       RawMaterial.find(rawFilter).select('name unit unitCost category varietyKey').lean(),
       onHandByRawMaterial(orgId),
-      RawMaterialLedger.find({ orgId, createdAt: { $gte: new Date(fromT) } }).select('rawMaterialId delta reason').lean(),
+      RawMaterialLedger.find({ orgId, createdAt: { $gte: new Date(fromT) }, lotTransfer: { $ne: true } }).select('rawMaterialId delta reason').lean(),
       GrainLot.find({ orgId, status: 'open' }).select('rawMaterialId receivedAt').lean(),
       SystemFlag.find({ orgId, type: 'stock_discrepancy', source: 'consumption', createdAt: { $gte: new Date(fromT) } })
         .select('payload').lean(),
@@ -422,7 +422,7 @@ export async function computeMaterialTrend(
     const rm = await RawMaterial.findOne({ orgId, _id: materialId }).select('name unit category').lean() as any
     if (rm) {
       name = String(rm.name); unit = String(rm.unit || 'kg'); category = rm.category === 'additive' ? 'additive' : 'grain'
-      deltas = (await RawMaterialLedger.find({ orgId, rawMaterialId: materialId }).select('delta reason createdAt').lean() as any[])
+      deltas = (await RawMaterialLedger.find({ orgId, rawMaterialId: materialId, lotTransfer: { $ne: true } }).select('delta reason createdAt').lean() as any[])
         .map(r => ({ delta: Number(r.delta) || 0, reason: String(r.reason), createdAt: r.createdAt }))
     } else {
       const cm = await Consumable.findOne({ orgId, _id: materialId }).select('name unit').lean() as any

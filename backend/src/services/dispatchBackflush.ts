@@ -11,7 +11,8 @@ import { isExpired } from './expiry'
 import { ensureSeedLot } from './reconcile/rawAdapter'
 import { resolveRecipe, toRecipeConfig } from './stockoutForecast'
 
-// Stock follows dispatches, not the floor: a shipped pack took its pouch, its labels and its grain with it. The last
+// Stock follows dispatches, not the floor: a shipped pack took its pouch, its labels and its grain with it (Tahsin
+// 2026-11-09: dispatch is what the team records reliably, milling runs may be missed). The last
 // pack tally and milling run were logged at this moment (jobs are being deprecated, Tahsin 2026-11-09); a challan
 // dispatched before it had its inputs deducted by the job, so it is never touched here.
 export const STOCK_BACKFLUSH_FROM = new Date('2026-09-26T13:35:37Z')
@@ -97,6 +98,10 @@ async function syncPacking(orgId: string, c: ChallanDoc, at: Date): Promise<void
 // Draw `kg` FEFO from the material's in-date open lots. What they can't cover goes on its seed lot (the one a physical
 // count corrects), so a real lot's remaining never goes negative for goods already shipped.
 async function drawFefo(orgId: string, rawMaterialId: string, kg: number, now: Date): Promise<{ lotId: string; kg: number }[]> {
+  // Grain never draws on a real lot: which lot was milled is for the miller to say, so a lot stays pickable until milling
+  // runs have used it, whatever has shipped. The seed lot alone carries the dispatch side.
+  const raw = await RawMaterial.findOne({ _id: rawMaterialId, orgId }).select('category').lean() as any
+  if (raw?.category === 'grain') return [{ lotId: await ensureSeedLot(orgId, rawMaterialId, 'dispatch-backflush'), kg }]
   const lots = await GrainLot.find({ orgId, rawMaterialId, status: 'open' }).select('lotId expiresAt createdAt').lean() as any[]
   const ledger = await RawMaterialLedger.aggregate([{ $match: { orgId, lotId: { $in: lots.map(l => l.lotId) } } }, { $group: { _id: '$lotId', s: { $sum: '$delta' } } }])
   const remaining = new Map(ledger.map(r => [r._id as string, Number(r.s)]))
