@@ -1,0 +1,6 @@
+{
+  "rule": [
+    { "action": {"type": "Delete"}, "condition": {"age": 90,  "matchesPrefix": ["daily/"]} },
+    { "action": {"type": "Delete"}, "condition": {"age": 730, "matchesPrefix": ["monthly/"]} }
+  ]
+}
