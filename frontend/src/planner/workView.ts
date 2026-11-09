@@ -37,7 +37,10 @@ export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefin
   const poQty = d?.ordered ?? 0
   const prep = pouchPrep(sec.step)
   const needed = prep ? target ?? poQty : d?.planned ?? dates.reduce((a, x) => a + (planOf(r, 'dispatch', x)?.plannedUnits ?? 0), 0)
-  const shipped = d?.shipped ?? 0
+  // Stickering and batch-coding are counted against the whole order, so everything it has shipped was done. Other steps
+  // are counted against this week's dispatch plan, which already leaves out what shipped earlier: only what left on a day
+  // in the window counts, or an earlier shipment is taken off twice (Sprouted Ragi 2026-11-09: 80 to go, Left said 60).
+  const shipped = prep ? d?.shipped ?? 0 : dates.reduce((a, x) => { const c = planOf(r, 'dispatch', x); return a + (c?.shipped ? c.doneUnits ?? 0 : 0) }, 0)
   const covered = days.reduce((a, x) => a + (mode === 'actual' ? x.done ?? 0 : x.planned), 0)
   // Too late: enough is placed overall, but by today or a later day it is behind the work that depends on it. Filling
   // answers to dispatch, every other step to filling. Days gone by are locked, so a miss there can't be fixed and isn't

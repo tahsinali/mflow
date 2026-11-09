@@ -26,6 +26,15 @@ test('filling needs the planned dispatch, and Actual measures counts rather than
   expect(workRow(sec('ffs'), r, disp(), dates, undefined, 'actual', dates[0]).left).toBe(600)
 })
 
+test('filling counts only what shipped this week: the dispatch plan already leaves out earlier shipments', () => {
+  // Sprouted Ragi, 2026-11-09: 100 ordered, 20 shipped last week, 80 planned to go. Nothing filled yet, so 80 left.
+  const r = product({ steps: [step('filling_casing', true, cells({})), step('dispatch', true, cells({ '2026-11-10': 80 }))] })
+  expect(workRow(sec('hand'), r, disp({ ordered: 100, planned: 80, shipped: 20 }), dates, undefined, 'plan', dates[0]).left).toBe(80)
+  // Shipped on a day this week was filled, even with no filling count typed.
+  const gone = product({ steps: [step('filling_casing', true, cells({})), step('dispatch', true, [{ date: '2026-11-05', plannedUnits: 80, doneUnits: 50, shipped: true, assignees: [] }] as never)] })
+  expect(workRow(sec('hand'), gone, disp({ ordered: 100, planned: 80, shipped: 70 }), dates, undefined, 'plan', dates[0]).left).toBe(30)
+})
+
 test('too late: filling after its dispatch, or a step after its filling; same day is on time', () => {
   const late = product({ steps: [step('filling_casing', true, cells({ '2026-11-09': 800 })), step('dispatch', true, cells({ '2026-11-07': 800 }))] })
   expect(workRow(sec('ffs'), late, disp(), dates, undefined, 'plan', dates[0]).late).toBe(true)
