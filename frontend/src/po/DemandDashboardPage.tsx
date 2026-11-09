@@ -123,6 +123,10 @@ export default function DemandDashboardPage() {
   usePruneStaleFilter(clientFilter, setClientFilter, clients.map(c => c.name), loaded)
 
   const visible = rows.filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
+  // The client filter runs here, not on the server, so with one picked the counts come from the cards on screen.
+  const shownScope = scope && clientFilter
+    ? { ...scope, total: visible.length, open: visible.filter(r => !r.closed).length, closed: visible.filter(r => r.closed).length }
+    : scope
 
   return (
     <div className="p-4 max-w-4xl mx-auto">
@@ -135,11 +139,11 @@ export default function DemandDashboardPage() {
 
       {/* Scope — states exactly what's on screen: open orders are always shown; closed ones within the window. */}
       <div className="flex items-center gap-2 flex-wrap mb-3">
-        {scope && (
+        {shownScope && (
           <span className="text-xs text-ink-soft">
-            <b className="text-ink-soft">{scope.total}</b> sales order{scope.total === 1 ? '' : 's'}
+            <b className="text-ink-soft">{shownScope.total}</b> sales order{shownScope.total === 1 ? '' : 's'}
             {clientFilter && <> · filtered to {clientFilter}</>}
-            <span className="text-ink-faint"> — {scope.open} open (all dates) · {scope.closed} closed in {(RANGE_LABELS[scope.range] ?? '').toLowerCase()}</span>
+            <span className="text-ink-faint"> — {shownScope.open} open (all dates) · {shownScope.closed} closed in {(RANGE_LABELS[shownScope.range] ?? '').toLowerCase()}</span>
           </span>
         )}
         <span className="text-ink-faint">·</span>

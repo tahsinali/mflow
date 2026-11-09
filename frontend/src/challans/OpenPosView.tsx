@@ -125,7 +125,9 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
     } catch { setErr(`Could not reopen ${r.poNumber}.`) } finally { setBusy(false) }
   }
 
-  const needsCount = (rows ?? []).filter(needs).length
+  // Tab counts follow the client / search filter, like the table under them.
+  const matching = (rows ?? []).filter(match)
+  const needsCount = matching.filter(needs).length
   // Pinned to the top of the table's scroll box, so the headings stay visible while scrolling.
   const th = 'sticky top-0 z-10 bg-surface-solid text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-2.5 py-2'
   const td = 'px-2.5 py-2 text-sm border-t border-line-soft align-top'
@@ -141,7 +143,7 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
       <div className="flex items-center gap-2 flex-wrap">
         <SegmentedControl value={tab} onChange={v => { setTab(v); pick([]) }} options={[
           { value: 'needs', label: `Needs closing${rows ? ` (${needsCount})` : ''}` },
-          { value: 'open', label: `All open${rows ? ` (${rows.length})` : ''}` },
+          { value: 'open', label: `All open${rows ? ` (${matching.length})` : ''}` },
           { value: 'closed', label: 'Recently closed' },
         ]} />
         {clients.length >= 2 && (

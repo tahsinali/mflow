@@ -103,7 +103,16 @@ export default function PoHistoryTab() {
     return `${r.poNumber} ${r.vendorName} ${KIND_LABEL[r.kind]} ${r.status.replace(/_/g, ' ')}`.toLowerCase().includes(q)
   }), [allRows, onlyWithReceipts, q])
   const receiptedCount = useMemo(() => allRows.filter(r => (r.receipts?.length ?? 0) > 0).length, [allRows])
-  const s = report?.summary
+  // Type / date / vendor are filtered on the server, so its summary is right for them. Search and "Only with receipts"
+  // filter here, so while either is on the tiles are recounted from the rows on screen.
+  const s = useMemo((): Summary | undefined => {
+    if (!report) return undefined
+    if (!q && !onlyWithReceipts) return report.summary
+    const sum = (f: (r: PoRow) => number) => rows.reduce((a, r) => a + (f(r) || 0), 0)
+    const byKind = new Map<Kind, KindSummary>()
+    for (const r of rows) { const k = byKind.get(r.kind) ?? { kind: r.kind, count: 0, total: 0 }; k.count++; k.total += r.total || 0; byKind.set(r.kind, k) }
+    return { count: rows.length, openCount: rows.filter(r => r.open).length, subtotal: sum(r => r.subtotal), tax: sum(r => r.tax), total: sum(r => r.total), receivedSubtotal: sum(r => r.receivedSubtotal), byKind: [...byKind.values()] }
+  }, [report, rows, q, onlyWithReceipts])
 
   const inp = 'border border-line rounded-lg px-2 py-1.5 text-sm bg-surface'
   const kindTabs: (Kind | 'all')[] = ['all', 'raw', 'intermediate', 'packing', 'whitelabel', 'consumable']
