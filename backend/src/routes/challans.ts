@@ -31,6 +31,7 @@ import { openPoBook, recentlyClosedPos, closePos, reopenMemberPo } from '../serv
 import { CLOSE_REASON_LABELS, isPickableReason } from '../services/closeReasons'
 import { forgetPlannerOrders } from '../services/plannerBoard'
 import { plannerToday } from '../services/plannerBoard'
+import { syncChallanPacking } from '../services/packingBackflush'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -503,6 +504,7 @@ router.post('/finalize', requireAuth, async (req, res) => {
     await c.save()
     // AR: a dispatched challan becomes an open receivable (due = dispatch date + client terms).
     try { await upsertReceivableForChallan(orgId, c.toObject()) } catch (e) { console.error('[ar gen] non-fatal:', e) }
+    try { await syncChallanPacking(orgId, c._id) } catch (e) { console.error('[packing backflush] non-fatal:', e) }
     for (const l of (c.get('lines') as any[])) {
       // Job-side effects only exist where a job does. A job-free line ships units nobody booked into
       // FG, so there is no lot to debit, no job state to refresh and no floor task to close — the

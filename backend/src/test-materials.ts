@@ -72,6 +72,7 @@ test('materials pure-function assertions', () => {
   assert.equal(suggestOrderQty(1000, 300, 500), 1000)  // ceil(700/500)=2 -> 1000
   assert.equal(suggestOrderQty(1000, 1200, 100), 0)    // above par
   assert.equal(suggestOrderQty(1000, 1000, 100), 0)
+  assert.equal(suggestOrderQty(1000, -5000, 100), 1000) // negative book orders up to par, no more
 
   // groupLowByVendor: group items by vendorId.
   const g = groupLowByVendor([

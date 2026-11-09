@@ -9,6 +9,7 @@ import { reReconcilePoGrn } from './grnReceipt'
 import { draftForMemberPo, dispatchedToPo, isPoClosed } from './dispatchOps'
 import { maybeCompletePoByNumber } from './poExpiry'
 import { redateGrnDispatch } from './grnDispatchDate'
+import { syncChallanPacking } from './packingBackflush'
 
 // "Record the dispatch from the GRN." A client's GRN says which items arrived and how many. When MFlow's dispatches
 // for the PO don't cover that — the dispatch was never keyed in, or only part of it was — this records the
@@ -140,6 +141,7 @@ async function recordShortfall(
     const latest = ((gr.grns as any[]) ?? []).filter(g => g.uploadedAt).sort((a, b) => +new Date(b.uploadedAt) - +new Date(a.uploadedAt))[0]
     try { await redateGrnDispatch(orgId, ins.insertedId, latest?.fileHash ?? null) } catch (e) { console.error('[grn-dispatch date]', e) }
   }
+  try { await syncChallanPacking(orgId, ins.insertedId) } catch (e) { console.error('[packing backflush] non-fatal:', e) }
   // Re-reconciles the GRN against the new dispatch and, for a closed PO, refreshes its close record's figures.
   await reReconcilePoGrn(orgId, poNumber, clientGstin)
 

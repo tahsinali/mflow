@@ -65,7 +65,8 @@ export function expandBomDemand(
 }
 
 export function suggestOrderQty(par: number, onHand: number, orderMultiple: number): number {
-  const need = par - onHand
+  // A negative book figure means a count is due, not that the shortfall needs buying on top of par.
+  const need = par - Math.max(0, onHand)
   if (need <= 0) return 0
   const mult = orderMultiple > 0 ? orderMultiple : 1
   return Math.ceil(need / mult) * mult
