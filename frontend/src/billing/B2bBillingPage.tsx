@@ -141,9 +141,9 @@ const statusBadge: Record<RowStatus, { tone: BadgeTone; label: string; title: st
   no_po: { tone: 'warn', label: 'PO not in system', title: "The GRN's PO was never entered in MFlow. It still counts here." },
 }
 const dateHint: Record<Row['dateSource'], string> = {
-  invoice: 'Invoice date printed on the GRN',
-  grn: 'No invoice date on the GRN, so dated by the GRN date',
-  dispatch: 'Dated by the dispatch (no GRN yet, or the GRN printed no date)',
+  invoice: 'Invoice date',
+  grn: 'No invoice or dispatch on record, so dated by the GRN date',
+  dispatch: 'Dated by the dispatch (no invoice date on record)',
 }
 
 // GET /billing/invoice-hsn — one MFlow invoice's lines summed per HSN × GST rate.

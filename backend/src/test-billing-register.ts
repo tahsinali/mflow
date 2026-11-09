@@ -9,6 +9,7 @@ import SystemFlag from './models/SystemFlag'
 import { commitGrn } from './services/grnReceipt'
 import GrnDocument from './models/GrnDocument'
 import PoDraft from './models/PoDraft'
+import Invoice from './models/Invoice'
 import { fileGrnDocument } from './services/grnDocument'
 import { normalizeParsedGrn } from './services/grnParse'
 
@@ -16,6 +17,7 @@ const FC = '29AAGCF0834Q1Z4'
 const pm = (orgId: string) => ({ roles: ['plant_manager'], orgId, uid: 'pm-1' })
 const RANGE = `from=${encodeURIComponent('2026-09-01T00:00:00+05:30')}&to=${encodeURIComponent('2026-10-01T00:00:00+05:30')}`
 const OCT = `from=${encodeURIComponent('2026-10-01T00:00:00+05:30')}&to=${encodeURIComponent('2026-11-01T00:00:00+05:30')}`
+const NOV = `from=${encodeURIComponent('2026-11-01T00:00:00+05:30')}&to=${encodeURIComponent('2026-12-01T00:00:00+05:30')}`
 
 const challan = (orgId: string, po: string, inv: string | null, units: number, at: string, extra: Record<string, unknown> = {}) => Challan.create({
   orgId, clientGstin: FC, clientName: 'Firstclub Technology PVT. LTD', poNumbers: [po], status: 'dispatched', gstMode: 'inter', createdBy: 's',
@@ -71,6 +73,30 @@ describe('GET /api/billing/register (GRN is the source of truth)', () => {
     expect(sep.map((r: any) => [r.invoiceNo, r.grnValue])).toEqual([['MS/1', 105]])
     const oct = (await as(pm(o)).get(`/api/billing/register?${OCT}`)).body.rows
     expect(oct.map((r: any) => [r.invoiceNo, r.grnValue])).toEqual([['MS/2', 210]])
+  })
+
+  test('the invoice decides the month, not a later GRN: MFlow invoice → dispatch → GRN date', async () => {
+    const o = await makeOrg()
+    const invoiced = async (inv: string, at: string) => {
+      const c = await challan(o, `PO-${inv}`, inv, 5, at)
+      await Invoice.collection.insertOne({ orgId: o, invoiceNo: inv, invoiceDate: new Date(at), challanId: c._id })
+    }
+    // Invoiced October, GRN prints no invoice date and arrives in November (MS001351).
+    await invoiced('MS/0901', '2026-10-27T15:35:00+05:30')
+    await doc(o, 'a', { grnDate: '07/11/2026', lines: [line('MS/0901', null, 5)] })
+    // Invoiced 31 Oct, the client prints the GRN date as the invoice date.
+    await invoiced('MS/0902', '2026-10-31T20:00:00+05:30')
+    await doc(o, 'b', { grnDate: '01/11/2026', lines: [line('MS/0902', '01/11/2026', 5)] })
+    // A real dispatch with no MFlow invoice still beats the GRN date.
+    await challan(o, 'PO-C', 'MS/0903', 5, '2026-10-30T10:00:00+05:30')
+    await doc(o, 'c', { grnDate: '02/11/2026', lines: [line('MS/0903', null, 5)] })
+
+    const oct = (await as(pm(o)).get(`/api/billing/register?${OCT}`)).body.rows as any[]
+    expect(oct.map(r => [r.invoiceNo, r.date, r.dateSource])).toEqual([
+      ['MS/0902', '2026-10-31', 'invoice'], ['MS/0903', '2026-10-30', 'dispatch'], ['MS/0901', '2026-10-27', 'invoice'],
+    ])
+    expect(oct.find(r => r.invoiceNo === 'MS/0901')).toMatchObject({ grnValue: 525, invoiceValue: 525 })
+    expect((await as(pm(o)).get(`/api/billing/register?${NOV}`)).body.rows).toEqual([])
   })
 
   test('no invoice date → GRN date; neither → undated list (out of totals) until a human dates it', async () => {

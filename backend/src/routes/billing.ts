@@ -31,7 +31,7 @@ const canView = (res: any) => hasRole(res, 'plant_manager') || hasRole(res, 'acc
 const canEdit = (res: any) => hasRole(res, 'plant_manager')
 const isId = (s: unknown): s is string => typeof s === 'string' && mongoose.Types.ObjectId.isValid(s)
 
-// Invoice rows (GRN and/or dispatch) dated in [from, to) by invoice date → GRN date → dispatch date, plus GRN lines
+// Invoice rows (GRN and/or dispatch) dated in [from, to) by invoice date → dispatch date → GRN date, plus GRN lines
 // with no readable date at all. Filtering and totals are client-side — a month is a few hundred rows at most.
 router.get('/register', requireAuth, async (req, res) => {
   if (!canView(res)) return res.status(403).json({ error: 'forbidden' })

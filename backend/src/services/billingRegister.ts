@@ -15,8 +15,8 @@ import ImportedInvoice from '../models/ImportedInvoice'
 // superseding the challan-first rows of 2026-09-15).
 //
 // One row per invoice (client GSTIN + invoice number). Rows come from two places, merged:
-//   - GrnDocument lines grouped by the invoice they receipt — valued off the GRN itself (qty × rate × GST), dated
-//     by the invoice date on the line, falling back to the GRN date. A missing PO or dispatch never hides one.
+//   - GrnDocument lines grouped by the invoice they receipt — valued off the GRN itself (qty × rate × GST). The row
+//     is dated by the invoice; a GRN date is the last resort (step 6). A missing PO or dispatch never hides one.
 //   - Dispatched challans — the invoice value, and the "awaiting GRN" chasing list when no GRN has arrived.
 // A challan joins a GRN group when its invoice number field answers to the group's invoice key, or when the
 // GRN's GrnReceipt upload was pinned to it (qty-fit / manual pin — how placeholder-numbered dispatches join).
@@ -377,6 +377,15 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     ? c.poNumbers
     : [...new Set<string>((c.lines ?? []).map((l: any) => jobPo.get(String(l.jobId))).filter(Boolean))]
 
+  // MFlow's own tax invoices for these dispatches: their date is the day the goods shipped, so it decides the row's month.
+  const compChallanIds = [...new Set([...comps.values()].flatMap(c => c.challans.map((ch: any) => String(ch._id))))]
+  const issuedDayByChallan = new Map<string, string>()
+  if (compChallanIds.length) {
+    for (const i of await Invoice.find({ orgId, challanId: { $in: compChallanIds } }).select('challanId invoiceDate').lean() as any[]) {
+      if (i.invoiceDate) issuedDayByChallan.set(String(i.challanId), istDay(i.invoiceDate))
+    }
+  }
+
   // ---- 6. Rows ----------------------------------------------------------------------------------------
   const rows: RegisterRow[] = []
   const pinRows: { row: RegisterRow; up: { receiptId: string; poNumber: string; clientGstin: string; upload: any } }[] = []
@@ -387,13 +396,20 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     // A dispatch MFlow made from a GRN (GRNDISP-*) is dated the day the GRN was recorded, not the day it shipped.
     const realChs = chs.filter(c => !String(c.challanNo ?? '').startsWith('GRNDISP-'))
     let date: string | null, dateSource: RegisterRow['dateSource']
-    // The invoice's own date wins: a GRN line's printed invoice date, else the sheet/PDF invoice's date, before
-    // any GRN or dispatch date (MS1114 — invoiced 25 Sep, GRN recorded 1 Oct — sat in October).
+    // The invoice's own date wins, because that is the day it shipped; a GRN can come days later (MS001351: invoiced
+    // 27 Oct, GRN 7 Nov, sat in November). MFlow's own invoice first: some clients print the GRN date as the "invoice
+    // date" on their GRN (MS001298: invoiced 21 Oct, printed 24 Oct). Then the GRN's printed date, then the sheet/PDF
+    // invoice's, then a dispatch MFlow really made, and only then a GRN date (MS1114 — invoiced 25 Sep, GRN 1 Oct).
+    const issuedDay = chs.map(c => issuedDayByChallan.get(String(c._id))).filter((d): d is string => !!d).sort()[0]
     const invLine = gLines.filter(l => l.dateSource === 'invoice').reduce<GLine | null>((m, l) => (!m || l.date < m.date ? l : m), null)
-    if (invLine) {
+    if (issuedDay) {
+      date = issuedDay; dateSource = 'invoice'
+    } else if (invLine) {
       date = invLine.date; dateSource = 'invoice'
     } else if (imps[0]?.invoiceDate) {
       date = imps[0].invoiceDate; dateSource = 'invoice'
+    } else if (realChs[0]?.dispatchedAt) {
+      date = istDay(realChs[0].dispatchedAt); dateSource = 'dispatch'
     } else if (gLines.length) {
       const first = gLines.reduce((m, l) => (l.date < m.date ? l : m))
       date = first.date; dateSource = first.dateSource
