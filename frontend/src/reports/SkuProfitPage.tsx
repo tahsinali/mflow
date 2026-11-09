@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Treemap, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend } from 'recharts'
-import { fetchSkuProfit, type SkuProfitBasis, type SkuProfitReport, type SkuProfitRow } from './api'
+import { fetchSkuProfit, type SkuProfitBasis, type SkuProfitCategory, type SkuProfitReport, type SkuProfitRow } from './api'
 import { useStickyState } from '../hooks/useStickyState'
 import { skuName, skuWithCode } from '../lib/skuName'
 import CopyList from '../lib/CopyList'
@@ -79,19 +79,20 @@ function TreemapTooltip({ active, payload }: any) {
   if (!active || !payload?.length) return null
   const d = payload[0].payload
   return (
-    <div className="bg-surface border border-line rounded-lg shadow-sm px-2.5 py-1.5 text-xs max-w-xs">
+    <div className="bg-surface-solid border border-line rounded-lg shadow-sm px-2.5 py-1.5 text-xs max-w-xs">
       <p className="font-medium text-ink truncate">{d.name}</p>
       <p className="text-ink-soft">{rupees(d.revenue)} revenue · {rupees(d.profit)} profit · {pct(d.marginPct)} margin · {pct(d.contributionPct)} of profit</p>
-      <p className="text-ink-faint">{d.units.toLocaleString('en-IN')} units — {namesOf(d.clients)}</p>
+      <p className="text-ink-faint">{d.units.toLocaleString('en-IN')} units — {d.clients ? namesOf(d.clients) : `${d.skuCount} SKU${d.skuCount === 1 ? '' : 's'}`}</p>
     </div>
   )
 }
 
-type ChartView = 'revenue' | 'profit' | 'bar'
-const VIEW_LABELS: Record<ChartView, string> = { revenue: 'Revenue', profit: 'Profit', bar: 'Bar' }
+type ChartView = 'revenue' | 'profit' | 'category' | 'bar'
+const VIEW_LABELS: Record<ChartView, string> = { revenue: 'Revenue', profit: 'Profit', category: 'Category', bar: 'Bar' }
 const VIEW_CAPTIONS: Record<ChartView, string> = {
   revenue: 'Revenue by SKU — box size = revenue, color = margin, label = share of total profit',
   profit: 'Profit contribution by SKU — box size = |profit|, color = margin, label = share of total profit (small box ≠ safe: it can mean either tiny revenue or thin margin)',
+  category: 'Profit contribution by category — box size = |profit|, color = margin, label = share of total profit',
   bar: 'Revenue & profit by SKU (₹) — every SKU in this window',
 }
 
@@ -103,21 +104,26 @@ const VIEW_CAPTIONS: Record<ChartView, string> = {
 //   Bar chart       — precise per-SKU ₹ readout, horizontal so it scales by height, not width.
 // Both treemaps share the same margin-based diverging color scale, so switching views re-sizes the
 // same boxes rather than restyling them.
-function SkuProfitChart({ skus, totalProfit }: { skus: SkuProfitRow[]; totalProfit: number }) {
+//   Category treemap — the profit treemap rolled up to Task Planner families.
+function SkuProfitChart({ skus, categories, totalProfit }: { skus: SkuProfitRow[]; categories: SkuProfitCategory[]; totalProfit: number }) {
   const [view, setView] = useStickyState('sku-profit.chartView', 'revenue')
 
+  // The color scale spans whatever is on screen, so a category's margin is read against other categories.
   const [domainMin, domainMax] = useMemo(() => {
-    const margins = skus.map(r => r.marginPct)
+    const margins = (view === 'category' ? categories : skus).map(r => r.marginPct)
     return [Math.min(0, ...margins), Math.max(0, ...margins)]
-  }, [skus])
+  }, [skus, categories, view])
   const colorForMargin = (v: number) => (v >= 0
     ? lerpColor(MARGIN_NEUTRAL, MARGIN_GREEN, domainMax > 0 ? Math.min(1, v / domainMax) : 0)
     : lerpColor(MARGIN_NEUTRAL, MARGIN_RED, domainMin < 0 ? Math.min(1, v / domainMin) : 0))
 
-  const treemapData = useMemo(() => skus.map(r => ({
+  const treemapData = useMemo(() => view === 'category' ? categories.map(c => ({
+    name: c.category, size: Math.max(Math.abs(c.profit), 0.01),
+    revenue: c.revenue, profit: c.profit, marginPct: c.marginPct, contributionPct: contribution(c.profit, totalProfit), units: c.units, skuCount: c.skuCount,
+  })) : skus.map(r => ({
     name: skuName(r), size: view === 'profit' ? Math.max(Math.abs(r.profit), 0.01) : r.revenue,
     revenue: r.revenue, profit: r.profit, marginPct: r.marginPct, contributionPct: contribution(r.profit, totalProfit), units: r.units, clients: r.clients,
-  })), [skus, view, totalProfit])
+  })), [skus, categories, view, totalProfit])
 
   const barData = useMemo(() => [...skus].sort((a, b) => b.profit - a.profit)
     .map(r => ({ name: skuName(r), revenue: r.revenue, profit: r.profit })), [skus])
@@ -127,9 +133,9 @@ function SkuProfitChart({ skus, totalProfit }: { skus: SkuProfitRow[]; totalProf
 
   return (
     <div className="border border-line rounded-lg p-3 mb-3 bg-surface">
-      <div className="flex items-center justify-between mb-2">
-        <p className="text-xs font-medium text-ink-soft">{VIEW_CAPTIONS[view as ChartView]}</p>
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <p className="text-xs font-medium text-ink-soft min-w-[12rem] flex-1">{VIEW_CAPTIONS[view as ChartView]}</p>
+        <div className="flex flex-wrap items-center gap-2">
           {view !== 'bar' && (
             <div className="flex items-center gap-1.5 text-[10px] text-ink-faint">
               <span>{pct(domainMin)}</span>
@@ -138,7 +144,7 @@ function SkuProfitChart({ skus, totalProfit }: { skus: SkuProfitRow[]; totalProf
             </div>
           )}
           <div className="inline-flex rounded-lg border border-line overflow-hidden text-xs">
-            {(['revenue', 'profit', 'bar'] as ChartView[]).map(v => (
+            {(['revenue', 'profit', 'category', 'bar'] as ChartView[]).map(v => (
               <button key={v} onClick={() => setView(v)}
                 className={`px-2 py-1 ${view === v ? 'bg-ink text-canvas' : 'bg-surface text-ink-soft hover:bg-surface-alt'}`}>
                 {VIEW_LABELS[v]}
@@ -383,7 +389,7 @@ export default function SkuProfitPage() {
         </p>
       )}
 
-      {report && <SkuProfitChart skus={report.skus} totalProfit={report.totals.profit} />}
+      {report && <SkuProfitChart skus={report.skus} categories={report.categories ?? []} totalProfit={report.totals.profit} />}
 
       {report && (
         <div className="border border-line rounded-lg overflow-hidden">

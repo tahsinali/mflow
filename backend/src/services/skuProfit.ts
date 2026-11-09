@@ -22,6 +22,9 @@ import {
   getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, outsourcedCostForUnits, CostGapFlag, CostWarning,
 } from './mis'
 import { shortNameMap } from './clientShortNames'
+import PlannerProduct from '../models/PlannerProduct'
+import PlannerFamily from '../models/PlannerFamily'
+import { skuCategory } from './skuCategory'
 
 const DEMAND_STATUSES = ['review', 'created', 'completed'] as const
 
@@ -46,7 +49,11 @@ export interface SkuProfitTotals extends Partial<SkuProfitShipped> { units: numb
 export interface SkuProfitClientOption { clientGstin: string; clientName: string; clientShortName: string | null }
 // Ordered in the window with nothing shipped in it: 0% with no row to show it on.
 export interface SkuProfitUnshipped { clientSku: string; productLabel: string; packSizeGrams: number; orderedUnits: number }
-export interface SkuProfitReport { basis: SkuProfitBasis; orderedNotShipped?: SkuProfitUnshipped[]; skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]; clients: SkuProfitClientOption[] }
+// Profit grouped by product category (services/skuCategory.ts: Task Planner family first, flours split
+// wheat / non-wheat by grain). Built from the same per-client cells as the SKU rows, so the categories
+// sum to the report totals.
+export interface SkuProfitCategory { category: string; units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number; skuCount: number }
+export interface SkuProfitReport { basis: SkuProfitBasis; orderedNotShipped?: SkuProfitUnshipped[]; skus: SkuProfitRow[]; categories: SkuProfitCategory[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]; clients: SkuProfitClientOption[] }
 
 const margin = (revenue: number, cost: number) => (revenue > 0 ? (revenue - cost) / revenue : 0)
 
@@ -217,7 +224,8 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   totals.profit = totals.revenue - totals.rawCost - totals.packingCost
   totals.marginPct = margin(totals.revenue, totals.rawCost + totals.packingCost)
 
-  const base = { basis, skus, totals, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], clients }
+  const categories = await categoryRollup(orgId, [...cells.values()])
+  const base = { basis, skus, categories, totals, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], clients }
   if (basis === 'ordered') return base
 
   // Tallied from the raw lines, ahead of any cost-gap exclusion — see SkuProfitShipped.
@@ -259,4 +267,35 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   totals.shippedPct = shippedRatio(totals.shippedUnits, totals.orderedUnits)
   const orderedNotShipped = [...orderedBySku.values()].filter(s => !shippedBySku.has(s.clientSku)).sort((a, b) => b.orderedUnits - a.orderedUnits)
   return { ...base, orderedNotShipped }
+}
+
+async function categoryRollup(orgId: string, cells: Cell[]): Promise<SkuProfitCategory[]> {
+  if (cells.length === 0) return []
+  const [maps, products, families] = await Promise.all([
+    ClientSkuMapping.find({ orgId }).select('clientGstin clientSku ourSku onRolls grainVariety').lean() as Promise<any[]>,
+    PlannerProduct.find({ orgId }).select('ourSku familyId').lean() as Promise<any[]>,
+    PlannerFamily.find({ orgId }).select('name').lean() as Promise<any[]>,
+  ])
+  const mapByKey = new Map(maps.map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
+  const familyName = new Map(families.map(f => [String(f._id), f.name as string]))
+  const familyByOurSku = new Map(products.filter(p => p.familyId).map(p => [p.ourSku as string, familyName.get(p.familyId)]))
+  const categoryOf = (c: Cell) => {
+    const m = mapByKey.get(`${c.clientGstin}::${c.clientSku}`)
+    if (!m) return skuCategory(null, null)
+    // An onRolls SKU is planned as its own '<ourSku>~roll' row (FFS-packed); fall back to the plain row either way.
+    const roll = m.ourSku ? familyByOurSku.get(`${m.ourSku}~roll`) : undefined
+    const plain = m.ourSku ? familyByOurSku.get(m.ourSku) : undefined
+    return skuCategory(m.onRolls ? roll ?? plain : plain ?? roll, m.grainVariety)
+  }
+  const byCat = new Map<string, SkuProfitCategory & { skuSet: Set<string> }>()
+  for (const c of cells) {
+    const name = categoryOf(c)
+    const g = byCat.get(name) ?? { category: name, units: 0, revenue: 0, rawCost: 0, packingCost: 0, profit: 0, marginPct: 0, skuCount: 0, skuSet: new Set<string>() }
+    g.units += c.units; g.revenue += c.revenue; g.rawCost += c.rawCost; g.packingCost += c.packingCost
+    g.skuSet.add(c.clientSku)
+    byCat.set(name, g)
+  }
+  return [...byCat.values()]
+    .map(({ skuSet, ...g }) => ({ ...g, skuCount: skuSet.size, profit: g.revenue - g.rawCost - g.packingCost, marginPct: margin(g.revenue, g.rawCost + g.packingCost) }))
+    .sort((a, b) => b.profit - a.profit)
 }

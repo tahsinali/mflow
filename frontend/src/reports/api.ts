@@ -186,10 +186,12 @@ export interface SkuProfitRow extends SkuProfitShipped {
 export interface SkuProfitTotals extends SkuProfitShipped { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
 export interface SkuProfitClientOption { clientGstin: string; clientName: string; clientShortName: string | null }
 export interface SkuProfitUnshipped { clientSku: string; productLabel: string; packSizeGrams: number; orderedUnits: number }
+// Profit grouped by the Task Planner family each product is planned in; sums to the report totals.
+export interface SkuProfitCategory { category: string; units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number; skuCount: number }
 export interface SkuProfitReport {
   basis: SkuProfitBasis
   range: string; from: string; to: string
-  skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]
+  skus: SkuProfitRow[]; categories?: SkuProfitCategory[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]
   clients: SkuProfitClientOption[]
   orderedNotShipped?: SkuProfitUnshipped[]
 }

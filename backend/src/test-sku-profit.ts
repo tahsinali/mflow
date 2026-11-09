@@ -10,7 +10,10 @@ import Challan from './models/Challan'
 import ClientSkuMapping from './models/ClientSkuMapping'
 import FinishedGoodsLot from './models/FinishedGoodsLot'
 import ProductionJob from './models/ProductionJob'
+import PlannerProduct from './models/PlannerProduct'
+import PlannerFamily from './models/PlannerFamily'
 import { computeSkuProfitReport } from './services/skuProfit'
+import { skuCategory, OTHER_CATEGORY } from './services/skuCategory'
 
 const ORG = 'sku-profit-test'
 
@@ -26,6 +29,8 @@ async function wipe() {
     ClientSkuMapping.deleteMany({ orgId: ORG }),
     FinishedGoodsLot.deleteMany({ orgId: ORG }),
     ProductionJob.deleteMany({ orgId: ORG }),
+    PlannerProduct.deleteMany({ orgId: ORG }),
+    PlannerFamily.deleteMany({ orgId: ORG }),
   ])
 }
 
@@ -190,6 +195,66 @@ describe('computeSkuProfitReport', () => {
     expect(both.skus.reduce((n, r) => n + r.units, 0)).toBe(120)
     const all = await computeSkuProfitReport(ORG, new Date('2026-08-01'), new Date('2026-08-31'), [])
     expect(all.skus.reduce((n, r) => n + r.units, 0)).toBe(120)
+  })
+
+  test('skuCategory: families first, flours split wheat / non-wheat by grain', () => {
+    expect(skuCategory('Pancakes', 'Banana Pancake')).toBe('Breakfast mixes')
+    expect(skuCategory('Chilla Mix', 'Sp_Moong_Chilla')).toBe('Breakfast mixes')
+    expect(skuCategory('Thekua', 'Gud Thekua')).toBe('Snacks')
+    expect(skuCategory('Sattu mixes', 'Mango Sattu Drink')).toBe('Sattu drink mixes')
+    expect(skuCategory('Spice in jars', 'chaat-masala')).toBe('Spices')
+    expect(skuCategory('Spice in pouches', 'turmeric')).toBe('Spices')
+    expect(skuCategory('NOICE Flour', 'sharbati')).toBe('Wheat flours')
+    expect(skuCategory('MillStory Flour upto 1Kg - By hand', 'khapli')).toBe('Wheat flours')
+    expect(skuCategory('MillStory Flour upto 1Kg - By hand', '2xProteinAtta')).toBe('Wheat flours')
+    expect(skuCategory('MillStory Flour upto 1Kg - By hand', 'kuttu')).toBe('Non-wheat flours')   // buckwheat isn't wheat
+    expect(skuCategory('MillStory Flour upto 1Kg - By hand', 'sattu')).toBe('Non-wheat flours')  // plain sattu is a flour
+    expect(skuCategory(null, 'maize')).toBe('Non-wheat flours')
+    expect(skuCategory(null, 'mp-wheat')).toBe('Wheat flours')
+    expect(skuCategory(null, 'Thalipeeth')).toBe('Breakfast mixes')
+    expect(skuCategory(null, 'makhana')).toBe('Snacks')
+    expect(skuCategory('Cookies', null)).toBe('Cookies')   // unknown family keeps its own name
+    expect(skuCategory('NOICE Flour', null)).toBe('Flours (grain not set)')   // never guess wheat / non-wheat
+    expect(skuCategory(null, null)).toBe(OTHER_CATEGORY)
+  })
+
+  test('categories sum to the totals; onRolls SKUs use their ~roll family', async () => {
+    await connectDB(); await wipe()
+    const ragi = await RawMaterial.create({ orgId: ORG, varietyKey: 'ragi', name: 'Ragi', unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId: ORG, rawMaterialId: ragi._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'GL1', receivedBy: 'u' })
+    await ProductConfig.create({ orgId: ORG, productKey: 'ragi', rawMaterialId: ragi._id, yieldPct: 0.9, productType: 'milled', updatedBy: 'u' })
+    const pouch = await PackingMaterial.create({ orgId: ORG, productSku: 'RAGI-1KG', unitCost: 5, size: '1kg', category: 'blank_pouch', name: 'pouch', tracking: 'manual', createdBy: 'u' })
+    for (const sku of ['RAGI-1KG', 'RAGI-5KG', 'RAGI-500']) await MaterialBom.create({ orgId: ORG, productSku: sku, lines: [{ materialId: pouch._id, qty: 1 }], updatedBy: 'u' })
+
+    const flour = await PlannerFamily.create({ orgId: ORG, name: 'Flour by hand' })
+    const pancakes = await PlannerFamily.create({ orgId: ORG, name: 'Pancakes' })
+    // Both clients' 1kg are one product (one ourSku) in a flour family, ragi → non-wheat.
+    // The 5kg is on rolls: its plain row says Pancakes, its '~roll' row says flour — the roll row must win.
+    await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'G1', clientSku: 'RAGI-1KG', ourSku: 'MS-RAGI-1', grainVariety: 'ragi', productLabel: 'Ragi 1kg', status: 'confirmed' })
+    await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'G2', clientSku: 'RAGI-1KG', ourSku: 'MS-RAGI-1', grainVariety: 'ragi', productLabel: 'Ragi 1kg', status: 'confirmed' })
+    await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'G1', clientSku: 'RAGI-5KG', ourSku: 'MS-RAGI-5', onRolls: true, productLabel: 'Ragi 5kg', status: 'confirmed' })
+    await PlannerProduct.create({ orgId: ORG, ourSku: 'MS-RAGI-1', displayName: 'Ragi 1kg', familyId: String(flour._id) })
+    await PlannerProduct.create({ orgId: ORG, ourSku: 'MS-RAGI-5', displayName: 'Ragi 5kg', familyId: String(pancakes._id) })
+    await PlannerProduct.create({ orgId: ORG, ourSku: 'MS-RAGI-5~roll', displayName: 'Ragi 5kg (rolls)', familyId: String(flour._id), onRolls: true })
+
+    const line = (clientSku: string, qty: number, unitPrice: number, packSizeGrams: number) => ({ clientSku, productLabel: clientSku, qty, unitPrice, packSizeGrams, grainVariety: 'ragi', productionMode: 'in_house' })
+    await PoDraft.create({ orgId: ORG, poNumber: 'PO-1', clientName: 'Zomato', clientGstin: 'G1', createdBy: 'u', status: 'created', dispatchTargetDate: new Date('2026-08-10'),
+      lines: [line('RAGI-1KG', 100, 60, 1000), line('RAGI-5KG', 10, 280, 5000), line('RAGI-500', 40, 35, 500)] })
+    await PoDraft.create({ orgId: ORG, poNumber: 'PO-2', clientName: 'Firstclub', clientGstin: 'G2', createdBy: 'u', status: 'created', dispatchTargetDate: new Date('2026-08-10'),
+      lines: [line('RAGI-1KG', 20, 65, 1000)] })
+
+    const r = await computeSkuProfitReport(ORG, new Date('2026-08-01'), new Date('2026-08-31'))
+    const byName = new Map(r.categories.map(c => [c.category, c]))
+    expect([...byName.keys()].sort()).toEqual(['Flours (grain not set)', 'Non-wheat flours', OTHER_CATEGORY].sort())
+    expect(byName.get('Non-wheat flours')!.units).toBe(120)   // both clients' 1kg
+    expect(byName.get('Non-wheat flours')!.skuCount).toBe(1)
+    expect(byName.get('Flours (grain not set)')!.units).toBe(10)   // ~roll row's flour family (not Pancakes); no grain on the mapping
+    expect(byName.get(OTHER_CATEGORY)!.units).toBe(40)        // RAGI-500 has no mapping
+    const sum = (k: 'revenue' | 'profit' | 'units') => r.categories.reduce((n, c) => n + c[k], 0)
+    expect(sum('units')).toBe(r.totals.units)
+    expect(sum('revenue')).toBeCloseTo(r.totals.revenue, 6)
+    expect(sum('profit')).toBeCloseTo(r.totals.profit, 6)
+    expect(r.categories.map(c => c.profit)).toEqual([...r.categories.map(c => c.profit)].sort((a, b) => b - a))
   })
 
   describe('dispatched basis', () => {
