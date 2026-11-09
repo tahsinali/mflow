@@ -168,9 +168,12 @@ export default function TaskPlannerPage() {
     if (s === 'all') next.delete('step'); else next.set('step', s)
     setParams(next, { replace: true })
   }
-  const rows = useMemo(() => (data ? byFamily(narrowToStep(visibleProducts(data, { query, filter, only: null, condensed, channels }), step), data.families.map(f => f.id)) : []), [data, query, filter, condensed, step, channels])
+  const shownProducts = useMemo(() => (data ? visibleProducts(data, { query, filter, only: null, condensed, channels }) : []), [data, query, filter, condensed, channels])
+  const rows = useMemo(() => (data ? byFamily(narrowToStep(shownProducts, step), data.families.map(f => f.id)) : []), [data, shownProducts, step])
   const totalsStep: Step = step === 'all' ? 'dispatch' : step
-  const totals = useMemo(() => (data ? stepTotals(data.products, data.dates, totalsStep) : undefined), [data, totalsStep])
+  // The summary row adds up only the products on screen, so a channel / search / Show filter narrows it too. A product
+  // shared with another channel still counts in full: plans are per product, not per client (Tahsin 2026-11-09).
+  const totals = useMemo(() => (data ? stepTotals(shownProducts, data.dates, totalsStep) : undefined), [data, shownProducts, totalsStep])
   const isOpen = useCallback((s: string) => condensed || step !== 'all' || open.has(s), [open, condensed, step])
   // The visible sub-task rows: every bulk action and arrow move addresses (vRows × visible days) only.
   const vRows = useMemo(() => gridRows(rows, isOpen, false, data?.dates ?? []), [rows, isOpen, data?.dates])

@@ -213,9 +213,10 @@ export default function DispatchSheet({ data, onSave, onOpenWork, windowControls
   // A scroll would leave the pop-up behind its tag.
   useEffect(() => { const off = () => setPop(null); window.addEventListener('scroll', off, true); return () => window.removeEventListener('scroll', off, true) }, [])
 
-  const totalToPlan = rows.reduce((a, r) => a + r.stillToPlan, 0)
-  const totalToDeliver = rows.reduce((a, r) => a + r.stillToDeliver, 0)
-  const notStarted = rows.filter(r => r.plan === 'none').length
+  // Headline counts follow the filters, like the table under them.
+  const totalToPlan = visible.reduce((a, r) => a + r.stillToPlan, 0)
+  const totalToDeliver = visible.reduce((a, r) => a + r.stillToDeliver, 0)
+  const notStarted = visible.filter(r => r.plan === 'none').length
   const statusName = status ? statusItem(status.key)!.label : null
   const allClosed = sections.length > 0 && sections.every(s => closed.includes(s.id))
   const shownPos = poList.filter(p => (!hasChannel || channels.includes(p.channelKey)) && (!poQuery || p.po.toLowerCase().includes(poQuery.toLowerCase()) || p.channel.toLowerCase().includes(poQuery.toLowerCase())))
