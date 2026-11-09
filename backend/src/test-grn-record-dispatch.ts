@@ -7,16 +7,18 @@ import GrnReceipt from './models/GrnReceipt'
 import Challan from './models/Challan'
 import PoCloseout from './models/PoCloseout'
 import ProductionJob from './models/ProductionJob'
+import ClientSkuMapping from './models/ClientSkuMapping'
 
 
 async function seedForgottenDispatch(org: string, po: string, gstin = 'G1') {
   await PoDraft.create({
     orgId: org, poNumber: po, clientName: 'Moksh', clientGstin: gstin, createdBy: 'seed', status: 'created', createdJobIds: [],
     sourcePos: [{ poNumber: po, clientGstin: gstin, lines: [
-      { clientSku: 'S1', qty: 10, unitPrice: 100, gstRate: 5, hsn: 'H1' },
-      { clientSku: 'S2', qty: 4, unitPrice: 50, gstRate: 5, hsn: 'H2' },
+      { clientSku: 'S1', qty: 10, unitPrice: 100, gstRate: 5, hsn: 'H1', description: 'Old PO name' },
+      { clientSku: 'S2', qty: 4, unitPrice: 50, gstRate: 5, hsn: 'H2', description: 'Ragi from PO' },
     ] }],
   })
+  await ClientSkuMapping.create({ orgId: org, clientGstin: gstin, clientSku: 'S1', productLabel: 'Sharbati Atta', status: 'confirmed' })
   await GrnReceipt.create({
     orgId: org, poNumber: po, clientGstin: gstin, clientName: 'Moksh', status: 'reconciled', isTest: false,
     grns: [{ uploadedAt: new Date(), uploadedBy: 'seed', fileHash: `h-${po}`, parsedLines: [
@@ -42,6 +44,8 @@ describe('recognizeDispatchFromGrn — the dispatch a GRN records', () => {
     expect(ch.status).toBe('reconciled')                  // reReconcile flipped it
     expect(ch.externalInvoiceNo).toBe('GRNDISP-PO-A')
     expect(ch.lines.every((l: any) => l.jobId == null)).toBe(true)   // job-less
+    // Named from the mapping when there is one, else the order line; never left blank when either has a name.
+    expect(ch.lines.map((l: any) => [l.clientSku, l.productLabel])).toEqual([['S1', 'Sharbati Atta'], ['S2', 'Ragi from PO']])
 
     const gr = await GrnReceipt.findOne({ orgId: org, poNumber: 'PO-A' }).lean() as any
     expect(gr.reconciliation.totalReceivedValue).toBeGreaterThan(0)  // was ₹0, now real

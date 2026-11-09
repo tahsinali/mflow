@@ -132,7 +132,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   const challans = await Challan.find({ orgId, status: { $in: DISPATCHED }, dispatchedAt: { $gte: start, $lt: end } })
     .select('clientGstin clientName poNumbers lines').lean() as any[]   // _id comes too — GRN docs attach by challan id
   const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' })
-    .select('clientGstin clientSku nlc grainVariety productionMode').lean() as any[]
+    .select('clientGstin clientSku nlc grainVariety productionMode productLabel packSizeGrams').lean() as any[]
   const nlcBySku = new Map(skuMaps.map(s => [`${s.clientGstin}::${s.clientSku}`, s]))
   const jobIds = new Set<string>()
   challans.forEach(c => c.lines?.forEach((l: any) => l.jobId && jobIds.add(String(l.jobId))))
@@ -283,7 +283,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
         const key = `${gstin || '__untagged__'}::${l.clientSku}`
         const existing = costGapByKey.get(key)
         if (existing) { existing.units += units; existing.netRevenue += units * price }
-        else costGapByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, units, netRevenue: units * price, reason })
+        else costGapByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, productLabel: l.productLabel || map?.productLabel || undefined, packSizeGrams: l.packSizeGrams || map?.packSizeGrams || undefined, units, netRevenue: units * price, reason })
         continue
       }
 
@@ -321,7 +321,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
         const key = `${gstin || '__untagged__'}::${l.clientSku}`
         const existing = costWarnByKey.get(key)
         if (existing) existing.units += units
-        else costWarnByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, units, reason: 'zero_packing' })
+        else costWarnByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, productLabel: l.productLabel || map?.productLabel || undefined, packSizeGrams: l.packSizeGrams || map?.packSizeGrams || undefined, units, reason: 'zero_packing' })
       }
     }
   }

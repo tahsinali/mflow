@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useReadOnly } from '../auth/AuthContext'
+import { skuName } from '../lib/skuName'
 import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense, fetchMissingGrn, dismissMissingGrn, type MissingGrnPo } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
@@ -422,7 +423,7 @@ export default function ProfitLossPage() {
               <thead>
                 <tr className="text-left text-warn">
                   <th className="p-1 pr-4">Client</th>
-                  <th className="p-1 pr-4">SKU</th>
+                  <th className="p-1 pr-4">Product</th>
                   <th className="p-1 pr-4 text-right">Units</th>
                   <th className="p-1 pr-4 text-right">Net Revenue</th>
                   <th className="p-1">Reason</th>
@@ -432,7 +433,7 @@ export default function ProfitLossPage() {
                 {report.costGapFlags.map((f, i) => (
                   <tr key={`${f.channel}-${f.sku}-${i}`}>
                     <td className="p-1 pr-4">{f.clientName}</td>
-                    <td className="p-1 pr-4">{f.sku}</td>
+                    <td className="p-1 pr-4" title={f.sku}>{skuName({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })}</td>
                     <td className="p-1 pr-4 text-right tabular-nums">{f.units}</td>
                     <td className="p-1 pr-4 text-right tabular-nums">{rupees(f.netRevenue)}</td>
                     <td className="p-1">{f.reason === 'unpriced' ? 'Missing price' : f.reason === 'zero_raw_cost' ? 'Zero material cost (unpriced)' : 'Missing cost'}</td>
@@ -454,7 +455,7 @@ export default function ProfitLossPage() {
               <thead>
                 <tr className="text-left text-accent">
                   <th className="p-1 pr-4">Client</th>
-                  <th className="p-1 pr-4">SKU</th>
+                  <th className="p-1 pr-4">Product</th>
                   <th className="p-1 pr-4 text-right">Units</th>
                   <th className="p-1">Reason</th>
                 </tr>
@@ -463,7 +464,7 @@ export default function ProfitLossPage() {
                 {report.costWarnings.map((f, i) => (
                   <tr key={`${f.channel}-${f.sku}-${i}`}>
                     <td className="p-1 pr-4">{f.clientName}</td>
-                    <td className="p-1 pr-4">{f.sku}</td>
+                    <td className="p-1 pr-4" title={f.sku}>{skuName({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })}</td>
                     <td className="p-1 pr-4 text-right tabular-nums">{f.units}</td>
                     <td className="p-1">Zero packing cost</td>
                   </tr>

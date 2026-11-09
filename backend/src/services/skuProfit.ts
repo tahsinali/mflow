@@ -60,6 +60,12 @@ interface CostLine {
   variety: string | undefined; job: any; productionMode: string | undefined
 }
 
+// A warning shows the product's name; a label that is only the SKU code says nothing, so it is left off.
+const named = (l: CostLine) => ({
+  ...(l.productLabel && l.productLabel !== l.clientSku ? { productLabel: l.productLabel } : {}),
+  ...(l.packSizeGrams ? { packSizeGrams: l.packSizeGrams } : {}),
+})
+
 const shippedRatio = (shipped: number, ordered: number) => (ordered > 0 ? shipped / ordered : null)
 
 // clientGstin, when given, scopes the whole report (cells + gap/warning flags) to that one client —
@@ -108,7 +114,8 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     // Costing trusts confirmed mappings only, as computeBase does. Display can use a pending one's name.
     const mapBySku = new Map(skuMaps.filter(m => m.status === 'confirmed').map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
     const anyMapBySku = new Map(skuMaps.map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
-    const addName = (key: string, name: unknown) => { if (name && !nameByKey.has(key)) nameByKey.set(key, String(name)) }
+    // A "name" that is just the SKU code names nothing, so it never blocks a real one further down.
+    const addName = (key: string, name: unknown) => { if (name && !nameByKey.has(key) && String(name) !== key.split('::')[1]) nameByKey.set(key, String(name)) }
     for (const c of challans) for (const l of c.lines || []) addName(`${c.clientGstin || ''}::${l.clientSku}`, l.productLabel)
     for (const m of skuMaps) addName(`${m.clientGstin}::${m.clientSku}`, m.productLabel)
     for (const d of drafts) for (const l of d.lines || []) addName(`${d.clientGstin || ''}::${l.clientSku}`, l.productLabel)
@@ -168,7 +175,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
       const netRevenue = units * (price ?? 0)
       const existing = costGapByKey.get(key)
       if (existing) { existing.units += units; existing.netRevenue += netRevenue }
-      else costGapByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, units, netRevenue, reason })
+      else costGapByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, ...named(l), units, netRevenue, reason })
       continue
     }
 
@@ -177,7 +184,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     if (units > 0 && packPerUnit === 0 && !isOutsourced) {   // arrives packed — no BOM expected
       const existing = costWarnByKey.get(key)
       if (existing) existing.units += units
-      else costWarnByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, units, reason: 'zero_packing' })
+      else costWarnByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, ...named(l), units, reason: 'zero_packing' })
     }
 
     const cell = cells.get(key) ?? { clientGstin: gstin, clientName, clientSku: l.clientSku, productLabel: l.productLabel, packSizeGrams: l.packSizeGrams, units: 0, revenue: 0, rawCost: 0, packingCost: 0 }

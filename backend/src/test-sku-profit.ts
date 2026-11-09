@@ -270,6 +270,13 @@ describe('computeSkuProfitReport', () => {
       expect(r.costGapFlags.map(f => `${f.sku}:${f.reason}`).sort()).toEqual(['FREE-1KG:unpriced', 'NOWEIGHT-1KG:uncosted', 'UNMAPPED-1KG:uncosted', 'ZERO-1KG:zero_raw_cost'])
       expect(r.skus.map(s => s.clientSku).sort()).toEqual(['NOBOM-1KG', 'RAGI-1KG'])
       expect(r.costWarnings.map(w => `${w.sku}:${w.reason}`)).toEqual(['NOBOM-1KG:zero_packing'])
+      // Warnings carry the product name for display; a SKU whose only "name" is its code carries none.
+      await ClientSkuMapping.updateOne({ orgId: ORG, clientGstin: 'G1', clientSku: 'NOBOM-1KG' }, { productLabel: 'No BOM Atta' })
+      await ClientSkuMapping.updateOne({ orgId: ORG, clientGstin: 'G1', clientSku: 'FREE-1KG' }, { productLabel: 'Free Atta' })
+      const named = await dispatched()
+      expect(named.costWarnings[0].productLabel).toBe('No BOM Atta')
+      expect(named.costGapFlags.find(f => f.sku === 'FREE-1KG')!.productLabel).toBe('Free Atta')
+      expect(named.costGapFlags.find(f => f.sku === 'UNMAPPED-1KG')!.productLabel).toBeUndefined()
       expect(r.totals.units).toBe(20)
     })
 

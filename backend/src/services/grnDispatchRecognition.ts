@@ -102,14 +102,17 @@ async function recordShortfall(
   }
   if (!due.length) return { ok: false, error: 'nothing_to_record', notOnPo, overOrder }
 
-  // Net pack weight per SKU (order lines rarely carry it) → dispatchedWeightKg, so MIS can cost the lines.
-  const masters = await ClientSkuMapping.find({ orgId, clientGstin, clientSku: { $in: due.map(d => d.sku) } }).select('clientSku packSizeGrams').lean()
+  // Net pack weight per SKU (order lines rarely carry it) → dispatchedWeightKg, so MIS can cost the lines. The
+  // product name comes from the same mapping (else the order line), so screens show a name, not the SKU code.
+  const masters = await ClientSkuMapping.find({ orgId, clientGstin, clientSku: { $in: due.map(d => d.sku) } }).select('clientSku packSizeGrams productLabel').lean()
   const grams = new Map((masters as any[]).map(m => [m.clientSku, Number(m.packSizeGrams) || 0]))
+  const labels = new Map((masters as any[]).map(m => [m.clientSku, m.productLabel as string | undefined]))
+  const draftLabels = new Map(((draft.get('lines') as any[]) ?? []).map(l => [l.clientSku, l.productLabel as string | undefined]))
   const lines = due.map(({ sku, units }) => {
     const o = orderBySku.get(sku)
     const g = grams.get(sku) || 0
     return {
-      jobId: null, clientSku: sku, dispatchedUnits: units,
+      jobId: null, clientSku: sku, productLabel: labels.get(sku) || draftLabels.get(sku) || o.productLabel || o.description || undefined, dispatchedUnits: units,
       dispatchedWeightKg: g ? (units * g) / 1000 : undefined,
       unitSellPrice: Number(o.unitPrice) || 0, gstRate: Number(o.gstRate) || 0, hsn: o.hsn, packSizeGrams: g || undefined,
     }

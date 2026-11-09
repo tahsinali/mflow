@@ -19,8 +19,9 @@ import FinishedGoodsLot from '../models/FinishedGoodsLot'
 //   uncosted      — weight shipped but no raw cost master found (COGS would silently book ₹0).
 //   zero_raw_cost — a cost master was found but priced ₹0 (a shipped good is never truly ₹0 raw).
 // A CostWarning keeps the line IN the waterfall but flags a zero packing cost (missing/unpriced BOM).
-export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' }
-export interface CostWarning { channel: string; clientName: string; sku: string; units: number; reason: 'zero_packing' }
+// productLabel/packSizeGrams are for display only (the name, not the SKU code); absent when nothing names the SKU.
+export interface CostGapFlag { channel: string; clientName: string; sku: string; productLabel?: string; packSizeGrams?: number; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' }
+export interface CostWarning { channel: string; clientName: string; sku: string; productLabel?: string; packSizeGrams?: number; units: number; reason: 'zero_packing' }
 // Expense/reimbursement spend that reaches NO P&L line by accident (as opposed to a category whose
 // misLine is a deliberate 'excluded', e.g. raw materials/capex costed elsewhere). Two accident modes:
 //   'unknown_category'  — the line's categoryKey isn't in config at all (category renamed/deleted after
