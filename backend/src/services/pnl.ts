@@ -65,6 +65,7 @@ export interface PnlLineOut {
 // A GRN that prints no GST % (FirstClub) prints its rate GST-inclusive, so it also matches at invoiced × (1 + GST).
 export interface PriceCheckFlag {
   clientGstin: string; clientName: string; poNumber: string; clientSku: string
+  productLabel?: string; packSizeGrams?: number   // display only
   units: number              // dispatched units on the flagged lines
   invoicePrice: number       // ex-GST ₹/unit we invoiced
   grnRates: number[]         // the rate(s) the GRN printed, as printed
@@ -299,7 +300,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
         if (off.length) {
           const po = linePos.join(', ')
           const key = `${gstin}::${po}::${l.clientSku}::${price}`
-          const f: PriceCheckFlag = priceCheckByKey.get(key) ?? { clientGstin: gstin, clientName: c.clientName || gstin, poNumber: po, clientSku: l.clientSku, units: 0, invoicePrice: price, grnRates: [], grnShowsGst: true, grnNumbers: [] }
+          const f: PriceCheckFlag = priceCheckByKey.get(key) ?? { clientGstin: gstin, clientName: c.clientName || gstin, poNumber: po, clientSku: l.clientSku, productLabel: l.productLabel || map?.productLabel || undefined, packSizeGrams: l.packSizeGrams || map?.packSizeGrams || undefined, units: 0, invoicePrice: price, grnRates: [], grnShowsGst: true, grnNumbers: [] }
           f.units += units
           for (const g of off) {
             if (!f.grnRates.includes(g.rate)) f.grnRates.push(g.rate)

@@ -21,3 +21,9 @@ export function skuName(p: {
   if (!pack) return base
   return base.toLowerCase().includes(pack.toLowerCase()) ? base : `${base} ${pack}`
 }
+
+// "Sharbati 5kg (SKU123)": the name a person reads plus the code they search by. Just the code when nothing names it.
+export function skuWithCode(p: { productLabel?: string | null; clientSku: string; packSizeGrams?: number | null }): string {
+  const name = p.productLabel && p.productLabel !== p.clientSku ? skuName(p) : ''
+  return name ? `${name} (${p.clientSku})` : p.clientSku
+}

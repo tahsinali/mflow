@@ -36,6 +36,7 @@ export interface UnloggedBlock {
 // cross-check). grnShowsGst false ⇒ the GRN printed no GST %, so its rate was also tried as GST-inclusive.
 export interface PriceCheckFlag {
   clientGstin: string; clientName: string; poNumber: string; clientSku: string
+  productLabel?: string; packSizeGrams?: number
   units: number; invoicePrice: number; grnRates: number[]; grnShowsGst: boolean; grnNumbers: string[]
 }
 export interface PnlReport {

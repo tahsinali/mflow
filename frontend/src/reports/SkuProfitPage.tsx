@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Treemap, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend } from 'recharts'
 import { fetchSkuProfit, type SkuProfitBasis, type SkuProfitReport, type SkuProfitRow } from './api'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
-import { skuName } from '../lib/skuName'
+import { skuName, skuWithCode } from '../lib/skuName'
+import CopyList from '../lib/CopyList'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 
 type RangeKey = 'today' | 'last7' | 'last30' | 'mtd' | 'last90' | 'custom'
@@ -21,7 +22,7 @@ const SHIPPED_APPROX = 'Approximate: shipped is dated by dispatch date, ordered 
 const shippedLabel = (v: number | null | undefined) => (v == null ? '—' : `~${Math.round(v * 100)}%`)
 
 // Warnings name the product; the SKU code shows only when nothing names it.
-const flagName = (f: { sku: string; productLabel?: string; packSizeGrams?: number }) => skuName({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })
+const flagName = (f: { sku: string; productLabel?: string; packSizeGrams?: number }) => skuWithCode({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const pct = (n: number) => `${(Number(n) * 100).toFixed(1)}%`
@@ -313,18 +314,21 @@ export default function SkuProfitPage() {
       {report && report.costGapFlags.length > 0 && (
         <p className="text-xs text-warn bg-warn-soft border border-warn rounded-lg px-3 py-2 mb-3">
           ⚠ {report.costGapFlags.length} line{report.costGapFlags.length === 1 ? '' : 's'} excluded — missing price or cost master ({[...new Set(report.costGapFlags.map(flagName))].join(', ')}).
+          <CopyList items={[...new Set(report.costGapFlags.map(flagName))]} label="Copy products" what="products" />
         </p>
       )}
 
       {report && report.costWarnings.length > 0 && (
         <p className="text-xs text-accent bg-accent-soft border border-accent rounded-lg px-3 py-2 mb-3">
           ⓘ {report.costWarnings.length} SKU{report.costWarnings.length === 1 ? '' : 's'} show ₹0 packing cost — no packing-material BOM mapped ({[...new Set(report.costWarnings.map(flagName))].join(', ')}).
+          <CopyList items={[...new Set(report.costWarnings.map(flagName))]} label="Copy products" what="products" />
         </p>
       )}
 
       {report && !!report.orderedNotShipped?.length && (
         <p className="text-xs text-ink-soft bg-surface-alt border border-line rounded-lg px-3 py-2 mb-3">
-          {report.orderedNotShipped.length} SKU{report.orderedNotShipped.length === 1 ? ' was' : 's were'} ordered in this window with nothing shipped, so {report.orderedNotShipped.length === 1 ? 'it has' : 'they have'} no row below but count in the total Shipped %: {report.orderedNotShipped.map(s => `${skuName(s)} (${s.orderedUnits.toLocaleString('en-IN')} units)`).join(', ')}.
+          {report.orderedNotShipped.length} SKU{report.orderedNotShipped.length === 1 ? ' was' : 's were'} ordered in this window with nothing shipped, so {report.orderedNotShipped.length === 1 ? 'it has' : 'they have'} no row below but count in the total Shipped %: {report.orderedNotShipped.map(s => `${skuWithCode(s)}: ${s.orderedUnits.toLocaleString('en-IN')} units`).join(', ')}.
+          <CopyList items={report.orderedNotShipped.map(s => skuWithCode(s))} label="Copy products" what="products" />
         </p>
       )}
 

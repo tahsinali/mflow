@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useReadOnly } from '../auth/AuthContext'
-import { skuName } from '../lib/skuName'
+import { skuName, skuWithCode } from '../lib/skuName'
+import CopyList from '../lib/CopyList'
 import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense, fetchMissingGrn, dismissMissingGrn, type MissingGrnPo } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
@@ -16,6 +17,14 @@ type Edits = Record<string, Record<string, number>>   // lineKey -> channelKey -
 const REV = '__revenue__'
 // A saved What-if snapshot: the headline figures at save time + the edits/channels so it can be reloaded.
 type Scenario = { id: string; name: string; rev: number; cm1: number; cm2: number; ebitda: number; edits: Edits; added: { key: string; name: string }[] }
+
+// Product name to read, SKU code to search by; both selectable so either can be copied.
+function SkuCell({ productLabel, clientSku, packSizeGrams }: { productLabel?: string; clientSku: string; packSizeGrams?: number }) {
+  const named = !!productLabel && productLabel !== clientSku
+  return named
+    ? <>{skuName({ productLabel, clientSku, packSizeGrams })} <span className="font-mono text-xs opacity-70">({clientSku})</span></>
+    : <span className="font-mono">{clientSku}</span>
+}
 
 export default function ProfitLossPage() {
   const ro = useReadOnly()
@@ -416,7 +425,7 @@ export default function ProfitLossPage() {
       {report?.costGapFlags && report.costGapFlags.length > 0 && (
         <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">
           <p className="font-semibold">
-            ⚠ Some dispatch lines are excluded from this P&amp;L — missing price or cost data (complete the SKU price / product config to include them).
+            ⚠ Some dispatch lines are excluded from this P&amp;L — missing price or cost data (complete the SKU price / product config to include them). <CopyList items={[...new Set(report.costGapFlags.map(f => skuWithCode({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })))]} label="Copy products" what="products" />
           </p>
           <div className="overflow-x-auto mt-2">
             <table className="min-w-full text-sm">
@@ -433,7 +442,7 @@ export default function ProfitLossPage() {
                 {report.costGapFlags.map((f, i) => (
                   <tr key={`${f.channel}-${f.sku}-${i}`}>
                     <td className="p-1 pr-4">{f.clientName}</td>
-                    <td className="p-1 pr-4" title={f.sku}>{skuName({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })}</td>
+                    <td className="p-1 pr-4 select-text"><SkuCell productLabel={f.productLabel} clientSku={f.sku} packSizeGrams={f.packSizeGrams} /></td>
                     <td className="p-1 pr-4 text-right tabular-nums">{f.units}</td>
                     <td className="p-1 pr-4 text-right tabular-nums">{rupees(f.netRevenue)}</td>
                     <td className="p-1">{f.reason === 'unpriced' ? 'Missing price' : f.reason === 'zero_raw_cost' ? 'Zero material cost (unpriced)' : 'Missing cost'}</td>
@@ -449,7 +458,7 @@ export default function ProfitLossPage() {
         <div className="text-accent bg-accent-soft border border-accent rounded p-3 mb-3">
           <p className="font-semibold">
             ⓘ Some lines are counted, but their packing cost is ₹0 — set the SKU's packing BOM / price its packing materials so COGS is complete.
-          </p>
+           <CopyList items={[...new Set(report.costWarnings.map(f => skuWithCode({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })))]} label="Copy products" what="products" /></p>
           <div className="overflow-x-auto mt-2">
             <table className="min-w-full text-sm">
               <thead>
@@ -464,7 +473,7 @@ export default function ProfitLossPage() {
                 {report.costWarnings.map((f, i) => (
                   <tr key={`${f.channel}-${f.sku}-${i}`}>
                     <td className="p-1 pr-4">{f.clientName}</td>
-                    <td className="p-1 pr-4" title={f.sku}>{skuName({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })}</td>
+                    <td className="p-1 pr-4 select-text"><SkuCell productLabel={f.productLabel} clientSku={f.sku} packSizeGrams={f.packSizeGrams} /></td>
                     <td className="p-1 pr-4 text-right tabular-nums">{f.units}</td>
                     <td className="p-1">Zero packing cost</td>
                   </tr>
@@ -486,7 +495,7 @@ export default function ProfitLossPage() {
         <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">
           <p className="font-semibold">
             ⚠ {report.priceChecks.length} line{report.priceChecks.length === 1 ? '' : 's'}: the client's GRN shows a different price from the one we invoiced.
-          </p>
+           <CopyList items={[...new Set(report.priceChecks.map(f => skuWithCode(f)))]} label="Copy products" what="products" /></p>
           <p className="text-xs mt-0.5">Revenue above uses our invoiced price. Check the GRN and fix whichever side is wrong (the PO price, or the invoice).</p>
           <div className="overflow-x-auto mt-2">
             <table className="min-w-full text-sm">
@@ -494,7 +503,7 @@ export default function ProfitLossPage() {
                 <tr className="text-left text-warn">
                   <th className="p-1 pr-4">Client</th>
                   <th className="p-1 pr-4">PO</th>
-                  <th className="p-1 pr-4">SKU</th>
+                  <th className="p-1 pr-4">Product</th>
                   <th className="p-1 pr-4 text-right">Units</th>
                   <th className="p-1 pr-4 text-right">We invoiced</th>
                   <th className="p-1 pr-4 text-right">GRN shows</th>
@@ -506,7 +515,7 @@ export default function ProfitLossPage() {
                   <tr key={`${f.clientGstin}-${f.poNumber}-${f.clientSku}-${f.invoicePrice}`}>
                     <td className="p-1 pr-4">{f.clientName}</td>
                     <td className="p-1 pr-4 tabular-nums">{f.poNumber}</td>
-                    <td className="p-1 pr-4">{f.clientSku}</td>
+                    <td className="p-1 pr-4 select-text"><SkuCell productLabel={f.productLabel} clientSku={f.clientSku} packSizeGrams={f.packSizeGrams} /></td>
                     <td className="p-1 pr-4 text-right tabular-nums">{f.units}</td>
                     <td className="p-1 pr-4 text-right tabular-nums">₹{f.invoicePrice.toFixed(2)}</td>
                     <td className="p-1 pr-4 text-right tabular-nums">{f.grnRates.map(r => `₹${r.toFixed(2)}`).join(', ')}{!f.grnShowsGst && <span title="This GRN prints no GST %, so its rate may include GST — it was also compared against our price plus GST"> *</span>}</td>
