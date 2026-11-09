@@ -2,15 +2,15 @@ import RawMaterial from '../models/RawMaterial'
 import PackingMaterial from '../models/PackingMaterial'
 import MaterialPO from '../models/MaterialPO'
 import PoDraft from '../models/PoDraft'
-import ProductionJob from '../models/ProductionJob'
+import PoCloseout from '../models/PoCloseout'
+import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductConfig from '../models/ProductConfig'
 import MaterialBom from '../models/MaterialBom'
-import PackTally from '../models/PackTally'
-import { consumptionStageForCategory } from './materials'
+import { dispatchedByPo, poKey } from './dispatchOps'
 import { onHandByMaterial, onHandByRawMaterial } from './ledgerOnHand'
 import {
-  aggregateCoverage, resolveRecipe,
-  type DemandLine, type MaterialSpec, type RecipeConfig, type BomLine,
+  aggregateCoverage, resolveRecipe, toRecipeConfig,
+  type DemandLine, type MaterialSpec, type BomLine,
   type CoverageMaterialRow, type CoverageShortLine,
 } from './stockoutForecast'
 
@@ -48,67 +48,57 @@ export async function computeCoverage(orgId: string, now: Date): Promise<Coverag
   const rawIdByVariety: Record<string, string> = {}
   for (const r of raws) if (r.varietyKey) rawIdByVariety[r.varietyKey] = String(r._id)
   const configs = await ProductConfig.find({ orgId }).lean()
-  const cfgByKey = new Map(configs.map(c => [c.productKey, c]))
+  const recipeByKey = new Map(configs.map(c => [c.productKey, toRecipeConfig(c)]))
   const boms = await MaterialBom.find({ orgId }).lean()
   const bomBySku = new Map(boms.map(b => [b.productSku, b]))
-  // packing material id → category, so each BOM line can be netted at its own consumption stage
-  const packCatById = new Map(packs.map(p => [String(p._id), String(p.category ?? '')]))
 
-  // --- open POs with a future delivery target → demand lines ---
-  // Filter on the load-bearing dispatchTargetDate (the delivery date the schedule is built from),
-  // NOT poExpiryDate: expiry is optional/cosmetic, so keying off it silently dropped every PO with no
-  // expiry set. A PO with no dispatchTargetDate can't be placed on the forecast horizon anyway.
-  const pos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] }, dispatchTargetDate: { $gt: now } }).lean()
-  const jobs = await ProductionJob.find({ orgId }).select('_id clientSku packedUnits').lean()
-  // Per-SKU production progress at two stages. Labels are deducted from stock at CODING, containers at
-  // PACKING — so each material must be netted by the count at its own stage or on-hand double-counts.
-  const packedBySku = new Map<string, number>()
-  const skuByJobId = new Map<string, string | null>()
-  for (const j of jobs) {
-    skuByJobId.set(String(j._id), j.clientSku ?? null)
-    if (j.clientSku) packedBySku.set(j.clientSku, (packedBySku.get(j.clientSku) ?? 0) + (j.packedUnits ?? 0))
-  }
-  const codedTallies = await PackTally.find({ orgId, taskType: 'packer_code_all_pouches' }).select('jobId count').lean()
-  const codedBySku = new Map<string, number>()
-  for (const t of codedTallies as { jobId: unknown; count: unknown }[]) {
-    const sku = skuByJobId.get(String(t.jobId))
-    if (sku) codedBySku.set(sku, (codedBySku.get(sku) ?? 0) + (Number(t.count) || 0))
-  }
+  // --- open POs -> what each still owes ---
+  // A PO counts until it lapses: one past its ship date with goods still owed is the firmest demand there is. A PO with
+  // no dispatchTargetDate can't be placed on the forecast horizon. poExpiryDate is optional, so unset means live.
+  const pos = await PoDraft.find({
+    orgId, status: { $in: ['review', 'created'] }, dispatchTargetDate: { $ne: null },
+    $or: [{ poExpiryDate: null }, { poExpiryDate: { $gte: now } }],
+  })
+  const members = pos.flatMap(po => {
+    const sourcePos = (po.get('sourcePos') as any[] | undefined) ?? []
+    const gstin = po.get('clientGstin') as string
+    const rows = sourcePos.length
+      ? sourcePos.map(sp => ({ poNumber: sp.poNumber as string, clientGstin: (sp.clientGstin as string) ?? gstin, lines: (sp.lines as any[]) ?? [] }))
+      : [{ poNumber: (po.get('poNumber') as string) ?? String(po._id), clientGstin: gstin, lines: (po.get('lines') as any[]) ?? [] }]
+    return rows.filter(r => r.poNumber && String(r.poNumber).trim()).map(r => ({ ...r, po }))
+  })
+  const closed = new Set((await PoCloseout.find({ orgId }).select('poNumber clientGstin').lean() as any[]).map(c => `${c.poNumber}|${c.clientGstin}`))
+  const openMembers = members.filter(m => !closed.has(`${m.poNumber}|${m.clientGstin}`))
+  const dispatched = await dispatchedByPo(orgId, openMembers.map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin })))
+  // The SKU master first: a SKU linked to its product after the PO came in has no recipe on the PO's own line.
+  const mappings = await ClientSkuMapping.find({ orgId, clientSku: { $in: [...new Set(openMembers.flatMap(m => m.lines.map((l: any) => l.clientSku)))] } })
+    .select('clientSku clientGstin grainVariety packSizeGrams').lean() as any[]
+  const mappingFor = (sku: string, gstin: string) =>
+    mappings.find(m => m.clientSku === sku && m.clientGstin === gstin) ?? mappings.find(m => m.clientSku === sku)
 
   const demands: DemandLine[] = []
-  for (const po of pos) {
-    const dueDate: Date = po.dispatchTargetDate ?? now
-    for (const line of (po.lines ?? [])) {
-      const remainingUnits = Math.max(0, Number(line.qty ?? 0) - (packedBySku.get(line.clientSku) ?? 0))
+  for (const m of openMembers) {
+    const dueDate: Date = m.po.get('dispatchTargetDate') ?? now
+    const runLines = (m.po.get('lines') as any[]) ?? []
+    const sent = dispatched.get(poKey(m.poNumber, m.clientGstin)) ?? new Map<string, number>()
+    const skuQty = new Map<string, number>()
+    for (const l of m.lines) skuQty.set(l.clientSku, (skuQty.get(l.clientSku) ?? 0) + (Number(l.qty) || 0))
+    for (const [sku, qty] of skuQty) {
+      // Stock already came off when goods shipped, so only what is still unshipped draws on it.
+      const remainingUnits = Math.max(0, qty - (sent.get(sku) ?? 0))
       if (remainingUnits <= 0) continue
-      const cfg = line.grainVariety ? cfgByKey.get(line.grainVariety) : undefined
-      let recipe: ReturnType<typeof resolveRecipe> = []
-      if (cfg) {
-        const recipeCfg: RecipeConfig = {
-          productType: cfg.productType as RecipeConfig['productType'],
-          yieldPct: cfg.yieldPct ?? 0.92,
-          rawMaterialId: cfg.rawMaterialId ? String(cfg.rawMaterialId) : null,
-          milledRecipe: (cfg.milledRecipe ?? []).map((g: { rawMaterialId: unknown; fraction: number }) => ({
-            rawMaterialId: String(g.rawMaterialId), fraction: g.fraction,
-          })),
-          blendRecipe: (cfg.blendRecipe ?? []).map((b: { kind: string; ref: string; fraction: number }) => ({
-            kind: b.kind as 'intermediate' | 'grain' | 'repack' | 'additive', ref: b.ref, fraction: b.fraction,
-          })),
-        }
-        recipe = resolveRecipe(recipeCfg, rawIdByVariety)
-      }
-      const bom = bomBySku.get(line.clientSku)
-      const orderedUnits = Number(line.qty ?? 0)
-      const bomLines: BomLine[] = bom ? bom.lines.map((bl: { materialId: unknown; qty: unknown }) => {
-        const mid = String(bl.materialId)
-        const stage = consumptionStageForCategory(packCatById.get(mid) ?? '')
-        const consumed = stage === 'coded' ? (codedBySku.get(line.clientSku) ?? 0) : (packedBySku.get(line.clientSku) ?? 0)
-        return { inputId: mid, qtyPerUnit: Number(bl.qty), unitsNeeding: Math.max(0, orderedUnits - consumed) }
-      }) : []
+      const runLine = runLines.find(l => l.clientSku === sku)
+      const mapping = mappingFor(sku, m.clientGstin)
+      const productKey = mapping?.grainVariety ?? runLine?.grainVariety
+      const cfg = productKey ? recipeByKey.get(productKey) : undefined
+      const bom = bomBySku.get(sku)
+      const bomLines: BomLine[] = bom ? bom.lines.filter((bl: any) => bl.isDefault !== false).map((bl: { materialId: unknown; qty: unknown }) => ({
+        inputId: String(bl.materialId), qtyPerUnit: Number(bl.qty), unitsNeeding: remainingUnits,
+      })) : []
       demands.push({
-        poNumber: po.poNumber ?? String(po._id), dueDate,
-        remainingUnits, packSizeGrams: Number(line.packSizeGrams ?? 0),
-        recipe, bomLines,
+        poNumber: m.poNumber, dueDate, remainingUnits,
+        packSizeGrams: Number(mapping?.packSizeGrams ?? runLine?.packSizeGrams ?? 0),
+        recipe: cfg ? resolveRecipe(cfg, rawIdByVariety, recipeByKey) : [], bomLines,
       })
     }
   }

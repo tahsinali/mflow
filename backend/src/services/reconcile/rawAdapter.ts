@@ -30,7 +30,7 @@ async function lotsFefo(orgId: string, rawMaterialId: string): Promise<FefoLot[]
 }
 
 // Find or mint the material's seed adjustment lot (qtyReceived:0), mirroring POST /raw-materials/:id/adjust.
-async function ensureSeedLot(orgId: string, rawMaterialId: string, userId: string): Promise<string> {
+export async function ensureSeedLot(orgId: string, rawMaterialId: string, userId: string): Promise<string> {
   const existing = await GrainLot.findOne({ orgId, rawMaterialId, qtyReceived: 0 })
   if (existing) return existing.get('lotId') as string
   const mat = await RawMaterial.findOne({ _id: rawMaterialId, orgId }).select('varietyKey').lean() as { varietyKey?: string } | null

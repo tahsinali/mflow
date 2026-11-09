@@ -11,10 +11,12 @@ const RawMaterialLedgerSchema = new mongoose.Schema({
     enum: ['receipt', 'consumption', 'write_off', 'stock_in', 'adjustment', 'receipt_reversal'] },
   jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
   poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
+  challanId: { type: mongoose.Schema.Types.ObjectId, ref: 'Challan' },  // set on rows posted by services/dispatchBackflush.ts
   note: { type: String },
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 
 RawMaterialLedgerSchema.index({ orgId: 1, rawMaterialId: 1 })
 RawMaterialLedgerSchema.index({ orgId: 1, lotId: 1 })
+RawMaterialLedgerSchema.index({ orgId: 1, challanId: 1 }, { sparse: true })
 export default mongoose.model('RawMaterialLedger', RawMaterialLedgerSchema)

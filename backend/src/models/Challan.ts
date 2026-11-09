@@ -90,7 +90,7 @@ const ChallanSchema = new mongoose.Schema({
   amendedBy: String,
   dispatchedAt: Date,
   // Units on this challan a job's pack tally already deducted packing for (packed before the cutover, shipped after).
-  // Lives here, not on the lines, because an amend rebuilds the lines. See services/packingBackflush.ts.
+  // Lives here, not on the lines, because an amend rebuilds the lines. See services/dispatchBackflush.ts.
   packingPrepaid: { type: [{ clientSku: String, units: Number, _id: false }], default: undefined },
   createdBy: { type: String, required: true },
   // Not the primary test-data signal for this model (purge scopes Challan via lines.jobId → job.isTest, per

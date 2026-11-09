@@ -15,7 +15,7 @@ import AccountEntry from '../models/AccountEntry'
 import PoCloseout from '../models/PoCloseout'
 import { draftForMemberPo, dispatchedToPo, orderedForPoBySku, isPoClosed } from './dispatchOps'
 import { memberPosFromDraft, refreshCloseoutReconForPo } from './poCloseout'
-import { syncChallanPacking } from './packingBackflush'
+import { syncChallanStock } from './dispatchBackflush'
 
 // Create Invoice -> Dispatch, for one PO. Lifted out of routes/challans.ts so the single-PO and the
 // multi-PO surfaces run the SAME code: a batch dispatch is N of these, not a second implementation
@@ -145,7 +145,7 @@ export async function commitPoDispatch(
   await challan.save()
 
   const { poNumber, clientGstin } = prepared
-  try { await syncChallanPacking(orgId, challan._id) } catch (e) { console.error('[packing backflush] non-fatal:', e) }
+  try { await syncChallanStock(orgId, challan._id) } catch (e) { console.error('[dispatch backflush] non-fatal:', e) }
   try { await upsertReceivableForChallan(orgId, challan.toObject()) } catch (e) { console.error('[ar gen] non-fatal:', e) }
   try { await reReconcilePoGrn(orgId, poNumber, clientGstin) } catch (e) { console.error('[grn re-reconcile] non-fatal:', e) }
   try { await maybeCompletePoByNumber(orgId, poNumber, clientGstin) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
@@ -297,7 +297,7 @@ export async function commitAmend(
   // run, or the order silently stays closed owing units nobody is tracking.
   try { await uncompletePoIfShort(orgId, poNumber, clientGstin) } catch (e) { console.error('[uncomplete] non-fatal:', e) }
 
-  try { await syncChallanPacking(orgId, challan._id) } catch (e) { console.error('[packing backflush] non-fatal:', e) }
+  try { await syncChallanStock(orgId, challan._id) } catch (e) { console.error('[dispatch backflush] non-fatal:', e) }
   try { await upsertReceivableForChallan(orgId, challan.toObject()) } catch (e) { console.error('[ar gen] non-fatal:', e) }
   try { await reReconcilePoGrn(orgId, poNumber, clientGstin) } catch (e) { console.error('[grn re-reconcile] non-fatal:', e) }
   try { await maybeCompletePoByNumber(orgId, poNumber, clientGstin) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }

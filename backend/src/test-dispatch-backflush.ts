@@ -9,11 +9,16 @@ import Organization from './models/Organization'
 import PackingMaterial from './models/PackingMaterial'
 import MaterialBom from './models/MaterialBom'
 import MaterialLedger from './models/MaterialLedger'
+import RawMaterial from './models/RawMaterial'
+import RawMaterialLedger from './models/RawMaterialLedger'
+import GrainLot from './models/GrainLot'
+import ProductConfig from './models/ProductConfig'
+import ClientSkuMapping from './models/ClientSkuMapping'
 import { commitGrn } from './services/grnReceipt'
-import { PACKING_BACKFLUSH_FROM, syncChallanPacking } from './services/packingBackflush'
+import { STOCK_BACKFLUSH_FROM, syncChallanStock } from './services/dispatchBackflush'
 
-// Packing stock follows what shipped: dispatched units x BOM, once per challan, corrected by amends, and never for
-// units a job's pack tally already deducted.
+// Stock follows what shipped: dispatched units x BOM and recipe, once per challan, corrected by amends, and never for
+// units a job already deducted.
 
 const op = (org: string) => ({ roles: ['plant_manager'], orgId: org })
 const GST = '29VERIFY0001Z5'
@@ -45,7 +50,7 @@ const challan = (org: string, extra: Record<string, unknown> = {}, line: Record<
   lines: [{ clientSku: SKU, dispatchedUnits: 10, ...line }], ...extra,
 })
 
-describe('packing backflush', () => {
+describe('dispatch backflush', () => {
   beforeAll(async () => { await connectDB() })
 
   it('a dispatch deducts units x BOM for default lines only, dated when the goods left', async () => {
@@ -53,7 +58,7 @@ describe('packing backflush', () => {
     const { pouch, label, alt } = await seedBom(org)
     const at = new Date('2026-11-01T06:00:00Z')
     const c = await challan(org, { dispatchedAt: at })
-    await syncChallanPacking(org, c._id)
+    await syncChallanStock(org, c._id)
     expect(await onHand(org, pouch._id)).toBe(-10)
     expect(await onHand(org, label._id)).toBe(-20)
     expect(await onHand(org, alt._id)).toBe(0)
@@ -67,8 +72,8 @@ describe('packing backflush', () => {
     const org = await seedOrg()
     const { pouch } = await seedBom(org)
     const c = await challan(org)
-    await syncChallanPacking(org, c._id)
-    await syncChallanPacking(org, c._id)
+    await syncChallanStock(org, c._id)
+    await syncChallanStock(org, c._id)
     expect(await onHand(org, pouch._id)).toBe(-10)
     expect(await MaterialLedger.countDocuments({ orgId: org, materialId: pouch._id })).toBe(1)
   })
@@ -77,7 +82,7 @@ describe('packing backflush', () => {
     const org = await seedOrg()
     const { pouch } = await seedBom(org)
     const c = await challan(org, {}, { jobId: new mongoose.Types.ObjectId() })
-    await syncChallanPacking(org, c._id)
+    await syncChallanStock(org, c._id)
     expect(await onHand(org, pouch._id)).toBe(0)
   })
 
@@ -85,7 +90,7 @@ describe('packing backflush', () => {
     const org = await seedOrg()
     const { pouch } = await seedBom(org)
     const c = await challan(org, { packingPrepaid: [{ clientSku: SKU, units: 4 }] })
-    await syncChallanPacking(org, c._id)
+    await syncChallanStock(org, c._id)
     expect(await onHand(org, pouch._id)).toBe(-6)
   })
 
@@ -93,11 +98,11 @@ describe('packing backflush', () => {
     const org = await seedOrg()
     const { pouch } = await seedBom(org)
     for (const c of [
-      await challan(org, { dispatchedAt: new Date(PACKING_BACKFLUSH_FROM.getTime() - 1000) }),
+      await challan(org, { dispatchedAt: new Date(STOCK_BACKFLUSH_FROM.getTime() - 1000) }),
       await challan(org, { isTest: true }),
       await challan(org, { status: 'draft' }),
       await challan(org, {}, { clientSku: 'NO-BOM' }),
-    ]) await syncChallanPacking(org, c._id)
+    ]) await syncChallanStock(org, c._id)
     expect(await MaterialLedger.countDocuments({ orgId: org })).toBe(0)
     expect(await onHand(org, pouch._id)).toBe(0)
   })
@@ -142,5 +147,84 @@ describe('packing backflush', () => {
     const r = await commitGrn(org, 'BF-4', GST, { uploadedBy: 'test', fileHash: 'h1', parsedLines: [{ clientSku: SKU, receivedQty: 10 }] } as any, false, { autoDispatch: true })
     expect(r.autoDispatch).toMatchObject({ recorded: true })
     expect(await onHand(org, pouch._id)).toBe(-10)
+  })
+
+  describe('raw materials', () => {
+    const rawOn = async (org: string, id: any) => (await RawMaterialLedger.find({ orgId: org, rawMaterialId: id }).lean() as any[]).reduce((s, r) => s + r.delta, 0)
+    const lotOn = async (org: string, lotId: string) => (await RawMaterialLedger.find({ orgId: org, lotId }).lean() as any[]).reduce((s, r) => s + r.delta, 0)
+    const seedRaw = async (org: string, varietyKey: string, category = 'grain'): Promise<any> => RawMaterial.create({ orgId: org, name: varietyKey, varietyKey, category, active: true, createdBy: 'seed' } as any)
+    const seedLot = async (org: string, m: any, lotId: string, kg: number, created = new Date('2026-08-01')) => {
+      await GrainLot.create({ orgId: org, rawMaterialId: m._id, lotId, qtyReceived: kg, status: 'open', receivedBy: 'seed', receivedAt: created, createdAt: created })
+      await RawMaterialLedger.create({ orgId: org, rawMaterialId: m._id, lotId, delta: kg, reason: 'receipt', createdBy: 'seed' })
+    }
+    const link = (org: string, grainVariety: string | null, productionMode = 'in_house', grams = 1000) =>
+      ClientSkuMapping.create({ orgId: org, clientGstin: GST, clientSku: SKU, grainVariety, productLabel: 'X', packSizeGrams: grams, productionMode, status: 'confirmed' } as any)
+
+    it('a milled SKU draws units x pack kg / yield, oldest lot first', async () => {
+      const org = await seedOrg()
+      const wheat = await seedRaw(org, 'wheat')
+      await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'wheat-flour', yieldPct: 0.5, rawMaterialId: wheat._id })
+      await seedLot(org, wheat, 'OLD', 15, new Date('2026-07-01'))
+      await seedLot(org, wheat, 'NEW', 100, new Date('2026-08-01'))
+      await link(org, 'wheat-flour')
+      const c = await challan(org)
+      await syncChallanStock(org, c._id)
+      expect(await rawOn(org, wheat._id)).toBe(95)  // 10 units x 1kg / 0.5 = 20kg
+      expect(await lotOn(org, 'OLD')).toBe(0)
+      expect(await lotOn(org, 'NEW')).toBe(95)
+      expect((await GrainLot.findOne({ orgId: org, lotId: 'OLD' }).lean() as any).status).toBe('exhausted')
+      await syncChallanStock(org, c._id)
+      expect(await rawOn(org, wheat._id)).toBe(95)
+    })
+
+    it('an assembled SKU draws its additive directly and its flour through the flour product', async () => {
+      const org = await seedOrg()
+      const chana = await seedRaw(org, 'roasted-chana'), sugar = await seedRaw(org, 'sugar', 'additive')
+      await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'sattu', yieldPct: 0.5, rawMaterialId: chana._id })
+      await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'drink', productType: 'blend', yieldPct: 1, blendRecipe: [
+        { kind: 'grain', ref: 'sattu', fraction: 0.5 }, { kind: 'additive', ref: String(sugar._id), fraction: 0.5 },
+      ] })
+      await link(org, 'drink')
+      await syncChallanStock(org, (await challan(org))._id)
+      expect(await rawOn(org, chana._id)).toBe(-10)  // 10kg x 0.5 / 0.5
+      expect(await rawOn(org, sugar._id)).toBe(-5)   // 10kg x 0.5, no yield
+    })
+
+    it('what the lots cannot cover lands on the seed lot, never a real lot', async () => {
+      const org = await seedOrg()
+      const wheat = await seedRaw(org, 'wheat')
+      await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'flour', yieldPct: 1, rawMaterialId: wheat._id })
+      await seedLot(org, wheat, 'L1', 4)
+      await link(org, 'flour')
+      await syncChallanStock(org, (await challan(org))._id)
+      expect(await lotOn(org, 'L1')).toBe(0)
+      expect(await rawOn(org, wheat._id)).toBe(-6)
+    })
+
+    it('an amend gives material back to the lot it came from', async () => {
+      const org = await seedOrg()
+      const wheat = await seedRaw(org, 'wheat')
+      await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'flour', yieldPct: 1, rawMaterialId: wheat._id })
+      await seedLot(org, wheat, 'L1', 100)
+      await link(org, 'flour')
+      const c = await challan(org)
+      await syncChallanStock(org, c._id)
+      expect(await lotOn(org, 'L1')).toBe(90)
+      await Challan.updateOne({ _id: c._id }, { $set: { 'lines.0.dispatchedUnits': 4 } })
+      await syncChallanStock(org, c._id)
+      expect(await lotOn(org, 'L1')).toBe(96)
+    })
+
+    it('outsourced goods and units packed before the cutover draw nothing', async () => {
+      const org = await seedOrg()
+      const wheat = await seedRaw(org, 'wheat')
+      await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'flour', yieldPct: 1, rawMaterialId: wheat._id })
+      await link(org, 'flour')
+      await syncChallanStock(org, (await challan(org, { packingPrepaid: [{ clientSku: SKU, units: 10 }] }))._id)
+      expect(await rawOn(org, wheat._id)).toBe(0)
+      await ClientSkuMapping.updateOne({ orgId: org, clientSku: SKU }, { $set: { productionMode: 'outsourced' } })
+      await syncChallanStock(org, (await challan(org))._id)
+      expect(await rawOn(org, wheat._id)).toBe(0)
+    })
   })
 })

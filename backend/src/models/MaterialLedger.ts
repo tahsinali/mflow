@@ -9,7 +9,7 @@ const MaterialLedgerSchema = new mongoose.Schema({
     enum: ['receipt', 'consumption', 'misprint', 'stock_in', 'write_off', 'leftover_reuse', 'adjustment', 'receipt_reversal'] },
   jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
   poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
-  challanId: { type: mongoose.Schema.Types.ObjectId, ref: 'Challan' },  // set on rows posted by services/packingBackflush.ts
+  challanId: { type: mongoose.Schema.Types.ObjectId, ref: 'Challan' },  // set on rows posted by services/dispatchBackflush.ts
   note: { type: String },
   // receipt rows: ₹ per piece this receipt cost, ex-GST (the receiver's price, else the PO line's; an invoice's line
   // price). MIS prices packing from the latest receipt on or before the month's end (services/mis.ts).

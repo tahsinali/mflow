@@ -108,7 +108,7 @@ export interface RecipeConfig {
   blendRecipe: { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number }[]
 }
 
-export function resolveRecipe(cfg: RecipeConfig, rawIdByVariety: Record<string, string>): ResolvedComponent[] {
+export function resolveRecipe(cfg: RecipeConfig, rawIdByVariety: Record<string, string>, products?: Map<string, RecipeConfig>): ResolvedComponent[] {
   const y = cfg.yieldPct
   if (cfg.productType === 'milled') {
     if (cfg.milledRecipe.length > 0) {
@@ -125,6 +125,14 @@ export function resolveRecipe(cfg: RecipeConfig, rawIdByVariety: Record<string, 
   const out: ResolvedComponent[] = []
   for (const c of cfg.blendRecipe) {
     if (c.kind === 'grain' || c.kind === 'intermediate') {
+      // A grain row names a milled flour product (the recipe page and the flour pool key on productKey), so its grains
+      // and yield are that product's. A ref that is only a raw material's varietyKey still resolves below.
+      const flour = products?.get(c.ref)
+      const grist = flour && flour.productType === 'milled' ? resolveRecipe(flour, rawIdByVariety) : []
+      if (grist.length) {
+        for (const g of grist) out.push({ ...g, fraction: g.fraction * c.fraction })
+        continue
+      }
       const inputId = rawIdByVariety[c.ref]
       if (!inputId) continue // unmapped variety — cannot draw
       out.push({ inputId, category: 'grain', fraction: c.fraction, appliesYield: true, yieldPct: y })
@@ -133,6 +141,21 @@ export function resolveRecipe(cfg: RecipeConfig, rawIdByVariety: Record<string, 
     }
   }
   return out
+}
+
+// The stored ProductConfig as the plain shape resolveRecipe reads.
+export function toRecipeConfig(cfg: any): RecipeConfig {
+  return {
+    productType: cfg.productType as RecipeConfig['productType'],
+    yieldPct: cfg.yieldPct ?? 0.92,
+    rawMaterialId: cfg.rawMaterialId ? String(cfg.rawMaterialId) : null,
+    milledRecipe: (cfg.milledRecipe ?? []).map((g: { rawMaterialId: unknown; fraction: number }) => ({
+      rawMaterialId: String(g.rawMaterialId), fraction: g.fraction,
+    })),
+    blendRecipe: (cfg.blendRecipe ?? []).map((b: { kind: string; ref: string; fraction: number }) => ({
+      kind: b.kind as 'intermediate' | 'grain' | 'repack' | 'additive', ref: b.ref, fraction: b.fraction,
+    })),
+  }
 }
 
 // ── coverage projections ───────────────────────────────────────────────────────

@@ -5,9 +5,11 @@ import Challan, { DISPATCHED_STATUSES } from './models/Challan'
 import MaterialBom from './models/MaterialBom'
 import MaterialLedger from './models/MaterialLedger'
 import PackingMaterial from './models/PackingMaterial'
-import { PACKING_BACKFLUSH_FROM, syncChallanPacking } from './services/packingBackflush'
+import RawMaterial from './models/RawMaterial'
+import RawMaterialLedger from './models/RawMaterialLedger'
+import { STOCK_BACKFLUSH_FROM, rawWanted, syncChallanStock } from './services/dispatchBackflush'
 
-// One-off (2026-11-09): deduct packing for everything dispatched since the last pack tally. Packs a job tallied before
+// One-off (2026-11-09): deduct packing and raw materials for everything dispatched since the last pack tally. Packs a job tallied before
 // the cutover but that shipped after it already had their packing deducted, so each SKU's such units (FG produced minus
 // everything shipped before the cutover) are forgiven, oldest shipments first, and recorded on the challan so an amend
 // keeps them. Re-running posts nothing new. Dry run by default; --apply writes.
@@ -17,7 +19,7 @@ const APPLY = process.argv.includes('--apply')
 ;(async () => {
   await connectDB()
   const db = mongoose.connection.db!
-  const cut = PACKING_BACKFLUSH_FROM
+  const cut = STOCK_BACKFLUSH_FROM
   const shipped = { orgId: ORG, status: { $in: DISPATCHED_STATUSES }, isTest: { $ne: true } }
 
   const produced = await db.collection('finishedgoodsledgers').aggregate([
@@ -38,7 +40,7 @@ const APPLY = process.argv.includes('--apply')
   }
   const poolStart = new Map(pool)
 
-  const challans = await Challan.find({ ...shipped, dispatchedAt: { $gte: cut } }).sort({ dispatchedAt: 1, _id: 1 }).select('lines dispatchedAt packingPrepaid').lean() as any[]
+  const challans = await Challan.find({ ...shipped, dispatchedAt: { $gte: cut } }).sort({ dispatchedAt: 1, _id: 1 }).select('lines dispatchedAt packingPrepaid clientGstin status').lean() as any[]
   const unitsBySku = new Map<string, number>()
   const plan: { id: unknown; prepaid: { clientSku: string; units: number }[]; set: boolean; lines: { sku: string; units: number }[] }[] = []
   for (const c of challans) {
@@ -83,14 +85,28 @@ const APPLY = process.argv.includes('--apply')
     return { name: m.name, category: m.category, onHand: base, deduct: d, after: base - d, unitCost: m.unitCost ?? 0 }
   }).sort((a, b) => a.after - b.after)
 
-  console.log(JSON.stringify({ apply: APPLY, challans: plan.length, units: { forgiven, deducted, noBom }, value: Math.round(report.reduce((s, r) => s + r.deduct * r.unitCost, 0)),
+  // Raw: same plan, per material.
+  const rawDeduct = new Map<string, number>()
+  for (const [i, p] of plan.entries()) {
+    const want = await rawWanted(ORG, { ...challans[i], packingPrepaid: p.prepaid })
+    for (const [id, kg] of want) rawDeduct.set(id, (rawDeduct.get(id) ?? 0) + kg)
+  }
+  const rawOnHand = new Map((await RawMaterialLedger.aggregate([{ $match: { orgId: ORG } }, { $group: { _id: '$rawMaterialId', s: { $sum: '$delta' } } }])).map(r => [String(r._id), r.s as number]))
+  const rawPosted = new Map((await RawMaterialLedger.aggregate([{ $match: { orgId: ORG, challanId: { $ne: null } } }, { $group: { _id: '$rawMaterialId', s: { $sum: '$delta' } } }])).map(r => [String(r._id), r.s as number]))
+  const rawMats = await RawMaterial.find({ orgId: ORG, _id: { $in: [...rawDeduct.keys()] } }).select('name category unitCost').lean() as any[]
+  const rawReport = rawMats.map(m => {
+    const id = String(m._id), d = Math.round(rawDeduct.get(id) ?? 0), base = Math.round((rawOnHand.get(id) ?? 0) - (rawPosted.get(id) ?? 0))
+    return { name: m.name, category: m.category, onHand: base, deduct: d, after: base - d, unitCost: m.unitCost ?? 0 }
+  }).sort((a, b) => a.after - b.after)
+
+  console.log(JSON.stringify({ apply: APPLY, raw: rawReport, challans: plan.length, units: { forgiven, deducted, noBom }, value: Math.round(report.reduce((s, r) => s + r.deduct * r.unitCost, 0)),
     prepaidPoolBySku: [...poolStart].map(([sku, units]) => ({ sku, units, used: units - (pool.get(sku) ?? 0) })).sort((a, b) => b.units - a.units),
     materials: report }, null, 1))
 
   if (APPLY) {
     for (const p of plan) {
       if (p.set) await Challan.updateOne({ _id: p.id, orgId: ORG }, { $set: { packingPrepaid: p.prepaid } })
-      await syncChallanPacking(ORG, p.id)
+      await syncChallanStock(ORG, p.id)
     }
     console.log('applied')
   }
