@@ -92,6 +92,7 @@ const ChallanSchema = new mongoose.Schema({
   // Units on this challan a job's pack tally already deducted packing for (packed before the cutover, shipped after).
   // Lives here, not on the lines, because an amend rebuilds the lines. See services/dispatchBackflush.ts.
   packingPrepaid: { type: [{ clientSku: String, units: Number, _id: false }], default: undefined },
+  stockSyncLockAt: Date,  // held while services/dispatchBackflush.ts posts this challan's deductions
   createdBy: { type: String, required: true },
   // Not the primary test-data signal for this model (purge scopes Challan via lines.jobId → job.isTest, per
   // CLAUDE.md); this mirrors the creating PO's challans so a PO-level GrnReceipt can inherit it directly.

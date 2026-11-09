@@ -16,6 +16,7 @@ import { resolveRecipe, toRecipeConfig } from './stockoutForecast'
 // dispatched before it had its inputs deducted by the job, so it is never touched here.
 export const STOCK_BACKFLUSH_FROM = new Date('2026-09-26T13:35:37Z')
 
+const CHALLAN_FIELDS = 'status isTest dispatchedAt clientGstin lines packingPrepaid'
 const round3 = (n: number) => Math.round(n * 1000) / 1000
 
 interface ChallanDoc { _id: any; status: string; isTest?: boolean; dispatchedAt?: Date; clientGstin?: string; lines?: any[]; packingPrepaid?: { clientSku: string; units: number }[] }
@@ -160,10 +161,34 @@ async function syncRaw(orgId: string, c: ChallanDoc, at: Date): Promise<void> {
 // difference from the rows already on the ledgers for this challan, so an amend corrects itself and a retry adds
 // nothing. Never blocks, and stock may go negative: the goods already left, and a negative on-hand means a count is due.
 export async function syncChallanStock(orgId: string, challanId: unknown): Promise<void> {
-  const c = await Challan.findOne({ _id: challanId, orgId }).select('status isTest dispatchedAt clientGstin lines packingPrepaid').lean() as unknown as ChallanDoc | null
+  const c = await Challan.findOne({ _id: challanId, orgId }).select(CHALLAN_FIELDS).lean() as unknown as ChallanDoc | null
   if (!c || c.isTest || !(DISPATCHED_STATUSES as readonly string[]).includes(c.status)) return
   const at = c.dispatchedAt ? new Date(c.dispatchedAt) : new Date()
   if (at < STOCK_BACKFLUSH_FROM) return
-  await syncPacking(orgId, c, at)
-  await syncRaw(orgId, c, at)
+  await withChallanLock(orgId, c._id, async () => {
+    // Re-read inside the lock: a sync we waited on may have followed an amend this copy predates.
+    const fresh = await Challan.findOne({ _id: c._id, orgId }).select(CHALLAN_FIELDS).lean() as unknown as ChallanDoc
+    await syncPacking(orgId, fresh, at)
+    await syncRaw(orgId, fresh, at)
+  })
+}
+
+// Two syncs of one challan at once (a double-submitted amend) would both read the same posted rows and both post the
+// difference. One at a time per challan; a lock left by a crashed sync lapses. Giving up throws, and the callers log it:
+// the next sync of this challan, or a re-run of the catch-up, posts whatever was missed.
+const LOCK_LAPSE_MS = 60_000
+async function withChallanLock(orgId: string, challanId: any, fn: () => Promise<void>): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    const now = new Date()
+    const got = await Challan.updateOne(
+      { _id: challanId, orgId, $or: [{ stockSyncLockAt: null }, { stockSyncLockAt: { $lt: new Date(now.getTime() - LOCK_LAPSE_MS) } }] },
+      { $set: { stockSyncLockAt: now } }, { timestamps: false },
+    )
+    if (got.modifiedCount === 1) break
+    if (tries >= 50) throw new Error(`challan ${String(challanId)} stock sync is busy`)
+    await new Promise(r => setTimeout(r, 200))
+  }
+  try { await fn() } finally {
+    await Challan.updateOne({ _id: challanId, orgId }, { $unset: { stockSyncLockAt: 1 } }, { timestamps: false })
+  }
 }

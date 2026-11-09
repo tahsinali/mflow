@@ -78,6 +78,29 @@ describe('dispatch backflush', () => {
     expect(await MaterialLedger.countDocuments({ orgId: org, materialId: pouch._id })).toBe(1)
   })
 
+  it('syncs running at the same time still deduct once, and leave no lock behind', async () => {
+    const org = await seedOrg()
+    const { pouch } = await seedBom(org)
+    const wheat: any = await RawMaterial.create({ orgId: org, name: 'wheat', varietyKey: 'wheat', category: 'grain', active: true, createdBy: 'seed' } as any)
+    await ProductConfig.create({ updatedBy: 'seed', orgId: org, productKey: 'flour', yieldPct: 1, rawMaterialId: wheat._id })
+    await ClientSkuMapping.create({ orgId: org, clientGstin: GST, clientSku: SKU, grainVariety: 'flour', productLabel: 'X', packSizeGrams: 1000, status: 'confirmed' } as any)
+    const c = await challan(org)
+    await Promise.all(Array.from({ length: 5 }, () => syncChallanStock(org, c._id)))
+    expect(await onHand(org, pouch._id)).toBe(-10)
+    const raw = await RawMaterialLedger.find({ orgId: org, rawMaterialId: wheat._id }).lean() as any[]
+    expect(raw.reduce((s, r) => s + r.delta, 0)).toBe(-10)
+    expect((await Challan.findById(c._id).lean() as any).stockSyncLockAt).toBeUndefined()
+  })
+
+  it('a lock left by a crashed sync lapses', async () => {
+    const org = await seedOrg()
+    const { pouch } = await seedBom(org)
+    const c = await challan(org)
+    await Challan.updateOne({ _id: c._id }, { $set: { stockSyncLockAt: new Date(Date.now() - 120_000) } })
+    await syncChallanStock(org, c._id)
+    expect(await onHand(org, pouch._id)).toBe(-10)
+  })
+
   it('a line naming a job is skipped: its tally already deducted', async () => {
     const org = await seedOrg()
     const { pouch } = await seedBom(org)
