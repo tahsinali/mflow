@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { closeSpellings, exactName, nameOptions, newGuestId, suggest } from './crew'
+import { bySection, closeSpellings, exactName, nameOptions, newGuestId, shareNote, suggest } from './crew'
+import type { DayTask } from './types'
 
 const options = nameOptions(
   [{ userId: 'u1', name: 'Asha Devi' }, { userId: 'u2', name: 'Bina' }, { userId: 'u3', name: 'Ravi Kumar' }],
@@ -29,5 +30,18 @@ describe('Who row names', () => {
     expect(newGuestId('  Gopal   K ')).toBe('name:Gopal K')
     expect(newGuestId('   ')).toBeNull()
     expect(newGuestId('x'.repeat(50))).toBe(`name:${'x'.repeat(40)}`)
+  })
+})
+
+describe('worker views', () => {
+  const line = (over: Partial<DayTask>): DayTask => ({ ourSku: 'A', displayName: 'Atta', step: 'filling_casing', date: '2026-11-10', plannedUnits: 611, doneUnits: null, hours: 2, with: [], section: 'hand', share: 306, ...over })
+  test('lines group by section in order, each with its crew; lines with no section stay on their own', () => {
+    const g = bySection([line({ section: 'ffs', share: null }), line({ ourSku: 'B', section: 'hand' }), line({ ourSku: 'C', section: 'hand' }), line({ step: 'dispatch', section: null })],
+      [{ section: 'hand', people: ['Asha', 'Bina'] }])
+    expect(g.map(x => [x.name, x.people, x.tasks.length])).toEqual([['Filling, FFS machine', [], 1], ['Filling, by hand', ['Asha', 'Bina'], 2], [null, [], 1]])
+  })
+  test('a share reads as about this many yours, with the crew total; none without a share', () => {
+    expect(shareNote(line({ share: 1306, plannedUnits: 2611 }))).toBe('about 1,306 yours · crew total 2,611')
+    expect(shareNote(line({ share: null }))).toBeNull()
   })
 })

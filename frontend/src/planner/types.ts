@@ -48,9 +48,12 @@ export interface PlannerResponse {
   tasks: PlanTask[]; short: Short[]; prepShort: PrepShort[]
 }
 export interface FillResult { days: number; cells: number; tasks: number; kept: number; overflow: { familyId: string; ourSku: string; displayName: string; step: Step; units: number; by: string; brand: string | null; poNumbers: string[] }[] }
-export interface DayTask { ourSku: string; displayName: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; hours: number; with: string[] }
+// section: the Work tab section. share: hand work by a crew, this person's even share of the crew's count (display only,
+// never stored); null on a machine, a split line or a crew of one. Both missing from an older backend.
+export interface DayTask { ourSku: string; displayName: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; hours: number; with: string[]; section?: string | null; share?: number | null }
+export interface DayCrew { section: string; people: string[] }
 export interface DayOtherTask { id: string; kind: 'routine' | 'order'; task: string; units?: number | null; doneUnits?: number | null; hours: number; neededBy: string | null; done: boolean; with: string[] }
-export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[]; other: DayOtherTask[] }
+export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[]; other: DayOtherTask[]; crews?: DayCrew[] }
 
 // ---- Rhythm & setup page (backend routes/plannerSetup.ts) ----------------------------------------------
 export interface FamilyRates { stickering: number; batch_coding: number; grinding: number; mixing: number; making: number; hand_filling: number }

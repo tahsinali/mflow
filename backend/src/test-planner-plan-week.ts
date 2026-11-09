@@ -7,10 +7,12 @@ import PlannerFamily from './models/PlannerFamily'
 import PlannerTeam from './models/PlannerTeam'
 import PlanCell from './models/PlanCell'
 import PlanTask from './models/PlanTask'
+import PlanCrew from './models/PlanCrew'
 import WorkerWage from './models/WorkerWage'
 import { makeUser, as } from './test/http'
 import { buildPlanner } from './services/plannerBoard'
 import { planWeek } from './services/plannerLikeLastWeek'
+import { saveCrews } from './services/plannerCrews'
 import RhythmSlot from './models/RhythmSlot'
 
 const ORG = 'planner-plan-week'
@@ -49,7 +51,7 @@ test('plan like last week: same crews, order quantities, then as much overtime a
   // rolls go on him too, as overtime — hours are unlimited, nothing is left off (Fri he is off).
   const preview = await planWeek(ORG, 'sup', THU, NOW, true)
   expect(await PlanCell.countDocuments({ orgId: ORG, date: { $gte: THU } })).toBe(0)
-  expect(preview).toMatchObject({ from: LAST_THU, crews: 2, tasks: 2 })   // the stock count + Thursday's Stickering
+  expect(preview).toMatchObject({ from: LAST_THU, crews: 2, tasks: 1, prepCrews: 1 })   // the stock count; Thursday's Stickering is a crew
   expect(preview.ot).toEqual([expect.objectContaining({ person: ramesh, date: THU, cap: 6 })])
   expect(preview.ot[0].hours).toBeGreaterThan(2)
   expect(preview.uncovered).toEqual([])
@@ -59,16 +61,17 @@ test('plan like last week: same crews, order quantities, then as much overtime a
   expect(done.cells).toBe(preview.cells)
   const fill = await PlanCell.find({ orgId: ORG, date: THU, step: 'filling_casing' }).lean() as any[]
   expect(fill.map(c => [c.ourSku, c.plannedUnits, c.assignees, c.source]).sort()).toEqual([['MS-A', 2000, [ramesh], 'auto'], ['MS-A~roll', 300, [ramesh], 'auto']])
-  // Stickering is one task for the day, not a line per product: the 2,000 pouches (the 300 on rolls need none).
+  // Stickering sets only the day's Who row (stage 4): no line per product and no counted task; the counts are the Work tab's.
   expect(await PlanCell.countDocuments({ orgId: ORG, step: 'stickering', date: { $gte: THU } })).toBe(0)
-  expect(await PlanTask.findOne({ orgId: ORG, date: THU, task: 'Stickering' }).lean()).toMatchObject({ units: 2000, assignees: [bharat], source: 'auto' })
+  expect(await PlanTask.countDocuments({ orgId: ORG, date: THU, task: 'Stickering' })).toBe(0)
+  expect(await PlanCrew.findOne({ orgId: ORG, sectionKey: 'stickering', date: THU }).lean()).toMatchObject({ assignees: [bharat], source: 'auto' })
   expect(await PlanTask.find({ orgId: ORG, date: FRI }).lean()).toEqual([expect.objectContaining({ task: 'Stock count', assignees: [bharat], source: 'auto' })])
 
   // Again: its own output is replaced, the copied task is not doubled, a hand edit is kept.
   await PlanCell.updateOne({ orgId: ORG, date: THU, step: 'filling_casing', ourSku: 'MS-A' }, { $set: { plannedUnits: 100 }, $unset: { source: 1 } })
   await planWeek(ORG, 'sup', THU, NOW, false)
   expect(await PlanTask.countDocuments({ orgId: ORG, date: FRI })).toBe(1)
-  expect(await PlanTask.countDocuments({ orgId: ORG, date: THU, task: 'Stickering' })).toBe(1)
+  expect(await PlanCrew.countDocuments({ orgId: ORG, sectionKey: 'stickering', date: THU })).toBe(1)
   expect(await PlanCell.findOne({ orgId: ORG, date: THU, step: 'filling_casing', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 100 })
 })
 
@@ -99,8 +102,8 @@ test('pouch prep target: every pouch except NOICE (rolls) and Sharbati 5 kg', as
 
 test('a counted task takes an actual like a line; a replan keeps it once counted', async () => {
   const { bharat } = await seed()
-  await planWeek(ORG, 'sup', THU, NOW, false)
-  const t = await PlanTask.findOne({ orgId: ORG, date: THU, task: 'Stickering' }).lean() as any
+  // Made by an earlier Plan the week, before stickering became a crew.
+  const t = await PlanTask.create({ orgId: ORG, date: THU, kind: 'routine', task: 'Stickering', assignees: [bharat], hours: 2, units: 2000, source: 'auto', updatedBy: 'seed' })
   const pm = as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' })
   const r = await pm.patch(`/api/planner/tasks/${t._id}/count`).send({ doneUnits: 1500 })
   expect(r.status).toBe(200)
@@ -137,13 +140,22 @@ test('from the rhythm: a slot runs only its pack sizes; nothing is planned where
   expect(await PlanCell.findOne({ orgId: ORG, date: '2026-10-17', step: 'dispatch', ourSku: 'MS-A' }).lean()).toMatchObject({ plannedUnits: 2000 })
 })
 
-test('from the rhythm: stickering is copied as the day\'s one task, with its slot\'s people and hours', async () => {
+test('from the rhythm: stickering sets the day\'s Who row from its slot; a crew set by hand is kept', async () => {
   const { bharat } = await seed()
   const famId = String((await PlannerProduct.findOne({ orgId: ORG, ourSku: 'MS-A' }).lean() as any).familyId)
   await RhythmSlot.create({ orgId: ORG, weekday: 4, kind: 'work', familyId: famId, step: 'stickering', how: 'hand', assignees: [bharat], hours: 2, updatedBy: 'seed' })
   await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
-  // 2,000 pouches; the 300 on rolls need no sticker.
-  expect(await PlanTask.findOne({ orgId: ORG, date: THU, task: 'Stickering' }).lean()).toMatchObject({ units: 2000, assignees: [bharat], hours: 2 })
+  expect(await PlanCrew.findOne({ orgId: ORG, sectionKey: 'stickering', date: THU }).lean()).toMatchObject({ assignees: [bharat], source: 'rhythm' })
+  expect(await PlanTask.countDocuments({ orgId: ORG, date: THU })).toBe(0)
+  // A stickering line typed on the Work tab takes the crew; a crew changed by hand survives the next replan.
+  await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'stickering', date: FRI, plannedUnits: 400, assignees: [], updatedBy: 'hand' })
+  await RhythmSlot.create({ orgId: ORG, weekday: 5, kind: 'work', familyId: famId, step: 'stickering', how: 'hand', assignees: [bharat], hours: 2, updatedBy: 'seed' })
+  await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
+  expect((await PlanCell.findOne({ orgId: ORG, ourSku: 'MS-A', step: 'stickering', date: FRI }).lean() as any).assignees).toEqual([bharat])
+  await saveCrews(ORG, 'pm', 'stickering', [{ date: FRI, assignees: ['name:Ravi'] }])   // as the Who row saves (the route checks the real clock)
+  await planWeek(ORG, 'sup', THU, NOW, false, 'rhythm')
+  expect(await PlanCrew.findOne({ orgId: ORG, sectionKey: 'stickering', date: FRI }).lean()).toMatchObject({ assignees: ['name:Ravi'] })
+  expect((await PlanCrew.findOne({ orgId: ORG, sectionKey: 'stickering', date: FRI }).lean() as any).source).toBeUndefined()
 })
 
 test('the at-risk mark is worked out from the plan as it stands: it goes when an edit covers the order', async () => {

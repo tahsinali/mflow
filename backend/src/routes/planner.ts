@@ -404,7 +404,7 @@ router.get('/my-day', requireAuth, async (req, res) => {
   try {
     const date = (q as string | undefined) ?? (await plannerToday(res.locals.orgId)).today
     const sheet = await buildDaySheet(res.locals.orgId, date, res.locals.uid)
-    res.json({ date, tasks: sheet.people[0]?.tasks ?? [], other: sheet.people[0]?.other ?? [] })
+    res.json({ date, tasks: sheet.people[0]?.tasks ?? [], other: sheet.people[0]?.other ?? [], crews: sheet.people[0]?.crews ?? [] })
   } catch (err) { console.error('[planner] my day failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 

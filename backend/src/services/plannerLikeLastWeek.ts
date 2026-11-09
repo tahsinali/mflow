@@ -1,5 +1,7 @@
 import PlanCell from '../models/PlanCell'
 import PlanTask from '../models/PlanTask'
+import PlanCrew from '../models/PlanCrew'
+import { saveCrews } from './plannerCrews'
 import { fillContext } from './plannerFill'
 import { fillFromRhythm, type EngineCell, type EngineOverflow, type EngineProduct, type EngineSlot, type EngineTask } from './plannerRhythm'
 import { copyRhythm } from './plannerCopyRhythm'
@@ -33,6 +35,7 @@ export interface LikeUncovered { ourSku: string; displayName: string; packSizeGr
 export interface LikeResult {
   from: string; to: string; days: number; cells: number; tasks: number; kept: number
   crews: number                 // last week's crews found
+  prepCrews: number             // Stickering / Batch-coding Who rows set (days × the two steps)
   fromRhythm: string[]          // days whose weekday had no work last week: planned from the weekly rhythm
   ot: LikeOt[]                  // planned hours over the person's day
   offDay: { person: string; date: string; hours: number }[]
@@ -50,7 +53,7 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   const ctx = await fillContext(orgId, start, now, ['rhythm', 'auto'])
   const { dates, cfg, prodOf, rows, heldKeys, held, need, here } = ctx
   const last = Array.from({ length: 7 }, (_, i) => shiftDate(start, i - 7))
-  const empty: LikeResult = { from: last[0], to: last[6], days: 0, cells: 0, tasks: 0, kept: 0, crews: 0, fromRhythm: [], ot: [], offDay: [], uncovered: [], atRisk: [] }
+  const empty: LikeResult = { from: last[0], to: last[6], days: 0, cells: 0, tasks: 0, kept: 0, crews: 0, prepCrews: 0, fromRhythm: [], ot: [], offDay: [], uncovered: [], atRisk: [] }
   if (!dates.length) return empty
 
   const fam = new Map(cfg.families.map(f => [f.id, f]))
@@ -166,11 +169,12 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   }
   for (const c of merged.values()) if (c.step === 'dispatch') c.assignees = [...(dispatchCrew.get(`${weekdayOf(c.date)}|${prods.get(c.ourSku)?.familyId}`) ?? [])]
   const allCells = [...merged.values()].map(c => ({ ...c, assignees: c.assignees.filter(here(c.date)) }))
-  // ---- pouch prep as one task a day (Tahsin 2026-10-21) ------------------------------------------
-  // The engine still sizes stickering / batch-coding per product — that keeps each on or before its fill. Here each
-  // day's lines of a step become ONE task: everyone on them, the pouches they cover (not NOICE, not Sharbati 5 kg),
-  // and each person's hours for that at the family's rate. No per-product prep lines are written.
-  const prepTasks: { date: string; task: string; assignees: string[]; hours: number; units: number }[] = []
+  // ---- pouch prep: the Who row only (Tahsin 2026-11-06, stage 4) ----------------------------------------
+  // The engine still sizes stickering / batch-coding per product, which keeps each on or before its fill. Here each day's
+  // lines of a step become that section's crew: everyone on them (and, from the rhythm, everyone on its prep slots). The
+  // per-product counts are left to the Work tab, so no prep lines and no counted task are written. Their hours (the
+  // slot's, or the work at the family's rate) still count towards overtime in the preview.
+  const prepCrews: { step: 'stickering' | 'batch_coding'; date: string; people: string[]; hours: number }[] = []
   for (const step of POUCH_PREP as ('stickering' | 'batch_coding')[]) {
     const byDay = new Map<string, { people: Set<string>; units: number; personHours: number }>()
     for (const c of allCells) {
@@ -182,11 +186,13 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
       d.personHours += c.plannedUnits / Math.max(1, fam.get(p.familyId)?.rates[step] ?? 500)
       byDay.set(c.date, d)
     }
-    for (const [date, d] of byDay) if (d.units > 0) prepTasks.push({
-      date, task: POUCH_PREP_TASK[step], assignees: [...d.people], units: d.units,
-      // Copied from the rhythm: the slot's own hours. Otherwise the work at the family's rate.
-      hours: copied?.prepSlots.get(`${date}|${step}`)?.hours ?? Math.min(24, Math.ceil((d.personHours / Math.max(1, d.people.size)) * 4) / 4),
-    })
+    for (const date of dates) {
+      const d = byDay.get(date), slot = copied?.prepSlots.get(`${date}|${step}`)
+      const people = [...new Set([...(d?.people ?? []), ...(slot?.people ?? [])])].filter(here(date))
+      if (!people.length) continue
+      const hours = slot?.hours ?? (d ? Math.min(24, Math.ceil((d.personHours / Math.max(1, d.people.size)) * 4) / 4) : 0)
+      prepCrews.push({ step, date, people, hours })
+    }
   }
   const cells = allCells.filter(c => !POUCH_PREP.includes(c.step))
   const write = cells.filter(c => !heldKeys.has(hoursKey(c)))
@@ -205,7 +211,6 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
     ...lastTasks.filter(t => !(prepNames.has(t.task) && t.source)).map(t => ({ date: shiftDate(t.date, 7), task: t.task as string, assignees: ((t.assignees ?? []) as string[]), hours: t.hours ?? 0 }))
       .filter(t => !fromRhythm.includes(t.date)),
     ...first.tasks,
-    ...prepTasks,
   ].filter(t => inWin.has(t.date) && !haveKey.has(`${t.date}|${t.task}`))
     .map(t => ({ ...t, assignees: t.assignees.filter(here(t.date)) }))
 
@@ -219,6 +224,11 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
     for (const a of t.assignees ?? []) { const row = after.people.get(a) ?? dates.map(() => 0); row[i] += t.hours; after.people.set(a, row) }
   }
   const ot: LikeOt[] = [], offDay: LikeResult['offDay'] = []
+  for (const c of prepCrews) {
+    const i = dates.indexOf(c.date)
+    if (i < 0 || !c.hours) continue
+    for (const a of c.people) { const row = after.people.get(a) ?? dates.map(() => 0); row[i] += c.hours; after.people.set(a, row) }
+  }
   for (const [a, row] of after.people) dates.forEach((d, i) => {
     const h = row[i], c = cap(a, d)
     if (h <= 0.05) return
@@ -229,7 +239,7 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   // One line per product, step and day (an order's lines were each their own).
   const unc = new Map<string, LikeUncovered>()
   for (const o of uncoveredRaw) {
-    if (POUCH_PREP.includes(o.step)) continue   // in the day's Stickering / Batch-coding task
+    if (POUCH_PREP.includes(o.step)) continue   // counted on the Work tab; Plan the week sets only its Who row
     const k = `${o.ourSku}|${o.step}|${o.by}`
     const u = unc.get(k) ?? { ourSku: o.ourSku, displayName: prods.get(o.ourSku)?.displayName ?? o.ourSku, packSizeGrams: prods.get(o.ourSku)?.packSizeGrams ?? null, step: o.step, units: 0, by: o.by, on: onDay(o.by), brand: o.soKey ? so.get(o.soKey)?.brand ?? null : null }
     u.units += o.units
@@ -253,7 +263,7 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   }
   atRisk.sort((a, b) => a.due.localeCompare(b.due) || b.short - a.short)
 
-  const result: LikeResult = { from: last[0], to: last[6], days: dates.length, cells: write.length, tasks: tasks.length, kept: cells.length - write.length, crews: crews.size, fromRhythm,
+  const result: LikeResult = { from: last[0], to: last[6], days: dates.length, cells: write.length, tasks: tasks.length, kept: cells.length - write.length, crews: crews.size, prepCrews: prepCrews.length, fromRhythm,
     ot: ot.sort((x, y) => x.date.localeCompare(y.date) || y.hours - x.hours), offDay: offDay.sort((x, y) => x.date.localeCompare(y.date)), uncovered, atRisk }
   if (dryRun) return result
 
@@ -267,6 +277,19 @@ export async function planWeek(orgId: string, uid: string, start: string, now: D
   })), { ordered: false })
   await PlanTask.deleteMany({ orgId, date: { $in: dates }, kind: 'routine', source: { $in: ['rhythm', 'auto'] }, doneUnits: null })
   if (tasks.length) await PlanTask.insertMany(tasks.map(t => ({ orgId, date: t.date, kind: 'routine', task: t.task, assignees: t.assignees, hours: t.hours, units: t.units ?? null, source: from === 'rhythm' ? 'rhythm' : 'auto', updatedBy: uid })))
+  // Stickering / Batch-coding crews: replaces the app's own earlier ones (one it set that is now empty is cleared); a crew
+  // a person set is kept.
+  const src = from === 'rhythm' ? 'rhythm' : 'auto'
+  const crewRows = await PlanCrew.find({ orgId, sectionKey: { $in: ['stickering', 'batch_coding'] }, date: { $in: dates } }).select('sectionKey date source').lean() as any[]
+  for (const step of POUCH_PREP as ('stickering' | 'batch_coding')[]) {
+    const byHand = new Set(crewRows.filter(r => r.sectionKey === step && !r.source).map(r => r.date))
+    const earlier = new Set(crewRows.filter(r => r.sectionKey === step && r.source).map(r => r.date))
+    const days = dates.filter(d => !byHand.has(d)).flatMap(date => {
+      const c = prepCrews.find(x => x.step === step && x.date === date)
+      return c ? [{ date, assignees: c.people }] : earlier.has(date) ? [{ date, assignees: [] }] : []
+    })
+    await saveCrews(orgId, uid, step, days, src)
+  }
   return result
 }
 

@@ -1,4 +1,5 @@
-import type { Person } from './types'
+import type { DayCrew, DayTask, Person } from './types'
+import { SECTIONS } from './workView'
 import { GUEST_PREFIX, isGuest } from './view'
 
 // The Who row's name matching (Tahsin 2026-11-06, build stage 3). No React here.
@@ -66,3 +67,21 @@ export function newGuestId(text: string): string | null {
 
 /** Section hours over the day's limit. */
 export const overLimit = (hours: number, limit: number) => hours > limit + 1e-9
+
+/** Work tab section names, for the worker views. */
+export const SECTION_NAME: Record<string, string> = Object.fromEntries(SECTIONS.map(s => [s.key, s.name]))
+
+/** A person's lines grouped by Work tab section (in the order given), each with its crew. Lines with no section stay ungrouped. */
+export function bySection(tasks: DayTask[], crews: DayCrew[] = []): { section: string | null; name: string | null; people: string[]; tasks: DayTask[] }[] {
+  const out: { section: string | null; name: string | null; people: string[]; tasks: DayTask[] }[] = []
+  for (const t of tasks) {
+    const key = t.section ?? null
+    const last = out[out.length - 1]
+    if (last && last.section === key) { last.tasks.push(t); continue }
+    out.push({ section: key, name: key ? SECTION_NAME[key] ?? key : null, people: crews.find(c => c.section === key)?.people ?? [], tasks: [t] })
+  }
+  return out
+}
+
+/** "about 306 yours · crew total 611": hand work by a crew. Display only; the crew enters one count. */
+export const shareNote = (t: DayTask) => (t.share != null ? `about ${t.share.toLocaleString('en-IN')} yours · crew total ${t.plannedUnits.toLocaleString('en-IN')}` : null)

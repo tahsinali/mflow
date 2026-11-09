@@ -12,6 +12,8 @@ const PlanCrewSchema = new mongoose.Schema({
   sectionKey: { type: String, enum: SECTION_KEYS, required: true },
   date: { type: String, required: true },          // local 'YYYY-MM-DD'
   assignees: { type: [String], default: [] },
+  // Set by Plan the week ('rhythm' from the rhythm, 'auto' from last week); none = set by a person, which a replan keeps.
+  source: { type: String, enum: ['rhythm', 'auto'], default: undefined },
   updatedBy: { type: String, required: true },
 }, { timestamps: true })
 

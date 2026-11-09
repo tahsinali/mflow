@@ -11,7 +11,7 @@ import { btn, btnPrimary, popover, withPack } from './ui'
 // off, work that does not fit — and writes only on "Plan it". Hand-edited lines and lines with a count are kept.
 // Replaces Fill from rhythm and Copy last week.
 interface Result {
-  from: string; to: string; days: number; cells: number; tasks: number; kept: number; crews: number; fromRhythm: string[]
+  from: string; to: string; days: number; cells: number; tasks: number; kept: number; crews: number; prepCrews?: number; fromRhythm: string[]
   ot: { person: string; date: string; hours: number; cap: number }[]
   offDay: { person: string; date: string; hours: number }[]
   uncovered: { ourSku: string; displayName: string; packSizeGrams: number | null; step: Step; units: number; by: string; on: string; brand: string | null }[]

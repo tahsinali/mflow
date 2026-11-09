@@ -8,7 +8,8 @@ import RhythmSlot from '../models/RhythmSlot'
 import { loadPlannerConfig, hrHours, capOn, type FamilyCfg, type TeamCfg } from './plannerConfig'
 import { planHours, hoursKey, prepShortfalls } from './plannerHours'
 import { STEPS, stepOn, weekdayOf, stepCoverage, atRiskKeys, behindUnits, missingActuals, windowDates, isGuest, guestName, type Step } from './plannerMath'
-import { knownGuests } from './plannerCrews'
+import { knownGuests, sectionOf } from './plannerCrews'
+import PlanCrew, { SECTION_KEYS, type SectionKey } from '../models/PlanCrew'
 import { shippedLines, allocateShipped } from './plannerShipped'
 import { openDemand, closedDemand, ensurePlannerProducts, catalogKeys, mostCommon, type ProductDemand } from './plannerDemand'
 
@@ -47,9 +48,12 @@ export interface PlannerResponse {
   hours: { people: PersonHoursDto[]; ffs: { hours: number[]; runs: number[]; changeovers: number[] }; small: { hours: number[]; units: number[]; dailyMax: number } }
   tasks: TaskDto[]; short: ShortDto[]; prepShort: PrepShortDto[]
 }
-export interface DayTask { ourSku: string; displayName: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; hours: number; with: string[] }
+// section: the Work tab section the line is in. share: hand work done by a crew, this person's even share of the crew's
+// count — worked out for display only, never stored (Tahsin 2026-11-06); null on a machine, a split line or a crew of one.
+export interface DayTask { ourSku: string; displayName: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null; hours: number; with: string[]; section: SectionKey | null; share: number | null }
 export interface DayOtherTask { id: string; kind: 'routine' | 'order'; task: string; units: number | null; doneUnits: number | null; hours: number; neededBy: string | null; done: boolean; with: string[] }
-export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[]; other: DayOtherTask[] }
+// crews: each section the person is on that day, with everyone on it (names).
+export interface DaySheetPerson { userId: string; name: string; guest: boolean; tasks: DayTask[]; other: DayOtherTask[]; crews: { section: SectionKey; people: string[] }[] }
 
 export async function plannerToday(orgId: string, now: Date = new Date()) {
   const tz = (await attendanceSettings(orgId)).timezone
@@ -262,12 +266,13 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
 // material orders). Everyone on the roster appears (on screen); onlyUid = a worker's own sheet.
 export async function buildDaySheet(orgId: string, date: string, onlyUid?: string): Promise<{ date: string; people: DaySheetPerson[] }> {
   const who = onlyUid ? { assignees: onlyUid } : { 'assignees.0': { $exists: true } }
-  const [cells, tasks, roster, cfg, slots] = await Promise.all([
+  const [cells, tasks, roster, cfg, slots, crewRows] = await Promise.all([
     PlanCell.find({ orgId, date, ...who }).lean() as Promise<any[]>,
     PlanTask.find({ orgId, date, ...who }).sort({ createdAt: 1 }).lean() as Promise<any[]>,
     plannerRoster(orgId, [date]),
     loadPlannerConfig(orgId),
     RhythmSlot.find({ orgId, weekday: weekdayOf(date) }).lean(),
+    PlanCrew.find({ orgId, date }).select('sectionKey assignees').lean() as Promise<any[]>,
   ])
   const names = new Map(roster.map(p => [p.userId, p.name]))
   const everyone = [...cells, ...tasks].flatMap(c => c.assignees as string[])
@@ -287,17 +292,44 @@ export async function buildDaySheet(orgId: string, date: string, onlyUid?: strin
   const hrs = planHours([date], (dayCells as any[]).map(c => ({ ourSku: c.ourSku, step: c.step, date: c.date, plannedUnits: c.plannedUnits ?? 0, assignees: c.assignees ?? [], shares: c.shares ?? [] })),
     engineProducts, cfg.families, cfg.settings, (slots as any[]).map(x => ({ weekday: x.weekday, familyId: x.familyId ?? null, step: x.step ?? null, how: x.how ?? 'hand', assignees: x.assignees ?? [], hours: x.hours })))
 
+  // Each line's Work tab section, and the day's crew per section (the Who row; else everyone on its lines).
+  const famOf = new Map(cfg.families.map(f => [f.id, f]))
+  const sectionOfCell = (c: any): SectionKey | null => {
+    const fid = (prods as any[]).find(p => p.ourSku === c.ourSku)?.familyId
+    return sectionOf(c.step, fid ? famOf.get(String(fid))?.filling ?? 'hand' : 'hand')
+  }
+  const crewOf = new Map<string, string[]>((crewRows as any[]).map(r => [r.sectionKey, r.assignees ?? []]))
+  // Work tab order; dispatch (no section) last.
+  const secIdx = (x: SectionKey | null) => (x ? SECTION_KEYS.indexOf(x) : SECTION_KEYS.length)
+  const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every(x => b.includes(x))
+
   const byPerson = new Map<string, DayTask[]>()
-  const ordered = [...cells].sort((a, b) => STEPS.indexOf(a.step) - STEPS.indexOf(b.step) || String(label.get(a.ourSku) ?? a.ourSku).localeCompare(String(label.get(b.ourSku) ?? b.ourSku)))
-  for (const c of ordered) for (const u of c.assignees as string[]) {
+  const ordered = [...cells].map(c => ({ c, section: sectionOfCell(c) }))
+    .sort((a, b) => secIdx(a.section) - secIdx(b.section) || STEPS.indexOf(a.c.step) - STEPS.indexOf(b.c.step)
+      || String(label.get(a.c.ourSku) ?? a.c.ourSku).localeCompare(String(label.get(b.c.ourSku) ?? b.c.ourSku)))
+  for (const { c, section } of ordered) for (const u of c.assignees as string[]) {
     if (onlyUid && u !== onlyUid) continue
     const list = byPerson.get(u) ?? []
     // A split line: their own share, and nobody "with" them (each has their own count).
     const mine = (c.shares ?? []).find((x: any) => x.person === u)
+    const people = c.assignees as string[]
+    // Hand work by a crew: an even share, any odd pack to the first name. A machine's crew shares one count.
+    const hand = section !== 'ffs' && section !== 'small'
+    const share = !mine && hand && people.length > 1
+      ? Math.floor((c.plannedUnits ?? 0) / people.length) + (people[0] === u ? (c.plannedUnits ?? 0) % people.length : 0) : null
+    // "with" only where the line's people differ from the section's crew shown above it.
+    const crew = section ? crewOf.get(section) : undefined
     list.push({ ourSku: c.ourSku, displayName: label.get(c.ourSku) ?? c.ourSku, step: c.step, date: c.date, plannedUnits: mine ? mine.plannedUnits ?? 0 : c.plannedUnits ?? 0, doneUnits: mine ? mine.doneUnits ?? null : c.doneUnits ?? null,
-      hours: Math.round((hrs.cells.get(hoursKey(c))?.byPerson.get(u) ?? 0) * 10) / 10, with: mine ? [] : (c.assignees as string[]).filter(x => x !== u).map(nm) })
+      hours: Math.round((hrs.cells.get(hoursKey(c))?.byPerson.get(u) ?? 0) * 10) / 10, with: mine || (crew && sameSet(crew, people)) ? [] : people.filter(x => x !== u).map(nm),
+      section, share })
     byPerson.set(u, list)
   }
+  // The crew of each section a person is on: the Who row when it has them, else everyone on that section's lines.
+  const crewsFor = (u: string, list: DayTask[]) => [...new Set(list.map(t => t.section).filter((x): x is SectionKey => !!x))].map(section => {
+    const set = crewOf.get(section)
+    const people = set?.includes(u) ? set : [...new Set(cells.filter(c => sectionOfCell(c) === section && (c.assignees as string[]).includes(u)).flatMap(c => c.assignees as string[]))]
+    return { section, people: people.map(nm) }
+  })
   const otherOf = new Map<string, DayOtherTask[]>()
   for (const t of tasks) for (const u of t.assignees as string[]) {
     if (onlyUid && u !== onlyUid) continue
@@ -306,6 +338,6 @@ export async function buildDaySheet(orgId: string, date: string, onlyUid?: strin
     otherOf.set(u, list)
   }
   const ids = onlyUid ? [onlyUid] : [...new Set([...roster.map(p => p.userId), ...byPerson.keys(), ...otherOf.keys()])]
-  const people = ids.map(id => ({ userId: id, name: nm(id), guest: isGuest(id), tasks: byPerson.get(id) ?? [], other: otherOf.get(id) ?? [] })).sort((a, b) => a.name.localeCompare(b.name))
+  const people = ids.map(id => ({ userId: id, name: nm(id), guest: isGuest(id), tasks: byPerson.get(id) ?? [], other: otherOf.get(id) ?? [], crews: crewsFor(id, byPerson.get(id) ?? []) })).sort((a, b) => a.name.localeCompare(b.name))
   return { date, people }
 }

@@ -116,3 +116,25 @@ test('names: rename rewrites every day and merges; remove takes a name off sugge
   await pm.put('/api/planner/crews').send({ section: 'hand', dates: [D2], assignees: ['name:Ravi'] })
   expect((await pm.get('/api/planner/names')).body.removed).toEqual([])
 })
+
+test('worker views: lines grouped by section with the crew; hand work shows an even share, a machine none', async () => {
+  const org = 'crews-day'
+  const { pm, a, b } = await setup(org)
+  await PlanCell.create({ orgId: org, ourSku: 'MS-HAND', step: 'filling_casing', date: D1, plannedUnits: 611, updatedBy: 'x' })
+  await PlanCell.create({ orgId: org, ourSku: 'MS-FFS', step: 'filling_casing', date: D1, plannedUnits: 900, updatedBy: 'x' })
+  await pm.put('/api/planner/crews').send({ section: 'hand', dates: [D1], assignees: [a, b] })
+  await pm.put('/api/planner/crews').send({ section: 'ffs', dates: [D1], assignees: [b] })
+
+  const sheet = (await pm.get(`/api/planner/day-sheet?date=${D1}`)).body
+  const asha = sheet.people.find((p: any) => p.userId === a), bina = sheet.people.find((p: any) => p.userId === b)
+  // The odd pack goes to the first name; the count stays the crew's.
+  expect(asha.tasks).toEqual([expect.objectContaining({ ourSku: 'MS-HAND', section: 'hand', plannedUnits: 611, share: 306, with: [] })])
+  expect(asha.crews).toEqual([{ section: 'hand', people: ['Asha', 'Bina'] }])
+  // Work tab order: the FFS before hand filling; the machine's crew shares one count.
+  expect(bina.tasks.map((t: any) => [t.section, t.share])).toEqual([['ffs', null], ['hand', 305]])
+  expect(bina.crews.map((c: any) => c.section)).toEqual(['ffs', 'hand'])
+
+  // A worker's own day carries the same.
+  const me = await as({ roles: ['packer'], orgId: org, uid: b }).get(`/api/planner/my-day?date=${D1}`)
+  expect(me.body.crews).toEqual([{ section: 'ffs', people: ['Bina'] }, { section: 'hand', people: ['Asha', 'Bina'] }])
+})

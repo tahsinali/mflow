@@ -4,11 +4,19 @@ import { STEP_LABEL, type DaySheetPerson, type DayTask } from './types'
 import { fmtDayMonth } from './dates'
 import { errorText, fmtHours, taskLabel, taskTip } from './view'
 import { btn, btnPrimary, field } from './ui'
+import { bySection, shareNote } from './crew'
 
-export function TaskLine({ t }: { t: DayTask }) {
+export function TaskLine({ t, inSection = false }: { t: DayTask; inSection?: boolean }) {
+  const note = shareNote(t)
   return (
-    <li><b className="font-mono">{t.plannedUnits}</b> · {STEP_LABEL[t.step]} <span className="text-ink-soft print:text-black">— {t.displayName}{t.with.length ? ` (with ${t.with.join(', ')})` : ''}</span></li>
+    <li><b className="font-mono">{t.plannedUnits}</b> · {inSection ? <span>{t.displayName}</span> : <>{STEP_LABEL[t.step]} <span className="text-ink-soft print:text-black">— {t.displayName}</span></>}<span className="text-ink-soft print:text-black">{t.with.length ? ` (with ${t.with.join(', ')})` : ''}</span>
+      {note && <span className="block text-[11px] text-ink-soft">{note}</span>}</li>
   )
+}
+
+/** A section's heading on a worker's sheet: its name and everyone on its crew. */
+export function CrewHeading({ name, people }: { name: string; people: string[] }) {
+  return <>{name}{people.length > 1 ? <span className="font-normal text-ink-soft print:text-black"> · crew: {people.join(', ')}</span> : null}</>
 }
 
 interface Props { dates: string[]; today: string; date: string; onDate: (d: string) => void }
@@ -84,10 +92,18 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
                   <th className="w-5" /><th className="text-left">Task</th><th className="text-right">Plan</th><th className="text-right">Done</th><th className="text-right">~h</th>
                 </tr></thead>
                 <tbody>
-                  {p.tasks.map(t => (
+                  {bySection(p.tasks, p.crews).flatMap(g => [
+                    ...(g.name ? [
+                      <tr key={`sec-${g.section}`} className="border-t-2 border-line">
+                        <td colSpan={5} className="pt-1.5 text-[11px] font-bold uppercase tracking-wide text-ink-soft print:text-black"><CrewHeading name={g.name} people={g.people} /></td>
+                      </tr>,
+                    ] : []),
+                    ...g.tasks.map(t => (
                     <tr key={cellId(t)} className="border-t border-line-soft align-top">
                       <td className="py-1"><span className="inline-block h-3.5 w-3.5 rounded-sm border-[1.5px] border-ink print:border-black" /></td>
-                      <td className="py-1 pr-1">{STEP_LABEL[t.step]} · <b>{t.displayName}</b>{t.with.length ? <span className="block text-[11px] text-ink-soft print:text-black">with {t.with.join(', ')}</span> : null}</td>
+                      <td className="py-1 pr-1">{g.name ? '' : `${STEP_LABEL[t.step]} · `}<b>{t.displayName}</b>
+                        {shareNote(t) && <span className="block text-[11px] text-ink-soft print:text-black">{shareNote(t)}</span>}
+                        {t.with.length ? <span className="block text-[11px] text-ink-soft print:text-black">with {t.with.join(', ')}</span> : null}</td>
                       <td className="py-1 text-right font-mono font-bold">{t.plannedUnits.toLocaleString('en-IN')}</td>
                       <td className="py-1 pl-1 text-right">
                         {t.doneUnits != null ? <span className="font-mono">{t.doneUnits.toLocaleString('en-IN')}</span>
@@ -95,17 +111,16 @@ export default function DaySheet({ dates, today, date, onDate }: Props) {
                       </td>
                       <td className="w-9 py-1 pl-1.5 text-right font-mono text-ink-soft print:text-black">{t.hours ? fmtHours(t.hours) : ''}</td>
                     </tr>
-                  ))}
-                  {(['stickering', 'batch_coding'] as const).map(st => {
-                    const lines = p.tasks.filter(t => t.step === st)
-                    return lines.length > 1 ? (
-                      <tr key={`total-${st}`} className="border-t-2 border-line">
-                        <td /><td className="py-1 font-bold">Total {STEP_LABEL[st].toLowerCase()}</td>
-                        <td className="py-1 text-right font-mono font-bold">{lines.reduce((a, t) => a + t.plannedUnits, 0).toLocaleString('en-IN')}</td>
-                        <td /><td className="py-1 text-right font-mono text-ink-soft print:text-black">{fmtHours(lines.reduce((a, t) => a + t.hours, 0))}</td>
-                      </tr>
-                    ) : null
-                  })}
+                  )),
+                    // Stickering / batch-coding: the day's total closes the group.
+                    ...((g.section === 'stickering' || g.section === 'batch_coding') && g.tasks.length > 1 ? [
+                      <tr key={`total-${g.section}`} className="border-t border-line">
+                        <td /><td className="py-1 font-bold">Total {g.name?.toLowerCase()}</td>
+                        <td className="py-1 text-right font-mono font-bold">{g.tasks.reduce((a, t) => a + t.plannedUnits, 0).toLocaleString('en-IN')}</td>
+                        <td /><td className="py-1 text-right font-mono text-ink-soft print:text-black">{fmtHours(g.tasks.reduce((a, t) => a + t.hours, 0))}</td>
+                      </tr>,
+                    ] : []),
+                  ])}
                   {p.other.map(t => (
                     <tr key={t.id} className="border-t border-line-soft align-top">
                       <td className="py-1"><input type="checkbox" className="accent-accent print:hidden" checked={t.done} aria-label={`Done: ${t.task}`} onChange={e => void tickTask(t.id, e.target.checked)} />

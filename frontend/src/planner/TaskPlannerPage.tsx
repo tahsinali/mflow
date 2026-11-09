@@ -746,7 +746,7 @@ export default function TaskPlannerPage() {
             setLikeOpen(false)
             const before = data
             // Undo puts the plan's lines back as they were (tasks are not part of undo).
-            void reload().then(after => say(`Planned ${r.cells} lines${r.tasks ? ` and ${r.tasks} tasks` : ''} for the week`, rememberDiff('planning the week', before, after)))
+            void reload().then(after => say(`Planned ${r.cells} lines${r.tasks ? `, ${r.tasks} tasks` : ''}${r.prepCrews ? `, and ${r.prepCrews} stickering / batch-coding crew${r.prepCrews === 1 ? '' : 's'} (their counts go on the Work tab)` : ''} for the week`, rememberDiff('planning the week', before, after)))
           }} />
       )}
       {taskEdit && (

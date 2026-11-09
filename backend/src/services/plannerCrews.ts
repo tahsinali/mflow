@@ -67,10 +67,12 @@ export async function crewDays(orgId: string, today: string, dates: string[], as
 }
 
 /** Saves the crews and copies each onto that section's cells for the day. Cells split by person keep their people. */
-export async function saveCrews(orgId: string, uid: string, section: SectionKey, days: { date: string; assignees: string[] }[]): Promise<{ cells: number }> {
+export async function saveCrews(orgId: string, uid: string, section: SectionKey, days: { date: string; assignees: string[] }[], source?: 'rhythm' | 'auto'): Promise<{ cells: number }> {
   if (!days.length) return { cells: 0 }
-  await PlanCrew.bulkWrite(days.map(d => d.assignees.length
-    ? { updateOne: { filter: { orgId, sectionKey: section, date: d.date }, update: { $set: { assignees: d.assignees, updatedBy: uid } }, upsert: true } }
+  // A person's save takes the crew over from Plan the week, so a replan keeps it.
+  const update = (assignees: string[]): any => (source ? { $set: { assignees, updatedBy: uid, source } } : { $set: { assignees, updatedBy: uid }, $unset: { source: 1 } })
+  await PlanCrew.bulkWrite(days.map((d): any => d.assignees.length
+    ? { updateOne: { filter: { orgId, sectionKey: section, date: d.date }, update: update(d.assignees), upsert: true } }
     : { deleteOne: { filter: { orgId, sectionKey: section, date: d.date } } }), { ordered: false })
   // A name typed back in after Setup removed it is wanted again: back on the suggestions.
   const guests = [...new Set(days.flatMap(d => d.assignees).filter(isGuest))]
