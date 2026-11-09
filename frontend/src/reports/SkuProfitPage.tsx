@@ -56,17 +56,17 @@ const textOn = (hex: string) => {
 }
 
 function TreemapCell(props: any) {
-  const { x, y, width, height, name, marginPct, colorForMargin } = props
+  const { x, y, width, height, name, marginPct, contributionPct, colorForMargin } = props
   if (width == null || height == null) return null   // recharts renders a rootless probe pass first
   const fill = colorForMargin(marginPct)
   const showLabel = width > 54 && height > 26
-  const showMargin = showLabel && height > 40
+  const showContribution = showLabel && height > 40
   const ink = textOn(fill)
   return (
     <g>
       <rect x={x} y={y} width={width} height={height} fill={fill} stroke="#fff" strokeWidth={2} />
       {showLabel && <text x={x + 6} y={y + 14} fontSize={10} fill={ink}>{truncateLabel(name)}</text>}
-      {showMargin && <text x={x + 6} y={y + 28} fontSize={10} fontWeight={600} fill={ink}>{pct(marginPct)}</text>}
+      {showContribution && <text x={x + 6} y={y + 28} fontSize={10} fontWeight={600} fill={ink}>{pct(contributionPct)}</text>}
     </g>
   )
 }
@@ -77,7 +77,7 @@ function TreemapTooltip({ active, payload }: any) {
   return (
     <div className="bg-surface border border-line rounded-lg shadow-sm px-2.5 py-1.5 text-xs max-w-xs">
       <p className="font-medium text-ink truncate">{d.name}</p>
-      <p className="text-ink-soft">{rupees(d.revenue)} revenue · {rupees(d.profit)} profit · {pct(d.marginPct)} margin</p>
+      <p className="text-ink-soft">{rupees(d.revenue)} revenue · {rupees(d.profit)} profit · {pct(d.marginPct)} margin · {pct(d.contributionPct)} of profit</p>
       <p className="text-ink-faint">{d.units.toLocaleString('en-IN')} units — {namesOf(d.clients)}</p>
     </div>
   )
@@ -86,8 +86,8 @@ function TreemapTooltip({ active, payload }: any) {
 type ChartView = 'revenue' | 'profit' | 'bar'
 const VIEW_LABELS: Record<ChartView, string> = { revenue: 'Revenue', profit: 'Profit', bar: 'Bar' }
 const VIEW_CAPTIONS: Record<ChartView, string> = {
-  revenue: 'Revenue by SKU — box size = revenue, color = margin',
-  profit: 'Profit contribution by SKU — box size = |profit|, color = margin (small box ≠ safe: it can mean either tiny revenue or thin margin)',
+  revenue: 'Revenue by SKU — box size = revenue, color = margin, label = share of total profit',
+  profit: 'Profit contribution by SKU — box size = |profit|, color = margin, label = share of total profit (small box ≠ safe: it can mean either tiny revenue or thin margin)',
   bar: 'Revenue & profit by SKU (₹) — every SKU in this window',
 }
 
@@ -99,7 +99,7 @@ const VIEW_CAPTIONS: Record<ChartView, string> = {
 //   Bar chart       — precise per-SKU ₹ readout, horizontal so it scales by height, not width.
 // Both treemaps share the same margin-based diverging color scale, so switching views re-sizes the
 // same boxes rather than restyling them.
-function SkuProfitChart({ skus }: { skus: SkuProfitRow[] }) {
+function SkuProfitChart({ skus, totalProfit }: { skus: SkuProfitRow[]; totalProfit: number }) {
   const [view, setView] = useStickyState('sku-profit.chartView', 'revenue')
 
   const [domainMin, domainMax] = useMemo(() => {
@@ -112,8 +112,8 @@ function SkuProfitChart({ skus }: { skus: SkuProfitRow[] }) {
 
   const treemapData = useMemo(() => skus.map(r => ({
     name: skuName(r), size: view === 'profit' ? Math.max(Math.abs(r.profit), 0.01) : r.revenue,
-    revenue: r.revenue, profit: r.profit, marginPct: r.marginPct, units: r.units, clients: r.clients,
-  })), [skus, view])
+    revenue: r.revenue, profit: r.profit, marginPct: r.marginPct, contributionPct: contribution(r.profit, totalProfit), units: r.units, clients: r.clients,
+  })), [skus, view, totalProfit])
 
   const barData = useMemo(() => [...skus].sort((a, b) => b.profit - a.profit)
     .map(r => ({ name: skuName(r), revenue: r.revenue, profit: r.profit })), [skus])
@@ -312,7 +312,7 @@ export default function SkuProfitPage() {
         </p>
       )}
 
-      {report && <SkuProfitChart skus={report.skus} />}
+      {report && <SkuProfitChart skus={report.skus} totalProfit={report.totals.profit} />}
 
       {report && (
         <div className="border border-line rounded-lg overflow-hidden">
