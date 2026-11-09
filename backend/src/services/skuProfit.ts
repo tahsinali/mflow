@@ -68,10 +68,10 @@ const named = (l: CostLine) => ({
 
 const shippedRatio = (shipped: number, ordered: number) => (ordered > 0 ? shipped / ordered : null)
 
-// clientGstin, when given, scopes the whole report (cells + gap/warning flags) to that one client —
+// clientGstin, when given (one GSTIN or several), scopes the whole report (cells + gap/warning flags) to those clients —
 // but the `clients` option list is always built from the UNFILTERED window, so the dropdown never
 // loses entries the user could pick next.
-export async function computeSkuProfitReport(orgId: string, from: Date, to: Date, clientGstin?: string, basis: SkuProfitBasis = 'ordered'): Promise<SkuProfitReport> {
+export async function computeSkuProfitReport(orgId: string, from: Date, to: Date, clientGstin?: string | string[], basis: SkuProfitBasis = 'ordered'): Promise<SkuProfitReport> {
   const [allDrafts, shortNames] = await Promise.all([
     PoDraft.find({ orgId, status: { $in: DEMAND_STATUSES }, dispatchTargetDate: { $gte: from, $lt: to } })
       .select('clientGstin clientName lines').lean() as Promise<any[]>,
@@ -89,7 +89,8 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     .map(([gstin, name]) => ({ clientGstin: gstin, clientName: name, clientShortName: shortNames.get(gstin) ?? null }))
     .sort((a, b) => a.clientName.localeCompare(b.clientName))
 
-  const inScope = (d: any) => !clientGstin || (d.clientGstin || '') === clientGstin
+  const scope = new Set((Array.isArray(clientGstin) ? clientGstin : clientGstin ? [clientGstin] : []).filter(Boolean))
+  const inScope = (d: any) => scope.size === 0 || scope.has(d.clientGstin || '')
   const drafts = allDrafts.filter(inScope)
   const challans = allChallans.filter(inScope)
 

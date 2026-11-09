@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Treemap, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend } from 'recharts'
 import { fetchSkuProfit, type SkuProfitBasis, type SkuProfitReport, type SkuProfitRow } from './api'
-import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
+import { useStickyState } from '../hooks/useStickyState'
 import { skuName, skuWithCode } from '../lib/skuName'
 import CopyList from '../lib/CopyList'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
@@ -172,11 +172,59 @@ function SkuProfitChart({ skus, totalProfit }: { skus: SkuProfitRow[]; totalProf
   )
 }
 
+// Client filter: a dropdown of checkboxes so several clients can be combined. Nothing ticked = all clients.
+function ClientPicker({ clients, selected, onChange }: {
+  clients: { clientGstin: string; clientName: string; clientShortName: string | null }[]
+  selected: string[]; onChange: (next: string[]) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', close); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
+  }, [open])
+  const nameOf = (c: { clientName: string; clientShortName: string | null }) => c.clientShortName || c.clientName
+  const pickable = clients.filter(c => c.clientGstin)
+  const label = selected.length === 0 ? 'All clients'
+    : selected.length === 1 ? (() => { const c = pickable.find(x => x.clientGstin === selected[0]); return c ? nameOf(c) : '1 client' })()
+    : `${selected.length} clients`
+  const toggle = (g: string) => onChange(selected.includes(g) ? selected.filter(x => x !== g) : [...selected, g])
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+        className="text-xs border border-line rounded-lg px-2 py-1 bg-surface max-w-[12rem] truncate text-left text-ink">
+        {label} <span className="text-ink-faint">▾</span>
+      </button>
+      {open && (
+        <div className="absolute z-20 mt-1 left-0 min-w-[14rem] max-h-72 overflow-y-auto border border-line rounded-lg bg-surface-solid shadow-lg py-1">
+          <label className="flex items-center gap-2 px-3 py-1.5 text-xs text-ink hover:bg-line-soft cursor-pointer border-b border-line-soft">
+            <input type="checkbox" checked={selected.length === 0} onChange={() => onChange([])} />
+            All clients
+          </label>
+          {pickable.map(c => (
+            <label key={c.clientGstin} title={c.clientShortName ? c.clientName : undefined}
+              className="flex items-center gap-2 px-3 py-1.5 text-xs text-ink hover:bg-line-soft cursor-pointer">
+              <input type="checkbox" checked={selected.includes(c.clientGstin)} onChange={() => toggle(c.clientGstin)} />
+              {nameOf(c)}
+            </label>
+          ))}
+          {pickable.length === 0 && <p className="px-3 py-1.5 text-xs text-ink-faint">No clients in this window.</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function SkuProfitPage() {
   const [range, setRange] = useStickyState('sku-profit.range', 'last7')
   const [customFrom, setCustomFrom] = useStickyState('sku-profit.from', '')
   const [customTo, setCustomTo] = useStickyState('sku-profit.to', '')
+  // Comma-separated GSTINs; empty = all clients.
   const [clientGstin, setClientGstin] = useStickyState('sku-profit.client', '')
+  const selectedClients = useMemo(() => clientGstin.split(',').filter(Boolean), [clientGstin])
   const [basisRaw, setBasis] = useStickyState('sku-profit.basis', 'dispatched')
   const basis: SkuProfitBasis = basisRaw === 'ordered' ? 'ordered' : 'dispatched'
   const [report, setReport] = useState<SkuProfitReport | null>(null)
@@ -203,7 +251,13 @@ export default function SkuProfitPage() {
     } finally { if (thisLoad === latestLoad.current) setLoading(false) }
   }
   useEffect(() => { if (customReady) load() }, [range, customFrom, customTo, clientGstin, basis])   // eslint-disable-line react-hooks/exhaustive-deps
-  usePruneStaleFilter(clientGstin, setClientGstin, (report?.clients ?? []).map(c => c.clientGstin), !loading)
+  // Drop restored picks that no longer exist in this window (never prune against an empty list — a failed fetch looks the same).
+  useEffect(() => {
+    const valid = (report?.clients ?? []).map(c => c.clientGstin)
+    if (loading || valid.length === 0 || selectedClients.length === 0) return
+    const kept = selectedClients.filter(g => valid.includes(g))
+    if (kept.length !== selectedClients.length) setClientGstin(kept.join(','))
+  }, [loading, report, clientGstin])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const sortedSkus = useMemo(() => {
     if (!report) return []
@@ -279,13 +333,10 @@ export default function SkuProfitPage() {
         )}
         {range === 'custom' && !customReady && <span className="text-xs text-warn">Pick both dates.</span>}
         <span className="text-ink-faint">·</span>
-        <label className="flex items-center gap-1 text-xs text-ink-soft">
+        <div className="flex items-center gap-1 text-xs text-ink-soft">
           Client
-          <select value={clientGstin} onChange={e => setClientGstin(e.target.value)} className="text-xs border border-line rounded-lg px-2 py-1 bg-surface max-w-[12rem]">
-            <option value="">All clients</option>
-            {(report?.clients ?? []).map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientShortName || c.clientName}</option>)}
-          </select>
-        </label>
+          <ClientPicker clients={report?.clients ?? []} selected={selectedClients} onChange={next => setClientGstin(next.join(','))} />
+        </div>
         {report && <span className="text-xs text-ink-faint">{fmtDate(report.from)} – {fmtDate(report.to)}</span>}
       </div>
 

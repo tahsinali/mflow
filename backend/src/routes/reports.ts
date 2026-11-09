@@ -98,7 +98,8 @@ router.get('/sku-profit', requireAuth, async (req, res) => {
   if (!money(res) || res.locals.readOnly) return res.status(403).json({ error: 'forbidden' })
   try {
     const { range, from, to } = resolveRange(String(req.query.range ?? 'last7'), req.query.from, req.query.to, new Date())
-    const clientGstin = typeof req.query.clientGstin === 'string' && req.query.clientGstin ? req.query.clientGstin : undefined
+    // One GSTIN or a comma-separated list (the page's multi-select client filter).
+    const clientGstin = typeof req.query.clientGstin === 'string' ? req.query.clientGstin.split(',').map(s => s.trim()).filter(Boolean) : []
     const basisParam = req.query.basis ?? 'ordered'   // the page always sends one and defaults to dispatched
     if (basisParam !== 'ordered' && basisParam !== 'dispatched') return res.status(400).json({ error: 'invalid_basis' })
     const report = await computeSkuProfitReport(res.locals.orgId, from, to, clientGstin, basisParam)

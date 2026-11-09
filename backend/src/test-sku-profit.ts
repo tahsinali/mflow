@@ -184,6 +184,12 @@ describe('computeSkuProfitReport', () => {
     expect(g1Only.costGapFlags[0].channel).toBe('G1')
     // The option list is unfiltered — both clients still selectable from this window.
     expect(g1Only.clients.map(c => c.clientGstin).sort()).toEqual(['G1', 'G2'])
+
+    // Several clients at once: both clients' units land, the option list is unchanged.
+    const both = await computeSkuProfitReport(ORG, new Date('2026-08-01'), new Date('2026-08-31'), ['G1', 'G2'])
+    expect(both.skus.reduce((n, r) => n + r.units, 0)).toBe(120)
+    const all = await computeSkuProfitReport(ORG, new Date('2026-08-01'), new Date('2026-08-31'), [])
+    expect(all.skus.reduce((n, r) => n + r.units, 0)).toBe(120)
   })
 
   describe('dispatched basis', () => {
