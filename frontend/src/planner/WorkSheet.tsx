@@ -6,7 +6,10 @@ import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, field, withPack } from './ui'
 import { dispatchRows, type DispatchOrderRow } from './dispatchView'
-import { parsePaste, putAllPatches, workSections, type WorkDay, type WorkRow, type WorkTarget } from './workView'
+import { crewGrid, parsePaste, putAllPatches, sectionHours, workSections, type CrewRow, type WorkDay, type WorkRow, type WorkTarget } from './workView'
+import { nameOptions, overLimit } from './crew'
+import WhoCell from './WhoCell'
+import { errorText, personName } from './view'
 import type { PlannerResponse, Step } from './types'
 
 // Work (Tahsin 2026-11-06): everything behind a dispatch, one section per task, listing only the products that need it,
@@ -21,12 +24,15 @@ export type PlanPatch = { ourSku: string; step: Step; date: string; plannedUnits
 export function useWorkData(start: string) {
   const [orders, setOrders] = useState<{ start: string; rows: DispatchOrderRow[] } | null>(null)
   const [targets, setTargets] = useState<{ start: string; rows: WorkTarget[] } | null>(null)
+  const [crews, setCrews] = useState<{ start: string; rows: CrewRow[] } | null>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     let live = true
     setFailed(false)
     apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${start}`).then(r => { if (live) setOrders({ start, rows: r }) }, () => { if (live) setFailed(true) })
     apiGet<WorkTarget[]>(`/planner/targets?start=${start}`).then(r => { if (live) setTargets({ start, rows: r }) }, () => { if (live) setFailed(true) })
+    // The Who row is extra: an older backend without crews still shows the counts.
+    apiGet<CrewRow[]>(`/planner/crews?start=${start}`).then(r => { if (live) setCrews({ start, rows: r }) }, () => { if (live) setCrews({ start, rows: [] }) })
     return () => { live = false }
   }, [start])
   return {
@@ -34,6 +40,8 @@ export function useWorkData(start: string) {
     orderRows: orders?.start === start ? orders.rows : null,
     targets: targets?.start === start ? targets.rows : null,
     setTargetsLocal: (f: (t: WorkTarget[]) => WorkTarget[]) => setTargets(t => (t ? { ...t, rows: f(t.rows) } : t)),
+    crews: crews?.start === start ? crews.rows : null,
+    setCrewsLocal: (f: (c: CrewRow[]) => CrewRow[]) => setCrews(c => (c ? { ...c, rows: f(c.rows) } : c)),
   }
 }
 
@@ -136,11 +144,12 @@ function NeedCell({ row, inRange, rowsRef, anchor, onRange, onCopy, onTarget }: 
   )
 }
 
-export default function WorkSheet({ data, onSave, onBatch, windowControls }: {
+export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowControls }: {
   data: PlannerResponse; windowControls: React.ReactNode
   onSave: (v: CellSave) => void; onBatch: (patches: PlanPatch[], done: string, label: string) => void
+  onCrewSaved: () => void   // a crew is copied onto the cells (and changes their hours): reload the plan
 }) {
-  const { orderRows, targets, failed, setTargetsLocal } = useWorkData(data.start)
+  const { orderRows, targets, failed, setTargetsLocal, crews, setCrewsLocal } = useWorkData(data.start)
   const [mode, setMode] = usePersisted<WorkMode>('wrk-mode', 'plan')
   const [channels, setChannels] = usePersisted<string[]>('dsp-channels', [])
   const [search, setSearch] = usePersisted('wrk-search', '')
@@ -171,6 +180,30 @@ export default function WorkSheet({ data, onSave, onBatch, windowControls }: {
   const totalLeft = sections.reduce((a, s) => a + s.rows.reduce((b, r) => b + r.left, 0), 0)
   const allClosed = sections.length > 0 && sections.every(s => closed.includes(s.def.key))
   const isActual = mode === 'actual'
+  const crewOf = useMemo(() => crewGrid(crews ?? [], data.dates), [crews, data.dates])
+  const names = useMemo(() => new Map(data.people.map(p => [p.userId, p.name])), [data.people])
+  const options = useMemo(() => nameOptions(data.people, data.guests), [data.people, data.guests])
+  const limit = data.workdayHours ?? 8
+  const hoursOf = useMemo(() => new Map(allSections.map(s => [s.def.key, sectionHours(s, data)])), [allSections, data])
+  // One section's crew on some days. Shows at once; the server's answer (Same all week leaves people off on their
+  // weekly off) replaces it, then the plan reloads because the cells and their hours changed.
+  const saveCrew = async (section: string, dates: string[], assignees: string[], skipOffs = false) => {
+    setSaveErr(null)
+    const before = crews ?? []
+    const put = (days: { date: string; assignees: string[] }[]) => setCrewsLocal(list => [
+      ...list.filter(c => !(c.section === section && days.some(d => d.date === c.date))),
+      ...days.filter(d => d.assignees.length).map(d => ({ section, ...d })),
+    ])
+    put(dates.map(date => ({ date, assignees })))
+    try {
+      const r = await apiPut<{ days: { date: string; assignees: string[] }[] }>('/planner/crews', { section, dates, assignees, skipOffs })
+      put(r.days)
+      onCrewSaved()
+    } catch (e) {
+      setCrewsLocal(() => before)
+      setSaveErr(`Who works was not saved. ${errorText(e)}`)
+    }
+  }
 
   const rangeKeys = useCallback((): string[] => {
     if (!range) return []
@@ -261,14 +294,14 @@ export default function WorkSheet({ data, onSave, onBatch, windowControls }: {
       {saveErr && <p role="alert" className="text-xs text-bad">{saveErr}</p>}
 
       <div className="max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid">
-        <table className="w-full min-w-[1100px] border-separate border-spacing-0 text-[13px] tabular-nums">
+        <table className="w-full min-w-[1100px] table-fixed border-separate border-spacing-0 text-[13px] tabular-nums">
           <thead>
             <tr className="text-[11px] font-bold text-ink-soft">
-              <th scope="col" className="sticky left-0 top-0 z-30 border-b border-r border-line dsp-head px-3 py-2 text-left">Task</th>
+              <th scope="col" className="sticky left-0 top-0 z-30 w-[240px] border-b border-r border-line dsp-head px-3 py-2 text-left">Task</th>
               <th scope="col" className="sticky top-0 z-20 w-20 border-b border-r border-line dsp-head px-2 py-2 text-right">Needed</th>
               <th scope="col" className="sticky top-0 z-20 w-20 border-b border-r border-line dsp-head px-2 py-2 text-right">Left</th>
               {data.dates.map(d => (
-                <th key={d} scope="col" className={`sticky top-0 z-20 min-w-[112px] border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>{fmtDay(d)}{d === data.today ? ' · today' : ''}</th>
+                <th key={d} scope="col" className={`sticky top-0 z-20 w-[140px] border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>{fmtDay(d)}{d === data.today ? ' · today' : ''}</th>
               ))}
             </tr>
           </thead>
@@ -301,7 +334,38 @@ export default function WorkSheet({ data, onSave, onBatch, windowControls }: {
                     )
                   })}
                 </tr>,
-                ...(open ? s.rows.map(r => (
+                ...(open ? [
+                  <tr key={`${s.def.key}-who`}>
+                    <th scope="row" colSpan={3} className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left text-[11px] font-bold text-ink-soft"
+                      title="Who works this section each day. The crew goes on every product's line in it.">Who</th>
+                    {data.dates.map((d, i) => {
+                      const crew = crewOf.get(s.def.key)?.[i] ?? []
+                      const later = data.dates.filter(x => x >= data.today && x >= d)
+                      // Offered only while a later day has a different crew, so it isn't repeated on every day.
+                      const same = (x: string[]) => x.length === crew.length && x.every(a => crew.includes(a))
+                      const differs = later.some(x => !same(crewOf.get(s.def.key)?.[data.dates.indexOf(x)] ?? []))
+                      return (
+                        <td key={d} className={`border-b border-r border-line-soft px-1 py-0.5 align-top ${d === data.today ? 'bg-accent-soft/40' : ''}`}>
+                          <WhoCell value={crew} options={options} nameOf={id => personName(id, names)} locked={d < data.today} label={`${s.def.name}, ${fmtDayMonth(d)}`}
+                            onChange={next => void saveCrew(s.def.key, [d], next)}
+                            onAllWeek={later.length > 1 && differs ? () => void saveCrew(s.def.key, later, crew, true) : undefined} />
+                        </td>
+                      )
+                    })}
+                  </tr>,
+                  <tr key={`${s.def.key}-hours`}>
+                    <th scope="row" colSpan={3} className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left text-[11px] font-bold text-ink-soft"
+                      title={`How long the planned work takes. ${s.def.key === 'ffs' ? 'FFS machine hours, changeovers included.' : s.def.key === 'small' ? 'Small machine hours.' : 'Hand work for the people on it, working together (as if one person when nobody is named).'} Orange above ${limit} h (set in Setup → Machines).`}>Hours</th>
+                    {data.dates.map((d, i) => {
+                      const h = hoursOf.get(s.def.key)?.[i] ?? 0
+                      const over = overLimit(h, limit)
+                      return (
+                        <td key={d} className={`border-b border-r border-line-soft px-2 py-0.5 text-right font-mono text-[12px] ${over ? 'bg-warn-soft font-bold text-warn' : 'text-ink-soft'}`}
+                          title={over ? `${h.toFixed(1)} h is more than the ${limit} h day` : undefined}>{h ? `${h.toFixed(1)} h` : ''}</td>
+                      )
+                    })}
+                  </tr>,
+                  ...s.rows.map(r => (
                   <tr key={r.key}>
                     <th scope="row" className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left font-semibold">
                       <span className="flex items-center gap-1.5">
@@ -313,7 +377,7 @@ export default function WorkSheet({ data, onSave, onBatch, windowControls }: {
                     <td className="border-b border-r border-line-soft px-2 text-right">{r.left ? <b className="text-warn">{num(r.left)}</b> : <span className="text-ink-faint">✓</span>}</td>
                     {r.days.map((d, i) => <DayCell key={d.date} row={r} day={d} col={i} mode={mode} today={data.today} rowsRef={rowsRef} onSave={onSave} onPaste={onPaste} />)}
                   </tr>
-                )) : []),
+                ))] : []),
               ]
             })}
             {!sections.length && <tr><td colSpan={10} className="px-3 py-6 text-center text-ink-soft">{allSections.length ? 'No work matches these filters.' : 'No work needed in these days yet. Plan dispatches first.'}</td></tr>}

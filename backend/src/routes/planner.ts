@@ -16,6 +16,8 @@ import PlanTask from '../models/PlanTask'
 import PlannerFamily from '../models/PlannerFamily'
 import mongoose from 'mongoose'
 import { isGuest, normalizeGuest, windowDates } from '../services/plannerMath'
+import { SECTION_KEYS, type SectionKey } from '../models/PlanCrew'
+import { crewsFor, crewDays, saveCrews, knownGuests, removedNames, renameGuest, setNameRemoved } from '../services/plannerCrews'
 
 // The Task Planner: a standalone daily work plan. Never touches jobs, tasks or stock.
 const router = Router()
@@ -289,6 +291,70 @@ router.put('/targets', requireAuth, async (req, res) => {
     else await PlanTarget.updateOne(key, { $set: { units: Math.round(units), updatedBy: res.locals.uid } }, { upsert: true })
     res.json({ ok: true })
   } catch (err) { console.error('[planner] target save failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
+})
+
+// ---- the Work tab's Who row (crews, stage 3) ---------------------------------------------------------
+router.get('/crews', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const start = req.query.start
+  if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
+  try { res.json(await crewsFor(res.locals.orgId, windowDates(start))) }
+  catch (err) { console.error('[planner] crews failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
+})
+
+// One section's crew on one or more days (today and later). skipOffs: Same all week, which leaves each employee off
+// on their HR weekly off day. Empty assignees clears the crew. The crew is copied onto that section's cells.
+router.put('/crews', requireAuth, async (req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const { section, dates, assignees: raw, skipOffs } = req.body ?? {}
+  const assignees = taskPeople(raw)
+  if (!(SECTION_KEYS as readonly unknown[]).includes(section) || !Array.isArray(dates) || !dates.length || dates.length > 14
+    || !dates.every(isDateKey) || new Set(dates).size !== dates.length || !assignees || (skipOffs !== undefined && typeof skipOffs !== 'boolean')) {
+    return res.status(400).json({ error: 'invalid_value' })
+  }
+  const orgId = res.locals.orgId as string
+  try {
+    const { today } = await plannerToday(orgId)
+    const r = await crewDays(orgId, today, dates as string[], assignees, !!skipOffs)
+    if ('error' in r) return res.status(400).json({ error: r.error })
+    const saved = await saveCrews(orgId, res.locals.uid, section as SectionKey, r.days)
+    res.json({ days: r.days, cells: saved.cells })
+  } catch (err) { console.error('[planner] crew save failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
+})
+
+// Names of people not in MFlow: what the Who row suggests, and the ones Setup took off. Rename and remove are for
+// managers (Tahsin 2026-11-06); anyone who plans can add a name from the Who row.
+const NAME_ROLES = ['plant_manager', 'ops_manager']
+router.get('/names', requireAuth, async (_req, res) => {
+  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId as string
+  try {
+    const { today } = await plannerToday(orgId)
+    const [guests, removed] = await Promise.all([knownGuests(orgId, today), removedNames(orgId)])
+    res.json({ guests, removed, canManage: NAME_ROLES.some(r => hasRole(res, r)) })
+  } catch (err) { console.error('[planner] names failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
+})
+
+router.post('/names/rename', requireAuth, async (req, res) => {
+  if (!NAME_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const { from, to } = req.body ?? {}
+  const f = typeof from === 'string' && isGuest(from) ? normalizeGuest(from) : null
+  if (!f || typeof to !== 'string' || !to.trim()) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const r = await renameGuest(res.locals.orgId, f, to)
+    if ('error' in r) return res.status(r.error === 'not_found' ? 404 : 400).json({ error: r.error })
+    res.json(r)
+  } catch (err) { console.error('[planner] rename failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
+})
+
+// removed false = put a removed name back on the suggestions.
+router.post('/names/remove', requireAuth, async (req, res) => {
+  if (!NAME_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const { name, removed } = req.body ?? {}
+  const n = typeof name === 'string' && isGuest(name) ? normalizeGuest(name) : null
+  if (!n || typeof removed !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  try { await setNameRemoved(res.locals.orgId, n, removed); res.json({ ok: true }) }
+  catch (err) { console.error('[planner] remove name failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }
 })
 
 // Every order due in a window, shipped or not: the Dispatch tab's Ordered and Shipped.

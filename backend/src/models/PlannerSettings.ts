@@ -17,6 +17,10 @@ const PlannerSettingsSchema = new mongoose.Schema({
     rates: { type: [RateRow], default: [{ packSizeGrams: 100, rate: 200 }] },
     dailyMax: { type: Number, default: 1500 },
   },
+  // The Work tab's hours row turns orange above this many hours in a section's day (Tahsin 2026-11-06).
+  workdayHours: { type: Number, default: 8, min: 1, max: 24 },
+  // Names of people not in MFlow ('name:<Name>') taken off the suggestions in Setup. Past days keep them.
+  removedNames: { type: [String], default: [] },
   buffer: {
     teamId: { type: String, default: null },
     weekday: { type: Number, default: 2, min: 0, max: 6 },

@@ -18,6 +18,7 @@ export interface SettingsCfg {
   ffs: { rates: RateRow[]; changeoverHours: number }
   small: { rates: RateRow[]; dailyMax: number }
   buffer: { teamId: string | null; weekday: number; hours: number }
+  workdayHours: number
 }
 export interface PlannerConfig { families: FamilyCfg[]; teams: TeamCfg[]; settings: SettingsCfg }
 
@@ -33,6 +34,7 @@ export const settingsDto = (s: any): SettingsCfg => ({
   ffs: { rates: rateRows(s.ffs?.rates), changeoverHours: s.ffs?.changeoverHours ?? 0.5 },
   small: { rates: rateRows(s.small?.rates), dailyMax: s.small?.dailyMax ?? 1500 },
   buffer: { teamId: s.buffer?.teamId ?? null, weekday: s.buffer?.weekday ?? 2, hours: s.buffer?.hours ?? 4 },
+  workdayHours: s.workdayHours ?? 8,
 })
 
 /** The org's settings row, created with defaults the first time it is read. */

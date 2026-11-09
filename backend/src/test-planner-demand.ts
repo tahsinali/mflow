@@ -122,7 +122,7 @@ test('fill engine: an overdue order is filled first and dispatched the day it is
   const fam = { id: 'F', name: 'F', teamId: null, steps: [], filling: 'hand' as const, rates: { stickering: 500, batch_coding: 800, grinding: 200, mixing: 200, making: 20, hand_filling: 100 }, buyers: { raw: null, pack: null }, sort: 0 }
   const r = fillFromRhythm({
     dates: ['2026-10-18', '2026-10-19'], families: [fam],
-    settings: { ffs: { rates: [], changeoverHours: 0 }, small: { rates: [], dailyMax: 0 }, buffer: { teamId: null, weekday: 2, hours: 0 } },
+    settings: { ffs: { rates: [], changeoverHours: 0 }, small: { rates: [], dailyMax: 0 }, buffer: { teamId: null, weekday: 2, hours: 0 }, workdayHours: 8 },
     products: [{ ourSku: 'A', familyId: 'F', packSizeGrams: 500, onRolls: false }, { ourSku: 'B', familyId: 'F', packSizeGrams: 500, onRolls: false }],
     slots: [{ id: 's', weekday: 0, kind: 'work', familyId: 'F', step: 'filling_casing', how: 'hand', task: null, assignees: ['u'], hours: 1 }],   // Sun 18: 100 packs
     demand: [{ ourSku: 'A', soKey: 'new', target: '2026-10-19', units: 100 }, { ourSku: 'B', soKey: 'late', target: '2026-10-20', units: 100, overdue: '2026-10-16' }],

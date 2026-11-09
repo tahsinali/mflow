@@ -715,7 +715,7 @@ export default function TaskPlannerPage() {
         ) : (
           <WorkSheet data={data} windowControls={windowControls}
             onSave={v => saveCell({ plannedUnits: v.plannedUnits, doneUnits: v.doneUnits, assignees: assigneesOf(v.ourSku, v.step, v.date) }, cellKey(v.ourSku, v.step, v.date), true)}
-            onBatch={(patches, done, label) => void runBatch(patches, done, label)} />
+            onBatch={(patches, done, label) => void runBatch(patches, done, label)} onCrewSaved={() => void reload()} />
         )
       })()}
 

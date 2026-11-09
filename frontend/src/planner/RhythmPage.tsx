@@ -10,12 +10,13 @@ import PersonPicker from './PersonPicker'
 import SetupFamilies from './SetupFamilies'
 import SetupTeams from './SetupTeams'
 import SetupMachines from './SetupMachines'
+import SetupNames from './SetupNames'
 import NumberField from './NumberField'
 import { btn, btnPrimary, eyebrow, field } from './ui'
 
 // The weekly rhythm and the planner's set-up (rhythm plan, decisions 4, 9, 10). The rhythm is built here and
 // only here; "Fill from rhythm" on the plan turns it into a week's plan.
-type Tab = 'rhythm' | 'families' | 'teams' | 'machines'
+type Tab = 'rhythm' | 'families' | 'teams' | 'names' | 'machines'
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]   // Mon … Sun
 
 export default function RhythmPage() {
@@ -45,7 +46,7 @@ export default function RhythmPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/task-planner" className={btn}>← Back to the plan</Link>
-          <SegmentedControl options={[{ value: 'rhythm', label: 'Rhythm' }, { value: 'families', label: 'Families' }, { value: 'teams', label: 'Teams' }, { value: 'machines', label: 'Machines' }]}
+          <SegmentedControl options={[{ value: 'rhythm', label: 'Rhythm' }, { value: 'families', label: 'Families' }, { value: 'teams', label: 'Teams' }, { value: 'names', label: 'Names' }, { value: 'machines', label: 'Machines' }]}
             value={tab} onChange={setTab} />
         </div>
       </header>
@@ -60,6 +61,7 @@ export default function RhythmPage() {
       {tab === 'rhythm' && <RhythmTab data={data} run={run} showNow={showNow} />}
       {tab === 'families' && <SetupFamilies data={data} run={run} onMachines={() => setTab('machines')} />}
       {tab === 'teams' && <SetupTeams data={data} run={run} />}
+      {tab === 'names' && <SetupNames people={data.people} onChanged={() => void load()} />}
       {tab === 'machines' && <SetupMachines data={data} run={run} />}
     </div>
   )

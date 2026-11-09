@@ -8,6 +8,7 @@ import RhythmSlot from '../models/RhythmSlot'
 import { loadPlannerConfig, hrHours, capOn, type FamilyCfg, type TeamCfg } from './plannerConfig'
 import { planHours, hoursKey, prepShortfalls } from './plannerHours'
 import { STEPS, stepOn, weekdayOf, stepCoverage, atRiskKeys, behindUnits, missingActuals, windowDates, isGuest, guestName, type Step } from './plannerMath'
+import { knownGuests } from './plannerCrews'
 import { shippedLines, allocateShipped } from './plannerShipped'
 import { openDemand, closedDemand, ensurePlannerProducts, catalogKeys, mostCommon, type ProductDemand } from './plannerDemand'
 
@@ -36,7 +37,7 @@ export interface ShortDto { ourSku: string; displayName: string; familyId: strin
 // Prep that does not keep up with the filling planned after it.
 export interface PrepShortDto { ourSku: string; displayName: string; familyId: string | null; step: Step; units: number; by: string }
 export interface PlannerResponse {
-  today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRowDto[]; lastWeekHasPlan: boolean
+  today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRowDto[]; lastWeekHasPlan: boolean; workdayHours: number
   // Catalog products with no order and no work this week: not on the grid, but offered when adding work for a person.
   others: PlannerRowDto[]
   families: Pick<FamilyCfg, 'id' | 'name' | 'teamId' | 'filling' | 'steps' | 'buyers'>[]; teams: TeamCfg[]
@@ -112,11 +113,11 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
     skus.length ? PlanCell.find({ orgId, ourSku: { $in: skus }, date: { $gte: lowerBound } }).lean() : Promise.resolve([] as any[]),
     plannerRoster(orgId, dates),
     PlanCell.exists({ orgId, date: { $gte: shiftDate(from, -7), $lt: from } }),
-    PlanCell.distinct('assignees', { orgId, date: { $gte: shiftDate(today, -60) }, assignees: { $regex: '^name:' } }),
+    knownGuests(orgId, today),
     RhythmSlot.find({ orgId }).lean(),
     PlanTask.find({ orgId, date: { $gte: dates[0], $lte: dates[dates.length - 1] } }).sort({ date: 1, createdAt: 1 }).lean(),
   ])
-  const guests = (recent as string[]).filter(isGuest).sort((a, b) => guestName(a).localeCompare(guestName(b)))
+  const guests = recent as string[]
 
   const engineProducts = new Map([...products.values()].filter((p: any) => p.familyId && fams.has(String(p.familyId)))
     .map((p: any) => [p.ourSku as string, { ourSku: p.ourSku as string, familyId: String(p.familyId), packSizeGrams: p.packSizeGrams ?? null, onRolls: !!p.onRolls }]))
@@ -243,7 +244,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   })
 
   return {
-    today, start: from, dates, people, guests, products: rows, others, lastWeekHasPlan: !!lastWeek,
+    today, start: from, dates, people, guests, products: rows, others, lastWeekHasPlan: !!lastWeek, workdayHours: cfg.settings.workdayHours,
     families: cfg.families.map(f => ({ id: f.id, name: f.name, teamId: f.teamId, filling: f.filling, steps: f.steps, buyers: f.buyers })),
     teams: cfg.teams, buffers: cfg.teams.filter(t => t.buffer).map(t => ({ teamId: t.id, ...t.buffer! })),
     // Old single-buffer shape, only so a page loaded before this deploy keeps working until it reloads.

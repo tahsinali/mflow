@@ -2,6 +2,8 @@ import PlanCell from '../models/PlanCell'
 import PlannerProduct from '../models/PlannerProduct'
 import { enrolledWorkers, employedOn } from './attendanceCalendar'
 import PlannerFamily from '../models/PlannerFamily'
+import PlanCrew from '../models/PlanCrew'
+import { sectionOf } from './plannerCrews'
 import { isStep, isDateKey, isGuest, normalizeGuest, stepOn, type Step } from './plannerMath'
 import { plannerToday } from './plannerBoard'
 
@@ -117,15 +119,17 @@ export function parsePatch(raw: unknown, allowDone: boolean): CellPatch | null {
 export async function applyPatches(orgId: string, uid: string, patches: CellPatch[], now: Date = new Date()) {
   const skipped: { index: number; error: PatchError }[] = []
   if (!patches.length) return { applied: 0, skipped }
-  const [{ today }, products, workers, existing] = await Promise.all([
+  const [{ today }, products, workers, existing, crews] = await Promise.all([
     plannerToday(orgId, now),
     PlannerProduct.find({ orgId, ourSku: { $in: [...new Set(patches.map(p => p.ourSku))] } }).select('ourSku optionalSteps familyId onRolls').lean(),
     patches.some(p => [...(p.assignees ?? []), ...(p.shares ?? []).map(x => x.person), ...(p.share ? [p.share.person] : [])].some(u => !isGuest(u))) ? enrolledWorkers(orgId) : Promise.resolve([]),
     PlanCell.find({ orgId, $or: patches.map(p => ({ ourSku: p.ourSku, step: p.step, date: p.date })) }).lean(),
+    PlanCrew.find({ orgId, date: { $in: [...new Set(patches.map(p => p.date))] } }).select('sectionKey date assignees').lean(),
   ])
+  const crewOf = new Map((crews as any[]).map(c => [`${c.sectionKey}|${c.date}`, c.assignees as string[]]))
   const prod = new Map((products as any[]).map(p => [p.ourSku as string, p]))
   const famIds = [...new Set((products as any[]).map(p => p.familyId).filter(Boolean))]
-  const fams = new Map((famIds.length ? await PlannerFamily.find({ orgId, _id: { $in: famIds } }).select('steps').lean() : []).map((f: any) => [String(f._id), f]))
+  const fams = new Map((famIds.length ? await PlannerFamily.find({ orgId, _id: { $in: famIds } }).select('steps filling').lean() : []).map((f: any) => [String(f._id), f]))
   const worker = new Map(workers.map(w => [w.userId, w]))
   const cur = new Map((existing as any[]).map(c => [`${c.ourSku}|${c.step}|${c.date}`, c]))
   const touched = new Set<string>()
@@ -147,7 +151,15 @@ export async function applyPatches(orgId: string, uid: string, patches: CellPatc
     const c = cur.get(k)
     const next = nextCell(c ? { plannedUnits: c.plannedUnits ?? 0, doneUnits: c.doneUnits ?? null, assignees: c.assignees ?? [], shares: c.shares ?? [] } : null, p)
     if (next === 'split_cell') { skipped.push({ index, error: 'split_cell' }); touched.delete(k); return }
-    const { plannedUnits, doneUnits, assignees, shares } = next
+    const { plannedUnits, doneUnits, shares } = next
+    let { assignees } = next
+    // A new cell with nobody on it takes the Work tab's crew for its section and day (Who row, stage 3).
+    if (!c && !assignees.length && !shares.length && plannedUnits > 0) {
+      const fam = product.familyId ? fams.get(String(product.familyId)) : null
+      const section = sectionOf(p.step, fam?.filling ?? null)
+      const crew = section ? crewOf.get(`${section}|${p.date}`) : undefined
+      if (crew?.length) assignees = crew
+    }
     const filter = { orgId, ourSku: p.ourSku, step: p.step, date: p.date }
     const countOnly = p.plannedUnits === undefined && p.assignees === undefined && !p.shares && !p.share
     if (!plannedUnits && !assignees.length && doneUnits == null) ops.push({ deleteOne: { filter } })

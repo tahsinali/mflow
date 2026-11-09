@@ -11,6 +11,7 @@ import { loadPlannerConfig, familyDto, teamDto, settingsDto, plannerSettings, hr
 import { plannerRoster, plannerToday } from '../services/plannerBoard'
 import { OPTIONAL_STEPS, ROLL_SUFFIX, baseSku, isGuest, normalizeGuest } from '../services/plannerMath'
 import { shiftDate } from '../services/attendanceCalendar'
+import { knownGuests } from '../services/plannerCrews'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { shortNameMap } from '../services/clientShortNames'
 import { tidyClientName } from '../services/plannerDemand'
@@ -48,7 +49,7 @@ router.get('/setup', requireAuth, async (_req, res) => {
       RhythmSlot.find({ orgId }).sort({ weekday: 1, createdAt: 1 }).lean(),
       PlannerProduct.find({ orgId }).select('ourSku displayName familyId onRolls packSizeGrams').sort({ displayName: 1 }).lean(),
       plannerRoster(orgId, [today]),
-      PlanCell.distinct('assignees', { orgId, date: { $gte: shiftDate(today, -60) }, assignees: { $regex: '^name:' } }),
+      knownGuests(orgId, today),
       hrHours(orgId, [today]),
       ClientSkuMapping.find({ orgId, ourSku: { $ne: null } }).select('ourSku clientGstin clientName onRolls').lean() as Promise<any[]>,
       shortNameMap(orgId),
@@ -69,7 +70,7 @@ router.get('/setup', requireAuth, async (_req, res) => {
       products: (products as any[]).map(p => ({ ourSku: p.ourSku, displayName: p.displayName, familyId: p.familyId ?? null, onRolls: !!p.onRolls, packSizeGrams: p.packSizeGrams ?? null,
         packing: [...(packing.get(baseSku(p.ourSku))?.values() ?? [])].sort((a, b) => a.client.localeCompare(b.client)) })),
       people: roster,
-      guests: (recent as string[]).filter(isGuest).sort(),
+      guests: recent as string[],
     })
   } catch (err) { console.error('[planner] setup load failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
@@ -260,7 +261,8 @@ router.put('/settings', requireAuth, async (req, res) => {
     Array.isArray(ffsRows) && ffsRows.length <= 20 && ffsRows.every((r: any) => num(r?.packSizeGrams, 1, 100_000) && num(r?.roll, 1, 100_000) && num(r?.pouch, 1, 100_000)) &&
     num(b.ffs?.changeoverHours, 0, 8) &&
     Array.isArray(smallRows) && smallRows.length <= 20 && smallRows.every((r: any) => num(r?.packSizeGrams, 1, 100_000) && num(r?.rate, 1, 100_000)) &&
-    num(b.small?.dailyMax, 0, 1_000_000)
+    num(b.small?.dailyMax, 0, 1_000_000) &&
+    (b.workdayHours === undefined || num(b.workdayHours, 1, 24))   // left out = unchanged (a page from before it)
   if (!ok) return res.status(400).json({ error: 'invalid_value' })
   const orgId = res.locals.orgId as string
   try {
@@ -268,6 +270,7 @@ router.put('/settings', requireAuth, async (req, res) => {
     const doc = await PlannerSettings.findOneAndUpdate({ orgId }, { $set: {
       ffs: { rates: ffsRows.map((r: any) => ({ packSizeGrams: r.packSizeGrams, roll: r.roll, pouch: r.pouch })), changeoverHours: b.ffs.changeoverHours },
       small: { rates: smallRows.map((r: any) => ({ packSizeGrams: r.packSizeGrams, rate: r.rate })), dailyMax: b.small.dailyMax },
+      ...(b.workdayHours !== undefined ? { workdayHours: b.workdayHours } : {}),
     } }, { new: true }).lean()
     res.json(settingsDto(doc))
   } catch (err) { console.error('[planner] settings save failed', err); res.status(500).json({ error: 'planner_setup_failed' }) }

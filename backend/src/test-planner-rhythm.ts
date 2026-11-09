@@ -10,6 +10,7 @@ const settings: SettingsCfg = {
   ffs: { rates: [{ packSizeGrams: 1000, roll: 600, pouch: 250 }, { packSizeGrams: 5000, roll: 300, pouch: 120 }], changeoverHours: 0.5 },
   small: { rates: [{ packSizeGrams: 100, rate: 200 }], dailyMax: 1500 },
   buffer: { teamId: null, weekday: 2, hours: 4 },
+  workdayHours: 8,
 }
 let n = 0
 const slot = (weekday: number, familyId: string, step: EngineSlot['step'], hours: number, assignees: string[], how: EngineSlot['how'] = 'hand'): EngineSlot =>

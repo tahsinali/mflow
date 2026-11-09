@@ -40,6 +40,7 @@ export interface PrepShort { ourSku: string; displayName: string; familyId: stri
 export interface Short { ourSku: string; displayName: string; familyId: string | null; target: string; units: number; brand: string; poNumbers: string[] }
 export interface PlannerResponse {
   today: string; start: string; dates: string[]; people: Person[]; guests: string[]; products: PlannerRow[]; lastWeekHasPlan: boolean
+  workdayHours?: number   // the Work tab's hours row turns orange above this (optional: older backend)
   others?: PlannerRow[]   // catalog products with no order and no work this week: offered in Add for a person only (optional: older backend)
   families: FamilyLite[]; teams: Team[]; buffers: { teamId: string; weekday: number; hours: number }[]; hasRhythm: boolean
   rhythmWork?: { weekday: number; familyId: string; step: Step; packSizes?: number[] }[]   // optional: absent from a backend deployed before it
@@ -60,6 +61,7 @@ export interface PlannerSettings {
   ffs: { rates: RateRow[]; changeoverHours: number }
   small: { rates: RateRow[]; dailyMax: number }
   buffer: { teamId: string | null; weekday: number; hours: number }
+  workdayHours?: number
 }
 export type SlotHow = 'hand' | 'ffs' | 'small'
 // packSizes (filling only): grams this slot runs, in running order; empty = any size.

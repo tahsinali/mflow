@@ -126,6 +126,10 @@ const ERRORS: Record<string, string> = {
   unknown_product: 'That product is no longer in the plan. Reload the page.',
   too_many_cells: 'Too many cells at once. Paste at most 500.',
   invalid_value: 'That value is not valid.',
+  past_day: 'A day gone by keeps its crew.',
+  name_is_employee: 'That is the name of an employee. Pick a different name.',
+  invalid_name: 'Type a name of at most 40 characters.',
+  not_found: 'That name is no longer on any plan. Reload the page.',
 }
 export function errorText(e: unknown): string {
   try { const code = JSON.parse((e as Error).message)?.error; if (ERRORS[code]) return ERRORS[code] } catch { /* non-JSON */ }

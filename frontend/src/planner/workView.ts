@@ -15,7 +15,7 @@ export const SECTIONS: SectionDef[] = [
   { key: 'hand', name: 'Filling, by hand', step: 'filling_casing', filling: 'hand' },
 ]
 
-export interface WorkDay { date: string; planned: number; done: number | null; split: boolean }
+export interface WorkDay { date: string; planned: number; done: number | null; split: boolean; hours: number }
 export interface WorkRow {
   key: string; section: string; ourSku: string; name: string; packSizeGrams: number | null; step: Step
   needed: number; poQty: number; targetEdited: boolean; canEditTarget: boolean
@@ -32,7 +32,7 @@ const planOf = (r: PlannerRow | undefined, step: Step, date: string) => r?.steps
 export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefined, dates: string[], target: number | undefined, mode: 'plan' | 'actual', today: string): WorkRow {
   const days: WorkDay[] = dates.map(date => {
     const c = planOf(r, sec.step, date)
-    return { date, planned: c?.plannedUnits ?? 0, done: c?.doneUnits ?? null, split: !!c?.shares?.length }
+    return { date, planned: c?.plannedUnits ?? 0, done: c?.doneUnits ?? null, split: !!c?.shares?.length, hours: c?.hours ?? 0 }
   })
   const poQty = d?.ordered ?? 0
   const prep = pouchPrep(sec.step)
@@ -95,4 +95,29 @@ export function parsePaste(text: string): number[][] {
     const n = v.replace(/,/g, '').split('+').reduce((a, p) => a + (Number(p.trim()) || 0), 0)
     return Math.max(0, Math.round(n))
   }))
+}
+
+/**
+ * The hours row: how long a section's planned work takes each day. The machines use the plan's machine hours (FFS with
+ * its changeovers); hand work adds up each product's hours for the people on it (the server's units ÷ speed ÷ people,
+ * as if one person when nobody is named yet). Counts every product in the section, whatever the filters show.
+ */
+export function sectionHours(sec: WorkSection, data: PlannerResponse): number[] {
+  if (sec.def.key === 'ffs') return data.dates.map((_, i) => data.hours.ffs.hours[i] ?? 0)
+  if (sec.def.key === 'small') return data.dates.map((_, i) => data.hours.small.hours[i] ?? 0)
+  return data.dates.map((_, i) => sec.rows.reduce((a, r) => a + (r.days[i]?.hours ?? 0), 0))
+}
+
+export interface CrewRow { section: string; date: string; assignees: string[] }
+/** Each section's crew per window day ([] = nobody yet). */
+export function crewGrid(crews: CrewRow[], dates: string[]): Map<string, string[][]> {
+  const out = new Map<string, string[][]>()
+  for (const c of crews) {
+    const i = dates.indexOf(c.date)
+    if (i < 0) continue
+    const row = out.get(c.section) ?? dates.map(() => [])
+    row[i] = c.assignees
+    out.set(c.section, row)
+  }
+  return out
 }
