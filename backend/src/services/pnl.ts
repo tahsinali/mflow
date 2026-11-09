@@ -127,6 +127,13 @@ interface PnlBase {
 // mill's bran, our by-product). Cash basis — the month the money landed (Tahsin 2026-11-03).
 const BYPRODUCT_INCOME_KEYS = ['choker_sale']
 
+// A flag's product name, for display only. A "name" that is just the SKU code says nothing, so it is left off.
+function displayName(l: any, map: any): { productLabel?: string; packSizeGrams?: number } {
+  const label = [l.productLabel, map?.productLabel].find(n => n && n !== l.clientSku)
+  const grams = Number(l.packSizeGrams || map?.packSizeGrams) || 0
+  return { ...(label ? { productLabel: String(label) } : {}), ...(grams ? { packSizeGrams: grams } : {}) }
+}
+
 async function computeBase(orgId: string, month: string, now: Date = new Date()): Promise<PnlBase> {
   const { start, end } = istMonthRange(month)
 
@@ -284,7 +291,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
         const key = `${gstin || '__untagged__'}::${l.clientSku}`
         const existing = costGapByKey.get(key)
         if (existing) { existing.units += units; existing.netRevenue += units * price }
-        else costGapByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, productLabel: l.productLabel || map?.productLabel || undefined, packSizeGrams: l.packSizeGrams || map?.packSizeGrams || undefined, units, netRevenue: units * price, reason })
+        else costGapByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, ...displayName(l, map), units, netRevenue: units * price, reason })
         continue
       }
 
@@ -300,7 +307,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
         if (off.length) {
           const po = linePos.join(', ')
           const key = `${gstin}::${po}::${l.clientSku}::${price}`
-          const f: PriceCheckFlag = priceCheckByKey.get(key) ?? { clientGstin: gstin, clientName: c.clientName || gstin, poNumber: po, clientSku: l.clientSku, productLabel: l.productLabel || map?.productLabel || undefined, packSizeGrams: l.packSizeGrams || map?.packSizeGrams || undefined, units: 0, invoicePrice: price, grnRates: [], grnShowsGst: true, grnNumbers: [] }
+          const f: PriceCheckFlag = priceCheckByKey.get(key) ?? { clientGstin: gstin, clientName: c.clientName || gstin, poNumber: po, clientSku: l.clientSku, ...displayName(l, map), units: 0, invoicePrice: price, grnRates: [], grnShowsGst: true, grnNumbers: [] }
           f.units += units
           for (const g of off) {
             if (!f.grnRates.includes(g.rate)) f.grnRates.push(g.rate)
@@ -322,7 +329,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
         const key = `${gstin || '__untagged__'}::${l.clientSku}`
         const existing = costWarnByKey.get(key)
         if (existing) existing.units += units
-        else costWarnByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, productLabel: l.productLabel || map?.productLabel || undefined, packSizeGrams: l.packSizeGrams || map?.packSizeGrams || undefined, units, reason: 'zero_packing' })
+        else costWarnByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, ...displayName(l, map), units, reason: 'zero_packing' })
       }
     }
   }
