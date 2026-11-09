@@ -302,7 +302,7 @@ export default function SkuProfitPage() {
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <div className="flex items-center justify-between mb-1">
-        <h1 className="text-lg font-semibold">Profit Opportunity</h1>
+        <h1 className="text-lg font-semibold">Profit Contribution</h1>
         <div className="flex items-center gap-2">
           <CsvButton onClick={exportCsv} label="Export CSV" disabled={!report || sortedSkus.length === 0} />
           <button onClick={load} disabled={loading} className="text-xs text-ink-soft hover:text-ink disabled:opacity-50">↻ Refresh</button>

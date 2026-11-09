@@ -332,12 +332,12 @@ export const NAV: NavSectionDef[] = [
       { label: 'Ledger', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
       { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
       { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
-      // MIS/Profit Opportunity/Cash Flow Statement: analyst sees costs, revenue/profit is redacted
+      // MIS/Profit Contribution/Cash Flow Statement: analyst sees costs, revenue/profit is redacted
       // server-side (services/pnl.ts / cashFlowStatement redaction, routes/reports.ts) — see that
-      // redaction for what's actually hidden. Profit Opportunity is skipped: hide the profit ₹ and
+      // redaction for what's actually hidden. Profit Contribution is skipped: hide the profit ₹ and
       // there's nothing the page is FOR (it's a profit ranking), so analyst isn't added there.
       { label: 'MIS', path: '/reports/mis', icon: Wallet, roles: ['plant_manager', 'accountant', 'analyst'] },
-      { label: 'Profit Opportunity', path: '/reports/sku-profit', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      { label: 'Profit Contribution', path: '/reports/sku-profit', icon: Wallet, roles: ['plant_manager', 'accountant'] },
       { label: 'Cash Flow Statement', path: '/reports/cash-flow', icon: Wallet, roles: ['plant_manager', 'accountant', 'analyst'] },
       // Worker Wages, Attendance Month, Overtime, Payout and Worker Advances moved to HR-Ops.
       // Income Statement is gone entirely — the P&L refactor folded it into MIS above.

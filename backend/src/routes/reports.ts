@@ -14,7 +14,7 @@ const router = Router()
 const money = (res: Response) => hasMoneyAccess(res)
 // Cash Flow Statement only (not MIS/SKU-profit): analyst reads it with income redacted server-side
 // (redactIncome) — 2026-08-19, Tahsin's income/expense split.
-// The CA's view-only login (auditor) is kept off both Cash Flow Statement and Profit Opportunity
+// The CA's view-only login (auditor) is kept off both Cash Flow Statement and Profit Contribution
 // (Shobhit, 2026-11-02) — it reads as accountant everywhere else, so these two refuse it by name.
 const canCashFlow = (res: Response) => (money(res) || hasRole(res, 'analyst')) && !res.locals.readOnly
 const monthOf = (q: unknown): string => (typeof q === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(q) ? q : istMonth(new Date()))

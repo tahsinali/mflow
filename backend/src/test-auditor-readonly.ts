@@ -4,7 +4,7 @@ import { as, makeOrg } from './test/http'
 import { makeLocals, isReadOnlyBlocked } from './middleware/auth'
 
 // The CA's view-only login (auditor): reads what accountant reads, writes nothing, and is kept off
-// Cash Flow Statement and Profit Opportunity.
+// Cash Flow Statement and Profit Contribution.
 
 let orgId: string
 const auditor = () => as({ roles: ['auditor'], orgId })
@@ -38,7 +38,7 @@ test('auditor sees the ledger but every write is refused', async () => {
   expect((await auditor().post('/api/reimbursements').send({})).body.error).toBe('read_only')
 })
 
-test('auditor is kept off Cash Flow Statement and Profit Opportunity; accountant is not', async () => {
+test('auditor is kept off Cash Flow Statement and Profit Contribution; accountant is not', async () => {
   expect((await auditor().get('/api/reports/cash-flow')).status).toBe(403)
   expect((await auditor().get('/api/reports/sku-profit')).status).toBe(403)
   expect((await accountant().get('/api/reports/cash-flow')).status).not.toBe(403)

@@ -17,7 +17,7 @@ export const ROLES = [
   // person the rest of the app.
   'npd_manager',
   // The external CA's view-only seat (2026-11-02): reads as accountant, writes nothing — see
-  // READ_ONLY_ROLE in middleware/auth.ts. No Cash Flow Statement or Profit Opportunity.
+  // READ_ONLY_ROLE in middleware/auth.ts. No Cash Flow Statement or Profit Contribution.
   'auditor',
 ] as const
 

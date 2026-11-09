@@ -170,7 +170,7 @@ export interface BulkWageResult { userId: string; ok: boolean; error?: string }
 export const bulkSaveWages = (rows: WageWrite[], effectiveMonth: string) =>
   apiPost<{ saved: number; results: BulkWageResult[] }>('/reports/wages/bulk', { effectiveMonth, rows })
 
-// ── SKU Profit Opportunity (ordered or dispatched basis, per-SKU ranked) ─────
+// ── SKU Profit Contribution (ordered or dispatched basis, per-SKU ranked) ─────
 export type SkuProfitBasis = 'ordered' | 'dispatched'
 // Dispatched basis only. shippedPct is a 0-1 ratio, null when nothing was ordered in the window.
 export interface SkuProfitShipped { orderedUnits?: number; shippedUnits?: number; shippedPct?: number | null }

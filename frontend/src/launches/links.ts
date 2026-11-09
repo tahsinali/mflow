@@ -18,7 +18,7 @@ const IN_APP: Record<string, string> = {
   '/quality/lab-orders': 'Lab Test Orders',
   '/quality': 'Quality',
   '/quality/specs': 'Quality Specs',
-  '/reports/sku-profit': 'Profit Opportunity',
+  '/reports/sku-profit': 'Profit Contribution',
   '/admin': 'Admin',
 }
 
