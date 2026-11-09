@@ -24,6 +24,18 @@ DEST="gs://${BACKUP_BUCKET}/daily/mflow-${STAMP}.archive.gz"
 
 echo "[backup] start ${STAMP}"
 
+# The manifest is mongodump's own stderr, and it is BOTH echoed to Cloud Logging and uploaded to the
+# bucket — so it must never be trusted to be credential-free. A successful dump logs only collection
+# names and counts, but a CONNECTION FAILURE can put the server address (and in some tool versions a
+# full URI) into that same stream. Scrub the file in place the moment it is written, before anything
+# reads it, so neither the success path nor the failure path can carry a credential outward.
+redact() {
+  sed -i -E \
+    -e 's#mongodb(\+srv)?://[^[:space:]"]*#<redacted-uri>#g' \
+    -e 's#[A-Za-z0-9._%+-]+:[^@[:space:]/]+@#<redacted-credential>@#g' \
+    "$1"
+}
+
 # Dump to disk FIRST, then verify, then upload. Streaming mongodump straight into the bucket would
 # publish a truncated archive if the dump died mid-stream — this way a bad dump never reaches GCS.
 # secondaryPreferred keeps the read off the primary the app is using.
@@ -34,7 +46,8 @@ mongodump \
   --uri="${MONGO_URI}" \
   --readPreference=secondaryPreferred \
   --archive="${LOCAL}" \
-  --gzip 2>"${LOG}" || { cat "${LOG}" >&2; exit 1; }
+  --gzip 2>"${LOG}" || { redact "${LOG}"; cat "${LOG}" >&2; exit 1; }
+redact "${LOG}"
 cat "${LOG}" >&2
 
 SIZE="$(stat -c %s "${LOCAL}")"

@@ -31,6 +31,12 @@ A dump that comes back near-empty is the classic silent backup failure, so an ar
 `MIN_BYTES` (default 10 KB) **fails the job loudly** rather than overwriting good history with
 nothing.
 
+The manifest is **scrubbed of credential-shaped content before anything reads it**. A successful
+dump logs only collection names and counts, but a connection *failure* can put the server address —
+and in some tool versions a full URI — into that same stream, which is then both echoed to Cloud
+Logging and uploaded to the bucket. `redact()` runs on the file the moment it is written, on the
+failure path as well as the success path.
+
 Each archive ships with a `.manifest.txt` beside it — `mongodump`'s own log, which records a
 per-collection document count. That is the archive's **expected answer**: a restore test compares
 what it read back against the manifest, instead of having to query production for counts. The
