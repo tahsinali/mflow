@@ -169,25 +169,31 @@ export interface BulkWageResult { userId: string; ok: boolean; error?: string }
 export const bulkSaveWages = (rows: WageWrite[], effectiveMonth: string) =>
   apiPost<{ saved: number; results: BulkWageResult[] }>('/reports/wages/bulk', { effectiveMonth, rows })
 
-// ── SKU Profit Opportunity (demand-based, per-SKU ranked) ────────────────────
-export interface SkuProfitClientRow {
+// ── SKU Profit Opportunity (ordered or dispatched basis, per-SKU ranked) ─────
+export type SkuProfitBasis = 'ordered' | 'dispatched'
+// Dispatched basis only. shippedPct is a 0-1 ratio, null when nothing was ordered in the window.
+export interface SkuProfitShipped { orderedUnits?: number; shippedUnits?: number; shippedPct?: number | null }
+export interface SkuProfitClientRow extends SkuProfitShipped {
   clientGstin: string; clientName: string; clientShortName: string | null
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
 }
-export interface SkuProfitRow {
+export interface SkuProfitRow extends SkuProfitShipped {
   clientSku: string; productLabel: string; packSizeGrams: number
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
   clients: SkuProfitClientRow[]
 }
-export interface SkuProfitTotals { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
+export interface SkuProfitTotals extends SkuProfitShipped { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
 export interface SkuProfitClientOption { clientGstin: string; clientName: string; clientShortName: string | null }
+export interface SkuProfitUnshipped { clientSku: string; productLabel: string; packSizeGrams: number; orderedUnits: number }
 export interface SkuProfitReport {
+  basis: SkuProfitBasis
   range: string; from: string; to: string
   skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]
   clients: SkuProfitClientOption[]
+  orderedNotShipped?: SkuProfitUnshipped[]
 }
-export const fetchSkuProfit = (range: string, from?: string, to?: string, clientGstin?: string) => {
-  const q = new URLSearchParams({ range })
+export const fetchSkuProfit = (range: string, from?: string, to?: string, clientGstin?: string, basis: SkuProfitBasis = 'dispatched') => {
+  const q = new URLSearchParams({ range, basis })
   if (range === 'custom' && from && to) { q.set('from', from); q.set('to', to) }
   if (clientGstin) q.set('clientGstin', clientGstin)
   return apiGet<SkuProfitReport>(`/reports/sku-profit?${q.toString()}`)

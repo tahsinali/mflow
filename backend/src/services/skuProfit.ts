@@ -1,18 +1,23 @@
 // computeSkuProfitReport — the SKU-first profit-opportunity report behind GET /reports/sku-profit.
 //
-// Demand-based, not dispatch-based: it costs the CLIENT ORDER BOOK (PoDraft lines, statuses
-// review/created/completed) over an arbitrary date range, not actual Challan dispatches — see
-// docs/superpowers/specs/2026-08-17-sku-profit-opportunity-design.md for why. Reuses the same
-// per-unit cost helpers as services/pnl.ts (rawCostForKg/repackCostForKg/blendCostForKg/
-// packingCostPerUnit, all from services/mis.ts) but loops over PoDraft instead of Challan, and
-// carries no logistics/payroll/opex allocation — a demand line hasn't dispatched yet, so
-// revenue − raw − packing is the whole story.
+// Two bases over an arbitrary date range:
+//  ordered    — the CLIENT ORDER BOOK (PoDraft lines, statuses review/created/completed) by dispatch
+//               target date. See docs/superpowers/specs/2026-08-17-sku-profit-opportunity-design.md.
+//  dispatched — what actually shipped (Challan lines with DISPATCHED_STATUSES) by dispatchedAt, at the
+//               invoiced price. Does NOT tie to the MIS: that is GRN-basis (accepted units, held until a
+//               GRN arrives); this counts everything dispatched, GRN or not.
+// Both reuse the per-unit cost helpers from services/mis.ts (rawCostForKg/repackCostForKg/blendCostForKg/
+// packingCostPerUnit) and carry no logistics/payroll/opex allocation: revenue − raw − packing is the
+// whole story.
 //
 // Same data-gap discipline as mis.ts/pnl.ts: a line with no price, no cost master, or a ₹0 cost
 // master is EXCLUDED from every total and reported in costGapFlags — never silently booked as ₹0,
 // which would make a real data gap misread as "this SKU is a loss."
 
 import PoDraft from '../models/PoDraft'
+import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import ProductionJob from '../models/ProductionJob'
 import {
   getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, outsourcedCostForUnits, CostGapFlag, CostWarning,
 } from './mis'
@@ -20,40 +25,101 @@ import { shortNameMap } from './clientShortNames'
 
 const DEMAND_STATUSES = ['review', 'created', 'completed'] as const
 
-export interface SkuProfitClientRow {
+export type SkuProfitBasis = 'ordered' | 'dispatched'
+
+// Dispatched basis only. Approximate by construction: shipped is dated by dispatchedAt and ordered by
+// the PO's dispatch target, so a shipment can belong to an order outside the window (it can pass 100%).
+// Counts ALL shipped and ordered units, including lines a cost gap keeps out of `units` and revenue: a
+// missing price is not a short shipment. shippedPct is a 0-1 ratio, null when nothing was ordered.
+export interface SkuProfitShipped { orderedUnits: number; shippedUnits: number; shippedPct: number | null }
+
+export interface SkuProfitClientRow extends Partial<SkuProfitShipped> {
   clientGstin: string; clientName: string; clientShortName: string | null
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
 }
-export interface SkuProfitRow {
+export interface SkuProfitRow extends Partial<SkuProfitShipped> {
   clientSku: string; productLabel: string; packSizeGrams: number
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
   clients: SkuProfitClientRow[]
 }
-export interface SkuProfitTotals { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
+export interface SkuProfitTotals extends Partial<SkuProfitShipped> { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
 export interface SkuProfitClientOption { clientGstin: string; clientName: string; clientShortName: string | null }
-export interface SkuProfitReport { skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]; clients: SkuProfitClientOption[] }
+// Ordered in the window with nothing shipped in it: 0% with no row to show it on.
+export interface SkuProfitUnshipped { clientSku: string; productLabel: string; packSizeGrams: number; orderedUnits: number }
+export interface SkuProfitReport { basis: SkuProfitBasis; orderedNotShipped?: SkuProfitUnshipped[]; skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]; clients: SkuProfitClientOption[] }
 
 const margin = (revenue: number, cost: number) => (revenue > 0 ? (revenue - cost) / revenue : 0)
 
 interface Cell { clientGstin: string; clientName: string; clientSku: string; productLabel: string; packSizeGrams: number; units: number; revenue: number; rawCost: number; packingCost: number }
 
+// One line to cost, whichever source it came from. Ordered reads these off the PoDraft line; Dispatched
+// resolves variety/mode the way pnl.ts computeBase does, because a Challan line carries neither.
+interface CostLine {
+  gstin: string; clientName: string; clientSku: string; productLabel: string; packSizeGrams: number
+  units: number; price: number | null; finishedKg: number
+  variety: string | undefined; job: any; productionMode: string | undefined
+}
+
+const shippedRatio = (shipped: number, ordered: number) => (ordered > 0 ? shipped / ordered : null)
+
 // clientGstin, when given, scopes the whole report (cells + gap/warning flags) to that one client —
 // but the `clients` option list is always built from the UNFILTERED window, so the dropdown never
 // loses entries the user could pick next.
-export async function computeSkuProfitReport(orgId: string, from: Date, to: Date, clientGstin?: string): Promise<SkuProfitReport> {
+export async function computeSkuProfitReport(orgId: string, from: Date, to: Date, clientGstin?: string, basis: SkuProfitBasis = 'ordered'): Promise<SkuProfitReport> {
   const [allDrafts, shortNames] = await Promise.all([
     PoDraft.find({ orgId, status: { $in: DEMAND_STATUSES }, dispatchTargetDate: { $gte: from, $lt: to } })
       .select('clientGstin clientName lines').lean() as Promise<any[]>,
     shortNameMap(orgId),
   ])
+  const allChallans: any[] = basis === 'dispatched'
+    ? await Challan.find({ orgId, status: { $in: [...DISPATCHED_STATUSES] }, dispatchedAt: { $gte: from, $lt: to } })
+      .select('clientGstin clientName lines').lean()
+    : []
 
+  // Dispatched lists clients from both sources, so a client with orders but no shipment stays selectable.
   const clientOptions = new Map<string, string>()
-  for (const d of allDrafts) clientOptions.set(d.clientGstin || '', d.clientName || d.clientGstin || '')
+  for (const d of [...allDrafts, ...allChallans]) clientOptions.set(d.clientGstin || '', d.clientName || d.clientGstin || '')
   const clients: SkuProfitClientOption[] = [...clientOptions.entries()]
     .map(([gstin, name]) => ({ clientGstin: gstin, clientName: name, clientShortName: shortNames.get(gstin) ?? null }))
     .sort((a, b) => a.clientName.localeCompare(b.clientName))
 
-  const drafts = clientGstin ? allDrafts.filter(d => (d.clientGstin || '') === clientGstin) : allDrafts
+  const inScope = (d: any) => !clientGstin || (d.clientGstin || '') === clientGstin
+  const drafts = allDrafts.filter(inScope)
+  const challans = allChallans.filter(inScope)
+
+  const lines: CostLine[] = []
+  if (basis === 'ordered') {
+    for (const d of drafts) {
+      const gstin: string = d.clientGstin || ''
+      for (const l of d.lines || []) {
+        const units = l.qty || 0
+        lines.push({
+          gstin, clientName: d.clientName || gstin, clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, packSizeGrams: l.packSizeGrams || 0,
+          units, price: l.unitPrice ?? null, finishedKg: units * ((l.packSizeGrams || 0) / 1000),
+          variety: l.grainVariety, job: { grainVariety: l.grainVariety }, productionMode: l.productionMode,
+        })
+      }
+    }
+  } else {
+    const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' }).select('clientGstin clientSku grainVariety productionMode').lean() as any[]
+    const mapBySku = new Map(skuMaps.map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
+    const jobIds = new Set<string>()
+    for (const c of challans) for (const l of c.lines || []) if (l.jobId) jobIds.add(String(l.jobId))
+    const jobs = jobIds.size ? await ProductionJob.find({ orgId, _id: { $in: [...jobIds] } }).select('grainVariety').lean() as any[] : []
+    const jobById = new Map(jobs.map(j => [String(j._id), j]))
+    for (const c of challans) {
+      const gstin: string = c.clientGstin || ''
+      for (const l of c.lines || []) {
+        const map = mapBySku.get(`${gstin}::${l.clientSku}`)
+        const job = l.jobId ? jobById.get(String(l.jobId)) : undefined
+        lines.push({
+          gstin, clientName: c.clientName || gstin, clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, packSizeGrams: l.packSizeGrams || 0,
+          units: l.dispatchedUnits || 0, price: Number(l.unitSellPrice) || 0, finishedKg: l.dispatchedWeightKg || 0,
+          variety: job?.grainVariety ?? map?.grainVariety, job, productionMode: map?.productionMode,
+        })
+      }
+    }
+  }
 
   const cfgCache = new Map<string, any>()
   const costCache = new Map<string, { cost: number; found: boolean }>()
@@ -63,59 +129,53 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   const costGapByKey = new Map<string, CostGapFlag>()
   const costWarnByKey = new Map<string, CostWarning>()
 
-  for (const d of drafts) {
-    const gstin: string = d.clientGstin || ''
-    const clientName: string = d.clientName || gstin
-    for (const l of d.lines || []) {
-      const units = l.qty || 0
-      if (units <= 0) continue
-      const price: number | null = l.unitPrice ?? null
-      const cfg = await getConfigByVariety(orgId, l.grainVariety, cfgCache)
-      // Dispatch-only (outsourced) SKUs arrive packed: costed per unit from their white-label receipt.
-      const isOutsourced = l.productionMode === 'outsourced'
-      const isRepack = l.productionMode === 'repack'
-      const isAssemblyBlend = !isRepack && (cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length))
-      const finishedKg = units * ((l.packSizeGrams || 0) / 1000)
-      // Priced as at the end of the reported window, not "now" — see latestGrainCost.
-      const rawResult = isOutsourced
-        ? await outsourcedCostForUnits(orgId, l.clientSku, units, costCache, to)
-        : isRepack
-        ? await repackCostForKg(orgId, cfg, costCache, finishedKg, to)
-        : isAssemblyBlend
-          ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, to)
-          : await rawCostForKg(orgId, { grainVariety: l.grainVariety }, cfg, cfgCache, costCache, rmCache, finishedKg, to)
-      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, to)
+  for (const l of lines) {
+    const { gstin, clientName, units, price, finishedKg } = l
+    if (units <= 0) continue
+    const cfg = await getConfigByVariety(orgId, l.variety, cfgCache)
+    // Dispatch-only (outsourced) SKUs arrive packed: costed per unit from their white-label receipt.
+    const isOutsourced = l.productionMode === 'outsourced'
+    const isRepack = l.productionMode === 'repack'
+    const isAssemblyBlend = !isRepack && (cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length))
+    // Priced as at the end of the reported window, not "now" — see latestGrainCost.
+    const rawResult = isOutsourced
+      ? await outsourcedCostForUnits(orgId, l.clientSku, units, costCache, to)
+      : isRepack
+      ? await repackCostForKg(orgId, cfg, costCache, finishedKg, to)
+      : isAssemblyBlend
+        ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, to)
+        : await rawCostForKg(orgId, l.job, cfg, cfgCache, costCache, rmCache, finishedKg, to)
+    const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, to)
 
-      const unpriced = price === null || price === 0
-      const zeroWeight = !isOutsourced && units > 0 && finishedKg <= 0
-      const costed = isOutsourced ? units > 0 : finishedKg > 0   // outsourced cost is per unit, weight-free
-      const uncosted = zeroWeight || (costed && !rawResult.found)
-      const zeroRaw = costed && rawResult.found && rawResult.cost === 0
-      const key = `${gstin}::${l.clientSku}`
-      if (unpriced || uncosted || zeroRaw) {
-        const reason: CostGapFlag['reason'] = unpriced ? 'unpriced' : uncosted ? 'uncosted' : 'zero_raw_cost'
-        const netRevenue = units * (price ?? 0)
-        const existing = costGapByKey.get(key)
-        if (existing) { existing.units += units; existing.netRevenue += netRevenue }
-        else costGapByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, units, netRevenue, reason })
-        continue
-      }
-
-      // Non-excluding: zero packing cost (missing/unpriced BOM) — the line still counts, this just
-      // flags the gap so someone wires up the SKU's BOM. Mirrors pnl.ts's identical costWarnByKey rule.
-      if (units > 0 && packPerUnit === 0 && !isOutsourced) {   // arrives packed — no BOM expected
-        const existing = costWarnByKey.get(key)
-        if (existing) existing.units += units
-        else costWarnByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, units, reason: 'zero_packing' })
-      }
-
-      const cell = cells.get(key) ?? { clientGstin: gstin, clientName, clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, packSizeGrams: l.packSizeGrams || 0, units: 0, revenue: 0, rawCost: 0, packingCost: 0 }
-      cell.units += units
-      cell.revenue += units * (price as number)
-      cell.rawCost += rawResult.cost
-      cell.packingCost += packPerUnit * units
-      cells.set(key, cell)
+    const unpriced = price === null || price === 0
+    const zeroWeight = !isOutsourced && units > 0 && finishedKg <= 0
+    const costed = isOutsourced ? units > 0 : finishedKg > 0   // outsourced cost is per unit, weight-free
+    const uncosted = zeroWeight || (costed && !rawResult.found)
+    const zeroRaw = costed && rawResult.found && rawResult.cost === 0
+    const key = `${gstin}::${l.clientSku}`
+    if (unpriced || uncosted || zeroRaw) {
+      const reason: CostGapFlag['reason'] = unpriced ? 'unpriced' : uncosted ? 'uncosted' : 'zero_raw_cost'
+      const netRevenue = units * (price ?? 0)
+      const existing = costGapByKey.get(key)
+      if (existing) { existing.units += units; existing.netRevenue += netRevenue }
+      else costGapByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, units, netRevenue, reason })
+      continue
     }
+
+    // Non-excluding: zero packing cost (missing/unpriced BOM) — the line still counts, this just
+    // flags the gap so someone wires up the SKU's BOM. Mirrors pnl.ts's identical costWarnByKey rule.
+    if (units > 0 && packPerUnit === 0 && !isOutsourced) {   // arrives packed — no BOM expected
+      const existing = costWarnByKey.get(key)
+      if (existing) existing.units += units
+      else costWarnByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, units, reason: 'zero_packing' })
+    }
+
+    const cell = cells.get(key) ?? { clientGstin: gstin, clientName, clientSku: l.clientSku, productLabel: l.productLabel, packSizeGrams: l.packSizeGrams, units: 0, revenue: 0, rawCost: 0, packingCost: 0 }
+    cell.units += units
+    cell.revenue += units * (price as number)
+    cell.rawCost += rawResult.cost
+    cell.packingCost += packPerUnit * units
+    cells.set(key, cell)
   }
 
   const bySku = new Map<string, { clientSku: string; productLabel: string; packSizeGrams: number; units: number; revenue: number; rawCost: number; packingCost: number; clients: SkuProfitClientRow[] }>()
@@ -137,5 +197,46 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   totals.profit = totals.revenue - totals.rawCost - totals.packingCost
   totals.marginPct = margin(totals.revenue, totals.rawCost + totals.packingCost)
 
-  return { skus, totals, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], clients }
+  const base = { basis, skus, totals, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], clients }
+  if (basis === 'ordered') return base
+
+  // Tallied from the raw lines, ahead of any cost-gap exclusion — see SkuProfitShipped.
+  const orderedByKey = new Map<string, number>()
+  const orderedBySku = new Map<string, SkuProfitUnshipped>()
+  for (const d of drafts) {
+    for (const l of d.lines || []) {
+      const qty = l.qty || 0
+      if (qty <= 0) continue
+      const key = `${d.clientGstin || ''}::${l.clientSku}`
+      orderedByKey.set(key, (orderedByKey.get(key) ?? 0) + qty)
+      const sku = orderedBySku.get(l.clientSku) ?? { clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, packSizeGrams: l.packSizeGrams || 0, orderedUnits: 0 }
+      sku.orderedUnits += qty
+      orderedBySku.set(l.clientSku, sku)
+    }
+  }
+  const shippedByKey = new Map<string, number>()
+  const shippedBySku = new Map<string, number>()
+  for (const l of lines) {
+    if (l.units <= 0) continue
+    const key = `${l.gstin}::${l.clientSku}`
+    shippedByKey.set(key, (shippedByKey.get(key) ?? 0) + l.units)
+    shippedBySku.set(l.clientSku, (shippedBySku.get(l.clientSku) ?? 0) + l.units)
+  }
+  for (const row of skus) {
+    const orderedUnits = orderedBySku.get(row.clientSku)?.orderedUnits ?? 0
+    const shippedUnits = shippedBySku.get(row.clientSku) ?? 0
+    Object.assign(row, { orderedUnits, shippedUnits, shippedPct: shippedRatio(shippedUnits, orderedUnits) })
+    for (const c of row.clients) {
+      const key = `${c.clientGstin}::${row.clientSku}`
+      const cOrdered = orderedByKey.get(key) ?? 0
+      const cShipped = shippedByKey.get(key) ?? 0
+      Object.assign(c, { orderedUnits: cOrdered, shippedUnits: cShipped, shippedPct: shippedRatio(cShipped, cOrdered) })
+    }
+  }
+  const sum = (m: Iterable<number>) => [...m].reduce((a, b) => a + b, 0)
+  totals.orderedUnits = sum(orderedByKey.values())
+  totals.shippedUnits = sum(shippedByKey.values())
+  totals.shippedPct = shippedRatio(totals.shippedUnits, totals.orderedUnits)
+  const orderedNotShipped = [...orderedBySku.values()].filter(s => !shippedBySku.has(s.clientSku)).sort((a, b) => b.orderedUnits - a.orderedUnits)
+  return { ...base, orderedNotShipped }
 }

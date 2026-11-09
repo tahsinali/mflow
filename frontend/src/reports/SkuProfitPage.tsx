@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Treemap, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend } from 'recharts'
-import { fetchSkuProfit, type SkuProfitReport, type SkuProfitRow } from './api'
+import { fetchSkuProfit, type SkuProfitBasis, type SkuProfitReport, type SkuProfitRow } from './api'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { skuName } from '../lib/skuName'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
@@ -9,6 +9,16 @@ type RangeKey = 'today' | 'last7' | 'last30' | 'mtd' | 'last90' | 'custom'
 const RANGE_LABELS: Record<RangeKey, string> = { today: 'Today', last7: 'Last 7 days', last30: 'Last 30 days', mtd: 'Month to date', last90: 'Last 90 days', custom: 'Custom' }
 type SortKey = 'units' | 'revenue' | 'marginPct' | 'profit'
 const SORT_LABELS: Record<SortKey, string> = { units: 'Units', revenue: 'Revenue', marginPct: 'Margin', profit: 'Profit' }
+
+const BASIS_LABELS: Record<SkuProfitBasis, string> = { dispatched: 'Dispatched', ordered: 'Ordered' }
+// Full class strings, so Tailwind's scanner can see them. Dispatched has the extra Shipped % column.
+const GRID: Record<SkuProfitBasis, string> = {
+  ordered: 'grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem]',
+  dispatched: 'grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem_4.5rem]',
+}
+const SHIPPED_APPROX = 'Approximate: shipped is dated by dispatch date, ordered by the PO\'s dispatch target date, so a shipment can belong to an order outside this window.'
+// The ~ is deliberate: the figure compares two differently dated sets, so it must not read as exact.
+const shippedLabel = (v: number | null | undefined) => (v == null ? '—' : `~${Math.round(v * 100)}%`)
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const pct = (n: number) => `${(Number(n) * 100).toFixed(1)}%`
@@ -83,7 +93,7 @@ const VIEW_CAPTIONS: Record<ChartView, string> = {
 
 // Chart block above the table — reads the SAME filtered report the table does (range + client), so
 // it never needs its own fetch. Three views, all showing EVERY SKU (no top-N cap):
-//   Revenue treemap — box area = revenue, so it answers "who's biggest in the order book".
+//   Revenue treemap — box area = revenue, so it answers "who's biggest in this window".
 //   Profit treemap  — box area = |profit|, so a high-revenue/thin-margin SKU shrinks down and a
 //                      smaller-revenue/fat-margin one grows — answers "who's actually driving profit".
 //   Bar chart       — precise per-SKU ₹ readout, horizontal so it scales by height, not width.
@@ -163,6 +173,8 @@ export default function SkuProfitPage() {
   const [customFrom, setCustomFrom] = useStickyState('sku-profit.from', '')
   const [customTo, setCustomTo] = useStickyState('sku-profit.to', '')
   const [clientGstin, setClientGstin] = useStickyState('sku-profit.client', '')
+  const [basisRaw, setBasis] = useStickyState('sku-profit.basis', 'dispatched')
+  const basis: SkuProfitBasis = basisRaw === 'ordered' ? 'ordered' : 'dispatched'
   const [report, setReport] = useState<SkuProfitReport | null>(null)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
@@ -170,17 +182,23 @@ export default function SkuProfitPage() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const customReady = range !== 'custom' || (!!customFrom && !!customTo)
+  // Layout and notes follow the report on screen, not the toggle, so a table is never labelled with the
+  // basis still loading. The latest request wins, so a slow response can't overwrite a newer toggle.
+  const view: SkuProfitBasis = report?.basis ?? basis
+  const showShipped = view === 'dispatched'
+  const latestLoad = useRef(0)
 
   const load = async () => {
+    const thisLoad = ++latestLoad.current
     setLoading(true); setErr('')
     try {
-      const r = await fetchSkuProfit(range, range === 'custom' ? customFrom : undefined, range === 'custom' ? customTo : undefined, clientGstin || undefined)
-      setReport(r)
+      const r = await fetchSkuProfit(range, range === 'custom' ? customFrom : undefined, range === 'custom' ? customTo : undefined, clientGstin || undefined, basis)
+      if (thisLoad === latestLoad.current) setReport(r)
     } catch (e: any) {
-      setErr(/403|forbidden/i.test(e.message) ? 'Visible to the plant manager / accountant only.' : 'Failed to load.')
-    } finally { setLoading(false) }
+      if (thisLoad === latestLoad.current) setErr(/403|forbidden/i.test(e.message) ? 'Visible to the plant manager / accountant only.' : 'Failed to load.')
+    } finally { if (thisLoad === latestLoad.current) setLoading(false) }
   }
-  useEffect(() => { if (customReady) load() }, [range, customFrom, customTo, clientGstin])   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (customReady) load() }, [range, customFrom, customTo, clientGstin, basis])   // eslint-disable-line react-hooks/exhaustive-deps
   usePruneStaleFilter(clientGstin, setClientGstin, (report?.clients ?? []).map(c => c.clientGstin), !loading)
 
   const sortedSkus = useMemo(() => {
@@ -208,12 +226,17 @@ export default function SkuProfitPage() {
       { header: 'Margin %', value: r => Math.round(r.marginPct * 1000) / 10 },
       { header: 'Profit ₹', value: r => Math.round(r.profit) },
       { header: 'Contribution %', value: r => Math.round(contribution(r.profit, report.totals.profit) * 1000) / 10 },
+      ...(showShipped ? [
+        { header: 'Ordered units', value: (r: SkuProfitRow) => r.orderedUnits ?? 0 },
+        { header: 'Shipped units', value: (r: SkuProfitRow) => r.shippedUnits ?? 0 },
+        { header: 'Shipped % (approx)', value: (r: SkuProfitRow) => (r.shippedPct == null ? '' : Math.round(r.shippedPct * 100)) },
+      ] : []),
     ])
-    downloadCsv(`profit-opportunity-${range}-${csvStamp()}.csv`, csv)
+    downloadCsv(`profit-opportunity-${view}-${range}-${csvStamp()}.csv`, csv)
   }
 
   return (
-    <div className="p-4 max-w-4xl mx-auto">
+    <div className="p-4 max-w-5xl mx-auto">
       <div className="flex items-center justify-between mb-1">
         <h1 className="text-lg font-semibold">Profit Opportunity</h1>
         <div className="flex items-center gap-2">
@@ -222,10 +245,21 @@ export default function SkuProfitPage() {
         </div>
       </div>
       <p className="text-xs text-ink-faint mb-3">
-        Profit ₹ each SKU represents from client orders with a dispatch target in this window (revenue − raw material − packing) — order-book demand, not yet-dispatched actuals. Use this to decide what to drop or promote.
+        {view === 'dispatched'
+          ? 'Profit ₹ each SKU made on what shipped in this window, by dispatch date (units shipped × invoiced price − raw material − packing). Use this to decide what to drop or promote.'
+          : 'Profit ₹ each SKU represents from client orders with a dispatch target in this window (revenue − raw material − packing) — order-book demand, not yet-dispatched actuals. Use this to decide what to drop or promote.'}
       </p>
 
       <div className="flex items-center gap-2 flex-wrap mb-3">
+        <div role="group" aria-label="Report basis" className="inline-flex rounded-lg border border-line overflow-hidden text-xs">
+          {(['dispatched', 'ordered'] as SkuProfitBasis[]).map(b => (
+            <button key={b} onClick={() => setBasis(b)} aria-pressed={basis === b}
+              className={`px-2 py-1 ${basis === b ? 'bg-ink text-canvas' : 'bg-surface text-ink-soft hover:bg-surface-alt'}`}>
+              {BASIS_LABELS[b]}
+            </button>
+          ))}
+        </div>
+        <span className="text-ink-faint">·</span>
         <label className="flex items-center gap-1 text-xs text-ink-soft">
           Range
           <select value={range} onChange={e => setRange(e.target.value)} className="text-xs border border-line rounded-lg px-2 py-1 bg-surface">
@@ -254,6 +288,12 @@ export default function SkuProfitPage() {
       {err && <p className="text-sm text-bad mb-2">{err}</p>}
       {loading && <p className="text-sm text-ink-soft">Loading…</p>}
 
+      {report && showShipped && (
+        <p className="text-xs text-ink-soft bg-surface-alt border border-line rounded-lg px-3 py-2 mb-3">
+          Won't tie to the MIS, which is GRN-basis: the MIS books accepted units once a GRN arrives, while this counts everything dispatched in the window. Shipped % is approximate: shipped is dated by dispatch date and ordered by the PO's dispatch target date, so it can pass 100%. It counts all shipped units, including lines excluded from profit below.
+        </p>
+      )}
+
       {report && report.costGapFlags.length > 0 && (
         <p className="text-xs text-warn bg-warn-soft border border-warn rounded-lg px-3 py-2 mb-3">
           ⚠ {report.costGapFlags.length} line{report.costGapFlags.length === 1 ? '' : 's'} excluded — missing price or cost master ({[...new Set(report.costGapFlags.map(f => f.sku))].join(', ')}).
@@ -266,11 +306,17 @@ export default function SkuProfitPage() {
         </p>
       )}
 
+      {report && !!report.orderedNotShipped?.length && (
+        <p className="text-xs text-ink-soft bg-surface-alt border border-line rounded-lg px-3 py-2 mb-3">
+          {report.orderedNotShipped.length} SKU{report.orderedNotShipped.length === 1 ? ' was' : 's were'} ordered in this window with nothing shipped, so {report.orderedNotShipped.length === 1 ? 'it has' : 'they have'} no row below but count in the total Shipped %: {report.orderedNotShipped.map(s => `${skuName(s)} (${s.orderedUnits.toLocaleString('en-IN')} units)`).join(', ')}.
+        </p>
+      )}
+
       {report && <SkuProfitChart skus={report.skus} />}
 
       {report && (
         <div className="border border-line rounded-lg overflow-hidden">
-          <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 bg-surface-alt text-[11px] font-medium text-ink-soft uppercase">
+          <div className={`grid ${GRID[view]} gap-2 px-3 py-2 bg-surface-alt text-[11px] font-medium text-ink-soft uppercase`}>
             <span>SKU</span>
             {(['units', 'revenue', 'marginPct', 'profit'] as SortKey[]).map(k => (
               <button key={k} onClick={() => sortBy(k)} className="text-right hover:text-ink">
@@ -278,11 +324,12 @@ export default function SkuProfitPage() {
               </button>
             ))}
             <span className="text-right">Contribution %</span>
+            {showShipped && <span className="text-right" title={SHIPPED_APPROX}>Shipped %</span>}
           </div>
           {sortedSkus.map(row => (
             <div key={row.clientSku} className="border-t border-line-soft">
               <button onClick={() => toggle(row.clientSku)}
-                className="w-full grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 text-sm text-left hover:bg-surface-alt">
+                className={`w-full grid ${GRID[view]} gap-2 px-3 py-2 text-sm text-left hover:bg-surface-alt`}>
                 <span className="truncate">
                   {skuName(row)}
                   <span className="text-ink-faint"> — {namesOf(row.clients)}</span>
@@ -292,31 +339,34 @@ export default function SkuProfitPage() {
                 <span className={`text-right ${row.marginPct < 0 ? 'text-bad' : 'text-ink-soft'}`}>{pct(row.marginPct)}</span>
                 <span className={`text-right font-medium ${row.profit < 0 ? 'text-bad' : 'text-good'}`}>{rupees(row.profit)}</span>
                 <span className={`text-right ${row.profit < 0 ? 'text-bad' : 'text-ink-soft'}`}>{pct(contribution(row.profit, report.totals.profit))}</span>
+                {showShipped && <span className="text-right text-ink-soft" title={SHIPPED_APPROX}>{shippedLabel(row.shippedPct)}</span>}
               </button>
               {expanded[row.clientSku] && (
                 <div className="bg-surface-alt px-3 pb-2">
                   {[...row.clients].sort((a, b) => b.profit - a.profit).map(c => (
-                    <div key={c.clientGstin} className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 py-1 text-xs text-ink-soft">
+                    <div key={c.clientGstin} className={`grid ${GRID[view]} gap-2 py-1 text-xs text-ink-soft`}>
                       <span className="pl-4" title={c.clientShortName ? c.clientName : undefined}>{c.clientShortName || c.clientName}</span>
                       <span className="text-right">{c.units.toLocaleString('en-IN')}</span>
                       <span className="text-right">{rupees(c.revenue)}</span>
                       <span className={`text-right ${c.marginPct < 0 ? 'text-bad' : ''}`}>{pct(c.marginPct)}</span>
                       <span className={`text-right ${c.profit < 0 ? 'text-bad' : ''}`}>{rupees(c.profit)}</span>
                       <span className={`text-right ${c.profit < 0 ? 'text-bad' : ''}`}>{pct(contribution(c.profit, report.totals.profit))}</span>
+                      {showShipped && <span className="text-right" title={SHIPPED_APPROX}>{shippedLabel(c.shippedPct)}</span>}
                     </div>
                   ))}
                 </div>
               )}
             </div>
           ))}
-          {sortedSkus.length === 0 && <p className="px-3 py-4 text-sm text-ink-faint">No priced, costed demand in this range.</p>}
-          <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 border-t border-line bg-surface-alt text-sm font-medium">
+          {sortedSkus.length === 0 && <p className="px-3 py-4 text-sm text-ink-faint">{view === 'dispatched' ? 'No priced, costed dispatches in this range.' : 'No priced, costed demand in this range.'}</p>}
+          <div className={`grid ${GRID[view]} gap-2 px-3 py-2 border-t border-line bg-surface-alt text-sm font-medium`}>
             <span>Total</span>
             <span className="text-right">{report.totals.units.toLocaleString('en-IN')}</span>
             <span className="text-right">{rupees(report.totals.revenue)}</span>
             <span className="text-right">{pct(report.totals.marginPct)}</span>
             <span className="text-right">{rupees(report.totals.profit)}</span>
             <span className="text-right">{pct(contribution(report.totals.profit, report.totals.profit))}</span>
+            {showShipped && <span className="text-right" title={SHIPPED_APPROX}>{shippedLabel(report.totals.shippedPct)}</span>}
           </div>
         </div>
       )}

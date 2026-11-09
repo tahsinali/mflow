@@ -93,14 +93,16 @@ router.get('/cash-flow', requireAuth, async (req, res) => {
   } catch (err) { console.error('[reports.cashflow]', err); res.status(400).json({ error: 'cash_flow_failed' }) }
 })
 
-// ── SKU profit opportunity (demand-based, per-SKU ranked) ────────────────────
+// ── SKU profit opportunity (ordered or dispatched basis, per-SKU ranked) ─────
 router.get('/sku-profit', requireAuth, async (req, res) => {
   if (!money(res) || res.locals.readOnly) return res.status(403).json({ error: 'forbidden' })
   try {
     const { range, from, to } = resolveRange(String(req.query.range ?? 'last7'), req.query.from, req.query.to, new Date())
     const clientGstin = typeof req.query.clientGstin === 'string' && req.query.clientGstin ? req.query.clientGstin : undefined
-    const { skus, totals, costGapFlags, costWarnings, clients } = await computeSkuProfitReport(res.locals.orgId, from, to, clientGstin)
-    res.json({ range, from: istDay(from), to: istDay(new Date(to.getTime() - 864e5)), skus, totals, costGapFlags, costWarnings, clients })
+    const basisParam = req.query.basis ?? 'ordered'   // the page always sends one and defaults to dispatched
+    if (basisParam !== 'ordered' && basisParam !== 'dispatched') return res.status(400).json({ error: 'invalid_basis' })
+    const report = await computeSkuProfitReport(res.locals.orgId, from, to, clientGstin, basisParam)
+    res.json({ range, from: istDay(from), to: istDay(new Date(to.getTime() - 864e5)), ...report })
   } catch (err) { console.error('[reports.sku-profit]', err); res.status(400).json({ error: 'sku_profit_failed' }) }
 })
 

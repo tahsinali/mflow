@@ -60,6 +60,14 @@ test('sku-profit defaults to last7 when range is omitted', async () => {
   expect(res.body.range).toBe('last7')
 })
 
+test('sku-profit accepts a basis and refuses an unknown one', async () => {
+  const asked = await pm().get('/api/reports/sku-profit?basis=dispatched')
+  expect(asked.status).toBe(200)
+  expect(asked.body.basis).toBe('dispatched')
+  expect((await pm().get('/api/reports/sku-profit')).body.basis).toBe('ordered')
+  expect((await pm().get('/api/reports/sku-profit?basis=nope')).status).toBe(400)
+})
+
 // analyst does NOT get MIS or sku-profit — both are revenue/profit reports with nothing left to
 // show once income is hidden (2026-08-19, see services/roles.ts / navItems.ts for the reasoning).
 test('analyst is denied the MIS and sku-profit — no partial view makes sense for a profit report', async () => {

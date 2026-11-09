@@ -6,6 +6,10 @@ import GrainLot from './models/GrainLot'
 import ProductConfig from './models/ProductConfig'
 import PackingMaterial from './models/PackingMaterial'
 import MaterialBom from './models/MaterialBom'
+import Challan from './models/Challan'
+import ClientSkuMapping from './models/ClientSkuMapping'
+import FinishedGoodsLot from './models/FinishedGoodsLot'
+import ProductionJob from './models/ProductionJob'
 import { computeSkuProfitReport } from './services/skuProfit'
 
 const ORG = 'sku-profit-test'
@@ -18,6 +22,10 @@ async function wipe() {
     ProductConfig.deleteMany({ orgId: ORG }),
     PackingMaterial.deleteMany({ orgId: ORG }),
     MaterialBom.deleteMany({ orgId: ORG }),
+    Challan.deleteMany({ orgId: ORG }),
+    ClientSkuMapping.deleteMany({ orgId: ORG }),
+    FinishedGoodsLot.deleteMany({ orgId: ORG }),
+    ProductionJob.deleteMany({ orgId: ORG }),
   ])
 }
 
@@ -176,5 +184,140 @@ describe('computeSkuProfitReport', () => {
     expect(g1Only.costGapFlags[0].channel).toBe('G1')
     // The option list is unfiltered — both clients still selectable from this window.
     expect(g1Only.clients.map(c => c.clientGstin).sort()).toEqual(['G1', 'G2'])
+  })
+
+  describe('dispatched basis', () => {
+    const FROM = new Date('2026-08-01'), TO = new Date('2026-08-31')
+    const dispatched = (clientGstin?: string) => computeSkuProfitReport(ORG, FROM, TO, clientGstin, 'dispatched')
+    const map = (clientGstin: string, clientSku: string, extra: object = {}) => ClientSkuMapping.create({ orgId: ORG, clientGstin, clientSku, productLabel: clientSku, status: 'confirmed', ...extra })
+    const challan = (clientGstin: string, lines: object[], extra: object = {}) => Challan.create({ orgId: ORG, clientGstin, clientName: clientGstin === 'G1' ? 'Zomato' : 'Firstclub', createdBy: 'u', status: 'dispatched', dispatchedAt: new Date('2026-08-10'), lines, ...extra })
+    const order = (clientGstin: string, lines: object[], extra: object = {}) => PoDraft.create({ orgId: ORG, poNumber: `PO-${Math.random()}`, clientName: clientGstin === 'G1' ? 'Zomato' : 'Firstclub', clientGstin, createdBy: 'u', status: 'created', dispatchTargetDate: new Date('2026-08-10'), lines, ...extra })
+
+    async function seedRagi() {
+      const ragi = await RawMaterial.create({ orgId: ORG, varietyKey: 'ragi', name: 'Ragi', unitCost: 40, createdBy: 'u' })
+      await GrainLot.create({ orgId: ORG, rawMaterialId: ragi._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'GL1', receivedBy: 'u' })
+      await ProductConfig.create({ orgId: ORG, productKey: 'ragi', rawMaterialId: ragi._id, yieldPct: 0.9, productType: 'milled', updatedBy: 'u' })
+      const pouch = await PackingMaterial.create({ orgId: ORG, productSku: 'RAGI-1KG', unitCost: 5, size: '1kg', category: 'blank_pouch', name: 'pouch', tracking: 'manual', createdBy: 'u' })
+      await MaterialBom.create({ orgId: ORG, productSku: 'RAGI-1KG', lines: [{ materialId: pouch._id, qty: 1 }], updatedBy: 'u' })
+      await map('G1', 'RAGI-1KG', { grainVariety: 'ragi', productionMode: 'in_house' })
+      await map('G2', 'RAGI-1KG', { grainVariety: 'ragi', productionMode: 'in_house' })
+    }
+
+    test('counts all three shipped statuses by dispatchedAt; revenue = units x invoice price; weight = dispatchedWeightKg', async () => {
+      await connectDB(); await wipe(); await seedRagi()
+      // Weight deliberately differs from units x pack size, to pin dispatchedWeightKg as the source.
+      const line = { clientSku: 'RAGI-1KG', productLabel: 'Ragi Atta', packSizeGrams: 1000, dispatchedUnits: 10, dispatchedWeightKg: 9, unitSellPrice: 60 }
+      await challan('G1', [line])
+      await challan('G1', [line], { status: 'reconciled' })
+      await challan('G1', [line], { status: 'discrepancy' })
+      await challan('G1', [{ ...line, dispatchedUnits: 1000 }], { status: 'draft' })
+      await challan('G1', [{ ...line, dispatchedUnits: 1000 }], { dispatchedAt: new Date('2026-09-02') })
+
+      const r = await dispatched()
+      expect(r.basis).toBe('dispatched')
+      const row = r.skus.find(s => s.clientSku === 'RAGI-1KG')!
+      expect(row.units).toBe(30)
+      expect(row.revenue).toBe(30 * 60)
+      expect(row.rawCost).toBeCloseTo(27 * (40 / 0.9), 5)
+      expect(row.packingCost).toBe(30 * 5)
+    })
+
+    test('resolves mode and variety from a CONFIRMED mapping, job variety first, as computeBase does', async () => {
+      await connectDB(); await wipe(); await seedRagi()
+      const besan = await RawMaterial.create({ orgId: ORG, varietyKey: 'besan', name: 'Besan', unitCost: 50, createdBy: 'u' })
+      await GrainLot.create({ orgId: ORG, rawMaterialId: besan._id, unitCost: 50, receivedAt: new Date('2026-08-01'), qtyReceived: 1000, lotId: 'GL2', receivedBy: 'u' })
+      await ProductConfig.create({ orgId: ORG, productKey: 'besan', rawMaterialId: besan._id, yieldPct: 0.5, productType: 'milled', updatedBy: 'u' })
+      await ProductConfig.create({ orgId: ORG, productKey: 'mix', productType: 'blend', blendRecipe: [{ kind: 'repack', ref: String(besan._id), fraction: 1 }], updatedBy: 'u' })
+      await map('G1', 'BESAN-1KG', { grainVariety: 'besan', productionMode: 'repack' })
+      await map('G1', 'MIX-500G', { grainVariety: 'mix', productionMode: 'in_house' })
+      await map('G1', 'WL-1', { productionMode: 'outsourced' })
+      await FinishedGoodsLot.create({ orgId: ORG, source: 'white_label', clientSku: 'WL-1', unitCost: 7, producedQty: 100, receivedAt: new Date('2026-08-01'), createdBy: 'u' })
+      await map('G1', 'PENDING-1KG', { grainVariety: 'ragi', status: 'pending' })
+      // Mapping says ragi, the job says besan: the job wins.
+      await map('G1', 'JOB-1KG', { grainVariety: 'ragi', productionMode: 'in_house' })
+      const job = await ProductionJob.create({ orgId: ORG, product: 'Besan', productCategory: 'flour', qty: 1, deliveryDeadline: new Date('2026-08-20'), grainVariety: 'besan', createdBy: 'u' })
+
+      const l = (clientSku: string, extra: object = {}) => ({ clientSku, productLabel: clientSku, packSizeGrams: 1000, dispatchedUnits: 10, dispatchedWeightKg: 10, unitSellPrice: 100, ...extra })
+      await challan('G1', [l('BESAN-1KG'), l('MIX-500G'), l('WL-1', { dispatchedWeightKg: 0 }), l('PENDING-1KG'), l('JOB-1KG', { jobId: job._id })])
+
+      const r = await dispatched()
+      const raw = (sku: string) => r.skus.find(s => s.clientSku === sku)?.rawCost
+      expect(raw('BESAN-1KG')).toBe(10 * 50)                    // repack: no yield gross-up
+      expect(raw('MIX-500G')).toBeCloseTo(10 * 50, 5)           // blend roll-up
+      expect(raw('WL-1')).toBe(10 * 7)                          // outsourced: per unit, weight-free
+      expect(raw('JOB-1KG')).toBeCloseTo(10 * (50 / 0.5), 5)    // job's variety, milled gross-up
+      expect(r.costGapFlags.map(f => `${f.sku}:${f.reason}`)).toEqual(['PENDING-1KG:uncosted'])
+      expect(r.costWarnings.map(w => w.sku)).not.toContain('WL-1')   // arrives packed, no BOM expected
+    })
+
+    test('keeps the cost-gap exclusions and warnings', async () => {
+      await connectDB(); await wipe(); await seedRagi()
+      const zero = await RawMaterial.create({ orgId: ORG, varietyKey: 'zero', name: 'Zero', unitCost: 0, createdBy: 'u' })
+      await GrainLot.create({ orgId: ORG, rawMaterialId: zero._id, unitCost: 0, receivedAt: new Date('2026-08-01'), qtyReceived: 10, lotId: 'GL3', receivedBy: 'u' })
+      await ProductConfig.create({ orgId: ORG, productKey: 'zero', rawMaterialId: zero._id, yieldPct: 0.9, productType: 'milled', updatedBy: 'u' })
+      await map('G1', 'ZERO-1KG', { grainVariety: 'zero' })
+      await map('G1', 'FREE-1KG', { grainVariety: 'ragi' })
+      await map('G1', 'NOWEIGHT-1KG', { grainVariety: 'ragi' })
+      await map('G1', 'NOBOM-1KG', { grainVariety: 'ragi' })
+
+      const l = (clientSku: string, extra: object = {}) => ({ clientSku, productLabel: clientSku, packSizeGrams: 1000, dispatchedUnits: 10, dispatchedWeightKg: 10, unitSellPrice: 60, ...extra })
+      await challan('G1', [
+        l('FREE-1KG', { unitSellPrice: undefined }), l('UNMAPPED-1KG'), l('ZERO-1KG'),
+        l('NOWEIGHT-1KG', { dispatchedWeightKg: undefined }), l('NOBOM-1KG'), l('RAGI-1KG'),
+      ])
+
+      const r = await dispatched()
+      expect(r.costGapFlags.map(f => `${f.sku}:${f.reason}`).sort()).toEqual(['FREE-1KG:unpriced', 'NOWEIGHT-1KG:uncosted', 'UNMAPPED-1KG:uncosted', 'ZERO-1KG:zero_raw_cost'])
+      expect(r.skus.map(s => s.clientSku).sort()).toEqual(['NOBOM-1KG', 'RAGI-1KG'])
+      expect(r.costWarnings.map(w => `${w.sku}:${w.reason}`)).toEqual(['NOBOM-1KG:zero_packing'])
+      expect(r.totals.units).toBe(20)
+    })
+
+    test('Shipped %: per SKU and client, counts gap-excluded lines, can pass 100%, null with no order, lists unshipped orders', async () => {
+      await connectDB(); await wipe(); await seedRagi()
+      const ol = (clientSku: string, qty: number) => ({ clientSku, productLabel: clientSku, qty, unitPrice: 60, packSizeGrams: 1000, grainVariety: 'ragi', productionMode: 'in_house' })
+      const dl = (clientSku: string, dispatchedUnits: number, extra: object = {}) => ({ clientSku, productLabel: clientSku, packSizeGrams: 1000, dispatchedUnits, dispatchedWeightKg: dispatchedUnits, unitSellPrice: 60, ...extra })
+      await order('G1', [ol('RAGI-1KG', 100), ol('NEVER-1KG', 40)])
+      await order('G2', [ol('RAGI-1KG', 100)])
+      await order('G1', [ol('RAGI-1KG', 500)], { status: 'discarded' })
+      await order('G1', [ol('RAGI-1KG', 500)], { dispatchTargetDate: new Date('2026-09-05') })
+      await challan('G1', [dl('RAGI-1KG', 80), dl('EARLY-1KG', 5)])
+      await map('G1', 'EARLY-1KG', { grainVariety: 'ragi' })
+      // G2's line has no price, so it is out of revenue and units, but the goods still shipped.
+      await challan('G2', [dl('RAGI-1KG', 70, { unitSellPrice: undefined })])
+
+      const r = await dispatched()
+      const ragi = r.skus.find(s => s.clientSku === 'RAGI-1KG')!
+      expect(ragi.units).toBe(80)
+      expect(ragi.orderedUnits).toBe(200)
+      expect(ragi.shippedUnits).toBe(150)
+      expect(ragi.shippedPct).toBeCloseTo(0.75, 5)
+      expect(ragi.clients.find(c => c.clientGstin === 'G1')!.shippedPct).toBeCloseTo(0.8, 5)
+      // Shipped with no order in the window: no ratio rather than a made-up one.
+      expect(r.skus.find(s => s.clientSku === 'EARLY-1KG')!.shippedPct).toBeNull()
+      expect(r.orderedNotShipped!.map(s => `${s.clientSku}:${s.orderedUnits}`)).toEqual(['NEVER-1KG:40'])
+      expect(r.totals.orderedUnits).toBe(240)
+      expect(r.totals.shippedUnits).toBe(155)
+
+      // Not capped at 100%: shipped in this window against a smaller order in it.
+      await challan('G1', [dl('RAGI-1KG', 60)])
+      const over = await dispatched('G1')
+      expect(over.skus.find(s => s.clientSku === 'RAGI-1KG')!.shippedPct).toBeCloseTo(1.4, 5)
+      // Client filter scopes both sides, but not the option list.
+      expect(over.skus.find(s => s.clientSku === 'RAGI-1KG')!.orderedUnits).toBe(100)
+      expect(over.clients.map(c => c.clientGstin).sort()).toEqual(['G1', 'G2'])
+    })
+
+    test('ordered basis ignores challans and carries no shipped figures', async () => {
+      await connectDB(); await wipe(); await seedRagi()
+      await order('G1', [{ clientSku: 'RAGI-1KG', productLabel: 'Ragi', qty: 10, unitPrice: 60, packSizeGrams: 1000, grainVariety: 'ragi', productionMode: 'in_house' }])
+      await challan('G1', [{ clientSku: 'RAGI-1KG', productLabel: 'Ragi', packSizeGrams: 1000, dispatchedUnits: 999, dispatchedWeightKg: 999, unitSellPrice: 60 }])
+      const r = await computeSkuProfitReport(ORG, FROM, TO)
+      expect(r.basis).toBe('ordered')
+      expect(r.skus[0].units).toBe(10)
+      expect(r.skus[0].shippedPct).toBeUndefined()
+      expect(r.totals.shippedPct).toBeUndefined()
+      expect(r.orderedNotShipped).toBeUndefined()
+    })
   })
 })
