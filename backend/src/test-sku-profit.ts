@@ -257,6 +257,24 @@ describe('computeSkuProfitReport', () => {
     expect(r.categories.map(c => c.profit)).toEqual([...r.categories.map(c => c.profit)].sort((a, b) => b - a))
   })
 
+  test('ordered: a PO line with no (or a stale) grain is costed by the confirmed mapping', async () => {
+    await connectDB(); await wipe()
+    const ragi = await RawMaterial.create({ orgId: ORG, varietyKey: 'ragi', name: 'Ragi', unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId: ORG, rawMaterialId: ragi._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'GL1', receivedBy: 'u' })
+    await ProductConfig.create({ orgId: ORG, productKey: 'ragi', rawMaterialId: ragi._id, yieldPct: 0.9, productType: 'milled', updatedBy: 'u' })
+    const pouch = await PackingMaterial.create({ orgId: ORG, productSku: 'RAGI-1KG', unitCost: 5, size: '1kg', category: 'blank_pouch', name: 'pouch', tracking: 'manual', createdBy: 'u' })
+    await MaterialBom.create({ orgId: ORG, productSku: 'RAGI-1KG', lines: [{ materialId: pouch._id, qty: 1 }], updatedBy: 'u' })
+    await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'G1', clientSku: 'RAGI-1KG', grainVariety: 'ragi', productLabel: 'Ragi 1kg', status: 'confirmed' })
+    // Raised before the SKU was linked to its recipe: the line snapshotted no grain at all.
+    await PoDraft.create({ orgId: ORG, poNumber: 'PO-OLD', clientName: 'Zomato', clientGstin: 'G1', createdBy: 'u', status: 'completed', dispatchTargetDate: new Date('2026-08-10'),
+      lines: [{ clientSku: 'RAGI-1KG', productLabel: 'Ragi Atta', qty: 10, unitPrice: 60, packSizeGrams: 1000, grainVariety: null, productionMode: 'in_house' }] })
+    const r = await computeSkuProfitReport(ORG, new Date('2026-08-01'), new Date('2026-08-31'))
+    expect(r.costGapFlags).toHaveLength(0)
+    expect(r.skus).toHaveLength(1)
+    expect(r.skus[0].units).toBe(10)
+    expect(r.skus[0].rawCost).toBeCloseTo(10 * 40 / 0.9, 6)
+  })
+
   describe('dispatched basis', () => {
     const FROM = new Date('2026-08-01'), TO = new Date('2026-08-31')
     const dispatched = (clientGstin?: string) => computeSkuProfitReport(ORG, FROM, TO, clientGstin, 'dispatched')

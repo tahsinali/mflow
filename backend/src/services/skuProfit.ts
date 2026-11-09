@@ -106,14 +106,21 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   // it can find: any dispatch line for that client + SKU, then the mapping, then a PO line in the window.
   const nameByKey = new Map<string, string>()
   if (basis === 'ordered') {
+    // Costed by the CURRENT confirmed mapping, as Dispatched is. A PO line snapshots grainVariety at creation,
+    // so a PO raised before the SKU was linked to its recipe carries null (or a stale key, e.g. 'besan' for a
+    // premix) and would drop out as uncosted. The line's own values are the fallback when there is no mapping.
+    const confirmed = await ClientSkuMapping.find({ orgId, status: 'confirmed' }).select('clientGstin clientSku grainVariety productionMode').lean() as any[]
+    const mapByKey = new Map(confirmed.map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
     for (const d of drafts) {
       const gstin: string = d.clientGstin || ''
       for (const l of d.lines || []) {
         const units = l.qty || 0
+        const map = mapByKey.get(`${gstin}::${l.clientSku}`)
+        const variety = map?.grainVariety || l.grainVariety
         lines.push({
           gstin, clientName: d.clientName || gstin, clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, packSizeGrams: l.packSizeGrams || 0,
           units, price: l.unitPrice ?? null, finishedKg: units * ((l.packSizeGrams || 0) / 1000),
-          variety: l.grainVariety, job: { grainVariety: l.grainVariety }, productionMode: l.productionMode,
+          variety, job: { grainVariety: variety }, productionMode: map?.productionMode || l.productionMode,
         })
       }
     }
