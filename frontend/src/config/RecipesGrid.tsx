@@ -11,27 +11,31 @@ import { toParts, toFraction, isFull, fmtParts, totalText } from './recipeParts'
 // Copy / cut / paste work as in the other grids; a block pasted into a product adds lines when it is longer than the
 // recipe, and never spills into the next product. CSV: one line per ingredient; uploading replaces the recipe of each
 // product in the file (others untouched), after a preview of every change.
+// "Frying / process" lines (Tahsin 2026-11-10) are materials used up in making — frying oil, frying ghee — and sit on
+// top of the 100: the recipe proper still adds up to exactly 100, the process lines are extra (costed and drawn as-is).
 
-type Kind = 'raw_grain' | 'grain' | 'repack' | 'additive' | 'intermediate'
+type Kind = 'raw_grain' | 'grain' | 'repack' | 'additive' | 'intermediate' | 'process'
 export interface RecipeCfg {
   productKey: string; productType?: 'milled' | 'blend'
-  blendRecipe?: { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number }[]
+  blendRecipe?: { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number; process?: boolean }[]
   milledRecipe?: { rawMaterialId: string; fraction: number }[]
 }
 interface Material { _id: string; name: string; category?: string }
 interface Line { id: string; kind: Kind; ref: string; parts: number | '' }
 type Opt = { v: string; label: string }
 
-const KIND_LABEL: Record<Kind, string> = { raw_grain: 'Raw grain', grain: 'Milled flour', repack: 'Repack item', additive: 'Additive', intermediate: 'Intermediate (old)' }
-const BLEND_KINDS: Kind[] = ['grain', 'additive', 'repack']
+const KIND_LABEL: Record<Kind, string> = { raw_grain: 'Raw grain', grain: 'Milled flour', repack: 'Repack item', additive: 'Additive', intermediate: 'Intermediate (old)', process: 'Frying / process' }
+const BLEND_KINDS: Kind[] = ['grain', 'additive', 'repack', 'process']
 const TYPE_LABEL = { milled: 'Multigrain (milled)', blend: 'Assembled' } as const
 let seq = 0
 const newId = () => `n${++seq}`
 
 const linesOf = (c: RecipeCfg): Line[] => (c.productType === 'blend'
-  ? (c.blendRecipe ?? []).map((r, i) => ({ id: `s${i}`, kind: r.kind as Kind, ref: r.ref, parts: toParts(r.fraction) }))
+  ? (c.blendRecipe ?? []).map((r, i) => ({ id: `s${i}`, kind: (r.process ? 'process' : r.kind) as Kind, ref: r.ref, parts: toParts(r.fraction) }))
   : (c.milledRecipe ?? []).map((r, i) => ({ id: `s${i}`, kind: 'raw_grain' as Kind, ref: r.rawMaterialId, parts: toParts(r.fraction) })))
-const totalOf = (ls: Line[]) => ls.reduce((a, l) => a + (l.parts === '' ? 0 : Number(l.parts)), 0)
+/** The recipe proper — what must make 100. Frying / process lines are on top and never count here. */
+const totalOf = (ls: Line[]) => ls.reduce((a, l) => a + (l.kind === 'process' || l.parts === '' ? 0 : Number(l.parts)), 0)
+const processOf = (ls: Line[]) => ls.reduce((a, l) => a + (l.kind !== 'process' || l.parts === '' ? 0 : Number(l.parts)), 0)
 const sameLines = (a: Line[], b: Line[]) => a.length === b.length && a.every((l, i) => l.kind === b[i].kind && l.ref === b[i].ref && Number(l.parts) === Number(b[i].parts))
 const parsePartsText = (raw: string): number | '' | null => {
   const t = raw.trim().replace(/%$/, '').replace(/,/g, '')
@@ -78,6 +82,7 @@ export default function RecipesGrid({ configs, materials, flourOptions, onSaved 
       : kind === 'grain' ? flourOptions.filter(o => o.v !== pk)
         : kind === 'repack' ? matOpts('other')
           : kind === 'additive' ? matOpts('additive')
+            : kind === 'process' ? [...matOpts('other'), ...matOpts('additive')].sort((a, b) => a.label.localeCompare(b.label))
             : configs.filter(c => c.productKey !== pk).map(c => ({ v: c.productKey, label: c.productKey }))
   const kindsFor = (pk: string): Kind[] => (typeOf(pk) === 'blend' ? BLEND_KINDS : ['raw_grain'])
   const refLabel = (pk: string, l: Line) => optsFor(pk, l.kind).find(o => o.v === l.ref)?.label ?? (l.ref ? `${l.ref} (not found)` : '')
@@ -172,14 +177,20 @@ export default function RecipesGrid({ configs, materials, flourOptions, onSaved 
     const refs = ls.map(l => `${l.kind}|${l.ref}`)
     if (new Set(refs).size !== refs.length) return 'An ingredient is listed twice — add its parts into one line.'
     const t = totalOf(ls)
-    if (!isFull(t)) return `The parts must add up to 100 (now ${totalText(t)}).`
+    if (!isFull(t)) return `The parts must add up to 100 (now ${totalText(t)})${processOf(ls) > 0 ? ' — frying / process lines are on top and not counted' : ''}.`
     return null
   }
   const saveOne = async (pk: string, ls: Line[]) => {
     const p = problemOf(pk, ls)
     if (p) throw new Error(p)
     if (typeOf(pk) === 'blend') {
-      await apiPost(`/product-config/${encodeURIComponent(pk)}/blend-recipe`, { blendRecipe: ls.map(l => ({ kind: l.kind, ref: l.ref, fraction: toFraction(Number(l.parts)) })) })
+      // A process line goes to the server as the material's own kind (additive or repack) flagged process.
+      const kindOfMaterial = (ref: string) => (materials.find(m => m._id === ref)?.category === 'additive' ? 'additive' : 'repack')
+      await apiPost(`/product-config/${encodeURIComponent(pk)}/blend-recipe`, {
+        blendRecipe: ls.map(l => l.kind === 'process'
+          ? { kind: kindOfMaterial(l.ref), ref: l.ref, fraction: toFraction(Number(l.parts)), process: true }
+          : { kind: l.kind, ref: l.ref, fraction: toFraction(Number(l.parts)) }),
+      })
     } else {
       await apiPost(`/product-config/${encodeURIComponent(pk)}/raw-mapping`, { milledRecipe: ls.map(l => ({ rawMaterialId: l.ref, fraction: toFraction(Number(l.parts)) })) })
     }
@@ -274,6 +285,7 @@ export default function RecipesGrid({ configs, materials, flourOptions, onSaved 
         <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void readCsv(f) }} />
       </div>
       <p className="text-xs text-ink-faint">Parts of 100 — e.g. 67, 18, 10, 5. Changes are kept as a draft until you save the product, and a recipe saves only when it adds up to exactly 100.
+        Frying oil and other materials used up in making go in as <b>Frying / process</b> lines — per 100 of product, on top of the 100.
         Shift-click to select a block; Ctrl/⌘ C, X, V copy, cut and paste (to and from Excel too) — a longer block pasted into a product adds lines to it.</p>
       {msg && <p role="status" className={`text-xs ${msg.bad ? 'text-warn' : 'text-good'}`}>{msg.text}</p>}
 
@@ -320,7 +332,7 @@ export default function RecipesGrid({ configs, materials, flourOptions, onSaved 
             </tr>
           </thead>
           {shown.map(pk => {
-            const ls = linesFor(pk), total = totalOf(ls), isDirty = dirty(pk), type = typeOf(pk)
+            const ls = linesFor(pk), total = totalOf(ls), extra = processOf(ls), isDirty = dirty(pk), type = typeOf(pk)
             const productErr = errs[`${pk}|product`]
             return (
               <tbody key={pk}>
@@ -330,6 +342,7 @@ export default function RecipesGrid({ configs, materials, flourOptions, onSaved 
                       <b>{pk}</b>
                       <span className="text-xs text-ink-faint">{TYPE_LABEL[type]}</span>
                       <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${isFull(total) ? 'bg-good-soft text-good-ink' : 'bg-bad-soft text-bad'}`}>{totalText(total)}</span>
+                      {extra > 0 && <span className="text-xs text-ink-soft">+ {fmtParts(extra)} frying / process</span>}
                       {isDirty && <span className="text-xs font-semibold text-warn">unsaved</span>}
                       {productErr && <span className="text-xs text-bad">{productErr}</span>}
                       <span className="flex-1" />
@@ -387,6 +400,13 @@ export default function RecipesGrid({ configs, materials, flourOptions, onSaved 
                     <td className={`whitespace-nowrap border-b border-line px-2 py-1.5 text-xs font-semibold ${isFull(total) ? 'text-good-ink' : 'text-bad'}`}>
                       {isFull(total) ? '✓ 100' : total > 100 ? `${fmtParts(total - 100)} over — take it off a line` : `${fmtParts(100 - total)} to go — add it to a line`}
                     </td>
+                  </tr>
+                )}
+                {ls.length > 0 && extra > 0 && (
+                  <tr>
+                    <td colSpan={4} className="border-b border-line px-2 py-1.5 text-right text-xs text-ink-faint">+ Frying / process (on top of the 100)</td>
+                    <td className="border-b border-line px-2 py-1.5 text-right font-mono text-ink-soft">{fmtParts(extra)}</td>
+                    <td className="border-b border-line" />
                   </tr>
                 )}
               </tbody>

@@ -252,7 +252,7 @@ router.post('/:productKey/blend-recipe', requireAuth, async (req, res) => {
   const raw: unknown = req.body?.blendRecipe
   if (!Array.isArray(raw) || raw.length === 0) return res.status(400).json({ error: 'invalid_value' })
 
-  const recipe: { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number }[] = []
+  const recipe: { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number; process?: true }[] = []
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') return res.status(400).json({ error: 'invalid_value' })
     const kind = (entry as any).kind
@@ -261,9 +261,13 @@ router.post('/:productKey/blend-recipe', requireAuth, async (req, res) => {
     if (kind !== 'intermediate' && kind !== 'grain' && kind !== 'repack' && kind !== 'additive') return res.status(400).json({ error: 'invalid_value' })
     if (!Number.isFinite(fraction) || fraction <= 0) return res.status(400).json({ error: 'invalid_value' })
     if (!ref) return res.status(400).json({ error: 'invalid_value' })
-    recipe.push({ kind, ref, fraction })
+    // A process line (frying fat) is a material used up in making, on top of the recipe — see the model.
+    const process = (entry as any).process === true
+    if (process && kind !== 'repack' && kind !== 'additive') return res.status(400).json({ error: 'invalid_value' })
+    recipe.push(process ? { kind, ref, fraction, process: true } : { kind, ref, fraction })
   }
-  const sum = recipe.reduce((acc, r) => acc + r.fraction, 0)
+  // The recipe proper (non-process lines) must still add up to 1 — process lines are extra.
+  const sum = recipe.filter(r => !r.process).reduce((acc, r) => acc + r.fraction, 0)
   if (Math.abs(sum - 1) > 0.01) return res.status(400).json({ error: 'invalid_value' })
 
   // Validate refs: grain → a milled (non-blend) ProductConfig's productKey, never this product itself — it

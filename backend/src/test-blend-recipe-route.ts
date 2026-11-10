@@ -56,6 +56,37 @@ test('blend-recipe route sets productType+blendRecipe; validates fractions and r
     assert.equal(r.status, 400, ref)
   }
 
+  // frying fat: process lines sit on top of a recipe that still adds up to 1
+  const oil = await RawMaterial.create({ orgId: ORG, name: 'Rice Bran Oil', varietyKey: 'rbo', category: 'other', createdBy: 'qa' })
+  const fry = await mgr().post('/api/product-config/pancake/blend-recipe').send({
+    blendRecipe: [
+      { kind: 'grain', ref: 'sattu', fraction: 0.9 }, { kind: 'additive', ref: String(sugar._id), fraction: 0.1 },
+      { kind: 'repack', ref: String(oil._id), fraction: 0.18, process: true },
+    ],
+  })
+  assert.equal(fry.status, 200)
+  const fried = await ProductConfig.findOne({ orgId: ORG, productKey: 'pancake' }).lean() as any
+  assert.equal(fried.blendRecipe[2].process, true)
+  assert.equal(fried.blendRecipe[0].process, undefined)
+  // the same 118 without the process flag is refused — an over-100 typo is still caught
+  const over = await mgr().post('/api/product-config/pancake/blend-recipe').send({
+    blendRecipe: [
+      { kind: 'grain', ref: 'sattu', fraction: 0.9 }, { kind: 'additive', ref: String(sugar._id), fraction: 0.1 },
+      { kind: 'repack', ref: String(oil._id), fraction: 0.18 },
+    ],
+  })
+  assert.equal(over.status, 400)
+  // process lines don't count toward the 1 — a recipe of only frying fat is refused
+  const onlyFat = await mgr().post('/api/product-config/pancake/blend-recipe').send({
+    blendRecipe: [{ kind: 'repack', ref: String(oil._id), fraction: 1.0, process: true }],
+  })
+  assert.equal(onlyFat.status, 400)
+  // a grain can't be a process line
+  const grainProc = await mgr().post('/api/product-config/pancake/blend-recipe').send({
+    blendRecipe: [{ kind: 'grain', ref: 'sattu', fraction: 1.0 }, { kind: 'grain', ref: 'sattu', fraction: 0.1, process: true }],
+  })
+  assert.equal(grainProc.status, 400)
+
   // non-manager forbidden
   const forbidden = await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).post('/api/product-config/pancake/blend-recipe').send({
     blendRecipe: [{ kind: 'intermediate', ref: 'wheat_sharbati', fraction: 1.0 }],

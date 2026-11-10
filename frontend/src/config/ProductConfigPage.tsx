@@ -5,7 +5,7 @@ import { toParts, toFraction, isFull, totalText } from './recipeParts'
 import RecipesGrid from './RecipesGrid'
 import type { PsdSpec } from '../tasks/fields/psdFields'
 
-interface BlendRecipeRow { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number }
+interface BlendRecipeRow { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number; process?: boolean }
 
 interface Cfg {
   _id: string
@@ -66,19 +66,20 @@ interface BlendRecipeEditor {
   saving: boolean
   error: string | null
 }
-interface BlendRecipeEditorRow { id: number; kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number | '' }
+interface BlendRecipeEditorRow { id: number; kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number | ''; process?: boolean }
 
 let recipeRowSeq = 0
 const nextRecipeRowId = () => ++recipeRowSeq
 
+// Frying / process lines (frying oil, frying ghee) sit on top of the 100 and never count toward it.
 function recipeSum(rows: BlendRecipeEditorRow[]): number {
-  return rows.reduce((acc, r) => acc + (r.fraction === '' ? 0 : Number(r.fraction)), 0)
+  return rows.reduce((acc, r) => acc + (r.process || r.fraction === '' ? 0 : Number(r.fraction)), 0)
 }
 
 function initRecipeEditor(cfg: Cfg): BlendRecipeEditor {
   if (cfg.blendRecipe && cfg.blendRecipe.length > 0) {
     return {
-      rows: cfg.blendRecipe.map(r => ({ id: nextRecipeRowId(), kind: r.kind, ref: r.ref, fraction: toParts(r.fraction) })),   // parts of 100 while editing
+      rows: cfg.blendRecipe.map(r => ({ id: nextRecipeRowId(), kind: r.kind, ref: r.ref, fraction: toParts(r.fraction), process: r.process || undefined })),   // parts of 100 while editing
       saving: false,
       error: null,
     }
@@ -226,7 +227,7 @@ export default function ProductConfigPage() {
     }
     try {
       await apiPost(`/product-config/${pk}/blend-recipe`, {
-        blendRecipe: ed.rows.map(r => ({ kind: r.kind, ref: r.ref, fraction: toFraction(Number(r.fraction)) })),
+        blendRecipe: ed.rows.map(r => ({ kind: r.kind, ref: r.ref, fraction: toFraction(Number(r.fraction)), ...(r.process && (r.kind === 'additive' || r.kind === 'repack') ? { process: true } : {}) })),
       })
       setExpandedRecipe(null)
       await load()
@@ -391,7 +392,7 @@ export default function ProductConfigPage() {
                 <div className="mt-1 flex items-center gap-2 flex-wrap">
                   {c.blendRecipe && c.blendRecipe.length > 0 && (
                     <span className="text-xs text-ink-soft">
-                      Recipe: {c.blendRecipe.map(r => `${r.kind === 'additive' || r.kind === 'repack' ? (rawMaterials.find(m => m._id === r.ref)?.name ?? r.ref) : r.ref} (${toParts(r.fraction)})`).join(', ')}
+                      Recipe: {c.blendRecipe.map(r => `${r.kind === 'additive' || r.kind === 'repack' ? (rawMaterials.find(m => m._id === r.ref)?.name ?? r.ref) : r.ref} (${toParts(r.fraction)}${r.process ? ', frying' : ''})`).join(', ')}
                     </span>
                   )}
                   <button
@@ -413,7 +414,7 @@ export default function ProductConfigPage() {
                         {/* Kind select */}
                         <select
                           value={row.kind}
-                          onChange={e => updateRecipeRow(c.productKey, row.id, { kind: e.target.value as 'grain' | 'repack' | 'additive', ref: '' })}
+                          onChange={e => updateRecipeRow(c.productKey, row.id, { kind: e.target.value as 'grain' | 'repack' | 'additive', ref: '', ...(e.target.value === 'grain' ? { process: undefined } : {}) })}
                           className="w-36 border border-line rounded-lg px-2 py-1.5 text-xs bg-surface shrink-0"
                         >
                           <option value="grain">Grain</option>
@@ -455,6 +456,12 @@ export default function ProductConfigPage() {
                           placeholder="parts" title="Parts of 100"
                           className="w-20 border border-line rounded-lg px-2 py-1.5 text-xs"
                         />
+                        {(row.kind === 'additive' || row.kind === 'repack') && (
+                          <label className="flex items-center gap-1 text-[11px] text-ink-soft shrink-0" title="Used up in making (frying oil/ghee) — on top of the 100">
+                            <input type="checkbox" checked={!!row.process} onChange={e => updateRecipeRow(c.productKey, row.id, { process: e.target.checked || undefined })} />
+                            frying
+                          </label>
+                        )}
                         <button
                           onClick={() => {
                             const rows = recipeEd.rows.filter(r => r.id !== row.id)

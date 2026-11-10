@@ -39,12 +39,17 @@ const ProductConfigSchema = new mongoose.Schema({
   //  - kind 'repack':       ref = RawMaterial _id (category 'other'); drawn FEFO from its lots at mix.
   //  - kind 'additive':     ref = RawMaterial _id (category 'additive'); drawn FEFO from its lots at mix.
   //  - kind 'intermediate': (legacy) ref = productKey; drawn from the flour pool, no auto-mill.
+  // process:true marks a material USED IN MAKING but not part of the recipe's 100 — frying oil/ghee
+  // (Tahsin 2026-11-10: 2.5 L oil + 0.5 L ghee fries 52 jars of thekua). Only additive/repack lines. The
+  // non-process lines still sum to 1.0; process lines sit on top, so Σ fraction can exceed 1. Every
+  // reader multiplies kg × fraction (cost, stock draw, backflush), so they are costed and consumed as-is.
   blendRecipe: {
     type: [{
       _id: false,
       kind: { type: String, enum: ['intermediate', 'grain', 'repack', 'additive'], required: true },
       ref: { type: String, required: true },
       fraction: { type: Number, required: true },
+      process: { type: Boolean },
     }],
     default: [],
   },
