@@ -18,7 +18,7 @@ import Organization from '../models/Organization'
 import { parseOurInvoicePdf, pdfIssue, toSheetRow, type ParsedOurInvoice } from '../services/invoicePdfImport'
 import { pdfHash } from '../services/poDedup'
 import { buildBillingRegister } from '../services/billingRegister'
-import { invoiceHsnRows } from '../services/invoiceHsn'
+import { invoiceHsnRows, sheetInvoiceQuantities } from '../services/invoiceHsn'
 import { attachPayments } from '../services/payments'
 import { candidateChallans, resolveMismatchFlags, isPlaceholderInvoiceNo } from '../services/invoiceAttribution'
 import { isOrgStorageFileUrl } from '../services/photos'
@@ -491,6 +491,21 @@ router.get('/invoice-hsn', requireAuth, async (req, res) => {
   } catch (e) {
     console.error('billing invoice-hsn failed', e)
     res.status(500).json({ error: 'invoice_hsn_failed' })
+  }
+})
+
+// Units on sheet-imported invoices (no lines of their own), from MFlow's dispatch or the client's GRN — for Export by HSN.
+router.get('/sheet-invoice-qty', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const ids = [...new Set(String(req.query.ids ?? '').split(',').map(s => s.trim()).filter(Boolean))]
+  if (!ids.length) return res.status(400).json({ error: 'ids_required' })
+  if (ids.length > 200) return res.status(400).json({ error: 'too_many' })
+  if (!ids.every(isId)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    res.json({ quantities: await sheetInvoiceQuantities(res.locals.orgId, ids) })
+  } catch (e) {
+    console.error('billing sheet-invoice-qty failed', e)
+    res.status(500).json({ error: 'sheet_invoice_qty_failed' })
   }
 })
 

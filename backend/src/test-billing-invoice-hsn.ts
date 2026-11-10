@@ -2,6 +2,9 @@ import { describe, test, expect, beforeAll } from 'vitest'
 import { connectDB } from './db'
 import { as, makeOrg } from './test/http'
 import Invoice from './models/Invoice'
+import ImportedInvoice from './models/ImportedInvoice'
+import Challan from './models/Challan'
+import GrnDocument from './models/GrnDocument'
 
 // "Export by HSN" on B2B Billing: an MFlow invoice's lines summed per HSN × GST rate, taxed with the invoice's rounding.
 const line = (hsn: string, qty: number, unit: number, gstRate: number) =>
@@ -47,5 +50,21 @@ describe('GET /api/billing/invoice-hsn', () => {
     expect((await as({ roles: ['plant_manager'], orgId: o }).get('/api/billing/invoice-hsn?ids=nope')).status).toBe(400)
     expect((await as({ roles: ['plant_manager'], orgId: o }).get('/api/billing/invoice-hsn')).status).toBe(400)
     expect((await as({ roles: ['plant_manager'], orgId: other }).get(`/api/billing/invoice-hsn?ids=${a._id}`)).body.rows).toEqual([])
+  })
+
+  test('sheet invoices: units from the MFlow dispatch, else the GRN; a GRN-built dispatch is skipped', async () => {
+    const o = await makeOrg()
+    const G = '29AAGCF0834Q1Z4'
+    const imp = (no: string) => ImportedInvoice.collection.insertOne({ orgId: o, clientGstin: G, invoiceNo: no, looseKey: no.replace(/^MS0*/, 'MS'), invoiceDate: '2026-09-10', total: 1050, removedAt: null })
+    const a = await imp('MS0701'), b = await imp('MS0702'), c = await imp('MS0703')
+    const ch = (no: string, units: number, challanNo = 'CH/1') => Challan.collection.insertOne({ orgId: o, clientGstin: G, challanNo, externalInvoiceNo: no, status: 'dispatched', lines: [{ dispatchedUnits: units }, { dispatchedUnits: 2 }] })
+    await ch('MS701', 8)                                   // loose match → 10 units shipped
+    await ch('MS0702', 99, 'GRNDISP-PO-1')                 // a PO's lump, skipped
+    const grn = (hash: string, grnNumber: string) => GrnDocument.collection.insertOne({ orgId: o, clientGstin: G, grnNumber, fileHash: hash, removedAt: null, lines: [{ invoiceNo: 'MS0702', qty: 6 }, { invoiceNo: 'MS0702', qty: 1 }] })
+    await grn('h1', 'G1'); await grn('h2', 'G1')         // the same GRN filed twice counts once
+    const r = await as({ roles: ['accountant'], orgId: o }).get(`/api/billing/sheet-invoice-qty?ids=${a.insertedId},${b.insertedId},${c.insertedId}`)
+    expect(r.status).toBe(200)
+    expect(r.body.quantities).toEqual({ [String(a.insertedId)]: { quantity: 10, from: 'dispatch' }, [String(b.insertedId)]: { quantity: 7, from: 'grn' } })
+    expect((await as({ roles: ['packer'], orgId: o }).get(`/api/billing/sheet-invoice-qty?ids=${a.insertedId}`)).status).toBe(403)
   })
 })

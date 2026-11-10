@@ -163,6 +163,10 @@ const SHEET_SINGLE_HSN: Record<string, { hsn: string; gstRate: number; gstMode: 
   noice: { hsn: '11010000', gstRate: 5, gstMode: 'intra' },
 }
 const round2 = (n: number) => Math.round(n * 100) / 100
+// Every Mill Story product is taxed at 5% (Shobhit, 2026-11-10), so a sheet invoice's total splits at that rate even
+// with no HSN. Intra-state when the buyer's GSTIN is Karnataka's (29), as Mill Story's is.
+const MILL_STORY_GST_RATE = 5
+const SELLER_STATE = '29'
 
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'
@@ -358,23 +362,35 @@ export default function B2bBillingPage() {
         const r = byInvoice.get(h.invoiceId)
         return { ...h, channel: r ? channelLabel(r.channel) : '', source: 'MFlow' }
       })
-      for (const r of filtered.filter(x => !x.invoiceIds.length)) {
-        const imps = r.importedInvoices.length ? r.importedInvoices : [{ invoiceNo: r.invoiceNo ?? 'PENDING', total: r.invoiceValue ?? 0 }]
+      const sheetRows = filtered.filter(x => !x.invoiceIds.length)
+      const impIds = [...new Set(sheetRows.flatMap(r => r.importedInvoices.map(im => im.id)))]
+      const qty: Record<string, { quantity: number; from: 'dispatch' | 'grn' }> = {}
+      for (let i = 0; i < impIds.length; i += 150) {
+        Object.assign(qty, (await apiGet<{ quantities: typeof qty }>(`/billing/sheet-invoice-qty?ids=${impIds.slice(i, i + 150).join(',')}`)).quantities)
+      }
+      for (const r of sheetRows) {
+        const imps: { id?: string; invoiceNo: string; total: number }[] = r.importedInvoices.length ? r.importedInvoices : [{ invoiceNo: r.invoiceNo ?? 'PENDING', total: r.invoiceValue ?? 0 }]
         const one = r.importedInvoices.length && r.channel ? SHEET_SINGLE_HSN[r.channel] : undefined
+        const gstMode: 'intra' | 'inter' = one?.gstMode ?? (String(r.clientGstin ?? '').startsWith(SELLER_STATE) ? 'intra' : 'inter')
+        const gstRate = one?.gstRate ?? MILL_STORY_GST_RATE
         for (const im of imps) {
+          const q = im.id ? qty[im.id] : undefined
+          const qtyNote = q ? `; quantity from ${q.from === 'dispatch' ? 'the MFlow dispatch' : 'the GRN (units received)'}` : '; quantity not on record'
           const base = {
             invoiceDate: r.date ?? '', invoiceNo: im.invoiceNo, poNumber: r.poNumbers.join(' / '), customer: r.customer, clientGstin: r.clientGstin,
-            channel: channelLabel(r.channel), placeOfSupply: null, quantity: null, total: im.total || null,
+            channel: channelLabel(r.channel), placeOfSupply: null, quantity: q?.quantity ?? null, total: im.total || null,
+            hsn: one?.hsn ?? null, gstMode, gstRate,
           }
-          if (one && im.total) {
-            const taxable = round2(im.total / (1 + one.gstRate / 100))
+          const what = !r.importedInvoices.length ? 'no invoice in MFlow'
+            : one ? 'invoice sheet — HSN and tax worked out from the total (single-product client)'
+            : 'invoice sheet — no line detail, so no HSN; tax worked out from the total at 5%'
+          if (im.total) {
+            const taxable = round2(im.total / (1 + gstRate / 100))
             const tax = round2(im.total - taxable)
-            const cgst = one.gstMode === 'intra' ? round2(tax / 2) : 0
-            lines.push({ ...base, gstMode: one.gstMode, hsn: one.hsn, gstRate: one.gstRate, taxable, tax, cgst,
-              sgst: one.gstMode === 'intra' ? round2(tax - cgst) : 0, igst: one.gstMode === 'inter' ? tax : 0,
-              source: 'invoice sheet — HSN and tax worked out from the total (single-product client)' })
-          } else lines.push({ ...base, gstMode: null, hsn: null, gstRate: null, taxable: null, cgst: null, sgst: null, igst: null, tax: null,
-            source: r.importedInvoices.length ? 'invoice sheet — no line detail' : 'no invoice in MFlow' })
+            const cgst = gstMode === 'intra' ? round2(tax / 2) : 0
+            lines.push({ ...base, taxable, tax, cgst, sgst: gstMode === 'intra' ? round2(tax - cgst) : 0, igst: gstMode === 'inter' ? tax : 0,
+              source: what + qtyNote })
+          } else lines.push({ ...base, taxable: null, cgst: null, sgst: null, igst: null, tax: null, source: what + qtyNote })
         }
       }
       lines.sort((a, b) => a.invoiceDate.localeCompare(b.invoiceDate) || a.invoiceNo.localeCompare(b.invoiceNo))
