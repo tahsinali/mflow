@@ -142,7 +142,9 @@ const ISSUE_TEXT = {
   low: 'Under a week of stock',
 }
 
-export function pulseEmail(f: PulseFacts, notes: string[] = []): { subject: string; html: string; text: string } {
+// `stockAlerts` is off by default: Blinkit's Stock on Hand appears to leave out its gourmet dark stores
+// (owner, 2026-11-11), so its zeros can be false alarms. Stock is still filed daily either way.
+export function pulseEmail(f: PulseFacts, notes: string[] = [], opts: { stockAlerts?: boolean } = {}): { subject: string; html: string; text: string } {
   const w = f.week
   const subject = `Blinkit pulse — ${dayLabel(w.from)}–${dayLabel(w.to)}: ${num(w.units)} units (${pct(w.units, w.prevUnits)} vs week before)`
   const text: string[] = []
@@ -159,29 +161,31 @@ export function pulseEmail(f: PulseFacts, notes: string[] = []): { subject: stri
   text.push(headline)
   html.push(`<p>${esc(headline)}</p>`)
 
-  // Stock first: it's the one you can act on today.
-  html.push(`<h3 style="margin:16px 0 4px">Stock needing attention</h3>`)
-  text.push('', 'STOCK NEEDING ATTENTION')
-  if (f.stockDay === null) {
-    html.push(`<p>No stock-on-hand data this run.</p>`); text.push('No stock-on-hand data this run.')
-  } else if (!f.stock.length) {
-    const ok = `Nothing selling is short — ${f.stockOk} item-city pairs have at least ${LOW_COVER_DAYS} days of stock (stock as of ${dayLabel(f.stockDay)}).`
-    html.push(`<p>${esc(ok)}</p>`); text.push(ok)
-  } else {
-    const rows = f.stock.map(s => [s.name, titleCase(s.city), ISSUE_TEXT[s.issue], num(s.sold14), num(s.backend), num(s.frontend), s.coverDays ? `${num(s.coverDays)} d` : '—'])
-    html.push(table(['Item', 'City', 'Issue', 'Sold (14 d)', 'Warehouse', 'Dark stores', 'Cover'], rows, 3))
-    html.push(`<p style="color:#666;font-size:12px">Stock as of ${esc(dayLabel(f.stockDay))}. Cover = warehouse + dark-store units ÷ average daily sales over the last 14 days. ${f.stockOk} other selling item-city pairs are fine.</p>`)
-    for (const r of rows) text.push(`- ${r[0]} (${r[1]}): ${r[2]} — sold ${r[3]} in 14 d, warehouse ${r[4]}, dark stores ${r[5]}, cover ${r[6]}`)
-  }
-  if (f.notTracked.length) {
-    const n = `Not in Blinkit's stock data, so not checked (${f.notTracked.length} selling): ${f.notTracked.map(x => x.name).join('; ')}.`
-    html.push(`<p style="color:#666;font-size:12px">${esc(n)}</p>`); text.push(n)
-  }
-  if (f.citiesWithoutStock.length) {
-    const n = `No Blinkit warehouse in the stock data for: ${f.citiesWithoutStock.map(titleCase).join(', ')}.`
-    html.push(`<p style="color:#666;font-size:12px">${esc(n)}</p>`); text.push(n)
-  }
+  if (opts.stockAlerts) {
+    // Stock first: it's the one you can act on today.
+    html.push(`<h3 style="margin:16px 0 4px">Stock needing attention</h3>`)
+    text.push('', 'STOCK NEEDING ATTENTION')
+    if (f.stockDay === null) {
+      html.push(`<p>No stock-on-hand data this run.</p>`); text.push('No stock-on-hand data this run.')
+    } else if (!f.stock.length) {
+      const ok = `Nothing selling is short — ${f.stockOk} item-city pairs have at least ${LOW_COVER_DAYS} days of stock (stock as of ${dayLabel(f.stockDay)}).`
+      html.push(`<p>${esc(ok)}</p>`); text.push(ok)
+    } else {
+      const rows = f.stock.map(s => [s.name, titleCase(s.city), ISSUE_TEXT[s.issue], num(s.sold14), num(s.backend), num(s.frontend), s.coverDays ? `${num(s.coverDays)} d` : '—'])
+      html.push(table(['Item', 'City', 'Issue', 'Sold (14 d)', 'Warehouse', 'Dark stores', 'Cover'], rows, 3))
+      html.push(`<p style="color:#666;font-size:12px">Stock as of ${esc(dayLabel(f.stockDay))}. Cover = warehouse + dark-store units ÷ average daily sales over the last 14 days. ${f.stockOk} other selling item-city pairs are fine.</p>`)
+      for (const r of rows) text.push(`- ${r[0]} (${r[1]}): ${r[2]} — sold ${r[3]} in 14 d, warehouse ${r[4]}, dark stores ${r[5]}, cover ${r[6]}`)
+    }
+    if (f.notTracked.length) {
+      const n = `Not in Blinkit's stock data, so not checked (${f.notTracked.length} selling): ${f.notTracked.map(x => x.name).join('; ')}.`
+      html.push(`<p style="color:#666;font-size:12px">${esc(n)}</p>`); text.push(n)
+    }
+    if (f.citiesWithoutStock.length) {
+      const n = `No Blinkit warehouse in the stock data for: ${f.citiesWithoutStock.map(titleCase).join(', ')}.`
+      html.push(`<p style="color:#666;font-size:12px">${esc(n)}</p>`); text.push(n)
+    }
 
+  }
   html.push(`<h3 style="margin:16px 0 4px">Falling</h3>`)
   text.push('', 'FALLING')
   if (!f.falling.length) {
@@ -290,7 +294,7 @@ export async function runBlinkitPulse(orgId: string, opts: { force?: boolean; no
     } catch (e) {
       // Stock is half the pulse, not a reason to withhold the sales half.
       console.error('[blinkit-pulse] stock on hand failed', orgId, e instanceof BlinkitPortalError ? e.code : e)
-      notes.push('Stock on hand could not be read from Blinkit this run.')
+      if (cfg.stockAlerts) notes.push('Stock on hand could not be read from Blinkit this run.')
     }
 
     const sales = await ChannelSale.find({ orgId, channel: CHANNEL, saleDate: { $gte: utcDay(from), $lte: utcDay(to) } })
@@ -301,7 +305,7 @@ export async function runBlinkitPulse(orgId: string, opts: { force?: boolean; no
     const latestSale = sales.reduce((m, s) => Math.max(m, new Date(s.saleDate).getTime()), 0)
     const asOf = latestSale ? ymd(new Date(Math.min(latestSale, utcDay(to).getTime()))) : to
     const facts = buildPulseFacts({ sales, stock, stockDay, asOf })
-    const mail = pulseEmail(facts, notes)
+    const mail = pulseEmail(facts, notes, { stockAlerts: !!cfg.stockAlerts })
     const sent = await sendResendEmail(recipients, mail.subject, mail.html, mail.text)
     if (!sent) throw new BlinkitPortalError('email_not_sent')
 

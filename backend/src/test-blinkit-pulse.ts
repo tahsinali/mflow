@@ -85,11 +85,13 @@ describe('pulse facts', () => {
 
   it('writes the email: stock first, MRP value labelled, HTML escaped', () => {
     const f = buildPulseFacts({ asOf: '2026-11-10', stockDay: null, stock: [], sales: [sale('2026-11-10', '<x>', 4)] })
-    const m = pulseEmail(f)
+    const m = pulseEmail(f, [], { stockAlerts: true })
     expect(m.subject).toBe('Blinkit pulse — 4 Nov–10 Nov: 4 units (new vs week before)')
     expect(m.text.indexOf('STOCK')).toBeLessThan(m.text.indexOf('TOP SELLERS'))
     expect(m.text).toContain('not Mill Story revenue')
     expect(m.html).toContain('Item &lt;x&gt;')
+    // Off by default — Blinkit's stock report can miss its gourmet dark stores.
+    expect(pulseEmail(f).text).not.toContain('STOCK')
   })
 })
 
@@ -148,9 +150,9 @@ describe('daily run', () => {
   })
   afterEach(() => { vi.unstubAllGlobals() })
 
-  async function enabledOrg() {
+  async function enabledOrg(stockAlerts = true) {
     return makeOrg(undefined, { settings: { blinkitPulse: {
-      enabled: true, loginEmail: 'shobhit@millstory.in', otpAddress: 'blinkit-otp@in.example', otpSenders: ['@blinkit.com'], recipients: ['shobhit@millstory.in'],
+      enabled: true, stockAlerts, loginEmail: 'shobhit@millstory.in', otpAddress: 'blinkit-otp@in.example', otpSenders: ['@blinkit.com'], recipients: ['shobhit@millstory.in'],
     } } })
   }
 
@@ -180,7 +182,7 @@ describe('daily run', () => {
 
     expect(p.emails).toHaveLength(1)
     expect(p.emails[0].to).toEqual(['shobhit@millstory.in'])
-    expect(p.emails[0].text).toContain('Out of stock')   // the pancake mix sold and has 0 in Bengaluru
+    expect(p.emails[0].text).toContain('Out of stock')   // the pancake mix sold and has 0 in Bengaluru (alerts on)
 
     // Same day again: nothing re-sent. force=1 re-sends, and the overlapping CSV adds no rows.
     expect((await runBlinkitPulse(org, { now: NOW })).reason).toBe('already_sent_today')
@@ -190,7 +192,7 @@ describe('daily run', () => {
   })
 
   it('logs in with the forwarded OTP when the saved login is refused', async () => {
-    const org = await enabledOrg()
+    const org = await enabledOrg(false)
     await BlinkitSession.create({ orgId: org, accessTokenEnc: seal('old'), refreshTokenEnc: seal('old'), entityId: '1', entityType: 'manufacturer', vendorId: '1' })
     const p = fakePortal({ rotate: 'unauthorized', otpCode: '482913' })
     vi.stubGlobal('fetch', p.fn)
@@ -205,6 +207,9 @@ describe('daily run', () => {
 
     const r = await runBlinkitPulse(org, { now: NOW })
     expect(r).toMatchObject({ status: 'sent', loggedIn: true })
+    // Stock alerts off: stock is still filed, but the email says nothing about it.
+    expect(await BlinkitStock.countDocuments({ orgId: org })).toBe(1)
+    expect(p.emails[0].text).not.toContain('STOCK')
     const verify = p.calls.find(c => c.url.includes('verify_otp'))!
     expect(new URLSearchParams(verify.body).get('verify_code')).toBe('482913')
     const s = await BlinkitSession.findOne({ orgId: org }).lean() as any

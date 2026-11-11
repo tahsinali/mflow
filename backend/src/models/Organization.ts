@@ -217,6 +217,9 @@ const OrgSchema = new mongoose.Schema({
       otpAddress: { type: String, default: '' },
       otpSenders: { type: [String], default: [] },
       recipients: { type: [String], default: [] },
+      // Stock section in the email. Off: Blinkit's stock report seems to miss its gourmet dark stores,
+      // so its "out of stock" can be false. Snapshots are filed regardless (BlinkitStock).
+      stockAlerts: { type: Boolean, default: false },
     },
     // Inbound DEBIT NOTES → credit notes awaiting confirmation (services/inboundDebitNote.ts). Claims mail at its
     // own `address`, OR at the inboundGrn address when the subject is a debit note — clients auto-forward
