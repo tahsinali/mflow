@@ -152,7 +152,7 @@ describe('daily run', () => {
 
   async function enabledOrg(stockAlerts = true) {
     return makeOrg(undefined, { settings: { blinkitPulse: {
-      enabled: true, stockAlerts, loginEmail: 'shobhit@millstory.in', otpAddress: 'blinkit-otp@in.example', otpSenders: ['@blinkit.com'], recipients: ['shobhit@millstory.in'],
+      enabled: true, stockAlerts, loginEmail: 'shobhit@millstory.in', otpAddress: 'blinkit-otp@in.example', otpSenders: ['noreply@partnersbiz.com'], recipients: ['shobhit@millstory.in'],
     } } })
   }
 
@@ -201,7 +201,7 @@ describe('daily run', () => {
     fastClock(async () => {
       if (delivered) return
       delivered = true
-      const out = await processInboundBlinkitOtp({ emailId: 'm1', from: 'PartnersBiz <noreply@blinkit.com>', to: ['blinkit-otp@in.example'], subject: 'Login OTP' })
+      const out = await processInboundBlinkitOtp({ emailId: 'm1', from: 'PartnersBiz <noreply@partnersbiz.com>', to: ['blinkit-otp@in.example'], subject: 'Login OTP' })
       expect(out).toEqual({ status: 'stored', reason: 'ok' })
     })
 

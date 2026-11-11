@@ -13,7 +13,7 @@ const SETTINGS = {
   loginEmail: 'shobhit@millstory.in',
   otpAddress: 'blinkit-otp-millstory@nexaawiot.resend.app',
   // Gmail auto-forwarding keeps the original From, so this is Blinkit's sender — not the forwarder.
-  otpSenders: ['@blinkit.com', '@grofers.com', '@partnersbiz.com', '@zomato.com', '@eternal.com'],
+  otpSenders: ['noreply@partnersbiz.com'],
   recipients: ['shobhit@millstory.in'],
   // Off until Blinkit's stock report covers the gourmet dark stores (owner, 2026-11-11).
   stockAlerts: false,
