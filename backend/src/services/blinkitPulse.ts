@@ -1,0 +1,331 @@
+import Organization from '../models/Organization'
+import ChannelSale from '../models/ChannelSale'
+import BlinkitStock from '../models/BlinkitStock'
+import BlinkitSession from '../models/BlinkitSession'
+import { ensureSession, downloadSalesCsv, fetchStockOnHand, BlinkitPortalError } from './blinkitPortal'
+import { parseBlinkitSalesCsv } from './blinkitSalesParse'
+import { ChannelSalesParseError } from './channelSalesParse'
+import { ingestChannelSalesRows } from './channelSalesIngest'
+import { SecretBoxError } from './secretBox'
+import { sendResendEmail, dedupeEmails, esc } from './email'
+
+// The daily Blinkit sales pulse. Cloud Scheduler calls POST /api/blinkit-pulse/run each morning; for each
+// enabled org this logs in to Blinkit's partner portal (services/blinkitPortal.ts), downloads the sales
+// CSV for the last 35 days and the stock on hand, files both, and emails a short read-out: what sells,
+// what has dropped off, and where stock won't keep up. Nothing here needs the owner's Mac or a browser.
+//
+// Sales land in the shared ChannelSale store as channel 'blinkit' — the same dedup key as FirstClub, so
+// the overlapping 35-day window every day upserts onto the same rows and a missed day backfills itself.
+// `gmv` is Blinkit's MRP value, not our revenue; the email says "MRP value" for that reason.
+
+export const CHANNEL = 'blinkit'
+export const LOOKBACK_DAYS = 35
+const DAY = 24 * 60 * 60 * 1000
+const IST_MS = 5.5 * 60 * 60 * 1000
+const LOCK_STALE_MS = 10 * 60 * 1000
+
+export const istDay = (d: Date) => new Date(d.getTime() + IST_MS).toISOString().slice(0, 10)
+const utcDay = (s: string) => new Date(`${s}T00:00:00.000Z`)
+const ymd = (d: Date) => d.toISOString().slice(0, 10)
+
+// ── Facts (pure) ─────────────────────────────────────────────────────────────────────────────────────
+
+export interface PulseSale { saleDate: Date; channelSku: string; productName: string; city: string; units: number; gmv: number }
+export interface PulseStock { facilityName: string; itemId: string; itemName: string; backendQty: number; frontendQty: number }
+
+export interface PulseFacts {
+  asOf: string                          // last sale day covered (YYYY-MM-DD)
+  week: { from: string; to: string; units: number; gmv: number; prevUnits: number; prevGmv: number }
+  top: { itemId: string; name: string; units: number; gmv: number; prevUnits: number }[]
+  falling: { itemId: string; name: string; units7: number; perDay7: number; perDay28: number; stopped: boolean }[]
+  stock: { itemId: string; name: string; city: string; sold14: number; backend: number; frontend: number; coverDays: number | null; issue: 'out' | 'shelves_empty' | 'low' }[]
+  stockOk: number                       // item×city pairs selling with enough stock
+  // Selling, but Blinkit's stock data has no row for the item in that city at all (17 of 35 items on
+  // 2026-11-11 — oils, jar masalas, ghee). Unknown is not zero, so these are noted, never "out of stock".
+  notTracked: { name: string; city: string }[]
+  citiesWithoutStock: string[]          // a selling city with no Blinkit warehouse in the stock data
+  stockDay: string | null
+}
+
+// Thresholds, named so the email can explain them.
+export const FALL = { minPrior28Units: 6, ratio: 0.5 }   // "falling" = last-7-day rate ≤ half the 28 days before
+export const LOW_COVER_DAYS = 7
+const TOP_N = 10
+
+// Facility names put the city first or inside ("Bengaluru B5 - Feeder Warehouse", "Super Store Lucknow
+// L4 - Warehouse"); a few cities go by two names.
+const CITY_ALIASES: Record<string, string[]> = {
+  bengaluru: ['bengaluru', 'bangalore'], gurugram: ['gurugram', 'gurgaon'], mumbai: ['mumbai', 'bombay'],
+}
+const facilityInCity = (facility: string, city: string) => {
+  const f = facility.toLowerCase()
+  const c = city.toLowerCase()
+  return (CITY_ALIASES[c] ?? [c]).some(k => f.includes(k))
+}
+
+export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]; stockDay: string | null; asOf: string }): PulseFacts {
+  const asOfMs = utcDay(input.asOf).getTime()
+  const inRange = (d: Date, fromBack: number, toBack: number) => {
+    const t = new Date(d).getTime()
+    return t >= asOfMs - fromBack * DAY && t <= asOfMs - toBack * DAY
+  }
+  type Agg = { name: string; nameAt: number; u7: number; g7: number; uPrev7: number; u28: number; byCity14: Map<string, number> }
+  const items = new Map<string, Agg>()
+  let units = 0, gmv = 0, prevUnits = 0, prevGmv = 0
+  for (const s of input.sales) {
+    const t = new Date(s.saleDate).getTime()
+    if (t > asOfMs) continue
+    const a = items.get(s.channelSku) ?? { name: s.productName, nameAt: t, u7: 0, g7: 0, uPrev7: 0, u28: 0, byCity14: new Map() }
+    if (t >= a.nameAt) { a.name = s.productName; a.nameAt = t }   // newest listing name wins
+    if (inRange(s.saleDate, 6, 0)) { a.u7 += s.units; a.g7 += s.gmv; units += s.units; gmv += s.gmv }
+    if (inRange(s.saleDate, 13, 7)) { a.uPrev7 += s.units; prevUnits += s.units; prevGmv += s.gmv }
+    if (inRange(s.saleDate, 34, 7)) a.u28 += s.units
+    if (inRange(s.saleDate, 13, 0)) a.byCity14.set(s.city, (a.byCity14.get(s.city) ?? 0) + s.units)
+    items.set(s.channelSku, a)
+  }
+
+  const top = [...items.entries()].filter(([, a]) => a.u7 > 0)
+    .sort((x, y) => y[1].u7 - x[1].u7 || y[1].g7 - x[1].g7).slice(0, TOP_N)
+    .map(([itemId, a]) => ({ itemId, name: a.name, units: a.u7, gmv: round(a.g7), prevUnits: a.uPrev7 }))
+
+  const falling = [...items.entries()]
+    .map(([itemId, a]) => ({ itemId, name: a.name, units7: a.u7, perDay7: a.u7 / 7, perDay28: a.u28 / 28, stopped: a.u7 === 0, u28: a.u28 }))
+    .filter(f => f.u28 >= FALL.minPrior28Units && f.perDay7 <= FALL.ratio * f.perDay28)
+    .sort((x, y) => (y.perDay28 - y.perDay7) - (x.perDay28 - x.perDay7)).slice(0, TOP_N)
+    .map(({ u28: _u28, ...f }) => ({ ...f, perDay7: round(f.perDay7, 1), perDay28: round(f.perDay28, 1) }))
+
+  const stock: PulseFacts['stock'] = []
+  const citiesWithoutStock = new Set<string>()
+  const notTracked: PulseFacts['notTracked'] = []
+  let stockOk = 0
+  if (input.stock.length) {
+    for (const [itemId, a] of items) {
+      for (const [city, sold14] of a.byCity14) {
+        if (sold14 <= 0) continue
+        const cityFacilities = input.stock.filter(r => facilityInCity(r.facilityName, city))
+        if (!cityFacilities.length) { citiesWithoutStock.add(city); continue }
+        const rows = cityFacilities.filter(r => r.itemId === itemId)
+        if (!rows.length) { notTracked.push({ name: a.name, city }); continue }
+        const backend = rows.reduce((s, r) => s + r.backendQty, 0)
+        const frontend = rows.reduce((s, r) => s + r.frontendQty, 0)
+        const total = backend + frontend
+        const coverDays = round(total / (sold14 / 14), 1)
+        const issue = total <= 0 ? 'out' : frontend <= 0 ? 'shelves_empty' : coverDays < LOW_COVER_DAYS ? 'low' : null
+        if (!issue) { stockOk++; continue }
+        stock.push({ itemId, name: a.name, city, sold14, backend, frontend, coverDays: total > 0 ? coverDays : 0, issue })
+      }
+    }
+  }
+  const rank = { out: 0, shelves_empty: 1, low: 2 }
+  stock.sort((x, y) => rank[x.issue] - rank[y.issue] || y.sold14 - x.sold14)
+
+  return {
+    asOf: input.asOf,
+    week: { from: ymd(new Date(asOfMs - 6 * DAY)), to: input.asOf, units, gmv: round(gmv), prevUnits, prevGmv: round(prevGmv) },
+    top, falling, stock, stockOk, notTracked: notTracked.sort((x, y) => x.name.localeCompare(y.name)), citiesWithoutStock: [...citiesWithoutStock].sort(), stockDay: input.stockDay,
+  }
+}
+
+function round(n: number, dp = 0) { const f = 10 ** dp; return Math.round(n * f) / f }
+
+// ── Email ────────────────────────────────────────────────────────────────────────────────────────────
+
+const num = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 1 })
+const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
+const dayLabel = (s: string) => utcDay(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const pct = (now: number, before: number) => before > 0 ? `${now >= before ? '+' : ''}${Math.round(((now - before) / before) * 100)}%` : (now > 0 ? 'new' : '—')
+const titleCase = (s: string) => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase())
+
+const ISSUE_TEXT = {
+  out: 'Out of stock',
+  shelves_empty: 'In warehouse, none at dark stores',
+  low: 'Under a week of stock',
+}
+
+export function pulseEmail(f: PulseFacts, notes: string[] = []): { subject: string; html: string; text: string } {
+  const w = f.week
+  const subject = `Blinkit pulse — ${dayLabel(w.from)}–${dayLabel(w.to)}: ${num(w.units)} units (${pct(w.units, w.prevUnits)} vs week before)`
+  const text: string[] = []
+  const html: string[] = []
+  const td = 'style="padding:4px 8px;border-bottom:1px solid #eee"'
+  const tdr = 'style="padding:4px 8px;border-bottom:1px solid #eee;text-align:right"'
+  const th = 'style="padding:4px 8px;text-align:left;border-bottom:2px solid #ccc;font-weight:600"'
+  const table = (head: string[], rows: string[][], rightFrom = 1) =>
+    `<table style="border-collapse:collapse;font-size:13px;margin:4px 0 16px">`
+    + `<tr>${head.map((h, i) => `<th ${i >= rightFrom ? th.replace('text-align:left', 'text-align:right') : th}>${esc(h)}</th>`).join('')}</tr>`
+    + rows.map(r => `<tr>${r.map((c, i) => `<td ${i >= rightFrom ? tdr : td}>${esc(c)}</td>`).join('')}</tr>`).join('') + `</table>`
+
+  const headline = `Last 7 days (${dayLabel(w.from)}–${dayLabel(w.to)}): ${num(w.units)} units, ${inr(w.gmv)} MRP value — ${pct(w.units, w.prevUnits)} units and ${pct(w.gmv, w.prevGmv)} value against the 7 days before.`
+  text.push(headline)
+  html.push(`<p>${esc(headline)}</p>`)
+
+  // Stock first: it's the one you can act on today.
+  html.push(`<h3 style="margin:16px 0 4px">Stock needing attention</h3>`)
+  text.push('', 'STOCK NEEDING ATTENTION')
+  if (f.stockDay === null) {
+    html.push(`<p>No stock-on-hand data this run.</p>`); text.push('No stock-on-hand data this run.')
+  } else if (!f.stock.length) {
+    const ok = `Nothing selling is short — ${f.stockOk} item-city pairs have at least ${LOW_COVER_DAYS} days of stock (stock as of ${dayLabel(f.stockDay)}).`
+    html.push(`<p>${esc(ok)}</p>`); text.push(ok)
+  } else {
+    const rows = f.stock.map(s => [s.name, titleCase(s.city), ISSUE_TEXT[s.issue], num(s.sold14), num(s.backend), num(s.frontend), s.coverDays ? `${num(s.coverDays)} d` : '—'])
+    html.push(table(['Item', 'City', 'Issue', 'Sold (14 d)', 'Warehouse', 'Dark stores', 'Cover'], rows, 3))
+    html.push(`<p style="color:#666;font-size:12px">Stock as of ${esc(dayLabel(f.stockDay))}. Cover = warehouse + dark-store units ÷ average daily sales over the last 14 days. ${f.stockOk} other selling item-city pairs are fine.</p>`)
+    for (const r of rows) text.push(`- ${r[0]} (${r[1]}): ${r[2]} — sold ${r[3]} in 14 d, warehouse ${r[4]}, dark stores ${r[5]}, cover ${r[6]}`)
+  }
+  if (f.notTracked.length) {
+    const n = `Not in Blinkit's stock data, so not checked (${f.notTracked.length} selling): ${f.notTracked.map(x => x.name).join('; ')}.`
+    html.push(`<p style="color:#666;font-size:12px">${esc(n)}</p>`); text.push(n)
+  }
+  if (f.citiesWithoutStock.length) {
+    const n = `No Blinkit warehouse in the stock data for: ${f.citiesWithoutStock.map(titleCase).join(', ')}.`
+    html.push(`<p style="color:#666;font-size:12px">${esc(n)}</p>`); text.push(n)
+  }
+
+  html.push(`<h3 style="margin:16px 0 4px">Falling</h3>`)
+  text.push('', 'FALLING')
+  if (!f.falling.length) {
+    const n = 'No item has dropped to half its usual pace.'
+    html.push(`<p>${n}</p>`); text.push(n)
+  } else {
+    const rows = f.falling.map(x => [x.name, num(x.units7), `${num(x.perDay7)}/day`, `${num(x.perDay28)}/day`, x.stopped ? 'no sales this week' : pct(x.perDay7, x.perDay28)])
+    html.push(table(['Item', 'Units (7 d)', 'Pace now', 'Pace before', 'Change'], rows))
+    html.push(`<p style="color:#666;font-size:12px">"Before" = the 28 days ending a week ago. Listed when this week's pace is half that or less (and it sold at least ${FALL.minPrior28Units} units before).</p>`)
+    for (const r of rows) text.push(`- ${r[0]}: ${r[1]} units this week, ${r[2]} vs ${r[3]} (${r[4]})`)
+  }
+
+  html.push(`<h3 style="margin:16px 0 4px">Top sellers</h3>`)
+  text.push('', 'TOP SELLERS (7 days)')
+  if (!f.top.length) {
+    html.push(`<p>No sales in the last 7 days.</p>`); text.push('No sales in the last 7 days.')
+  } else {
+    const rows = f.top.map((t, i) => [`${i + 1}. ${t.name}`, num(t.units), inr(t.gmv), pct(t.units, t.prevUnits)])
+    html.push(table(['Item', 'Units', 'MRP value', 'vs week before'], rows))
+    for (const r of rows) text.push(`${r[0]}: ${r[1]} units, ${r[2]} (${r[3]})`)
+  }
+
+  for (const n of notes) { html.push(`<p style="color:#a15c00;font-size:12px">${esc(n)}</p>`); text.push('', n) }
+  const foot = 'From Blinkit\'s partner portal (Sales Details report + Stock on Hand). MRP value is Blinkit\'s retail value, not Mill Story revenue.'
+  html.push(`<p style="color:#888;font-size:11px">${esc(foot)}</p>`); text.push('', foot)
+  return {
+    subject,
+    html: `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:14px;color:#1b1b22">${html.join('')}</div>`,
+    text: text.join('\n'),
+  }
+}
+
+// What a failed run tells the recipients. Our own words only — never a portal response body.
+const FAILURE_TEXT: Record<string, string> = {
+  otp_not_received: 'Blinkit\'s login had lapsed, MFlow asked for a new OTP, and the OTP email did not reach MFlow in time. Check that the Gmail filter still forwards Blinkit OTP emails to the MFlow address.',
+  no_token_key: 'the server is missing its BLINKIT_TOKEN_KEY setting, so it cannot store the Blinkit login.',
+  no_login_email: 'no Blinkit login email is set.',
+  report_not_ready: 'Blinkit did not finish building the sales report in time. Tomorrow\'s run will catch up the missing days.',
+  report_failed: 'Blinkit reported that building the sales report failed. Tomorrow\'s run will catch up the missing days.',
+  verify_otp_unauthorized: 'Blinkit rejected the OTP MFlow received.',
+  no_manufacturer_entity: 'the Blinkit login no longer shows the Mill Story manufacturer account.',
+}
+export function failureText(code: string): string {
+  if (FAILURE_TEXT[code]) return FAILURE_TEXT[code]
+  if (code.startsWith('parse_failed:missing_columns:')) return `Blinkit changed the sales report — there is no column for ${code.slice('parse_failed:missing_columns:'.length)}.`
+  if (/_network$|_http_5\d\d$/.test(code)) return `Blinkit's portal could not be reached (${code}). Tomorrow's run will catch up the missing days.`
+  return `the step "${code}" failed. Details are in the mflow-api log.`
+}
+
+// ── Run ──────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface PulseRunResult { orgId: string; status: 'sent' | 'failed' | 'skipped'; reason: string; loggedIn?: boolean; inserted?: number; stockRows?: number }
+
+export async function runBlinkitPulse(orgId: string, opts: { force?: boolean; now?: Date } = {}): Promise<PulseRunResult> {
+  const now = opts.now ?? new Date()
+  const org = await Organization.findOne({ slug: orgId }).select('settings.blinkitPulse').lean() as any
+  const cfg = org?.settings?.blinkitPulse ?? {}
+  if (!cfg.enabled) return { orgId, status: 'skipped', reason: 'disabled' }
+  const recipients = dedupeEmails(cfg.recipients ?? [])
+  if (!recipients.length) return { orgId, status: 'skipped', reason: 'no_recipients' }
+  const today = istDay(now)
+
+  await BlinkitSession.updateOne({ orgId }, { $setOnInsert: { orgId } }, { upsert: true })
+  const existing = await BlinkitSession.findOne({ orgId }).select('lastPulseDay').lean() as any
+  if (!opts.force && existing?.lastPulseDay === today) return { orgId, status: 'skipped', reason: 'already_sent_today' }
+  const locked = await BlinkitSession.findOneAndUpdate(
+    { orgId, $or: [{ runningSince: null }, { runningSince: { $lt: new Date(now.getTime() - LOCK_STALE_MS) } }] },
+    { $set: { runningSince: now } },
+  )
+  if (!locked) return { orgId, status: 'skipped', reason: 'already_running' }
+
+  const to = istDay(new Date(now.getTime() - DAY))                     // yesterday, IST
+  const from = ymd(new Date(utcDay(to).getTime() - (LOOKBACK_DAYS - 1) * DAY))
+  const lastRun: Record<string, unknown> = { at: now, salesFrom: from, salesTo: to }
+  try {
+    const auth = await ensureSession(orgId, String(cfg.loginEmail ?? '').trim())
+    lastRun.loggedIn = auth.loggedIn
+
+    const { csv, reportId } = await downloadSalesCsv(auth, from, to)
+    lastRun.reportId = reportId
+    let parsed
+    try { parsed = parseBlinkitSalesCsv(csv) } catch (e) {
+      if (e instanceof ChannelSalesParseError) throw new BlinkitPortalError(`parse_failed:${e.message}`)
+      throw e
+    }
+    const ing = await ingestChannelSalesRows(orgId, CHANNEL, parsed.rows, `Blinkit portal report ${reportId}`, parsed.rejected, parsed.window)
+    Object.assign(lastRun, { inserted: ing.inserted, unchanged: ing.unchanged, updated: ing.updated })
+
+    const notes: string[] = []
+    if (parsed.rejected.length) notes.push(`${parsed.rejected.length} rows of the sales report could not be read and were left out.`)
+    let stockDay: string | null = null
+    try {
+      const soh = await fetchStockOnHand(auth)
+      if (soh.rows.length) {
+        await BlinkitStock.bulkWrite(soh.rows.map(r => ({
+          updateOne: {
+            filter: { orgId, snapshotDate: utcDay(r.snapshotDay), facilityId: r.facilityId, itemId: r.itemId },
+            update: { $set: { facilityName: r.facilityName, itemName: r.itemName, backendQty: r.backendQty, frontendQty: r.frontendQty } },
+            upsert: true,
+          },
+        })), { ordered: false })
+        stockDay = soh.rows.map(r => r.snapshotDay).sort().pop()!
+      }
+      lastRun.stockRows = soh.rows.length
+      if (soh.total > soh.rows.length) notes.push(`Blinkit listed ${soh.total} stock rows but sent ${soh.rows.length}; the stock section may be incomplete.`)
+    } catch (e) {
+      // Stock is half the pulse, not a reason to withhold the sales half.
+      console.error('[blinkit-pulse] stock on hand failed', orgId, e instanceof BlinkitPortalError ? e.code : e)
+      notes.push('Stock on hand could not be read from Blinkit this run.')
+    }
+
+    const sales = await ChannelSale.find({ orgId, channel: CHANNEL, saleDate: { $gte: utcDay(from), $lte: utcDay(to) } })
+      .select('saleDate channelSku productName city units gmv').lean() as any[]
+    const stock = stockDay
+      ? await BlinkitStock.find({ orgId, snapshotDate: utcDay(stockDay) }).select('facilityName itemId itemName backendQty frontendQty').lean() as any[]
+      : []
+    const latestSale = sales.reduce((m, s) => Math.max(m, new Date(s.saleDate).getTime()), 0)
+    const asOf = latestSale ? ymd(new Date(Math.min(latestSale, utcDay(to).getTime()))) : to
+    const facts = buildPulseFacts({ sales, stock, stockDay, asOf })
+    const mail = pulseEmail(facts, notes)
+    const sent = await sendResendEmail(recipients, mail.subject, mail.html, mail.text)
+    if (!sent) throw new BlinkitPortalError('email_not_sent')
+
+    await BlinkitSession.updateOne({ orgId }, { $set: { lastRun: { ...lastRun, status: 'sent', reason: 'ok' }, lastPulseDay: today } })
+    return { orgId, status: 'sent', reason: 'ok', loggedIn: auth.loggedIn, inserted: ing.inserted, stockRows: Number(lastRun.stockRows ?? 0) }
+  } catch (err) {
+    const code = err instanceof BlinkitPortalError ? err.code : err instanceof SecretBoxError ? err.message : 'unexpected_error'
+    console.error('[blinkit-pulse] run failed', orgId, code, err instanceof BlinkitPortalError ? err.detail : err)
+    await BlinkitSession.updateOne({ orgId }, { $set: { lastRun: { ...lastRun, status: 'failed', reason: code } } })
+    if (code !== 'email_not_sent') {
+      const why = failureText(code)
+      await sendResendEmail(recipients, `Blinkit pulse didn't run — ${today}`,
+        `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:14px"><p>Today's Blinkit pulse didn't run: ${esc(why)}</p></div>`,
+        `Today's Blinkit pulse didn't run: ${why}`)
+    }
+    return { orgId, status: 'failed', reason: code }
+  } finally {
+    await BlinkitSession.updateOne({ orgId }, { $set: { runningSince: null } })
+  }
+}
+
+export async function runBlinkitPulseAllOrgs(now = new Date()): Promise<PulseRunResult[]> {
+  const orgs = await Organization.find({ 'settings.blinkitPulse.enabled': true }).select('slug').lean() as any[]
+  const out: PulseRunResult[] = []
+  for (const o of orgs) out.push(await runBlinkitPulse(o.slug, { now }))
+  return out
+}

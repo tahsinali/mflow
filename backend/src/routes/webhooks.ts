@@ -5,6 +5,7 @@ import { processInboundPo } from '../services/inboundPo'
 import { processInboundSales } from '../services/inboundSales'
 import { processInboundDebitNote } from '../services/inboundDebitNote'
 import { processInboundPayment } from '../services/inboundPayment'
+import { processInboundBlinkitOtp } from '../services/inboundBlinkitOtp'
 
 // Unauthenticated ingress for provider webhooks — there is NO Firebase token here, so trust is
 // established by the provider's signature instead. This router is mounted BEFORE the global
@@ -35,8 +36,15 @@ router.post('/resend-inbound', raw({ type: '*/*', limit: '2mb' }), async (req, r
     // One receiving domain, one webhook — the recipient address decides the pipeline, and each stage
     // returns `ignored` (no side effects) when no org claims the address, falling through to the next.
     // A stage that MATCHED but rejected/handled the mail does NOT fall through; only a genuine
-    // no-match does. Order is sales → PO → payment → debit note → GRN; GRN is last because it is the catch-all, and
+    // no-match does. Order is Blinkit OTP → sales → PO → payment → debit note → GRN; GRN is last because it is the catch-all, and
     // debit note sits right before it because both arrive at the same forwarded mailbox (subject decides).
+
+    // Blinkit login OTPs for the daily pulse — a one-line code, claimed by its own address.
+    const otpOutcome = await processInboundBlinkitOtp(evtIn)
+    if (otpOutcome.status !== 'ignored') {
+      console.log(`[webhook inbound-blinkit-otp] ${otpOutcome.status} (${otpOutcome.reason}) from=${evtIn.from}`)
+      return res.json({ ok: true, pipeline: 'blinkit_otp', ...otpOutcome })
+    }
 
     // Channel sell-through exports (fixed-schema CSV, no model, safe to re-forward).
     const salesOutcome = await processInboundSales(evtIn)

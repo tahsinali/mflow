@@ -49,6 +49,7 @@ import notificationsRouter from './routes/notifications'
 import remindersRouter from './routes/reminders'
 import bankStatementsRouter from './routes/bank-statements'
 import channelSalesRouter from './routes/channelSales'
+import blinkitPulseRouter from './routes/blinkitPulse'
 import todosRouter from './routes/todos'
 import webhooksRouter from './routes/webhooks'
 import workerWagesRouter from './routes/workerWages'
@@ -142,6 +143,7 @@ export function createApp() {
   app.use('/api/reminders', remindersRouter)
   app.use('/api/bank-statements', bankStatementsRouter)
   app.use('/api/channel-sales', channelSalesRouter)
+  app.use('/api/blinkit-pulse', blinkitPulseRouter)
   app.use('/api/billing', billingRouter)
   app.use('/api/credit-notes', creditNotesRouter)
   app.use('/api/payments', paymentsRouter)

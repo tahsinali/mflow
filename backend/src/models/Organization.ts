@@ -207,6 +207,17 @@ const OrgSchema = new mongoose.Schema({
       // Which channel's data arrives at this address (matches ChannelSale.channel).
       channel: { type: String, default: 'firstclub' },
     },
+    // Daily Blinkit sales pulse (services/blinkitPulse.ts). MFlow logs in to Blinkit's partner portal as
+    // `loginEmail`, downloads the sales CSV + stock on hand, and emails the pulse to `recipients`. When
+    // the session has lapsed, the portal emails an OTP to `loginEmail`; a Gmail filter forwards it to
+    // `otpAddress`, and only mail from `otpSenders` (full address or @domain) is read for a code.
+    blinkitPulse: {
+      enabled: { type: Boolean, default: false },
+      loginEmail: { type: String, default: '' },
+      otpAddress: { type: String, default: '' },
+      otpSenders: { type: [String], default: [] },
+      recipients: { type: [String], default: [] },
+    },
     // Inbound DEBIT NOTES → credit notes awaiting confirmation (services/inboundDebitNote.ts). Claims mail at its
     // own `address`, OR at the inboundGrn address when the subject is a debit note — clients auto-forward
     // everything to one mailbox, so the subject is the only discriminator. `allowedSenders` adds to the GRN
