@@ -11,8 +11,8 @@ import { sendResendEmail, dedupeEmails, esc } from './email'
 
 // The daily Blinkit sales pulse. Cloud Scheduler calls POST /api/blinkit-pulse/run each morning; for each
 // enabled org this logs in to Blinkit's partner portal (services/blinkitPortal.ts), downloads the sales
-// CSV for the last 35 days and the stock on hand, files both, and emails a short read-out: what sells,
-// what has dropped off, and where stock won't keep up. Nothing here needs the owner's Mac or a browser.
+// CSV for the last 35 days and the stock on hand, files both, and emails a short read-out: the week's
+// total against the week before and what sells (plus stock, when stockAlerts is on). Nothing here needs the owner's Mac or a browser.
 //
 // Sales land in the shared ChannelSale store as channel 'blinkit' — the same dedup key as FirstClub, so
 // the overlapping 35-day window every day upserts onto the same rows and a missed day backfills itself.
@@ -37,7 +37,7 @@ export interface PulseFacts {
   asOf: string                          // last sale day covered (YYYY-MM-DD)
   week: { from: string; to: string; units: number; gmv: number; prevUnits: number; prevGmv: number }
   top: { itemId: string; name: string; units: number; gmv: number; prevUnits: number }[]
-  falling: { itemId: string; name: string; units7: number; perDay7: number; perDay28: number; stopped: boolean }[]
+  itemsSold: number                     // distinct items with a sale in the last 7 days
   stock: { itemId: string; name: string; city: string; sold14: number; backend: number; frontend: number; coverDays: number | null; issue: 'out' | 'shelves_empty' | 'low' }[]
   stockOk: number                       // item×city pairs selling with enough stock
   // Selling, but Blinkit's stock data has no row for the item in that city at all (17 of 35 items on
@@ -48,7 +48,6 @@ export interface PulseFacts {
 }
 
 // Thresholds, named so the email can explain them.
-export const FALL = { minPrior28Units: 6, ratio: 0.5 }   // "falling" = last-7-day rate ≤ half the 28 days before
 export const LOW_COVER_DAYS = 7
 const TOP_N = 10
 
@@ -69,17 +68,16 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
     const t = new Date(d).getTime()
     return t >= asOfMs - fromBack * DAY && t <= asOfMs - toBack * DAY
   }
-  type Agg = { name: string; nameAt: number; u7: number; g7: number; uPrev7: number; u28: number; byCity14: Map<string, number> }
+  type Agg = { name: string; nameAt: number; u7: number; g7: number; uPrev7: number; byCity14: Map<string, number> }
   const items = new Map<string, Agg>()
   let units = 0, gmv = 0, prevUnits = 0, prevGmv = 0
   for (const s of input.sales) {
     const t = new Date(s.saleDate).getTime()
     if (t > asOfMs) continue
-    const a = items.get(s.channelSku) ?? { name: s.productName, nameAt: t, u7: 0, g7: 0, uPrev7: 0, u28: 0, byCity14: new Map() }
+    const a = items.get(s.channelSku) ?? { name: s.productName, nameAt: t, u7: 0, g7: 0, uPrev7: 0, byCity14: new Map() }
     if (t >= a.nameAt) { a.name = s.productName; a.nameAt = t }   // newest listing name wins
     if (inRange(s.saleDate, 6, 0)) { a.u7 += s.units; a.g7 += s.gmv; units += s.units; gmv += s.gmv }
     if (inRange(s.saleDate, 13, 7)) { a.uPrev7 += s.units; prevUnits += s.units; prevGmv += s.gmv }
-    if (inRange(s.saleDate, 34, 7)) a.u28 += s.units
     if (inRange(s.saleDate, 13, 0)) a.byCity14.set(s.city, (a.byCity14.get(s.city) ?? 0) + s.units)
     items.set(s.channelSku, a)
   }
@@ -87,12 +85,6 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
   const top = [...items.entries()].filter(([, a]) => a.u7 > 0)
     .sort((x, y) => y[1].u7 - x[1].u7 || y[1].g7 - x[1].g7).slice(0, TOP_N)
     .map(([itemId, a]) => ({ itemId, name: a.name, units: a.u7, gmv: round(a.g7), prevUnits: a.uPrev7 }))
-
-  const falling = [...items.entries()]
-    .map(([itemId, a]) => ({ itemId, name: a.name, units7: a.u7, perDay7: a.u7 / 7, perDay28: a.u28 / 28, stopped: a.u7 === 0, u28: a.u28 }))
-    .filter(f => f.u28 >= FALL.minPrior28Units && f.perDay7 <= FALL.ratio * f.perDay28)
-    .sort((x, y) => (y.perDay28 - y.perDay7) - (x.perDay28 - x.perDay7)).slice(0, TOP_N)
-    .map(({ u28: _u28, ...f }) => ({ ...f, perDay7: round(f.perDay7, 1), perDay28: round(f.perDay28, 1) }))
 
   const stock: PulseFacts['stock'] = []
   const citiesWithoutStock = new Set<string>()
@@ -122,7 +114,7 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
   return {
     asOf: input.asOf,
     week: { from: ymd(new Date(asOfMs - 6 * DAY)), to: input.asOf, units, gmv: round(gmv), prevUnits, prevGmv: round(prevGmv) },
-    top, falling, stock, stockOk, notTracked: notTracked.sort((x, y) => x.name.localeCompare(y.name)), citiesWithoutStock: [...citiesWithoutStock].sort(), stockDay: input.stockDay,
+    top, itemsSold: [...items.values()].filter(a => a.u7 > 0).length, stock, stockOk, notTracked: notTracked.sort((x, y) => x.name.localeCompare(y.name)), citiesWithoutStock: [...citiesWithoutStock].sort(), stockDay: input.stockDay,
   }
 }
 
@@ -152,10 +144,12 @@ export function pulseEmail(f: PulseFacts, notes: string[] = [], opts: { stockAle
   const td = 'style="padding:4px 8px;border-bottom:1px solid #eee"'
   const tdr = 'style="padding:4px 8px;border-bottom:1px solid #eee;text-align:right"'
   const th = 'style="padding:4px 8px;text-align:left;border-bottom:2px solid #ccc;font-weight:600"'
-  const table = (head: string[], rows: string[][], rightFrom = 1) =>
+  const table = (head: string[], rows: string[][], rightFrom = 1, total?: string[]) =>
     `<table style="border-collapse:collapse;font-size:13px;margin:4px 0 16px">`
     + `<tr>${head.map((h, i) => `<th ${i >= rightFrom ? th.replace('text-align:left', 'text-align:right') : th}>${esc(h)}</th>`).join('')}</tr>`
-    + rows.map(r => `<tr>${r.map((c, i) => `<td ${i >= rightFrom ? tdr : td}>${esc(c)}</td>`).join('')}</tr>`).join('') + `</table>`
+    + rows.map(r => `<tr>${r.map((c, i) => `<td ${i >= rightFrom ? tdr : td}>${esc(c)}</td>`).join('')}</tr>`).join('')
+    + (total ? `<tr>${total.map((c, i) => `<td style="padding:6px 8px;border-top:2px solid #ccc;font-weight:600${i >= rightFrom ? ';text-align:right' : ''}">${esc(c)}</td>`).join('')}</tr>` : '')
+    + `</table>`
 
   const headline = `Last 7 days (${dayLabel(w.from)}–${dayLabel(w.to)}): ${num(w.units)} units, ${inr(w.gmv)} MRP value — ${pct(w.units, w.prevUnits)} units and ${pct(w.gmv, w.prevGmv)} value against the 7 days before.`
   text.push(headline)
@@ -186,26 +180,17 @@ export function pulseEmail(f: PulseFacts, notes: string[] = [], opts: { stockAle
     }
 
   }
-  html.push(`<h3 style="margin:16px 0 4px">Falling</h3>`)
-  text.push('', 'FALLING')
-  if (!f.falling.length) {
-    const n = 'No item has dropped to half its usual pace.'
-    html.push(`<p>${n}</p>`); text.push(n)
-  } else {
-    const rows = f.falling.map(x => [x.name, num(x.units7), `${num(x.perDay7)}/day`, `${num(x.perDay28)}/day`, x.stopped ? 'no sales this week' : pct(x.perDay7, x.perDay28)])
-    html.push(table(['Item', 'Units (7 d)', 'Pace now', 'Pace before', 'Change'], rows))
-    html.push(`<p style="color:#666;font-size:12px">"Before" = the 28 days ending a week ago. Listed when this week's pace is half that or less (and it sold at least ${FALL.minPrior28Units} units before).</p>`)
-    for (const r of rows) text.push(`- ${r[0]}: ${r[1]} units this week, ${r[2]} vs ${r[3]} (${r[4]})`)
-  }
-
   html.push(`<h3 style="margin:16px 0 4px">Top sellers</h3>`)
-  text.push('', 'TOP SELLERS (7 days)')
+  text.push('', `TOP SELLERS (${dayLabel(w.from)}–${dayLabel(w.to)})`)
   if (!f.top.length) {
     html.push(`<p>No sales in the last 7 days.</p>`); text.push('No sales in the last 7 days.')
   } else {
-    const rows = f.top.map((t, i) => [`${i + 1}. ${t.name}`, num(t.units), inr(t.gmv), pct(t.units, t.prevUnits)])
-    html.push(table(['Item', 'Units', 'MRP value', 'vs week before'], rows))
-    for (const r of rows) text.push(`${r[0]}: ${r[1]} units, ${r[2]} (${r[3]})`)
+    const rows = f.top.map((t, i) => [`${i + 1}. ${t.name}`, num(t.units), num(t.prevUnits), inr(t.gmv), pct(t.units, t.prevUnits)])
+    // The total covers EVERY item sold, not just the top ten shown above it.
+    const total = [`Total — all ${f.itemsSold} items sold`, num(w.units), num(w.prevUnits), inr(w.gmv), pct(w.units, w.prevUnits)]
+    html.push(table(['Item', 'Units', 'Week before', 'MRP value', 'Change'], rows, 1, total))
+    for (const r of rows) text.push(`${r[0]}: ${r[1]} units (week before ${r[2]}), ${r[3]} (${r[4]})`)
+    text.push(`${total[0]}: ${total[1]} units (week before ${total[2]}), ${total[3]} (${total[4]})`)
   }
 
   for (const n of notes) { html.push(`<p style="color:#a15c00;font-size:12px">${esc(n)}</p>`); text.push('', n) }

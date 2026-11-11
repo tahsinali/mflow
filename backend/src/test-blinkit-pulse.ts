@@ -54,7 +54,7 @@ describe('pulse facts', () => {
   const sale = (d: string, sku: string, units: number, city = 'BENGALURU'): PulseSale =>
     ({ saleDate: day(d), channelSku: sku, productName: `Item ${sku}`, city, units, gmv: units * 100 })
 
-  it('ranks the week, flags a drop-off and reads stock by city', () => {
+  it('ranks the week, counts items sold and reads stock by city', () => {
     const sales: PulseSale[] = []
     // A: steady 2/day for 35 days. B: 3/day until a week ago, then nothing. C: only this week.
     for (let i = 0; i < 35; i++) {
@@ -75,7 +75,7 @@ describe('pulse facts', () => {
     })
     expect(f.week).toMatchObject({ from: '2026-11-04', to: '2026-11-10', units: 24, prevUnits: 35 })
     expect(f.top.map(t => t.itemId)).toEqual(['A', 'C', 'D'])
-    expect(f.falling).toEqual([{ itemId: 'B', name: 'Item B', units7: 0, perDay7: 0, perDay28: 3, stopped: true }])
+    expect(f.itemsSold).toBe(3)
     // B sold inside the last 14 days and Blinkit lists it at 0 — likely WHY it stopped — so it leads.
     expect(f.stock.map(s => [s.itemId, s.issue])).toEqual([['B', 'out'], ['C', 'shelves_empty'], ['A', 'low']])
     expect(f.stock.find(s => s.itemId === 'A')!.coverDays).toBe(6)
@@ -92,6 +92,9 @@ describe('pulse facts', () => {
     expect(m.html).toContain('Item &lt;x&gt;')
     // Off by default — Blinkit's stock report can miss its gourmet dark stores.
     expect(pulseEmail(f).text).not.toContain('STOCK')
+    expect(m.text).not.toContain('FALLING')
+    // The total line covers every item, with the week before beside it.
+    expect(m.text).toContain('Total — all 1 items sold: 4 units (week before 0), ₹400 (new)')
   })
 })
 
