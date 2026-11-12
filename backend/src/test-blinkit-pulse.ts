@@ -27,6 +27,8 @@ describe('Blinkit sales CSV', () => {
     expect(new Set(p.rows.map(r => r.channelSku)).size).toBe(33)
     expect(p.window).toEqual({ from: day('2026-11-01'), to: day('2026-11-10') })
     expect(p.rows[0]).toMatchObject({ channelSku: '10322831', city: 'BENGALURU', brand: 'Mill Story' })
+    expect(p.categories.size).toBe(33)
+    expect(p.categories.get('10322831')).toBe('Dry Fruits, Masala & Oil')   // quoted, comma inside
   })
 
   it('names a missing column instead of loading half a report', () => {
@@ -87,6 +89,24 @@ describe('pulse facts', () => {
     expect(f.stock.find(s => s.itemId === 'A')!.coverDays).toBe(6)
     // Missing from the stock data is unknown, not zero.
     expect(f.notTracked).toEqual([{ name: 'Item D', city: 'BENGALURU' }])
+  })
+
+  it('splits both weeks by Blinkit category; an item missing from the map is Uncategorised', () => {
+    const f = buildPulseFacts({
+      asOf: '2026-11-10', stockDay: null, stock: [],
+      categoryOf: new Map([['A', 'Atta, Rice & Dal'], ['B', 'Instant & Frozen Food']]),
+      sales: [sale('2026-11-10', 'A', 5), sale('2026-11-02', 'A', 2), sale('2026-11-04', 'B', 1), sale('2026-11-03', 'B', 4), sale('2026-11-09', 'Z', 1), sale('2026-10-20', 'A', 50)],
+    })
+    expect(f.categories).toEqual([
+      { name: 'Atta, Rice & Dal', units: 5, prevUnits: 2, gmv: 500, prevGmv: 200 },
+      { name: 'Instant & Frozen Food', units: 1, prevUnits: 4, gmv: 100, prevGmv: 400 },
+      { name: 'Uncategorised', units: 1, prevUnits: 0, gmv: 100, prevGmv: 0 },
+    ])
+    const m = pulseEmail(f)
+    expect(m.text).toContain('Atta, Rice & Dal: 5 units vs 2 (+150%), ₹500 vs ₹200 (+150%)')
+    expect(m.text).toContain('Total: 7 units vs 6 (+17%)')
+    expect(m.text.indexOf('BY CATEGORY')).toBeLessThan(m.text.indexOf('TOP SELLERS'))
+    expect(m.html).toContain('Atta, Rice &amp; Dal')
   })
 
   it('writes the email: stock first, MRP value labelled, HTML escaped', () => {

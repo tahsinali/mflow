@@ -39,6 +39,8 @@ export interface PulseFacts {
   // Each of the last 7 days (oldest first) against the same weekday a week earlier — Blinkit sales run
   // in a weekly cycle (weekends differ), so a day is only comparable with its own weekday.
   days: { day: string; units: number; prevDay: string; prevUnits: number }[]
+  // Blinkit's own categories, last 7 days vs the 7 before, most units first.
+  categories: { name: string; units: number; prevUnits: number; gmv: number; prevGmv: number }[]
   top: { itemId: string; name: string; units: number; gmv: number; prevUnits: number }[]
   itemsSold: number                     // distinct items with a sale in the last 7 days
   stock: { itemId: string; name: string; city: string; sold14: number; backend: number; frontend: number; coverDays: number | null; issue: 'out' | 'shelves_empty' | 'low' }[]
@@ -65,7 +67,7 @@ const facilityInCity = (facility: string, city: string) => {
   return (CITY_ALIASES[c] ?? [c]).some(k => f.includes(k))
 }
 
-export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]; stockDay: string | null; asOf: string }): PulseFacts {
+export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]; stockDay: string | null; asOf: string; categoryOf?: Map<string, string> }): PulseFacts {
   const asOfMs = utcDay(input.asOf).getTime()
   const inRange = (d: Date, fromBack: number, toBack: number) => {
     const t = new Date(d).getTime()
@@ -75,6 +77,7 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
   const items = new Map<string, Agg>()
   let units = 0, gmv = 0, prevUnits = 0, prevGmv = 0
   const unitsByDay = new Map<number, number>()   // days back from asOf (0..13) → units
+  const cats = new Map<string, { units: number; prevUnits: number; gmv: number; prevGmv: number }>()
   for (const s of input.sales) {
     const t = new Date(s.saleDate).getTime()
     if (t > asOfMs) continue
@@ -84,6 +87,12 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
     if (t >= a.nameAt) { a.name = s.productName; a.nameAt = t }   // newest listing name wins
     if (inRange(s.saleDate, 6, 0)) { a.u7 += s.units; a.g7 += s.gmv; units += s.units; gmv += s.gmv }
     if (inRange(s.saleDate, 13, 7)) { a.uPrev7 += s.units; prevUnits += s.units; prevGmv += s.gmv }
+    if (inRange(s.saleDate, 13, 0)) {
+      const name = input.categoryOf?.get(s.channelSku) || 'Uncategorised'
+      const c = cats.get(name) ?? { units: 0, prevUnits: 0, gmv: 0, prevGmv: 0 }
+      if (inRange(s.saleDate, 6, 0)) { c.units += s.units; c.gmv += s.gmv } else { c.prevUnits += s.units; c.prevGmv += s.gmv }
+      cats.set(name, c)
+    }
     if (inRange(s.saleDate, 13, 0)) a.byCity14.set(s.city, (a.byCity14.get(s.city) ?? 0) + s.units)
     items.set(s.channelSku, a)
   }
@@ -124,6 +133,8 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
       day: ymd(new Date(asOfMs - b * DAY)), units: unitsByDay.get(b) ?? 0,
       prevDay: ymd(new Date(asOfMs - (b + 7) * DAY)), prevUnits: unitsByDay.get(b + 7) ?? 0,
     })),
+    categories: [...cats.entries()].map(([name, c]) => ({ name, units: c.units, prevUnits: c.prevUnits, gmv: round(c.gmv), prevGmv: round(c.prevGmv) }))
+      .sort((x, y) => y.units - x.units || y.prevUnits - x.prevUnits || x.name.localeCompare(y.name)),
     top, itemsSold: [...items.values()].filter(a => a.u7 > 0).length, stock, stockOk, notTracked: notTracked.sort((x, y) => x.name.localeCompare(y.name)), citiesWithoutStock: [...citiesWithoutStock].sort(), stockDay: input.stockDay,
   }
 }
@@ -198,6 +209,17 @@ export function pulseEmail(f: PulseFacts, notes: string[] = [], opts: { stockAle
   const dayTotal = ['Total — 7 days', num(w.units), '', num(w.prevUnits), pct(w.units, w.prevUnits)]
   html.push(table(['Day', 'Units', 'Week before', 'Units', 'Change'], dayRows, 1, dayTotal))
   for (const r of [...dayRows, dayTotal]) text.push(`${r[0]}: ${r[1]} units vs ${r[3]}${r[2] ? ` on ${r[2]}` : ''} (${r[4]})`)
+
+  html.push(`<h3 style="margin:16px 0 4px">By category</h3>`)
+  text.push('', 'BY CATEGORY (last 7 days vs the 7 before)')
+  if (!f.categories.length) {
+    html.push(`<p>No sales in the last 14 days.</p>`); text.push('No sales in the last 14 days.')
+  } else {
+    const catRows = f.categories.map(c => [c.name, num(c.units), num(c.prevUnits), pct(c.units, c.prevUnits), inr(c.gmv), inr(c.prevGmv), pct(c.gmv, c.prevGmv)])
+    const catTotal = ['Total', num(w.units), num(w.prevUnits), pct(w.units, w.prevUnits), inr(w.gmv), inr(w.prevGmv), pct(w.gmv, w.prevGmv)]
+    html.push(table(['Category', 'Units', 'Week before', 'Change', 'MRP value', 'Week before', 'Change'], catRows, 1, catTotal))
+    for (const r of [...catRows, catTotal]) text.push(`${r[0]}: ${r[1]} units vs ${r[2]} (${r[3]}), ${r[4]} vs ${r[5]} (${r[6]})`)
+  }
 
   html.push(`<h3 style="margin:16px 0 4px">Top sellers</h3>`)
   text.push('', `TOP SELLERS (${dayLabel(w.from)}–${dayLabel(w.to)})`)
@@ -308,7 +330,7 @@ export async function runBlinkitPulse(orgId: string, opts: { force?: boolean; no
       : []
     const latestSale = sales.reduce((m, s) => Math.max(m, new Date(s.saleDate).getTime()), 0)
     const asOf = latestSale ? ymd(new Date(Math.min(latestSale, utcDay(to).getTime()))) : to
-    const facts = buildPulseFacts({ sales, stock, stockDay, asOf })
+    const facts = buildPulseFacts({ sales, stock, stockDay, asOf, categoryOf: parsed.categories })
     const mail = pulseEmail(facts, notes, { stockAlerts: !!cfg.stockAlerts })
     const sent = await sendResendEmail(recipients, mail.subject, mail.html, mail.text)
     if (!sent) throw new BlinkitPortalError('email_not_sent')
