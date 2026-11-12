@@ -101,9 +101,9 @@ describe('pulse facts', () => {
     expect(m.text).not.toContain('FALLING')
     // The total line covers every item, with the week before beside it.
     expect(m.text).toContain('Total — all 1 items sold: 4 units (week before 0), ₹400 (new)')
-    // Day-by-day names the weekday on both sides and sits above Top sellers.
-    expect(m.text).toContain('Tue 10 Nov: 4 units vs 0 on Tue 3 Nov (new)')
-    expect(m.text).toContain('Wed 4 Nov: 0 units vs 0 on Wed 28 Oct (—)')
+    // Day-by-day names the weekday once (the week-before date is the same weekday) and sits above Top sellers.
+    expect(m.text).toContain('Tue 10 Nov: 4 units vs 0 on 3 Nov (new)')
+    expect(m.text).toContain('Wed 4 Nov: 0 units vs 0 on 28 Oct (—)')
     expect(m.text).toContain('Total — 7 days: 4 units vs 0 (new)')
     expect(m.text.indexOf('DAY BY DAY')).toBeLessThan(m.text.indexOf('TOP SELLERS'))
   })

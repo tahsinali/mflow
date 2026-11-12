@@ -194,7 +194,7 @@ export function pulseEmail(f: PulseFacts, notes: string[] = [], opts: { stockAle
   // Day by day, each against the same weekday a week earlier (weekends sell differently).
   html.push(`<h3 style="margin:16px 0 4px">Day by day</h3>`)
   text.push('', 'DAY BY DAY (vs same weekday a week earlier)')
-  const dayRows = f.days.map(d => [weekdayLabel(d.day), num(d.units), weekdayLabel(d.prevDay), num(d.prevUnits), pct(d.units, d.prevUnits)])
+  const dayRows = f.days.map(d => [weekdayLabel(d.day), num(d.units), dayLabel(d.prevDay), num(d.prevUnits), pct(d.units, d.prevUnits)])
   const dayTotal = ['Total — 7 days', num(w.units), '', num(w.prevUnits), pct(w.units, w.prevUnits)]
   html.push(table(['Day', 'Units', 'Week before', 'Units', 'Change'], dayRows, 1, dayTotal))
   for (const r of [...dayRows, dayTotal]) text.push(`${r[0]}: ${r[1]} units vs ${r[3]}${r[2] ? ` on ${r[2]}` : ''} (${r[4]})`)
