@@ -36,6 +36,9 @@ export interface PulseStock { facilityName: string; itemId: string; itemName: st
 export interface PulseFacts {
   asOf: string                          // last sale day covered (YYYY-MM-DD)
   week: { from: string; to: string; units: number; gmv: number; prevUnits: number; prevGmv: number }
+  // Each of the last 7 days (oldest first) against the same weekday a week earlier — Blinkit sales run
+  // in a weekly cycle (weekends differ), so a day is only comparable with its own weekday.
+  days: { day: string; units: number; prevDay: string; prevUnits: number }[]
   top: { itemId: string; name: string; units: number; gmv: number; prevUnits: number }[]
   itemsSold: number                     // distinct items with a sale in the last 7 days
   stock: { itemId: string; name: string; city: string; sold14: number; backend: number; frontend: number; coverDays: number | null; issue: 'out' | 'shelves_empty' | 'low' }[]
@@ -71,9 +74,12 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
   type Agg = { name: string; nameAt: number; u7: number; g7: number; uPrev7: number; byCity14: Map<string, number> }
   const items = new Map<string, Agg>()
   let units = 0, gmv = 0, prevUnits = 0, prevGmv = 0
+  const unitsByDay = new Map<number, number>()   // days back from asOf (0..13) → units
   for (const s of input.sales) {
     const t = new Date(s.saleDate).getTime()
     if (t > asOfMs) continue
+    const back = Math.round((asOfMs - utcDay(ymd(new Date(t))).getTime()) / DAY)
+    if (back <= 13) unitsByDay.set(back, (unitsByDay.get(back) ?? 0) + s.units)
     const a = items.get(s.channelSku) ?? { name: s.productName, nameAt: t, u7: 0, g7: 0, uPrev7: 0, byCity14: new Map() }
     if (t >= a.nameAt) { a.name = s.productName; a.nameAt = t }   // newest listing name wins
     if (inRange(s.saleDate, 6, 0)) { a.u7 += s.units; a.g7 += s.gmv; units += s.units; gmv += s.gmv }
@@ -114,6 +120,10 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
   return {
     asOf: input.asOf,
     week: { from: ymd(new Date(asOfMs - 6 * DAY)), to: input.asOf, units, gmv: round(gmv), prevUnits, prevGmv: round(prevGmv) },
+    days: [6, 5, 4, 3, 2, 1, 0].map(b => ({
+      day: ymd(new Date(asOfMs - b * DAY)), units: unitsByDay.get(b) ?? 0,
+      prevDay: ymd(new Date(asOfMs - (b + 7) * DAY)), prevUnits: unitsByDay.get(b + 7) ?? 0,
+    })),
     top, itemsSold: [...items.values()].filter(a => a.u7 > 0).length, stock, stockOk, notTracked: notTracked.sort((x, y) => x.name.localeCompare(y.name)), citiesWithoutStock: [...citiesWithoutStock].sort(), stockDay: input.stockDay,
   }
 }
@@ -125,6 +135,7 @@ function round(n: number, dp = 0) { const f = 10 ** dp; return Math.round(n * f)
 const num = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 1 })
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
 const dayLabel = (s: string) => utcDay(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const weekdayLabel = (s: string) => `${utcDay(s).toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' })} ${dayLabel(s)}`
 const pct = (now: number, before: number) => before > 0 ? `${now >= before ? '+' : ''}${Math.round(((now - before) / before) * 100)}%` : (now > 0 ? 'new' : '—')
 const titleCase = (s: string) => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase())
 
@@ -180,6 +191,14 @@ export function pulseEmail(f: PulseFacts, notes: string[] = [], opts: { stockAle
     }
 
   }
+  // Day by day, each against the same weekday a week earlier (weekends sell differently).
+  html.push(`<h3 style="margin:16px 0 4px">Day by day</h3>`)
+  text.push('', 'DAY BY DAY (vs same weekday a week earlier)')
+  const dayRows = f.days.map(d => [weekdayLabel(d.day), num(d.units), weekdayLabel(d.prevDay), num(d.prevUnits), pct(d.units, d.prevUnits)])
+  const dayTotal = ['Total — 7 days', num(w.units), '', num(w.prevUnits), pct(w.units, w.prevUnits)]
+  html.push(table(['Day', 'Units', 'Week before', 'Units', 'Change'], dayRows, 1, dayTotal))
+  for (const r of [...dayRows, dayTotal]) text.push(`${r[0]}: ${r[1]} units vs ${r[3]}${r[2] ? ` on ${r[2]}` : ''} (${r[4]})`)
+
   html.push(`<h3 style="margin:16px 0 4px">Top sellers</h3>`)
   text.push('', `TOP SELLERS (${dayLabel(w.from)}–${dayLabel(w.to)})`)
   if (!f.top.length) {

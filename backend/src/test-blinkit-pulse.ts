@@ -75,6 +75,12 @@ describe('pulse facts', () => {
     })
     expect(f.week).toMatchObject({ from: '2026-11-04', to: '2026-11-10', units: 24, prevUnits: 35 })
     expect(f.top.map(t => t.itemId)).toEqual(['A', 'C', 'D'])
+    // Day by day, oldest first, each against the same weekday a week earlier.
+    expect(f.days).toHaveLength(7)
+    expect(f.days[0]).toEqual({ day: '2026-11-04', units: 3, prevDay: '2026-10-28', prevUnits: 5 })
+    expect(f.days[6]).toEqual({ day: '2026-11-10', units: 4, prevDay: '2026-11-03', prevUnits: 5 })
+    expect(f.days.reduce((n, d) => n + d.units, 0)).toBe(f.week.units)
+    expect(f.days.reduce((n, d) => n + d.prevUnits, 0)).toBe(f.week.prevUnits)
     expect(f.itemsSold).toBe(3)
     // B sold inside the last 14 days and Blinkit lists it at 0 — likely WHY it stopped — so it leads.
     expect(f.stock.map(s => [s.itemId, s.issue])).toEqual([['B', 'out'], ['C', 'shelves_empty'], ['A', 'low']])
@@ -95,6 +101,11 @@ describe('pulse facts', () => {
     expect(m.text).not.toContain('FALLING')
     // The total line covers every item, with the week before beside it.
     expect(m.text).toContain('Total — all 1 items sold: 4 units (week before 0), ₹400 (new)')
+    // Day-by-day names the weekday on both sides and sits above Top sellers.
+    expect(m.text).toContain('Tue 10 Nov: 4 units vs 0 on Tue 3 Nov (new)')
+    expect(m.text).toContain('Wed 4 Nov: 0 units vs 0 on Wed 28 Oct (—)')
+    expect(m.text).toContain('Total — 7 days: 4 units vs 0 (new)')
+    expect(m.text.indexOf('DAY BY DAY')).toBeLessThan(m.text.indexOf('TOP SELLERS'))
   })
 })
 
