@@ -138,6 +138,30 @@ test('a second PO, same client + same delivery day, GROUPS into the open run (on
   expect(new Date(drafts[0].bufferUntil).getTime()).toBe(NOW.getTime() + 60 * 60_000)  // window NOT extended
 })
 
+test('POs arriving TOGETHER all land in ONE run — none split off, none lost (Moksh 6/9/11/13 Nov 2026)', async () => {
+  await connectDB(); await seedOrgP()
+  // Each parse takes a different few ms, like the real model call, so they all reach the grouping step
+  // at nearly the same moment — before any of them has saved a run.
+  const slow = (parsed: ParsedPo, ms: number) => ({ ...deps(parsed), parsePdf: async () => { await new Promise(r => setTimeout(r, ms)); return parsed } })
+  const nums = ['M-1', 'M-2', 'M-3', 'M-4', 'M-5']
+  const outs = await Promise.all(nums.map((n, i) =>
+    processInboundPo({ emailId: `e${i}`, from, to }, slow(po({ poNumber: n }), 5 + (i % 3) * 3), NOW)))
+  expect(outs.filter(o => o.status === 'buffered')).toHaveLength(1)
+  expect(outs.filter(o => o.status === 'grouped')).toHaveLength(4)
+  const drafts = await PoDraft.find({ orgId: 'P', status: 'buffering' }).lean() as any[]
+  expect(drafts).toHaveLength(1)
+  expect(drafts[0].sourcePos.map((s: any) => s.poNumber).sort()).toEqual(nums)
+})
+
+test('the same PO forwarded twice at the same moment is grouped once', async () => {
+  await connectDB(); await seedOrgP()
+  await processInboundPo({ emailId: 'e0', from, to }, deps(po({ poNumber: 'M-1' })), NOW)
+  await Promise.all([1, 2].map(i => processInboundPo({ emailId: `e${i}`, from, to }, deps(po({ poNumber: 'M-2' })), NOW)))
+  const drafts = await PoDraft.find({ orgId: 'P', status: 'buffering' }).lean() as any[]
+  expect(drafts).toHaveLength(1)
+  expect(drafts[0].sourcePos.map((s: any) => s.poNumber).sort()).toEqual(['M-1', 'M-2'])
+})
+
 test('a second PO for a DIFFERENT delivery day starts its own run (not grouped)', async () => {
   await connectDB(); await seedOrgP()
   await processInboundPo({ emailId: 'e1', from, to }, deps(po({ poNumber: 'MOKSH-1', dispatchDate: '2026-08-12' })), NOW)
