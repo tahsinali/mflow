@@ -95,25 +95,33 @@ describe('channel sales insight facts', () => {
   })
 
   it('categorises without letting "Chilla Mix" fall into chilli', () => {
-    expect(categoryOf('Mill Story Stone Grounded Kashmiri Chili 100g')).toBe('Spices & powders')
-    expect(categoryOf('Mill Story Chilla Mix (Sprouted Green Moong)')).toBe('Pancake & batter mixes')
-    expect(categoryOf('Mill Story Stone Grounded MP Sharbati Flour (Fine texture) 5kg')).toBe('Wheat flour')
-    expect(categoryOf('Mill Story Stone Grounded Ragi Flour 1kg')).toBe('Millets & other flours')
+    expect(categoryOf('Mill Story Stone Grounded Kashmiri Chili 100g')).toBe('Spices')
+    // 2026-11-13 recategorisation: thekua is a snack, masala blends are spices, sattu DRINKS are premixes
+    // (not flours, not spices), multigrain is a wheat flour — matching the Profit Contribution page.
+    expect(categoryOf('Mill Story Gud Thekua 250 g')).toBe('Snacks (small)')
+    expect(categoryOf('Mill Story Chole Masala 100 g')).toBe('Spices')
+    expect(categoryOf('Mill Story Pure Guntur Chilly Powder 100g')).toBe('Spices')
+    expect(categoryOf('Mill Story Coffee Hazlenut Sattu drink mix 200 g')).toBe('Drink premixes (small)')
+    expect(categoryOf('Mill Story Masala Flavoured Sattu Premix 200 g')).toBe('Drink premixes (small)')
+    expect(categoryOf('Mill Story Cold Pressed Mustard Oil 1 ltr')).toBe('Other')
+    expect(categoryOf('Mill Story Chilla Mix (Sprouted Green Moong)')).toBe('Breakfast (pancakes and chilla)')
+    expect(categoryOf('Mill Story Stone Grounded MP Sharbati Flour (Fine texture) 5kg')).toBe('Wheat flours')
+    expect(categoryOf('Mill Story Stone Grounded Ragi Flour 1kg')).toBe('Non-wheat flours')
     expect(categoryOf('Something Unmapped')).toBe('Other')
     // Ordering decisions, each of which a re-ordering of the rules would silently break.
-    expect(categoryOf('Mill Story Slow Milled Khapli atta 400 g')).toBe('Wheat flour')
-    expect(categoryOf('Mill Story Stone Grounded Sattu')).toBe('Sattu & besan')
-    expect(categoryOf('Mill Story Stoneground Pure Besan 500 g')).toBe('Sattu & besan')
-    expect(categoryOf('Mill Story Stone Grounded Rajgira Atta (Amaranth) 500g')).toBe('Vrat & seasonal')
-    expect(categoryOf('Mill Story Stone Grounded Kuttu Atta 500g')).toBe('Vrat & seasonal')
-    expect(categoryOf('Mill Story Handpicked Makhana 100g')).toBe('Vrat & seasonal')
-    expect(categoryOf('Mill Story Sabudana 500g')).toBe('Vrat & seasonal')
+    expect(categoryOf('Mill Story Slow Milled Khapli atta 400 g')).toBe('Wheat flours')
+    expect(categoryOf('Mill Story Stone Grounded Sattu')).toBe('Non-wheat flours')
+    expect(categoryOf('Mill Story Stoneground Pure Besan 500 g')).toBe('Non-wheat flours')
+    expect(categoryOf('Mill Story Stone Grounded Rajgira Atta (Amaranth) 500g')).toBe('Non-wheat flours')
+    expect(categoryOf('Mill Story Stone Grounded Kuttu Atta 500g')).toBe('Non-wheat flours')
+    expect(categoryOf('Mill Story Handpicked Makhana 100g')).toBe('Snacks (small)')
+    expect(categoryOf('Mill Story Sabudana 500g')).toBe('Other')
     // A buckwheat PANCAKE mix is a mix, not a vrat flour — the mixes rule runs first.
-    expect(categoryOf('Mill Story High Protein Pancake Mix - Chocolate Buckwheat 120 g')).toBe('Pancake & batter mixes')
+    expect(categoryOf('Mill Story High Protein Pancake Mix - Chocolate Buckwheat 120 g')).toBe('Breakfast (pancakes and chilla)')
     // Thalipeeth reports as a flour, and the listing's own spelling is "Thallipeet".
-    expect(categoryOf('Mill Story Stone Grounded Thallipeet Mix 500g')).toBe('Millets & other flours')
-    expect(categoryOf('Mill Story Stone Grounded Multigrain Flour with Soyabean Flour 1kg')).toBe('Millets & other flours')
-    expect(categoryOf('Mill Story 2x Protein flour, Stone Grounded 1kg')).toBe('Millets & other flours')
+    expect(categoryOf('Mill Story Stone Grounded Thallipeet Mix 500g')).toBe('Non-wheat flours')
+    expect(categoryOf('Mill Story Stone Grounded Multigrain Flour with Soyabean Flour 1kg')).toBe('Wheat flours')
+    expect(categoryOf('Mill Story 2x Protein flour, Stone Grounded 1kg')).toBe('Wheat flours')
   })
 
   it('reads pack size off the label and gives up rather than guessing', () => {
@@ -129,7 +137,7 @@ describe('channel sales insight facts', () => {
     // Every unit is accounted for exactly once across categories.
     expect(f.categories.reduce((s, c) => s + c.units, 0)).toBe(a.summary.units)
     expect(Math.round(f.categories.reduce((s, c) => s + c.unitsSharePct, 0))).toBe(100)
-    const spice = f.categories.find(c => c.category === 'Spices & powders')!
+    const spice = f.categories.find(c => c.category === 'Spices')!
     expect(spice.units).toBeGreaterThan(0)
     // Pack sizes only cover the labels that carry one, so they need NOT total 100%.
     expect(f.packSizes.reduce((s, p) => s + p.units, 0)).toBeLessThanOrEqual(a.summary.units)

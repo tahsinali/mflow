@@ -112,6 +112,8 @@ export interface UploadResult {
   rejectedCount: number
   restatements: { saleDate: string; channelSku: string; city: string; from: [number, number]; to: [number, number] }[]
   window: { from: string; to: string } | null
+  /** Renamed columns the server identified by their contents. */
+  inferred?: { field: string; header: string }[]
 }
 export interface SaleRow {
   saleDate: string; channelSku: string; city: string; units: number; gmv: number; sourceLabel: string

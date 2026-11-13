@@ -8,24 +8,30 @@
 // than being forced into a bucket, so a new listing shows up as unclassified instead of quietly
 // inflating a category.
 
+// The six categories match the Profit Contribution page's Category view (services/skuCategory.ts),
+// so a "Wheat flours" number means the same thing on both pages (Tahsin, 2026-11-13).
 export const CATEGORY_RULES: { name: string; test: (n: string) => boolean }[] = [
-  // Spices first: the words are unambiguous, and this keeps "chilli" out of everything else.
-  { name: 'Spices & powders', test: n => /haldi|turmeric|chili|chilli|coriander|dhaniya|cumin|jeera|garam masala/.test(n) },
+  // Drink premixes before everything: "Coffee Hazelnut Sattu Drink Mix" must not land in flours (sattu)
+  // and "Masala Flavoured Sattu Premix" must not land in spices (masala).
+  { name: 'Drink premixes (small)', test: n => /drink mix|premix/.test(n) },
+  // Spices next: the words are unambiguous, and this keeps "chilli" out of everything else. Masala
+  // blends (chole, sambar, kitchen king…) are spices too; "chilly" is how one listing spells it.
+  { name: 'Spices', test: n => /haldi|turmeric|chili|chilly|chilli|coriander|dhaniya|cumin|jeera|masala/.test(n) },
   // Mixes before flours: a pancake mix is mostly flour by weight but is not sold as one. Thalipeeth
   // is deliberately NOT here — it reports as a flour (both spellings; the listing says "Thallipeet").
-  { name: 'Pancake & batter mixes', test: n => /pancake|chilla/.test(n) },
-  // Vrat & seasonal before the flours: rajgira, kuttu and singadha ARE flours, but they sell on
-  // fasting-season demand alongside makhana and sabudana, not on everyday flour demand.
-  { name: 'Vrat & seasonal', test: n => /rajgira|amaranth|kuttu|buckwheat|singadha|water chestnut|makhana|sabudana/.test(n) },
-  { name: 'Sattu & besan', test: n => /sattu|besan/.test(n) },
-  { name: 'Wheat flour', test: n => /sharbati|whole wheat|mp wheat|khapli|emmer/.test(n) },
-  { name: 'Millets & other flours', test: n => /ragi|jowar|sorghum|bajra|multigrain|maize|makki|protein flour|thalipeeth|thallipeet|thalipeet/.test(n) },
+  { name: 'Breakfast (pancakes and chilla)', test: n => /pancake|chilla/.test(n) },
+  { name: 'Snacks (small)', test: n => /thekua|makhana/.test(n) },
+  // Wheat before non-wheat. Multigrain atta (62% wheat) and the 2x Protein flour are wheat-based —
+  // the same call the Profit Contribution page makes.
+  { name: 'Wheat flours', test: n => /sharbati|whole wheat|mp wheat|khapli|emmer|multigrain|protein flour/.test(n) },
+  // Every other flour, including the fasting-season ones (rajgira, kuttu, singadha), sattu and besan.
+  { name: 'Non-wheat flours', test: n => /ragi|jowar|sorghum|bajra|maize|makki|thalipeeth|thallipeet|thalipeet|rajgira|amaranth|kuttu|buckwheat|singadha|water chestnut|sattu|besan/.test(n) },
 ]
 
 /** Fixed display order — a table whose rows reshuffle between windows is hard to read. */
 export const CATEGORY_ORDER = [
-  'Wheat flour', 'Spices & powders', 'Millets & other flours',
-  'Vrat & seasonal', 'Sattu & besan', 'Pancake & batter mixes', 'Other',
+  'Spices', 'Breakfast (pancakes and chilla)', 'Wheat flours', 'Non-wheat flours',
+  'Drink premixes (small)', 'Snacks (small)', 'Other',
 ]
 
 export const categoryOf = (productName: string): string => {

@@ -50,5 +50,5 @@ export function parseBlinkitSalesCsv(text: string): ParsedSales & { categories: 
     const ts = rows.map(r => r.saleDate.getTime())
     window = { from: new Date(Math.min(...ts)), to: new Date(Math.max(...ts)) }
   }
-  return { rows, window, rejected, cityAssumed: false, categories }
+  return { rows, window, rejected, cityAssumed: false, inferred: [], categories }
 }

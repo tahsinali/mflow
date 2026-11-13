@@ -127,4 +127,54 @@ describe('channel sales CSV parser', () => {
     expect(p.rejected.map(r => r.line)).toEqual([3, 4, 5])
     expect(p.rejected[0].reason).toMatch(/bad_date/)
   })
+
+  describe('renamed columns read by content', () => {
+    const NOV = () => fixture('firstclub-mtd-nov-product-id.csv')
+
+    it('a known alias is not reported as a guess', () => {
+      expect(parseChannelSalesCsv(NOV()).inferred).toEqual([])
+    })
+
+    it('loads the real Nov file when the listing-id column has a name we have never seen', () => {
+      const text = NOV().replace(/^date,product_id,/, 'date,listing_ref,')
+      const p = parseChannelSalesCsv(text)
+      expect(p.inferred).toEqual([{ field: 'channelSku', header: 'listing_ref' }])
+      expect(p.rejected).toEqual([])
+      expect(p.rows).toHaveLength(446)
+      expect(p.rows.reduce((s, r) => s + r.units, 0)).toBe(6065)
+      expect(p.rows.reduce((s, r) => s + r.gmv, 0)).toBe(1238811)
+    })
+
+    it('identifies every column when ALL the names are new, and gets units vs GMV the right way round', () => {
+      const lines = NOV().split(/\r?\n/)
+      lines[0] = 'day,ref,item,maker,market,qty,revenue'
+      const p = parseChannelSalesCsv(lines.join('\n'))
+      expect(p.inferred.map(c => c.field).sort()).toEqual(['channelSku', 'city', 'gmv', 'productName', 'saleDate', 'units'])
+      expect(p.rows).toHaveLength(446)
+      expect(p.rows.reduce((s, r) => s + r.units, 0)).toBe(6065)
+      expect(p.rows.reduce((s, r) => s + r.gmv, 0)).toBe(1238811)
+      expect(p.cityAssumed).toBe(false)
+    })
+
+    it('reads a renamed City column rather than quietly filing HYD sales under BLR', () => {
+      const p = parseChannelSalesCsv('date,FCN,product_name,brand,market,units,gmv\n01-11-2026,"FC1","Atta Whole Wheat 1kg","MS","HYD","2","300"')
+      expect(p.inferred).toEqual([{ field: 'city', header: 'market' }])
+      expect(p.rows[0].city).toBe('HYD')
+    })
+
+    it('rejects when two unknown number columns cannot be told apart', () => {
+      expect(() => parseChannelSalesCsv('date,FCN,product_name,a,b\n01-11-2026,"FC1","Atta 1kg x","5","5"\n02-11-2026,"FC1","Atta 1kg x","9","9"'))
+        .toThrow(/missing_columns:units,gmv/)
+    })
+
+    it('will not take a column as GMV when it is smaller than the units', () => {
+      expect(() => parseChannelSalesCsv('date,FCN,product_name,units,mystery\n01-11-2026,"FC1","Atta 1kg x","50","3"'))
+        .toThrow(/missing_columns:gmv/)
+    })
+
+    it('rejects when two unknown columns both look like listing ids', () => {
+      expect(() => parseChannelSalesCsv('date,ref_a,ref_b,product_name,units,gmv\n01-11-2026,"FC1234567","FC7654321","Atta 1kg x","5","500"'))
+        .toThrow(/missing_columns:channelSku/)
+    })
+  })
 })

@@ -578,6 +578,11 @@ function CategoryTrends({ coverage, version, cities }: { coverage: Coverage | nu
   )
 }
 
+const INFERRED_FIELD_TEXT: Record<string, string> = {
+  saleDate: 'sale date', channelSku: 'listing id', productName: 'product name',
+  city: 'city', units: 'units sold', gmv: 'GMV',
+}
+
 export default function ChannelSalesPage() {
   const chart = useChartTheme()
   const [coverage, setCoverage] = useState<Coverage | null>(null)
@@ -881,6 +886,13 @@ export default function ChannelSalesPage() {
                 <p className="mt-0.5 text-xs text-warn">
                   {uploadResult.rejectedCount} line{uploadResult.rejectedCount === 1 ? '' : 's'} skipped
                   {' '}(e.g. line {uploadResult.rejected[0]?.line}: {uploadResult.rejected[0]?.reason})
+                </p>
+              )}
+              {(uploadResult.inferred?.length ?? 0) > 0 && (
+                <p className="mt-0.5 text-xs text-warn">
+                  The report's column names changed — read by content:{' '}
+                  {uploadResult.inferred!.map(c => `"${c.header}" as ${INFERRED_FIELD_TEXT[c.field] ?? c.field}`).join(', ')}.
+                  {' '}Check the numbers look right.
                 </p>
               )}
               {uploadResult.restatements.length > 0 && (

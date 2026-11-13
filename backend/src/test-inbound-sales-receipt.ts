@@ -34,4 +34,14 @@ describe('channel-sales receipt email', () => {
       { from: 'a@firstclub.co.in', subject: '<b>hi</b>' })
     expect(c.html).toContain('&lt;b&gt;hi&lt;/b&gt;')
   })
+
+  it('spells out every column it identified by content — a guess is never silent', () => {
+    const c = salesReceiptContent({
+      status: 'committed', reason: 'ingested', channel: 'firstclub', inserted: 446, unchanged: 0, updated: 0,
+      window: { from: new Date('2026-11-01T00:00:00Z'), to: new Date('2026-11-10T00:00:00Z') },
+      inferred: [{ field: 'channelSku', header: 'listing_ref' }],
+    }, evt)
+    expect(c.text).toContain('"listing_ref" as the listing id')
+    expect(c.text).toMatch(/column names changed/)
+  })
 })

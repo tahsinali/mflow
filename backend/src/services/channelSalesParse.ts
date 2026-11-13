@@ -23,7 +23,13 @@ export interface ParsedSales {
   window: { from: Date; to: Date } | null
   /** Rows dropped, with the 1-based file line and why. Surfaced to the operator — never swallowed. */
   rejected: { line: number; reason: string }[]
+  /** Columns whose header we did not recognise but identified by their CONTENTS. Empty on a normal
+   *  file. Every entry must be shown to the operator (receipt email / upload result) — a guess is
+   *  never silent. */
+  inferred: InferredColumn[]
 }
+
+export interface InferredColumn { field: keyof ParsedSaleRow; header: string }
 
 // Minimal RFC4180-ish splitter: handles quoted fields and doubled "" escapes. The export has commas
 // inside quoted product names, so a naive split(',') corrupts rows.
@@ -94,6 +100,9 @@ export function parseChannelSalesCsv(text: string, opts: { defaultCity?: string 
   // the second market opened has no City column, and every row belongs to the one market that
   // existed. Everything else identifies or measures the row and cannot be inferred.
   const required: (keyof ParsedSaleRow)[] = ['saleDate', 'channelSku', 'productName', 'units', 'gmv']
+  // The channel renames columns every few weeks (Sum of gmv → Sum of total_gmv in Sep, FCN →
+  // product_id in Nov). Before giving up, identify any still-missing column by what is IN it.
+  const inferred = inferColumns(header, lines.slice(1).map(splitCsvLine), col)
   const missing = required.filter(f => col[f] === undefined)
   if (missing.length) throw new ChannelSalesParseError(`missing_columns:${missing.join(',')}`)
 
@@ -134,5 +143,71 @@ export function parseChannelSalesCsv(text: string, opts: { defaultCity?: string 
     const ts = rows.map(r => r.saleDate.getTime())
     window = { from: new Date(Math.min(...ts)), to: new Date(Math.max(...ts)) }
   }
-  return { rows, window, rejected, cityAssumed }
+  return { rows, window, rejected, cityAssumed, inferred }
+}
+
+// ── Content-based fallback for renamed columns ────────────────────────────────────────────────────
+// Deliberately rule-based, not a model: the real danger is not a rejected file (that emails a NOT
+// loaded receipt) but a WRONG column loaded silently as GMV. So every rule is strict, a field is
+// only filled when exactly ONE unrecognised column fits it, and units/GMV must also agree with each
+// other. Anything ambiguous stays missing and the file is rejected exactly as before.
+
+const SAMPLE = 200
+const share = (vals: string[], ok: (v: string) => boolean) =>
+  vals.length ? vals.filter(ok).length / vals.length : 0
+const isNum = (v: string) => v !== '' && Number.isFinite(Number(v))
+
+const CONTENT_RULES: { field: keyof ParsedSaleRow; fits: (vals: string[]) => boolean }[] = [
+  { field: 'saleDate', fits: v => share(v, x => parseDdMmYyyy(x) !== null) >= 0.95 },
+  // A listing id: one token, letters optional, a long run of digits (FirstClub: FC250429004627).
+  { field: 'channelSku', fits: v => share(v, x => /^[A-Za-z]{0,6}\d{6,}[A-Za-z0-9]*$/.test(x)) >= 0.95 },
+  // A product name: words with letters, long enough not to be a brand or a city code.
+  { field: 'productName', fits: v => share(v, x => /[A-Za-z]/.test(x) && /\s/.test(x)) >= 0.9
+      && v.reduce((n, x) => n + x.length, 0) / Math.max(v.length, 1) >= 12 },
+  // A market code like BLR / HYD. Inferring it matters: a renamed City column would otherwise
+  // quietly attribute every row to the default market.
+  { field: 'city', fits: v => share(v, x => /^[A-Za-z]{2,4}$/.test(x)) >= 0.95 },
+]
+
+function inferColumns(
+  header: string[], data: string[][], col: Partial<Record<keyof ParsedSaleRow, number>>,
+): InferredColumn[] {
+  const mapped = new Set(Object.values(col))
+  const free = header.map((_, i) => i).filter(i => !mapped.has(i))
+  if (!free.length) return []
+  const sample = data.slice(0, SAMPLE)
+  const valuesOf = (i: number) => sample.map(r => (r[i] ?? '').replace(/^"|"$/g, '').trim()).filter(v => v !== '')
+  const vals = new Map(free.map(i => [i, valuesOf(i)]))
+  const out: InferredColumn[] = []
+  const take = (field: keyof ParsedSaleRow, i: number) => {
+    col[field] = i; out.push({ field, header: header[i] }); free.splice(free.indexOf(i), 1)
+  }
+
+  for (const rule of CONTENT_RULES) {
+    if (col[rule.field] !== undefined) continue
+    const hits = free.filter(i => vals.get(i)!.length > 0 && rule.fits(vals.get(i)!))
+    if (hits.length === 1) take(rule.field, hits[0])
+  }
+
+  // Units and GMV are both plain numbers, so they are told apart by their relationship: GMV is
+  // units × a shelf price, so it is at least the units on (almost) every row.
+  const numeric = free.filter(i => vals.get(i)!.length > 0 && share(vals.get(i)!, isNum) === 1)
+  const rowPairs = (u: number, g: number) => sample
+    .map(r => [Number((r[u] ?? '').replace(/"/g, '')), Number((r[g] ?? '').replace(/"/g, ''))])
+    .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && a > 0)
+  const gmvCovers = (u: number, g: number) => {
+    const pairs = rowPairs(u, g)
+    return pairs.length > 0 && share(pairs.map(([a, b]) => String(b >= a)), x => x === 'true') >= 0.95
+  }
+  const needU = col.units === undefined, needG = col.gmv === undefined
+  if (needU && needG && numeric.length === 2) {
+    const [a, b] = numeric
+    if (gmvCovers(a, b) && !gmvCovers(b, a)) { take('units', a); take('gmv', b) }
+    else if (gmvCovers(b, a) && !gmvCovers(a, b)) { take('units', b); take('gmv', a) }
+  } else if (needU && !needG && numeric.length === 1 && gmvCovers(numeric[0], col.gmv!)) {
+    take('units', numeric[0])
+  } else if (needG && !needU && numeric.length === 1 && gmvCovers(col.units!, numeric[0])) {
+    take('gmv', numeric[0])
+  }
+  return out
 }

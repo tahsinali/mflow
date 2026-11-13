@@ -92,6 +92,7 @@ router.post('/upload', requireAuth, async (req, res) => {
       rejected: r.rejected.slice(0, 50), rejectedCount: r.rejected.length,
       restatements: r.restatements.slice(0, 50),
       window: r.window,
+      inferred: r.inferred,
     })
   } catch (err) {
     // A malformed header is the operator's problem to see (wrong file, changed export) — echo the

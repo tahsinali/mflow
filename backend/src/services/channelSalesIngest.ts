@@ -1,5 +1,5 @@
 import ChannelSale from '../models/ChannelSale'
-import { parseChannelSalesCsv, type ParsedSaleRow } from './channelSalesParse'
+import { parseChannelSalesCsv, type ParsedSaleRow, type InferredColumn } from './channelSalesParse'
 
 // Commits a parsed channel export. The whole dedup story is the unique key
 // (orgId, channel, saleDate, channelSku, city): the channel reports at most one line per listing per
@@ -83,8 +83,11 @@ export async function ingestChannelSalesRows(
 // Convenience: parse + commit one CSV payload.
 export async function ingestChannelSalesCsv(
   orgId: string, channel: string, csv: string, sourceLabel: string, defaultCity?: string,
-): Promise<IngestResult & { cityAssumed: boolean }> {
+): Promise<IngestResult & { cityAssumed: boolean; inferred: InferredColumn[] }> {
   const parsed = parseChannelSalesCsv(csv, { defaultCity })
   const r = await ingestChannelSalesRows(orgId, channel, parsed.rows, sourceLabel, parsed.rejected, parsed.window)
-  return { ...r, cityAssumed: parsed.cityAssumed }
+  if (parsed.inferred.length) {
+    console.warn(`[channel-sales] ${orgId}/${channel} ${sourceLabel}: columns read by content — ${parsed.inferred.map(c => `${c.header}→${c.field}`).join(', ')}`)
+  }
+  return { ...r, cityAssumed: parsed.cityAssumed, inferred: parsed.inferred }
 }

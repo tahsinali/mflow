@@ -432,8 +432,8 @@ describe('category rollups', () => {
   const a = computeChannelSalesAnalytics(rows, rows)
 
   it('rolls products up by category, with both shares', () => {
-    expect(a.categories.map(c => c.category)).toEqual(['Wheat flour', 'Spices & powders'])
-    const [wheat, spice] = a.categories
+    expect(a.categories.map(c => c.category)).toEqual(['Spices', 'Wheat flours'])
+    const [spice, wheat] = a.categories
     // Two thirds of the UNITS are spice; less than a third of the VALUE. That gap is the whole
     // reason both shares are reported, so pin it.
     expect(spice.unitsShare).toBeCloseTo(2 / 3, 3)
@@ -445,9 +445,8 @@ describe('category rollups', () => {
   })
 
   it('reports in a fixed order, not by size, so the table does not reshuffle', () => {
-    // Spice outsells wheat on units here, yet wheat still leads — CATEGORY_ORDER decides.
-    expect(a.categories[0].category).toBe('Wheat flour')
-    expect(a.categories[0].units).toBeLessThan(a.categories[1].units)
+    // CATEGORY_ORDER decides, not size: Spices leads here AND would lead with the sizes reversed.
+    expect(a.categories.map(c => c.category)).toEqual(['Spices', 'Wheat flours'])
   })
 
   it('carries the same growth measures as a product row', () => {

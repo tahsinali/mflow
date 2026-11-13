@@ -32,6 +32,8 @@ export interface InboundSalesOutcome {
   window?: { from: Date; to: Date } | null
   /** Rows the parser could not use (bad date, blank listing…); the rest still loaded. */
   rowsSkipped?: number
+  /** Renamed columns identified by their contents — always spelled out in the receipt. */
+  inferred?: { field: string; header: string }[]
 }
 
 // Every report that reaches the sales address gets a receipt to the plant managers — loaded or not.
@@ -45,6 +47,10 @@ const REASON_TEXT: Record<string, string> = {
   forwarding_confirmation: 'it is a Gmail forwarding confirmation, not a report — the code is in the mflow-api service log',
   no_api_key: 'the server could not read the attachment (no email API key)',
   unexpected_error: 'of an unexpected server error (details in the mflow-api log)',
+}
+const FIELD_TEXT: Record<string, string> = {
+  saleDate: 'the sale date', channelSku: 'the listing id', productName: 'the product name',
+  city: 'the city', units: 'units sold', gmv: 'GMV',
 }
 function reasonText(reason: string): string {
   if (reason.startsWith('parse_failed:missing_columns:')) {
@@ -71,6 +77,9 @@ export function salesReceiptContent(
         o.window ? `Covers ${day(o.window.from)} to ${day(o.window.to)}.` : '',
         `${o.inserted ?? 0} new rows, ${o.unchanged ?? 0} already held, ${o.updated ?? 0} changed.`,
         o.rowsSkipped ? `${o.rowsSkipped} rows could not be read and were left out.` : '',
+        o.inferred?.length
+          ? `Heads up: the report's column names changed. Read by content — ${o.inferred.map(c => `"${c.header}" as ${FIELD_TEXT[c.field] ?? c.field}`).join(', ')}. Check the Channel Sales page looks right.`
+          : '',
       ]
     : [`Nothing was saved because ${reasonText(o.reason)}.`, o.status === 'error' ? 'The email service will retry it.' : '']
   const trusted = o.reason !== 'sender_not_allowed' && o.reason !== 'forwarding_confirmation'
@@ -167,7 +176,7 @@ async function processForOrg(
       reason: r.inserted ? 'ingested' : 'no_new_rows',
       channel: org.channel,
       inserted: r.inserted, unchanged: r.unchanged, updated: r.updated,
-      window: r.window, rowsSkipped: r.rejected.length,
+      window: r.window, rowsSkipped: r.rejected.length, inferred: r.inferred,
     }
   } catch (err) {
     // A shape change in the export is a real signal (someone edited the report) — name it in the
