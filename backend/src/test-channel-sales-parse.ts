@@ -99,6 +99,16 @@ describe('channel sales CSV parser', () => {
     expect(p.rows[0].gmv).toBe(4321)
   })
 
+  it('reads the renamed product_id column as the listing id (FirstClub, from 11 Nov 2026)', () => {
+    const p = parseChannelSalesCsv(
+      'date,product_id,product_name,brand,city,Sum of units_sold,Sum of total_gmv\n01-11-2026,"FC260225017489","P","MS","BLR","5","1205"')
+    expect(p.rejected).toEqual([])
+    expect(p.rows).toHaveLength(1)
+    expect(p.rows[0].channelSku).toBe('FC260225017489')
+    expect(p.rows[0].saleDate.toISOString().slice(0, 10)).toBe('2026-11-01')
+    expect(p.rows[0].gmv).toBe(1205)
+  })
+
   it('fills a BLANK city cell in a file that does have the column', () => {
     const p = parseChannelSalesCsv(`${HEADER}\n01-08-2026,"FC1","P","MS","","5","100"`)
     expect(p.rows[0].city).toBe('BLR')

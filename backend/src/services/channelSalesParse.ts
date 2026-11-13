@@ -61,7 +61,8 @@ export function parseDdMmYyyy(s: string): Date | null {
 // ("Sum of units_sold" is a pivot-table artifact and is exactly the sort of thing that gets edited).
 const HEADER_MAP: Record<string, keyof ParsedSaleRow> = {
   'sale_date': 'saleDate', 'date': 'saleDate',
-  'fcn': 'channelSku', 'sku': 'channelSku', 'listing_id': 'channelSku',
+  // FirstClub renamed FCN → product_id from the 11 Nov 2026 report (same FC… listing ids).
+  'fcn': 'channelSku', 'product_id': 'channelSku', 'sku': 'channelSku', 'listing_id': 'channelSku',
   'product_name': 'productName', 'product': 'productName',
   'brand': 'brand',
   'city': 'city',
