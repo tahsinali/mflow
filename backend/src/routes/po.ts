@@ -717,47 +717,10 @@ router.post('/:id/discard', requireAuth, async (req, res) => {
   res.json({ ok: true })
 })
 
-// Delete a PO and every job/task it created. Guarded: if any task is already done, require an
-// explicit { force: true } so a manager can't silently erase real production progress.
-router.delete('/:id', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  try {
-    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId })
-    if (!draft) return res.status(404).json({ error: 'not_found' })
-
-    // History cannot be erased: refuse if any member PO has a dispatched challan or a close-out snapshot.
-    const memberPoNos = memberPosFromDraft(draft).map(m => m.poNumber)
-    if (memberPoNos.length) {
-      const [hasChallan, hasCloseout] = await Promise.all([
-        Challan.exists({ orgId: res.locals.orgId, poNumbers: { $in: memberPoNos }, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } }),
-        PoCloseout.exists({ orgId: res.locals.orgId, poNumber: { $in: memberPoNos } }),
-      ])
-      if (hasChallan || hasCloseout) return res.status(409).json({ error: 'dispatch_history_exists' })
-    }
-
-    const jobIds = ((draft.get('createdJobIds') as any[]) ?? []).filter(Boolean)
-
-    const completed = jobIds.length
-      ? await Task.countDocuments({ orgId: res.locals.orgId, jobId: { $in: jobIds }, status: 'done' })
-      : 0
-    const force = req.body?.force === true || req.query.force === 'true'
-    if (completed > 0 && !force) {
-      return res.status(409).json({ error: 'tasks_completed', completedCount: completed })
-    }
-
-    const { counts, taskIds, millRunIds } = await deleteJobsCascade(res.locals.orgId, jobIds)
-    await draft.deleteOne()
-    res.json({ ok: true, deleted: counts })
-
-    // Best-effort RTDB timer cleanup after responding (mirrors the purge route).
-    const nodeIds = [...taskIds, ...millRunIds]
-    if (millRunIds.length) nodeIds.push('floor-mill-check')
-    if (nodeIds.length) void cleanupTaskTimers(res.locals.orgId, nodeIds)
-  } catch (err) {
-    console.error('[po delete]', err)
-    res.status(400).json({ error: 'po_delete_failed' })
-  }
-})
+// No DELETE /:id (Tahsin 2026-11-13). Deleting erased a client PO with no record of who or why — three
+// Blinkit POs vanished that way in Nov. Close (routes/challans close-po / close-pos, with a reason such
+// as "Duplicate / entered by mistake" or "Client cancelled") covers every case, is recorded, and can be
+// reopened. A review draft that was never a real order can still be Discarded (kept, status 'discarded').
 
 // Extend (or correct) a Sales Order's expiry date. Narrower than PATCH /:id, which can rename the PO while it is in review
 // (poNumber is the key GRNs match on). Moving the customer's deadline is a dispatch-desk act, so supervisors may do it. A

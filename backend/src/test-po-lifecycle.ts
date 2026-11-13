@@ -38,33 +38,21 @@ describe('PO discard (#11b)', () => {
 })
 
 
-describe('PO delete + jobs (#11b)', () => {
-  it('blocks deletion (409) when a task is already done, deleting nothing', async () => {
-    const job = await makeJob(ORG)
-    await makeTask(ORG, { jobId: job._id, status: 'done' })
-    const draft = await makePoDraft(ORG, { poNumber: 'LC-X1', status: 'created', createdJobIds: [job._id] })
-    const res = await as(pm).delete(`/api/po/${draft._id}`)
-    expect(res.status).toBe(409)
-    expect(res.body.error).toBe('tasks_completed')
-    expect(await PoDraft.findById(draft._id).lean()).toBeTruthy()      // PO survives
-    expect(await ProductionJob.findById(job._id).lean()).toBeTruthy()  // job survives
-  })
-
-  it('force-deletes the PO with its jobs and tasks', async () => {
+describe('a PO cannot be deleted — only closed (Tahsin 2026-11-13)', () => {
+  it('DELETE /api/po/:id no longer exists: the PO, its jobs and its tasks all survive, even with force', async () => {
     const job = await makeJob(ORG)
     await makeTask(ORG, { jobId: job._id, status: 'done' })
     const draft = await makePoDraft(ORG, { poNumber: 'LC-X2', status: 'created', createdJobIds: [job._id] })
     const res = await as(pm).delete(`/api/po/${draft._id}`).send({ force: true })
-    expect(res.status).toBe(200)
-    expect(await PoDraft.findById(draft._id).lean()).toBeNull()
-    expect(await ProductionJob.findById(job._id).lean()).toBeNull()
-    expect(await Task.countDocuments({ jobId: job._id })).toBe(0)
+    expect(res.status).toBe(404)
+    expect(await PoDraft.findById(draft._id).lean()).toBeTruthy()
+    expect(await ProductionJob.findById(job._id).lean()).toBeTruthy()
+    expect(await Task.countDocuments({ jobId: job._id })).toBe(1)
   })
 
-  it('deletes a review draft that has no jobs without a force flag', async () => {
+  it('a review draft is not deletable either', async () => {
     const draft = await makePoDraft(ORG, { poNumber: 'LC-X3' })
-    const res = await as(pm).delete(`/api/po/${draft._id}`)
-    expect(res.status).toBe(200)
-    expect(await PoDraft.findById(draft._id).lean()).toBeNull()
+    expect((await as(pm).delete(`/api/po/${draft._id}`)).status).toBe(404)
+    expect(await PoDraft.findById(draft._id).lean()).toBeTruthy()
   })
 })

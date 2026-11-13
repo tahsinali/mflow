@@ -194,26 +194,7 @@ export default function PoReviewPage() {
     } finally { setBusy(false) }
   }
 
-  // Delete the PO (any state) and any jobs it created. The backend blocks (409) if a task is already
-  // done; we surface that and let the manager force through after an explicit warning.
-  const del = async () => {
-    if (!confirm('Delete this Sales Order? Any jobs it created and their progress will be permanently removed.')) return
-    setBusy(true); setErr(null)
-    try {
-      await apiDelete(`/po/${id}`); nav('/po/list')
-    } catch (e) {
-      let parsed: { error?: string; completedCount?: number } = {}
-      try { parsed = JSON.parse((e as Error).message) } catch { /* non-JSON error */ }
-      if (parsed.error === 'tasks_completed') {
-        if (confirm(`⚠ ${parsed.completedCount} task(s) are already completed. Delete anyway and erase that progress?`)) {
-          try { await apiDelete(`/po/${id}?force=true`); nav('/po/list'); return }
-          catch { setErr("Couldn't delete Sales Order — check the backend connection.") }
-        }
-      } else {
-        setErr("Couldn't delete Sales Order — check the backend connection.")
-      }
-    } finally { setBusy(false) }
-  }
+
 
   if (!d) return <div className="p-4 text-sm text-ink-soft">Loading Sales Order…</div>
   const inp = 'border border-line rounded px-2 py-1 text-sm'
@@ -462,11 +443,6 @@ export default function PoReviewPage() {
             {unconfirmed.length > 0 && <p className="text-warn">{unconfirmed.length} new SKU(s) need confirming — review the amber lines above so they plan under the right product.</p>}
             {!d.dispatchTargetDate && <p className="text-warn">Set the dispatch target date above — an undated order is left out of the plan.</p>}
           </div>
-        )}
-        {!readOnly && (
-          <button onClick={del} disabled={busy}
-            className="w-full border border-bad text-bad rounded-lg py-2 text-sm font-medium disabled:opacity-50">
-            {busy ? 'Working…' : created ? 'Delete Sales Order + jobs' : 'Delete Sales Order'}</button>
         )}
       </div>
     </div>

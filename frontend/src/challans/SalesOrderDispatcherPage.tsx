@@ -1,8 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { apiGet, apiPost, apiDelete, apiDownloadFile } from '../api/client'
+import { apiGet, apiPost, apiDownloadFile } from '../api/client'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
-import { useAuth } from '../auth/AuthContext'
 import ThemeToggle from '../ui/ThemeToggle'
 import Card from '../ui/Card'
 import Badge, { type BadgeTone } from '../ui/Badge'
@@ -103,20 +102,17 @@ function friendlyGrnError(code: string): string {
 // Every PO, its dispatch/GRN reconciliation, and close-out in one table. GRN document ingest is its
 // own page (GrnUploadFormPage.tsx at /upload-grn), linked from here rather than a separate nav item.
 export default function SalesOrderDispatcherPage() {
-  const { user } = useAuth()
   // Two views: the day's dispatch board, and Open POs — where POs are closed (OpenPosView). ?view=open&q=<PO> deep-links
   // the second (the planner's "POs in this plan" links here).
   const [params] = useSearchParams()
   const [view, setView] = useStickyState('grn.view', 'board') as ['board' | 'open', (v: 'board' | 'open') => void]
   useEffect(() => { if (params.get('view') === 'open') setView('open') }, [params]) // eslint-disable-line react-hooks/exhaustive-deps
-  const canDelete = !!user && (user.roles.includes('plant_manager') || user.roles.includes('ops_manager'))   // matches DELETE /po/:id's own gate
   const [overview, setOverview] = useState<OverviewRow[]>([])
   const [allClients, setAllClients] = useState<string[]>([])   // every client in the org, from the server — the dropdown's options
   const [moneyAccess, setMoneyAccess] = useState(true)   // false → ₹ figures are server-redacted to 0; hide the ₹ view option
   const [now] = useState(() => Date.now())   // stable clock for the time-window presets
   const [loaded, setLoaded] = useState(false)
   const [listErr, setListErr] = useState('')
-  const [deleting, setDeleting] = useState<string | null>(null)   // draftId of the PO being deleted
   // Defaults to ALL clients. It used to default to FirstClub, who were the dominant client when that
   // was decided — but the book moved and the constant didn't: of 134 open POs, Zomato Hyperpure has 53
   // and MOKSH 52, against FirstClub's 23. So four of every five open orders sat outside the default,
@@ -252,32 +248,7 @@ export default function SalesOrderDispatcherPage() {
     } finally { setMoving(null) }
   }
 
-  // Delete the underlying Sales Order draft and every job/task it created — irreversible, and blocked
-  // server-side (409 dispatch_history_exists) once any dispatch or close-out has happened on it, which
-  // is the common case for POs that show up on this page (as opposed to PoReviewPage's pre-dispatch drafts).
-  async function deletePo(r: OverviewRow) {
-    if (!window.confirm(`Delete Sales Order ${r.poNumber}? Any jobs it created and their progress will be permanently removed. This cannot be undone.`)) return
-    setDeleting(r.draftId); setListErr('')
-    try {
-      await apiDelete(`/po/${r.draftId}`)
-      await loadOverview()
-    } catch (e) {
-      let parsed: { error?: string; completedCount?: number } = {}
-      try { parsed = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
-      if (parsed.error === 'dispatch_history_exists') {
-        setListErr(r.poStatus === 'closed'
-          ? `${r.poNumber} is already closed, and its close record keeps it from being deleted. Nothing more to do.`
-          : `${r.poNumber} already has a dispatch on record, so it can't be deleted. Close it on Open POs instead if you no longer plan to fulfil it.`)
-      } else if (parsed.error === 'tasks_completed') {
-        if (window.confirm(`⚠ ${parsed.completedCount} task(s) on ${r.poNumber} are already completed. Delete anyway and erase that progress?`)) {
-          try { await apiDelete(`/po/${r.draftId}?force=true`); await loadOverview(); return }
-          catch { setListErr(`Couldn't delete ${r.poNumber} — check the backend connection.`) }
-        }
-      } else {
-        setListErr(`Couldn't delete ${r.poNumber} — check the backend connection.`)
-      }
-    } finally { setDeleting(null) }
-  }
+
 
   function sortBy(k: SortKey) {
     // Reads sortDir directly rather than via a functional update — sticky setters take a value, not a fn.
@@ -605,14 +576,6 @@ export default function SalesOrderDispatcherPage() {
                       ? <a href={r.poFileUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}
                           className="block mt-0.5 text-[11px] font-sans font-semibold text-accent hover:underline" title="The PO as the client sent it">View PO PDF ↗</a>
                       : r.poFileRemoved && <span className="block mt-0.5 text-[11px] font-sans font-normal text-ink-faint" title="PO files are kept 30 days. The order's lines are kept for good.">PO file removed after 30 days</span>}
-                    {canDelete && (
-                      <button type="button" disabled={deleting === r.draftId}
-                        className="block mt-0.5 text-[11px] font-sans font-semibold text-bad hover:underline disabled:text-ink-faint"
-                        title="Delete this Sales Order."
-                        onClick={() => deletePo(r)}>
-                        {deleting === r.draftId ? 'deleting…' : '✕ delete PO'}
-                      </button>
-                    )}
                   </td>
                   <td className={`${td} max-w-[8rem]`} title={r.clientName ?? undefined}>
                     <span className="flex items-center gap-2">
