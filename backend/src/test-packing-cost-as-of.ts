@@ -35,3 +35,25 @@ test('packing ₹ per unit: catalog price until a priced receipt; a later receip
   expect(await packingCostPerUnit(ORG, 'SKU-A', cache, at('2026-09-30'))).toBe(3)
   expect(await packingCostPerUnit(ORG, 'SKU-A', cache, at('2026-10-31'))).toBeCloseTo(3.4)
 })
+
+test('a packing change costs from its start date: earlier dispatches keep the old list, the same month or not', async () => {
+  await connectDB()
+  const O = 'pack-dated'
+  const black = await PackingMaterial.create({ orgId: O, category: 'blank_pouch', name: 'Black pouch', tracking: 'manual', unitCost: 8.644, createdBy: 'qa' })
+  const front = await PackingMaterial.create({ orgId: O, category: 'front_label', name: 'Front', tracking: 'manual', unitCost: 3.125, createdBy: 'qa' })
+  const back = await PackingMaterial.create({ orgId: O, category: 'back_label', name: 'Back', tracking: 'manual', unitCost: 3.125, createdBy: 'qa' })
+  const printed = await PackingMaterial.create({ orgId: O, category: 'printed_pouch', name: 'Printed', tracking: 'manual', unitCost: 3.7, createdBy: 'qa' })
+  const from16 = new Date('2026-11-15T18:30:00Z')   // 16 Nov, IST midnight
+  await MaterialBom.create({ orgId: O, productSku: 'SH1', updatedBy: 'qa',
+    lines: [{ materialId: printed._id, qty: 1 }],
+    earlier: [{ until: from16, lines: [{ materialId: black._id, qty: 1 }, { materialId: front._id, qty: 1 }, { materialId: back._id, qty: 1 }] }] })
+  const monthEnd = at('2026-11-30')
+  const cache = new Map<string, number>()
+  expect(await packingCostPerUnit(O, 'SH1', cache, monthEnd, new Date('2026-11-15T12:00:00Z'))).toBeCloseTo(14.894)   // 15 Nov IST: old list
+  expect(await packingCostPerUnit(O, 'SH1', cache, monthEnd, from16)).toBeCloseTo(3.7)                                // 16 Nov 00:00 IST: new
+  expect(await packingCostPerUnit(O, 'SH1', cache, at('2026-10-31'), at('2026-10-10'))).toBeCloseTo(14.894)           // October untouched
+  expect(await packingCostPerUnit(O, 'SH1', cache, monthEnd)).toBeCloseTo(3.7)                                        // no date: current list
+  // A SKU that never changed costs the same on any date.
+  await MaterialBom.create({ orgId: O, productSku: 'PLAIN', updatedBy: 'qa', lines: [{ materialId: black._id, qty: 1 }] })
+  expect(await packingCostPerUnit(O, 'PLAIN', cache, monthEnd, at('2026-01-01'))).toBeCloseTo(8.644)
+})

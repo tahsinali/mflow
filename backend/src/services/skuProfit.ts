@@ -65,6 +65,7 @@ interface CostLine {
   gstin: string; clientName: string; clientSku: string; productLabel: string; packSizeGrams: number
   units: number; price: number | null; finishedKg: number
   variety: string | undefined; job: any; productionMode: string | undefined
+  on: Date | null   // picks the packing list in force (an order's dispatch target, a dispatch's date)
 }
 
 // A warning shows the product's name; a label that is only the SKU code says nothing, so it is left off.
@@ -81,12 +82,12 @@ const shippedRatio = (shipped: number, ordered: number) => (ordered > 0 ? shippe
 export async function computeSkuProfitReport(orgId: string, from: Date, to: Date, clientGstin?: string | string[], basis: SkuProfitBasis = 'ordered'): Promise<SkuProfitReport> {
   const [allDrafts, shortNames] = await Promise.all([
     PoDraft.find({ orgId, status: { $in: DEMAND_STATUSES }, dispatchTargetDate: { $gte: from, $lt: to } })
-      .select('clientGstin clientName lines').lean() as Promise<any[]>,
+      .select('clientGstin clientName dispatchTargetDate lines').lean() as Promise<any[]>,
     shortNameMap(orgId),
   ])
   const allChallans: any[] = basis === 'dispatched'
     ? await Challan.find({ orgId, status: { $in: [...DISPATCHED_STATUSES] }, dispatchedAt: { $gte: from, $lt: to } })
-      .select('clientGstin clientName lines').lean()
+      .select('clientGstin clientName dispatchedAt lines').lean()
     : []
 
   // Dispatched lists clients from both sources, so a client with orders but no shipment stays selectable.
@@ -120,7 +121,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
         lines.push({
           gstin, clientName: d.clientName || gstin, clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, packSizeGrams: l.packSizeGrams || 0,
           units, price: l.unitPrice ?? null, finishedKg: units * ((l.packSizeGrams || 0) / 1000),
-          variety, job: { grainVariety: variety }, productionMode: map?.productionMode || l.productionMode,
+          variety, job: { grainVariety: variety }, productionMode: map?.productionMode || l.productionMode, on: d.dispatchTargetDate ?? null,
         })
       }
     }
@@ -147,7 +148,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
         lines.push({
           gstin, clientName: c.clientName || gstin, clientSku: l.clientSku, productLabel: nameByKey.get(key) || l.clientSku, packSizeGrams: l.packSizeGrams || anyMapBySku.get(key)?.packSizeGrams || 0,
           units: l.dispatchedUnits || 0, price: Number(l.unitSellPrice) || 0, finishedKg: l.dispatchedWeightKg || 0,
-          variety: job?.grainVariety ?? map?.grainVariety, job, productionMode: map?.productionMode,
+          variety: job?.grainVariety ?? map?.grainVariety, job, productionMode: map?.productionMode, on: c.dispatchedAt ?? null,
         })
       }
     }
@@ -177,7 +178,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
       : isAssemblyBlend
         ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, to)
         : await rawCostForKg(orgId, l.job, cfg, cfgCache, costCache, rmCache, finishedKg, to)
-    const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, to)
+    const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, to, l.on)
 
     const unpriced = price === null || price === 0
     const zeroWeight = !isOutsourced && units > 0 && finishedKg <= 0

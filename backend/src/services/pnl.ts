@@ -138,7 +138,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   const { start, end } = istMonthRange(month)
 
   const challans = await Challan.find({ orgId, status: { $in: DISPATCHED }, dispatchedAt: { $gte: start, $lt: end } })
-    .select('clientGstin clientName poNumbers lines').lean() as any[]   // _id comes too — GRN docs attach by challan id
+    .select('clientGstin clientName poNumbers dispatchedAt lines').lean() as any[]   // _id comes too — GRN docs attach by challan id
   const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' })
     .select('clientGstin clientSku nlc grainVariety productionMode productLabel packSizeGrams').lean() as any[]
   const nlcBySku = new Map(skuMaps.map(s => [`${s.clientGstin}::${s.clientSku}`, s]))
@@ -275,7 +275,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
         : isAssemblyBlend
           ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, end)
           : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg, end)
-      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, end)   // as at month end, like raw
+      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, end, c.dispatchedAt)   // priced at month end, like raw; the list in force on the dispatch day
 
       // Exclude + flag lines that would silently distort margin (see mis.ts for the identical rule):
       //  unpriced      — TAGGED line shipped units at ₹0 price (revenue understated). Untagged/internal

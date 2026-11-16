@@ -228,18 +228,39 @@ export async function blendCostForKg(
 // (Tahsin 2026-11-04). Before this it took today's catalog price, so a price change restated every past month, and a
 // pouch bought through a PO at a new price never reached MIS unless someone also typed it into the catalog. A receipt
 // that was later reversed (its PO's receipts for the material net to ≤ 0 by asOf) sets no price.
-export async function packingCostPerUnit(orgId: string, sku: string, cache: Map<string, number>, asOf: Date): Promise<number> {
-  const key = `${sku}@${asOf.getTime()}`
+//
+// `on` is the date of the thing being costed (a dispatch's date, an order's target date): it picks WHICH packing list
+// was in force then (bomLinesOn). Prices stay as at `asOf`. Omitted → the current list.
+// BOM documents, loaded once per report: keyed by the caller's cost cache, so they live and die with it.
+const bomDocs = new WeakMap<Map<string, number>, Map<string, any>>()
+
+export async function packingCostPerUnit(orgId: string, sku: string, cache: Map<string, number>, asOf: Date, on?: Date | null): Promise<number> {
+  const boms = bomDocs.get(cache) ?? new Map<string, any>()
+  bomDocs.set(cache, boms)
+  if (!boms.has(sku)) boms.set(sku, await MaterialBom.findOne({ orgId, productSku: sku }).lean() ?? null)
+  const bom = boms.get(sku)
+  const { lines, version } = bomLinesOn(bom, on)
+  const key = `${sku}#${version}@${asOf.getTime()}`
   if (cache.has(key)) return cache.get(key)!
-  const bom = await MaterialBom.findOne({ orgId, productSku: sku }).lean() as any
   let cost = 0
-  if (bom?.lines?.length) {
-    const ids = bom.lines.map((l: any) => l.materialId)
+  if (lines.length) {
+    const ids = lines.map((l: any) => l.materialId)
     const price = await packingPricesAsOf(orgId, ids, asOf)
-    cost = bom.lines.reduce((s: number, l: any) => s + (l.qty || 0) * (price.get(String(l.materialId)) ?? 0), 0)
+    cost = lines.reduce((s: number, l: any) => s + (l.qty || 0) * (price.get(String(l.materialId)) ?? 0), 0)
   }
   cache.set(key, cost)
   return cost
+}
+
+/** The packing list in force on `on`: the earliest superseded version still running then (until > on), else the
+ *  current one. `version` names it for caching ('now' or the version's until-date). */
+export function bomLinesOn(bom: any, on?: Date | null): { lines: any[]; version: string } {
+  const now = { lines: bom?.lines ?? [], version: 'now' }
+  if (!bom || !on || !bom.earlier?.length) return now
+  const t = new Date(on).getTime()
+  const hit = [...bom.earlier].filter((e: any) => new Date(e.until).getTime() > t)
+    .sort((a: any, b: any) => new Date(a.until).getTime() - new Date(b.until).getTime())[0]
+  return hit ? { lines: hit.lines ?? [], version: new Date(hit.until).toISOString() } : now
 }
 
 /** Each packing material's price as at `asOf`: latest priced receipt by then, else its catalog unitCost. */
