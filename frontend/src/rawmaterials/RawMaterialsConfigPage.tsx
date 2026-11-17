@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost, apiPatch, apiDelete } from '../api/client'
 import RecordGrid, { type GridCol } from '../inventory/RecordGrid'
 import { onHandCol, thresholdCols, vendorCol, thresholdProblem, restatus } from '../inventory/columns'
+import { reconcileCommit } from '../stock/reconcile'
 
 interface RawMaterial {
   _id: string; name: string; varietyKey: string; category: string; unit: string
@@ -123,7 +124,14 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
     ...(isInt ? [{ key: 'category', label: 'Category', kind: 'select' as const, width: 'min-w-[7.5rem]', options: CAT_OPTIONS.map(c => ({ v: c, label: CAT_LABELS[c] ?? c })) }] : []),
     { key: 'unit', label: 'Unit', kind: 'select', width: 'min-w-[4.5rem]', options: [{ v: 'kg', label: 'kg' }, { v: 'L', label: 'L' }],
       title: 'Costed and stocked per kg (a litre counts as a kg)' },
-    onHandCol<RawMaterial>(r => r.unit),
+    // Intermediate: On hand is typed in as a physical count (Tahsin 2026-11-17: edit stock here, not only on Stock
+    // Levels). It posts the same count adjustment as the Stock Levels count box: expired lots written off first, the
+    // rest as a correction.
+    isInt
+      ? { key: 'onHand', label: 'On hand', kind: 'num' as const, width: 'min-w-[6.5rem]',
+          title: 'Type the physical count — saved as a stock count adjustment',
+          validate: (v: unknown) => (v === '' || v == null || Number(v) < 0 ? 'Enter the counted quantity (0 or more).' : null) }
+      : onHandCol<RawMaterial>(r => r.unit),
     ...thresholdCols<RawMaterial>(),
     { key: 'shelfLifeDays', label: 'Shelf (d)', kind: 'num', optional: true, width: 'min-w-[4.5rem]',
       title: "A lot's expiry = received date + shelf life. Blank = none", validate: v => (v !== '' && Number(v) <= 0 ? 'Shelf life must be more than 0 days, or blank.' : null) },
@@ -205,7 +213,11 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
       {err && !adding && <p className="text-xs text-bad">{err}</p>}
       <RecordGrid<RawMaterial> rows={items} cols={cols} nameOf={m => m.name} noun={isInt ? 'material' : 'raw material'}
         csvName={isInt ? 'intermediate-materials' : 'raw-materials'}
-        patch={(id, body) => apiPatch(`/raw-materials/${id}`, body)}
+        patch={async (id, body) => {
+          const { onHand, ...rest } = body
+          if (onHand !== undefined) await reconcileCommit('raw', id, Number(onHand))
+          if (Object.keys(rest).length) await apiPatch(`/raw-materials/${id}`, rest)
+        }}
         onSaved={(id, ch) => setItems(xs => xs.map(x => (x._id === id ? restatus({ ...x, ...ch }) : x)))}
         problem={thresholdProblem}
         actions={m => <button type="button" onClick={() => void del(m)} className="text-xs text-bad opacity-60 hover:opacity-100">Delete</button>} />
