@@ -48,10 +48,18 @@ router.get('/cashflow', requireAuth, async (req, res) => {
   }
 })
 
-// Outstanding + recently-settled lists (open/committed first, then settled), newest due first.
+// Every outstanding entry, plus the recently settled ones (due in the last 90 days, or settled in them when there is
+// no due date), newest first. Settled rows used to share one 500-row cap with the open ones, oldest due first, so
+// once the books grew a payment made last week (MS001381, Nov 2026) fell off the list.
+const RECENT_SETTLED_DAYS = 90
 async function listEntries(orgId: string, type: 'receivable' | 'payable') {
-  return AccountEntry.find({ orgId, type, status: { $in: ['open', 'committed', 'settled'] } })
-    .sort({ status: 1, dueDate: 1, updatedAt: -1 }).limit(500).lean()
+  const since = new Date(Date.now() - RECENT_SETTLED_DAYS * 24 * 60 * 60 * 1000)
+  const [outstanding, settled] = await Promise.all([
+    AccountEntry.find({ orgId, type, status: { $in: ['open', 'committed'] } }).sort({ dueDate: 1, updatedAt: -1 }).lean(),
+    AccountEntry.find({ orgId, type, status: 'settled', $or: [{ dueDate: { $gte: since } }, { dueDate: null, settledAt: { $gte: since } }] })
+      .sort({ dueDate: -1, settledAt: -1 }).limit(1000).lean(),
+  ])
+  return [...outstanding, ...settled]
 }
 
 // Enrich each challan-sourced receivable with the real dispatch context (dispatch date, dispatched

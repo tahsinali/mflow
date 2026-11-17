@@ -317,9 +317,15 @@ function Lists(p: ListsProps) {
       .filter(inDateWindow)
       .sort((a, b) => {
         if (a.fullySettled !== b.fullySettled) return a.fullySettled ? 1 : -1
+        // Outstanding: soonest due first. Settled: most recent first (the server sends only the last 90 days).
+        if (a.fullySettled) {
+          const ad = a.dueDate ? new Date(a.dueDate).getTime() : -Infinity
+          const bd = b.dueDate ? new Date(b.dueDate).getTime() : -Infinity
+          return ad === bd ? 0 : bd > ad ? 1 : -1
+        }
         const ad = a.dueDate ? new Date(a.dueDate).getTime() : Infinity
         const bd = b.dueDate ? new Date(b.dueDate).getTime() : Infinity
-        return ad - bd
+        return ad === bd ? 0 : ad - bd
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allRows, party, dateFilter, p.customFrom, p.customTo])
