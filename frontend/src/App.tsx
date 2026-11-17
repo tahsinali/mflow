@@ -8,7 +8,6 @@ import TaskQueue from './tasks/TaskQueue'
 import AllTasksPage from './tasks/AllTasksPage'
 import ProductConfigPage from './config/ProductConfigPage'
 import SystemAdminPage from './admin/SystemAdminPage'
-import StockView from './stock/StockView'
 import StockAlertsPage from './stock/StockAlertsPage'
 import JobsPage from './jobs/JobsPage'
 import SkuCatalogPage from './catalog/SkuCatalogPage'
@@ -124,7 +123,7 @@ export default function App() {
             <Route path="/quality/lab-reports" element={<LabReportsPage />} />
             <Route path="/quality/lab-orders" element={<LabOrdersPage />} />
             <Route path="/supervisor" element={<Navigate to="/tasks" replace />} />
-            <Route path="/inventory" element={<Navigate to="/stock" replace />} />
+            <Route path="/inventory" element={<Navigate to="/intermediate-materials/config" replace />} />
             <Route path="/dashboard" element={<Navigate to="/admin" replace />} />
             <Route path="/intermediate-goods/config" element={<ProductConfigPage />} />
             <Route path="/config" element={<Navigate to="/intermediate-goods/config" replace />} />
@@ -133,7 +132,7 @@ export default function App() {
             <Route path="/vendors" element={<VendorsPage />} />
             <Route path="/accounts" element={<CashFlowPage />} />
             <Route path="/bank-statements" element={<BankStatementsPage />} />
-            <Route path="/stock" element={<StockView />} />
+            <Route path="/stock" element={<Navigate to="/intermediate-materials/config" replace />} />
             <Route path="/stock-alerts" element={<StockAlertsPage />} />
             <Route path="/jobs" element={<JobsPage />} />
             <Route path="/jobs/held" element={<HeldJobsPage />} />

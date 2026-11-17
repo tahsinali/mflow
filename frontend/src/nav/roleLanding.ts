@@ -14,7 +14,7 @@ export const ROLE_LANDING: Record<Role, string> = {
   auditor: '/accounts',
   analyst: '/tasks',
   quality_manager: '/tasks',
-  inventory_manager: '/stock',
+  inventory_manager: '/intermediate-materials/config',
   // HR-Ops's employee master — the closest thing to "the whole job" for a pure HR seat.
   hr: '/hr/employees',
   miller: '/tasks',
