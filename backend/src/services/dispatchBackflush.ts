@@ -1,5 +1,9 @@
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import ClientSkuMapping from '../models/ClientSkuMapping'
+import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
+import SystemFlag from '../models/SystemFlag'
+import { emitFlag } from './flags'
 import GrainLot from '../models/GrainLot'
 import MaterialBom from '../models/MaterialBom'
 import MaterialLedger from '../models/MaterialLedger'
@@ -162,10 +166,100 @@ async function syncRaw(orgId: string, c: ChallanDoc, at: Date): Promise<void> {
   }
 }
 
+// Bought-in finished goods (outsourced SKUs) this challan shipped, per SKU. Their stock is the white-label lots minted
+// when a white-label PO is received, so a shipped unit leaves one of those lots.
+export async function fgWanted(orgId: string, c: ChallanDoc): Promise<Map<string, number>> {
+  const units = unitsToDeduct(c)
+  const mappings = await ClientSkuMapping.find({ orgId, clientSku: { $in: [...units.keys()] } }).select('clientSku clientGstin productionMode').lean() as any[]
+  const want = new Map<string, number>()
+  for (const [sku, n] of units) {
+    const m = mappings.find(x => x.clientSku === sku && x.clientGstin === c.clientGstin) ?? mappings.find(x => x.clientSku === sku)
+    if (m?.productionMode === 'outsourced' && n > 0) want.set(sku, n)
+  }
+  return want
+}
+
+// Only rows this sync wrote count as "already posted": the job-based finalize writes its own challan-tagged rows for
+// job lines, which this sync never touches.
+const FG_BY = 'dispatch-backflush'
+
+async function syncFg(orgId: string, c: ChallanDoc, at: Date): Promise<void> {
+  const want = await fgWanted(orgId, c)
+  const posted = await FinishedGoodsLedger.find({ orgId, challanId: c._id, createdBy: FG_BY }).select('lotId delta').lean() as any[]
+  const postedLots = posted.length ? await FinishedGoodsLot.find({ orgId, _id: { $in: posted.map(r => r.lotId) } }).select('clientSku').lean() as any[] : []
+  const skuByLot = new Map(postedLots.map(l => [String(l._id), l.clientSku as string]))
+  // Net units already taken, per SKU and per lot (negative = taken).
+  const netBySku = new Map<string, Map<string, number>>()
+  for (const r of posted) {
+    const sku = skuByLot.get(String(r.lotId))
+    if (!sku) continue
+    const lots = netBySku.get(sku) ?? new Map<string, number>()
+    netBySku.set(sku, lots)
+    lots.set(String(r.lotId), (lots.get(String(r.lotId)) ?? 0) + Number(r.delta))
+  }
+
+  const rows: any[] = []
+  // Stamped with the ship date, so the FG value report puts the dispatch in the right period.
+  const base = { orgId, challanId: c._id, createdBy: FG_BY, createdAt: at, updatedAt: at }
+  for (const sku of new Set([...want.keys(), ...netBySku.keys()])) {
+    const lots = netBySku.get(sku) ?? new Map<string, number>()
+    const taken = -[...lots.values()].reduce((s, v) => s + v, 0)
+    const diff = (want.get(sku) ?? 0) - taken
+    if (diff > 0) {
+      // Oldest receipt first. A lot gives up only what it holds, so FG on-hand never goes negative (the existing FG
+      // rule); what no lot covers is flagged, and the next sync of this challan takes it once the receipt is entered.
+      const wl = await FinishedGoodsLot.find({ orgId, source: 'white_label', clientSku: sku }).sort({ receivedAt: 1, _id: 1 }).select('_id').lean() as any[]
+      const sums = wl.length ? await FinishedGoodsLedger.aggregate([{ $match: { orgId, lotId: { $in: wl.map(l => l._id) } } }, { $group: { _id: '$lotId', s: { $sum: '$delta' } } }]) : []
+      const onHand = new Map(sums.map(s => [String(s._id), Number(s.s)]))
+      let left = diff
+      for (const l of wl) {
+        if (left <= 0) break
+        const take = Math.min(left, Math.max(0, onHand.get(String(l._id)) ?? 0))
+        if (take <= 0) continue
+        rows.push({ ...base, lotId: l._id, delta: -take, reason: 'dispatched' })
+        left -= take
+      }
+      if (left > 0) await flagUncovered(orgId, c, sku, want.get(sku) ?? 0, left)
+    } else if (diff < 0) {
+      // An amend shipped fewer: return them to the lots this challan took from.
+      let give = -diff
+      for (const [lotId, v] of lots) {
+        if (give <= 0 || v >= 0) continue
+        const back = Math.min(give, -v)
+        rows.push({ ...base, lotId, delta: back, reason: 'adjustment', note: 'dispatch amended' })
+        give -= back
+      }
+    }
+  }
+  if (rows.length) await FinishedGoodsLedger.insertMany(rows, { timestamps: false } as any)
+}
+
+async function flagUncovered(orgId: string, c: ChallanDoc, sku: string, units: number, uncovered: number): Promise<void> {
+  // One open flag per challan + SKU: a re-sync (amend, catch-up rerun) must not pile up duplicates.
+  const open = await SystemFlag.findOne({ orgId, type: 'fg_dispatch_no_stock', status: { $ne: 'resolved' }, 'payload.challanId': String(c._id), 'payload.clientSku': sku }).select('_id').lean()
+  if (open) return
+  await emitFlag({
+    orgId, type: 'fg_dispatch_no_stock', source: 'finished_goods', severity: 'critical', audience: ['common'],
+    message: `Dispatched ${units} unit(s) of bought-in SKU ${sku} but only ${units - uncovered} were covered by received stock (${uncovered} uncovered). Receive the white-label PO for it.`,
+    payload: { challanId: String(c._id), clientSku: sku, units, uncovered },
+    createdBy: FG_BY,
+  })
+}
+
 // Bring one challan's deductions in line with what it says shipped. Safe to run any number of times: it posts only the
 // difference from the rows already on the ledgers for this challan, so an amend corrects itself and a retry adds
-// nothing. Never blocks, and stock may go negative: the goods already left, and a negative on-hand means a count is due.
+// nothing. Never blocks, and packing/raw stock may go negative: the goods already left, and a negative on-hand means a
+// count is due. (Bought-in FG instead never goes negative and flags what it can't cover; see syncFg.)
 export async function syncChallanStock(orgId: string, challanId: unknown): Promise<void> {
+  await syncChallan(orgId, challanId, { packing: true, raw: true, fg: true })
+}
+
+// Finished goods only: the one-off catch-up for bought-in goods, which must not re-post packing or raw.
+export async function syncChallanFg(orgId: string, challanId: unknown): Promise<void> {
+  await syncChallan(orgId, challanId, { packing: false, raw: false, fg: true })
+}
+
+async function syncChallan(orgId: string, challanId: unknown, what: { packing: boolean; raw: boolean; fg: boolean }): Promise<void> {
   const c = await Challan.findOne({ _id: challanId, orgId }).select(CHALLAN_FIELDS).lean() as unknown as ChallanDoc | null
   if (!c || c.isTest || !(DISPATCHED_STATUSES as readonly string[]).includes(c.status)) return
   const at = c.dispatchedAt ? new Date(c.dispatchedAt) : new Date()
@@ -173,8 +267,9 @@ export async function syncChallanStock(orgId: string, challanId: unknown): Promi
   await withChallanLock(orgId, c._id, async () => {
     // Re-read inside the lock: a sync we waited on may have followed an amend this copy predates.
     const fresh = await Challan.findOne({ _id: c._id, orgId }).select(CHALLAN_FIELDS).lean() as unknown as ChallanDoc
-    await syncPacking(orgId, fresh, at)
-    await syncRaw(orgId, fresh, at)
+    if (what.packing) await syncPacking(orgId, fresh, at)
+    if (what.raw) await syncRaw(orgId, fresh, at)
+    if (what.fg) await syncFg(orgId, fresh, at)
   })
 }
 

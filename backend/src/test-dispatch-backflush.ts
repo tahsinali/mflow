@@ -15,7 +15,11 @@ import GrainLot from './models/GrainLot'
 import ProductConfig from './models/ProductConfig'
 import ClientSkuMapping from './models/ClientSkuMapping'
 import { commitGrn } from './services/grnReceipt'
-import { STOCK_BACKFLUSH_FROM, syncChallanStock } from './services/dispatchBackflush'
+import { STOCK_BACKFLUSH_FROM, syncChallanFg, syncChallanStock } from './services/dispatchBackflush'
+import FinishedGoodsLedger from './models/FinishedGoodsLedger'
+import FinishedGoodsLot from './models/FinishedGoodsLot'
+import SystemFlag from './models/SystemFlag'
+import { recordWhiteLabelReceipt } from './services/finishedGoods'
 import { correctProductionRun, openGrainLotsForVariety, recordProductionRun } from './services/production'
 import { computeInventoryValuation } from './services/inventoryValuation'
 
@@ -294,6 +298,84 @@ describe('dispatch backflush', () => {
       await ClientSkuMapping.updateOne({ orgId: org, clientSku: SKU }, { $set: { productionMode: 'outsourced' } })
       await syncChallanStock(org, (await challan(org))._id)
       expect(await rawOn(org, wheat._id)).toBe(0)
+    })
+  })
+  describe('bought-in finished goods', () => {
+    const fgOn = async (org: string, lotId: any) => (await FinishedGoodsLedger.find({ orgId: org, lotId }).lean() as any[]).reduce((s, r) => s + r.delta, 0)
+    const outsourced = (org: string) => ClientSkuMapping.create({ orgId: org, clientGstin: GST, clientSku: SKU, grainVariety: null, productLabel: 'Oil 1Kg', packSizeGrams: 1000, productionMode: 'outsourced', status: 'confirmed' } as any)
+    const receive = (org: string, qty: number, receivedAt: Date) => recordWhiteLabelReceipt(org, { clientSku: SKU, productLabel: 'Oil 1Kg', qty, batchCode: `B-${receivedAt.getTime()}`, receivedAt }, 'seed')
+
+    it('a dispatch takes units off the white-label lots, oldest receipt first, dated when the goods left', async () => {
+      const org = await seedOrg()
+      await outsourced(org)
+      const old = await receive(org, 6, new Date('2026-10-01')), nu = await receive(org, 50, new Date('2026-11-01'))
+      const at = new Date('2026-11-05T06:00:00Z')
+      const c = await challan(org, { dispatchedAt: at })
+      await syncChallanStock(org, c._id)
+      expect(await fgOn(org, old._id)).toBe(0)
+      expect(await fgOn(org, nu._id)).toBe(46)
+      const row = await FinishedGoodsLedger.findOne({ orgId: org, lotId: nu._id, reason: 'dispatched' }).lean() as any
+      expect(String(row.challanId)).toBe(String(c._id))
+      expect(new Date(row.createdAt).toISOString()).toBe(at.toISOString())
+      await syncChallanStock(org, c._id)
+      await syncChallanFg(org, c._id)
+      expect(await fgOn(org, nu._id)).toBe(46)
+    })
+
+    it('an amend gives units back; an increase takes more', async () => {
+      const org = await seedOrg()
+      await outsourced(org)
+      const lot = await receive(org, 50, new Date('2026-11-01'))
+      const c = await challan(org)
+      await syncChallanStock(org, c._id)
+      await Challan.updateOne({ _id: c._id }, { $set: { 'lines.0.dispatchedUnits': 3 } })
+      await syncChallanStock(org, c._id)
+      expect(await fgOn(org, lot._id)).toBe(47)
+      await Challan.updateOne({ _id: c._id }, { $set: { 'lines.0.dispatchedUnits': 12 } })
+      await syncChallanStock(org, c._id)
+      expect(await fgOn(org, lot._id)).toBe(38)
+    })
+
+    it('never goes negative: the uncovered units raise one flag, and are taken once stock is received', async () => {
+      const org = await seedOrg()
+      await outsourced(org)
+      const lot = await receive(org, 4, new Date('2026-11-01'))
+      const c = await challan(org)
+      await syncChallanStock(org, c._id)
+      await syncChallanStock(org, c._id)
+      expect(await fgOn(org, lot._id)).toBe(0)
+      const flags = await SystemFlag.find({ orgId: org, type: 'fg_dispatch_no_stock' }).lean() as any[]
+      expect(flags).toHaveLength(1)
+      expect(flags[0].payload.uncovered).toBe(6)
+      const more = await receive(org, 20, new Date('2026-11-03'))
+      await syncChallanFg(org, c._id)
+      expect(await fgOn(org, more._id)).toBe(14)
+    })
+
+    it('in-house SKUs and job lines leave FG alone; the FG-only sync posts no packing', async () => {
+      const org = await seedOrg()
+      const { pouch } = await seedBom(org)
+      const lot = await receive(org, 50, new Date('2026-11-01'))
+      await syncChallanStock(org, (await challan(org))._id)  // no outsourced mapping
+      expect(await fgOn(org, lot._id)).toBe(50)
+      await outsourced(org)
+      await syncChallanStock(org, (await challan(org, {}, { jobId: new mongoose.Types.ObjectId() }))._id)
+      expect(await fgOn(org, lot._id)).toBe(50)
+      const before = await onHand(org, pouch._id)
+      await syncChallanFg(org, (await challan(org))._id)
+      expect(await fgOn(org, lot._id)).toBe(40)
+      expect(await onHand(org, pouch._id)).toBe(before)
+      expect(await FinishedGoodsLot.countDocuments({ orgId: org })).toBe(1)
+    })
+
+    it('raising an invoice takes bought-in stock', async () => {
+      const org = await seedOrg()
+      await outsourced(org)
+      const lot = await receive(org, 200, new Date('2026-11-01'))
+      await seedPo(org, 'BF-FG', 200)
+      const r = await as(op(org)).post('/api/challans/po-invoice').send({ poNumber: 'BF-FG', clientGstin: GST, lines: [{ clientSku: SKU, units: 30 }] })
+      expect(r.status).toBe(200)
+      expect(await fgOn(org, lot._id)).toBe(170)
     })
   })
 })
