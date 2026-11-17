@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPatch, apiPost, apiPut, apiDelete } from '../api/client'
 import { MaterialCombobox } from '../materials/MaterialCombobox'
 import OurSkuPicker, { type OurSkuOption } from './OurSkuPicker'
+const NEW_OUR_SKU = '__new__'  // the table dropdown's "Add a new code" choice; never saved as a code
 import RecordGrid, { type GridCol } from '../inventory/RecordGrid'
 import BomCsv from './BomCsv'
 
@@ -195,7 +196,7 @@ export default function SkuCatalogPage() {
       { key: 'client', label: 'Client', kind: 'readonly', width: 'min-w-[8rem]', get: m => m.clientShortName || m.clientName || '(own brand)' },
       { key: 'clientSku', label: 'Client SKU', kind: 'readonly', width: 'min-w-[7rem]' },
       { key: 'ourSku', label: 'Our SKU', kind: 'select', width: 'min-w-[11rem]', title: 'The catalog code — pick an existing one; a new code is added on the card',
-        options: [{ v: '', label: '' }, ...codes.map(c => ({ v: c.code, label: c.code }))] },
+        options: [{ v: '', label: '' }, ...codes.map(c => ({ v: c.code, label: c.code })), { v: NEW_OUR_SKU, label: '＋ Add a new code…' }] },
       { key: 'shortLabel', label: 'Short label', kind: 'text', width: 'min-w-[8rem]' },
       { key: 'productionMode', label: 'Made how', kind: 'select', width: 'min-w-[8rem]', options: MODES.map(md => ({ v: md, label: MODE_SHORT[md] })) },
       { key: 'grainVariety', label: 'Material', kind: 'select', width: 'min-w-[9rem]',
@@ -554,8 +555,19 @@ export default function SkuCatalogPage() {
       {view === 'table' && items.length > 0 && <BomCsv skus={items} materials={materials} onDone={load} />}
       {view === 'table' && items.length > 0 && (
         <RecordGrid<Mapping> rows={items} cols={cols} nameOf={m => `${m.productLabel}${m.clientSku ? ` (${m.clientSku})` : ''}`} noun="SKU" csvName="sku-catalog"
-          patch={(id, body) => apiPatch(`/sku-catalog/${id}`, body)}
-          onSaved={(id, ch) => setItems(xs => xs.map(x => (x._id === id ? { ...x, ...ch, ...('onRolls' in ch ? { onRolls: ch.onRolls === 'true' || ch.onRolls === true } : {}) } as Mapping : x)))}
+          patch={async (id, body) => {
+            // "＋ Add a new code…" in the table: ask for the code here, as the card's picker does with its text box.
+            if (body.ourSku === NEW_OUR_SKU) {
+              const code = (window.prompt('New Our SKU code (letters, digits and single dashes, e.g. MS-BAJRA-1KG). Check the list first: only add a code for a genuinely new product.') ?? '').toUpperCase().replace(/\s+/g, '')
+              if (!code) throw new Error('No code entered.')
+              if (!/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(code)) throw new Error('Our SKU codes are letters, digits and single dashes, e.g. MS-BAJRA-1KG.')
+              await apiPatch(`/sku-catalog/${id}`, { ...body, ourSku: code, newOurSku: true })
+              await load()
+              return
+            }
+            return apiPatch(`/sku-catalog/${id}`, body)
+          }}
+          onSaved={(id, ch) => ch.ourSku === NEW_OUR_SKU ? undefined : setItems(xs => xs.map(x => (x._id === id ? { ...x, ...ch, ...('onRolls' in ch ? { onRolls: ch.onRolls === 'true' || ch.onRolls === true } : {}) } as Mapping : x)))}
           actions={m => (
             <span className="inline-flex items-center gap-3">
               {m.productionMode !== 'outsourced' && (

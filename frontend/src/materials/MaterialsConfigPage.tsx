@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost, apiPatch, apiDelete } from '../api/client'
 import RecordGrid, { type GridCol } from '../inventory/RecordGrid'
-import { onHandCol, thresholdCols, vendorCol, thresholdProblem, restatus } from '../inventory/columns'
+import { countCol, withCount, thresholdCols, vendorCol, thresholdProblem, restatus } from '../inventory/columns'
+import PackingStockAlerts from './PackingStockAlerts'
 
 interface Material {
   _id: string
@@ -125,7 +126,7 @@ export default function MaterialsConfigPage() {
     { key: 'productSku', label: 'Product SKU', kind: 'readonly', width: 'min-w-[8rem]', title: 'Links labels / printed pouches to a product' },
     { key: 'tracking', label: 'Tracking', kind: 'readonly', width: 'min-w-[5rem]', title: 'derived = drawn down by packing; manual = staff-flagged' },
     { key: 'unit', label: 'Unit', kind: 'text', required: true, width: 'min-w-[4.5rem]' },
-    onHandCol<Material>(m => m.unit),
+    countCol<Material>(),
     ...thresholdCols<Material>(),
     { key: 'unitCost', label: '₹ / unit', kind: 'num', width: 'min-w-[6rem]', title: 'For valuation — 0 means no price set' },
     vendorCol<Material>(vendors),
@@ -134,9 +135,8 @@ export default function MaterialsConfigPage() {
 
   return (
     <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-[1600px] mx-auto">
-      <h1 className="font-semibold text-ink">Material Config</h1>
+      <h1 className="font-semibold text-ink">Packing Materials — Stock Levels &amp; Config</h1>
       <a href="/admin" className="text-sm text-accent">← System Admin</a>
-      <a href="/materials" className="text-sm text-accent ml-3">→ Materials catalog</a>
 
       {/* ── Add material ── */}
       {!adding && (
@@ -286,11 +286,13 @@ export default function MaterialsConfigPage() {
         </button>
       </div>}
 
+      <PackingStockAlerts materials={materials} onChanged={() => void load()} />
+
       {/* ── Existing materials ── */}
       {unpricedCount > 0 && <p className="text-xs text-warn">{unpricedCount} of {materials.length} materials have no price — sort by ₹ / unit to find them.</p>}
       {listErr && <p className="text-xs text-bad">{listErr}</p>}
       <RecordGrid<Material> rows={materials} cols={cols} nameOf={m => m.name} noun="packing material" csvName="packing-materials"
-        patch={(id, body) => apiPatch(`/materials/${id}`, body)}
+        patch={withCount('packing', (id, body) => apiPatch(`/materials/${id}`, body))}
         onSaved={(id, ch) => setMaterials(xs => xs.map(x => (x._id === id ? restatus({ ...x, ...ch } as Material) : x)))}
         problem={thresholdProblem}
         actions={m => <button type="button" onClick={() => void deleteMaterial(m._id, m.name)} className="text-xs text-bad opacity-60 hover:opacity-100">Delete</button>} />

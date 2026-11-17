@@ -21,7 +21,6 @@ const ChannelSalesPage = lazy(() => import('./channelsales/ChannelSalesPage'))
 const TaskPlannerPage = lazy(() => import('./planner/TaskPlannerPage'))
 const MyDayPage = lazy(() => import('./planner/MyDayPage'))
 const RhythmPage = lazy(() => import('./planner/RhythmPage'))
-import MaterialsView from './materials/MaterialsView'
 import MaterialsConfigPage from './materials/MaterialsConfigPage'
 import RaiseApprovePoPage from './po/RaiseApprovePoPage'
 import ConsumablesPage from './consumables/ConsumablesPage'
@@ -35,7 +34,6 @@ import ReimbursementsPage from './accounts/ReimbursementsPage'
 import ExpensesPage from './accounts/ExpensesPage'
 import ClientSetupPage from './company/ClientSetupPage'
 import RawMaterialsConfigPage from './rawmaterials/RawMaterialsConfigPage'
-import RawMaterialsStockPage from './rawmaterials/RawMaterialsStockPage'
 import VendorInvoiceUploadPage from './rawmaterials/VendorInvoiceUploadPage'
 import VendorInvoiceReviewPage from './rawmaterials/VendorInvoiceReviewPage'
 import PackingInvoiceUploadPage from './materials/PackingInvoiceUploadPage'
@@ -149,7 +147,7 @@ export default function App() {
             <Route path="/po/monitor" element={<PoMonitorPage />} />
             <Route path="/po/progress" element={<PoProgressPage />} />
             <Route path="/demand" element={<DemandDashboardPage />} />
-            <Route path="/materials" element={<MaterialsView />} />
+            <Route path="/materials" element={<Navigate to="/materials/config" replace />} />
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
             <Route path="/purchasing" element={<RaiseApprovePoPage />} />
             <Route path="/materials-analytics" element={<Suspense fallback={<div className="p-4 text-sm text-ink-soft">Loading…</div>}><MaterialsAnalyticsPage /></Suspense>} />
@@ -183,7 +181,7 @@ export default function App() {
             {/* Folded into My Upkeep — redirect any bookmarked link. */}
             <Route path="/compliance/verify" element={<Navigate to="/compliance/mine" replace />} />
             <Route path="/compliance/dashboard" element={<ComplianceDashboardPage />} />
-            <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
+            <Route path="/raw-materials" element={<Navigate to="/raw-materials/config" replace />} />
             <Route path="/finished-goods" element={<FinishedGoodsStockPage />} />
             <Route path="/finished-goods/value" element={<FinishedGoodsValuePage />} />
             <Route path="/raw-materials/config" element={<RawMaterialsConfigPage />} />

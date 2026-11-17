@@ -87,7 +87,7 @@ export const PO_CONFIGS: Record<PoKind, PoWorkbenchConfig> = {
     apiBase: '/raw-materials/po',
     itemNoun: 'material', qtyLabel: 'Qty', loadItems: loadRaw, richStock: true,
     links: [
-      { href: '/raw-materials', label: '→ Raw Materials Stock' },
+      { href: '/raw-materials/config', label: '→ Raw Materials stock' },
       { href: '/raw-materials/invoices', label: '+ Ingest Invoice PDF', primary: true },
     ],
     receiveMode: 'qty',
@@ -97,7 +97,7 @@ export const PO_CONFIGS: Record<PoKind, PoWorkbenchConfig> = {
     title: 'Intermediate Goods Purchase Orders',
     apiBase: '/intermediate-materials/po',
     itemNoun: 'material', qtyLabel: 'kg', loadItems: loadIntermediate, richStock: true,
-    links: [{ href: '/intermediate-materials/config', label: '→ Intermediate Goods Stock' }],
+    links: [{ href: '/intermediate-materials/config', label: '→ Intermediate Goods stock' }],
     receiveMode: 'qty',
   },
   packing: {
@@ -105,7 +105,7 @@ export const PO_CONFIGS: Record<PoKind, PoWorkbenchConfig> = {
     apiBase: '/materials/po',
     itemNoun: 'material', qtyLabel: 'Qty', loadItems: loadPacking, richStock: true,
     links: [
-      { href: '/materials', label: '→ Packing Materials' },
+      { href: '/materials/config', label: '→ Packing Materials stock' },
       { href: '/materials/invoices', label: '+ Ingest Invoice PDF', primary: true },
     ],
     receiveMode: 'qty',

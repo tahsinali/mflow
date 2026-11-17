@@ -1,4 +1,5 @@
 import type { GridCol } from './RecordGrid'
+import { reconcileCommit, type ReconcileCategory } from '../stock/reconcile'
 
 // Columns every inventory master shares (raw, intermediate, packing, consumables), so the four grids read alike.
 
@@ -16,6 +17,26 @@ export function onHandCol<T extends Stocked>(unitOf?: (row: T) => string): GridC
         {(Math.round((r.onHand ?? 0) * 1000) / 1000).toLocaleString('en-IN')}{unitOf ? ` ${unitOf(r)}` : ''}
       </span>
     ),
+  }
+}
+
+// On hand as a typed-in physical count (Tahsin 2026-11-17: stock and config are one page per inventory group). Pair it
+// with withCount() on the grid's patch, which sends the value to the reconcile endpoint instead of the PATCH.
+export function countCol<T>(): GridCol<T> {
+  return {
+    key: 'onHand', label: 'On hand', kind: 'num', width: 'min-w-[6.5rem]',
+    title: 'Type the physical count — saved as a stock count adjustment',
+    validate: v => (v === '' || v == null || Number(v) < 0 ? 'Enter the counted quantity (0 or more).' : null),
+  }
+}
+
+// The grid's patch with On hand split off and posted as a physical count (the same reconcile as the old Stock Levels
+// count box: expired lots written off first, the rest as a correction). Every other field goes to the normal PATCH.
+export function withCount(category: ReconcileCategory, patch: (id: string, body: Record<string, unknown>) => Promise<unknown>) {
+  return async (id: string, body: Record<string, unknown>) => {
+    const { onHand, ...rest } = body
+    if (onHand !== undefined) await reconcileCommit(category, id, Number(onHand))
+    if (Object.keys(rest).length) await patch(id, rest)
   }
 }
 

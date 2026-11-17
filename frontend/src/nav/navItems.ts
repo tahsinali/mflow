@@ -103,7 +103,6 @@ const MGRS: Role[] = ['plant_manager', 'ops_manager']
 const NPD: Role[] = ['plant_manager', 'ops_manager', 'npd_manager']
 const TODO_ROLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor', 'analyst', 'quality_manager', 'accountant']
 const INV: Role[] = ['inventory_manager', 'supervisor', 'plant_manager']
-const INV_CONFIG: Role[] = ['inventory_manager', 'plant_manager']
 // Consumables are open to supervisors + all managers (per the standalone-inventory brief).
 const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor']
 // Consolidated Raise/Approve PO page: union of the per-kind raise gates (ops_manager only reaches it
@@ -245,15 +244,14 @@ export const NAV: NavSectionDef[] = [
         label: 'Raw Materials',
         icon: Boxes,
         children: [
-          { label: 'Stock Levels', path: '/raw-materials', icon: Boxes, roles: INV },
-          { label: 'Config', path: '/raw-materials/config', icon: Cog, roles: INV_CONFIG },
+          { label: 'Stock Levels & Config', path: '/raw-materials/config', icon: Boxes, roles: INV },
         ],
       },
       {
         label: 'Intermediate Goods',
         icon: Layers,
         children: [
-          { label: 'Intermediate Goods Stock', path: '/intermediate-materials/config', icon: Layers, roles: INV },
+          { label: 'Stock Levels & Config', path: '/intermediate-materials/config', icon: Layers, roles: INV },
           { label: 'Milled Flour Stock', path: '/stock', icon: Layers, roles: INV },
           { label: 'Product Recipes', path: '/intermediate-goods/config', icon: Settings, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager'] },
         ],
@@ -262,8 +260,7 @@ export const NAV: NavSectionDef[] = [
         label: 'Packing Materials',
         icon: Package,
         children: [
-          { label: 'Stock Levels', path: '/materials', icon: Package, roles: INV },
-          { label: 'Config', path: '/materials/config', icon: Cog, roles: INV_CONFIG },
+          { label: 'Stock Levels & Config', path: '/materials/config', icon: Package, roles: INV },
         ],
       },
       {
