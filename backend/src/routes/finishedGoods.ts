@@ -40,6 +40,8 @@ router.get('/', requireAuth, async (req, res) => {
         dispatched: (l.producedQty ?? 0) - oh, expiryDate: l.expiryDate ?? null, mrp: l.mrp ?? null,
         unitSellPrice: l.unitSellPrice ?? null, unitCost: l.unitCost ?? null,
         value: oh * (l.unitSellPrice ?? 0),
+        // 'white_label' = bought in finished; 'production' = made in-house (no longer minted since jobs left inventory).
+        source: (l as any).source ?? 'production', receivedAt: (l as any).receivedAt ?? (l as any).createdAt ?? null,
       }
     })
     if (req.query.inStock === '1') items = items.filter(i => i.onHand > 0)

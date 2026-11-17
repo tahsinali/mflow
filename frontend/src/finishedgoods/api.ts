@@ -5,6 +5,7 @@ export interface FinishedGoodsLot {
   productLabel: string | null; grainVariety: string | null; packSizeGrams: number | null
   packForm: string | null; producedQty: number; onHand: number; dispatched: number
   expiryDate: string | null; mrp: number | null; unitSellPrice: number | null; value: number
+  unitCost?: number | null; source?: 'production' | 'white_label'; receivedAt?: string | null
 }
 
 export const getFinishedGoods = (inStock = false) =>
