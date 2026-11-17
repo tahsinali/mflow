@@ -1,7 +1,7 @@
 // frontend/src/stock/reconcile.ts
 import { apiPost } from '../api/client'
 
-export type ReconcileCategory = 'flour' | 'raw' | 'finished_goods' | 'packing'
+export type ReconcileCategory = 'flour' | 'raw' | 'finished_goods' | 'finished_goods_sku' | 'packing'
 
 export interface ReconcileItem { itemId: string; label: string; unit: string; bookOnHand: number }
 export interface ReconcileWriteOff { lotId: string; label: string; qty: number; expired: boolean }
