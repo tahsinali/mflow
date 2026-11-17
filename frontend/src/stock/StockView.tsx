@@ -1,38 +1,18 @@
 import { useEffect, useState } from 'react'
 import { getStock, getFlags, resolveFlag, type StockResponse, type StockFlag } from './api'
-import { getRawStock } from '../rawmaterials/api'
-import type { RawMaterialStock } from '../rawmaterials/api'
 import { toCsv, downloadCsv, csvStamp, kg1, kg2, CsvButton } from '../lib/csv'
 import { ReconcilePanel } from './ReconcilePanel'
 import type { ReconcileItem } from './reconcile'
 
-// On-hand list for a group of lot-based materials (repack items / additives).
-function MaterialList({ items }: { items: RawMaterialStock[] }) {
-  if (items.length === 0) return <p className="text-sm text-ink-faint">None in stock yet.</p>
-  return (
-    <div className="bg-surface rounded-lg p-4 shadow-sm space-y-0.5">
-      {items.map(m => (
-        <div key={m._id} className="flex justify-between text-sm border-b border-line-soft last:border-0 py-1">
-          <span className="capitalize">{m.name}</span>
-          <span className={`tabular-nums ${m.onHand <= 0 ? 'text-bad' : 'text-ink-soft'}`}>{kg1(m.onHand)} {m.unit || 'kg'}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 export default function StockView() {
   const [data, setData] = useState<StockResponse | null>(null)
   const [flags, setFlags] = useState<StockFlag[]>([])
-  // Purchased intermediate materials (additives + non-grain 'other'), lot-based on-hand.
-  const [mats, setMats] = useState<RawMaterialStock[]>([])
 
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const load = async () => {
     setLoadErr(null)
     try { setData(await getStock()) }
-    catch { setLoadErr("Couldn't load stock — check your access (Intermediate-Goods stock needs a manager or inventory role) or the connection."); return }
-    try { setMats((await getRawStock('exclude=grain')).items) } catch { /* ignore */ }
+    catch { setLoadErr("Couldn't load stock — check your access (Milled Flour stock needs a manager or inventory role) or the connection."); return }
     try { setFlags(await getFlags()) } catch { /* ignore */ }
   }
   useEffect(() => { load() }, [])
@@ -55,14 +35,11 @@ export default function StockView() {
   if (loadErr) return <div className="p-4 text-sm text-bad">{loadErr}</div>
   if (!data) return <div className="p-4 text-sm text-ink-soft">Loading stock…</div>
   const varieties = Object.keys(data.stock).sort()
-  // Split purchased intermediate materials + their lots into repack items ('other') vs additives.
-  const repackMats = mats.filter(m => m.category !== 'additive')
-  const additiveMats = mats.filter(m => m.category === 'additive')
 
   return (
     <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-md mx-auto">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-ink">Intermediate-Goods Stock</h1>
+        <h1 className="font-semibold text-ink">Milled Flour Stock</h1>
         <div className="flex items-center gap-2">
           <span className="text-xs text-ink-faint">horizon {data.horizonDays}d</span>
           <CsvButton onClick={exportCsv} disabled={varieties.length === 0} />
@@ -134,21 +111,6 @@ export default function StockView() {
         items={(data.knownVarieties ?? varieties).map((v): ReconcileItem => ({ itemId: v, label: v, unit: 'kg', bookOnHand: data.stock[v]?.onHand ?? 0 }))}
         onDone={load} />
 
-      {/* ── Section 2: Repack items (non-additive intermediate materials) ── */}
-      <hr className="border-t-2 border-line mt-2" />
-      <h2 className="text-sm font-bold text-ink uppercase tracking-wide">Repack Items Stock</h2>
-      <MaterialList items={repackMats} />
-      <ReconcilePanel category="raw" title="Reconcile repack items to physical count"
-        items={repackMats.map((m): ReconcileItem => ({ itemId: m._id, label: m.name, unit: m.unit ?? 'kg', bookOnHand: m.onHand }))}
-        onDone={load} />
-
-      {/* ── Section 3: Additives ── */}
-      <hr className="border-t-2 border-line mt-2" />
-      <h2 className="text-sm font-bold text-ink uppercase tracking-wide">Additives Stock</h2>
-      <MaterialList items={additiveMats} />
-      <ReconcilePanel category="raw" title="Reconcile additives to physical count"
-        items={additiveMats.map((m): ReconcileItem => ({ itemId: m._id, label: m.name, unit: m.unit ?? 'kg', bookOnHand: m.onHand }))}
-        onDone={load} />
     </div>
   )
 }

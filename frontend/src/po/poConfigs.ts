@@ -97,7 +97,7 @@ export const PO_CONFIGS: Record<PoKind, PoWorkbenchConfig> = {
     title: 'Intermediate Goods Purchase Orders',
     apiBase: '/intermediate-materials/po',
     itemNoun: 'material', qtyLabel: 'kg', loadItems: loadIntermediate, richStock: true,
-    links: [{ href: '/stock', label: '→ Intermediate-Goods Stock' }],
+    links: [{ href: '/intermediate-materials/config', label: '→ Intermediate Goods Stock' }],
     receiveMode: 'qty',
   },
   packing: {

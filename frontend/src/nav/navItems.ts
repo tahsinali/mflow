@@ -253,9 +253,9 @@ export const NAV: NavSectionDef[] = [
         label: 'Intermediate Goods',
         icon: Layers,
         children: [
-          { label: 'Stock Levels', path: '/stock', icon: Layers, roles: INV },
+          { label: 'Intermediate Goods Stock', path: '/intermediate-materials/config', icon: Layers, roles: INV },
+          { label: 'Milled Flour Stock', path: '/stock', icon: Layers, roles: INV },
           { label: 'Product Recipes', path: '/intermediate-goods/config', icon: Settings, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager'] },
-          { label: 'Materials & Costs', path: '/intermediate-materials/config', icon: Cog, roles: INV_CONFIG },
         ],
       },
       {
