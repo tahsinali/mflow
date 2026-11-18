@@ -1,3 +1,4 @@
+import { withoutVoid } from './voidPos'
 import PoDraft from '../models/PoDraft'
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
@@ -15,7 +16,7 @@ export async function computeOutcome7d(orgId: string, now: Date): Promise<Outcom
   const pos = await PoDraft.find({
     orgId, status: { $in: ['created', 'completed', 'expired'] },
     dispatchTargetDate: { $gte: from, $lt: to },
-  }).lean()
+  }).lean().then(r => withoutVoid(orgId, r))
 
   // Collect line jobIds AND makeup children (createdJobIds): a short line's shortfall is re-produced
   // and DISPATCHED by child jobs whose challan lines carry the child jobId, so counting only the line

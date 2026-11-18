@@ -14,6 +14,7 @@
 // master is EXCLUDED from every total and reported in costGapFlags — never silently booked as ₹0,
 // which would make a real data gap misread as "this SKU is a loss."
 
+import { withoutVoid } from './voidPos'
 import PoDraft from '../models/PoDraft'
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -82,7 +83,8 @@ const shippedRatio = (shipped: number, ordered: number) => (ordered > 0 ? shippe
 export async function computeSkuProfitReport(orgId: string, from: Date, to: Date, clientGstin?: string | string[], basis: SkuProfitBasis = 'ordered'): Promise<SkuProfitReport> {
   const [allDrafts, shortNames] = await Promise.all([
     PoDraft.find({ orgId, status: { $in: DEMAND_STATUSES }, dispatchTargetDate: { $gte: from, $lt: to } })
-      .select('clientGstin clientName dispatchTargetDate lines').lean() as Promise<any[]>,
+      .select('poNumber clientGstin clientName dispatchTargetDate lines sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty').lean()
+      .then(r => withoutVoid(orgId, r)) as Promise<any[]>,
     shortNameMap(orgId),
   ])
   const allChallans: any[] = basis === 'dispatched'

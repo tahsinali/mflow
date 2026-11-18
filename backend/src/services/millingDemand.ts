@@ -9,6 +9,7 @@
 // extraction yield — that's flour to mill, not grain to buy. Blends fan into their component
 // milled flours; a blend never gets its own campaign.
 
+import { withoutVoid } from './voidPos'
 import { istDayKey } from './coverageDigest'
 import { subtractWorkingDays, type WorkingDayConfig } from './scheduling'
 import Organization from '../models/Organization'
@@ -205,7 +206,7 @@ export async function computeMillingPlan(orgId: string, now: Date, horizonOverri
   const todayStart = new Date(`${today}T00:00:00.000Z`)
 
   const [pos, jobs, configs, poolByVariety] = await Promise.all([
-    PoDraft.find({ orgId, status: { $in: ['review', 'created'] }, dispatchTargetDate: { $gte: todayStart, $lte: horizonEnd } }).lean(),
+    PoDraft.find({ orgId, status: { $in: ['review', 'created'] }, dispatchTargetDate: { $gte: todayStart, $lte: horizonEnd } }).lean().then(r => withoutVoid(orgId, r)),
     ProductionJob.find({ orgId }).select('_id packedUnits').lean(),
     ProductConfig.find({ orgId }).lean(),
     computeStock(orgId).then(stock => {

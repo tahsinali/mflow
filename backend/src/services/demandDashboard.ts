@@ -1,3 +1,4 @@
+import { withoutVoid } from './voidPos'
 import crypto from 'crypto'
 import Anthropic from '@anthropic-ai/sdk'
 import PoDraft from '../models/PoDraft'
@@ -185,7 +186,7 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
   }
   // `as any` on the filter only: the $or of two differently-shaped status filters defeats mongoose's
   // strict FilterQuery inference, but PoDraft.find still returns hydrated docs (the .get(...) path below).
-  const pos = await PoDraft.find({ orgId, $or: [{ status: { $in: OPEN_STATUSES } }, closedFilter] } as any).sort({ dispatchTargetDate: -1 })
+  const pos = await withoutVoid(orgId, await PoDraft.find({ orgId, $or: [{ status: { $in: OPEN_STATUSES } }, closedFilter] } as any).sort({ dispatchTargetDate: -1 }))
 
   // All jobs referenced across every run's lines AND their makeup children (createdJobIds) — one query.
   const jobIds = [...new Set(pos.flatMap(po => [
@@ -431,8 +432,11 @@ export async function summarizeDemand(draft: any, facts: DemandFacts, now: Date 
       console.error('[demand summary] LLM failed, using template', e)
     }
   }
-  draft.set('demandSummary', { generatedAt: now, factSignature: sig, text })
-  await draft.save()
+  // Write only the summary: the draft here may be trimmed in memory by withoutVoid (a cancelled PO left out), and a
+  // whole-document save would write that trim back over the real PO.
+  const summary = { generatedAt: now, factSignature: sig, text }
+  draft.set('demandSummary', summary)
+  await PoDraft.updateOne({ _id: draft._id, orgId: draft.get('orgId') }, { $set: { demandSummary: summary } })
   return text
 }
 

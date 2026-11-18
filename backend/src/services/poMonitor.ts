@@ -1,3 +1,4 @@
+import { withoutVoid } from './voidPos'
 import crypto from 'crypto'
 import Anthropic from '@anthropic-ai/sdk'
 import PoDraft from '../models/PoDraft'
@@ -100,7 +101,7 @@ export function pickCurrentTask(tasks: any[]): { taskType: string; status: strin
 }
 
 export async function buildMonitorRows(orgId: string, now: Date = new Date()): Promise<MonitorRow[]> {
-  const pos = await PoDraft.find({ orgId, status: 'created' })
+  const pos = await withoutVoid(orgId, await PoDraft.find({ orgId, status: 'created' }))
   const rows: MonitorRow[] = []
   for (const po of pos) {
     const jobIds = (po.get('createdJobIds') as any[]) ?? []
