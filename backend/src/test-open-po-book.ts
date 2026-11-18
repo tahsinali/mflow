@@ -69,7 +69,7 @@ describe('close and reopen', () => {
   })
 })
 
-it('open POs route: the PO PDF link goes only to workflow-money roles (it prints prices)', async () => {
+it('open POs route: every role gets the PO PDF link (the client\'s own document, Tahsin 2026-11-18)', async () => {
   const { connectDB } = await import('./db')
   const PoDraftM = (await import('./models/PoDraft')).default
   const { as } = await import('./test/http')
@@ -80,5 +80,5 @@ it('open POs route: the PO PDF link goes only to workflow-money roles (it prints
     sourcePos: [{ poNumber: 'PDF1', clientGstin: '29ABCDE1234F1Z5', fileUrl: 'https://files.example/po.pdf', lines: [{ clientSku: 'A', qty: 5 }] }] })
   const url = async (roles: string[]) => (await as({ roles, orgId: ORG, uid: 'u' }).get('/api/challans/open-pos')).body.rows?.find((r: any) => r.poNumber === 'PDF1')?.poFileUrl
   expect(await url(['plant_manager'])).toBe('https://files.example/po.pdf')
-  expect(await url(['hr'])).toBe(null)
+  expect(await url(['hr'])).toBe('https://files.example/po.pdf')
 })
