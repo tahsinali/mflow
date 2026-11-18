@@ -101,13 +101,18 @@ export async function windowOrders(orgId: string, tz: string, from: string, to: 
   return { rows, statusOf }
 }
 
-// Open orders due OUTSIDE [from, to] that still owe something, any date (Tahsin 2026-11-18): the Dispatch tab's totals are
-// everything still to produce, past, present and future, not only the days loaded. A PO a person closed owes nothing.
-export async function openOwedOutside(orgId: string, tz: string, from: string, to: string): Promise<ProductDemand[]> {
+// Open orders (open runs) due OUTSIDE [from, to], any date (Tahsin 2026-11-18): the Dispatch tab's totals are
+// everything on open POs — past, present and future — not only the days loaded, so they are the same wherever the days
+// are scrolled. Built exactly as the window's orders are: rows from every PO in the run (a closed PO in an open batch
+// still has what it shipped), owedOf from its open POs only (a PO a person closed owes nothing).
+export async function openOwedOutside(orgId: string, tz: string, from: string, to: string): Promise<{ rows: ProductDemand[]; owedOf: Map<string, number> }> {
   const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null } }).select(DEMAND_FIELDS)
-  return (await demandOf(orgId, tz, drafts, true))
-    .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0 && !!s.target && (s.target < from || s.target > to)) }))
-    .filter(r => r.sos.length > 0)
+  const outside = (r: ProductDemand) => ({ ...r, sos: r.sos.filter(s => !!s.target && (s.target < from || s.target > to)) })
+  const [all, open] = await Promise.all([demandOf(orgId, tz, drafts), demandOf(orgId, tz, drafts, true)])
+  return {
+    rows: all.map(outside).filter(r => r.sos.length > 0),
+    owedOf: new Map(open.map(outside).flatMap(r => r.sos.map(s => [`${r.ourSku}|${s.key}`, Math.max(0, s.remainingUnits)] as const))),
+  }
 }
 
 // What each order due in [from, to] still owes, keyed `${ourSku}|${run}`, for the Dispatch tab. Dates never stop an order
