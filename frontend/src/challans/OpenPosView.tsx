@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
+import ClientMultiSelect from '../ui/ClientMultiSelect'
 import { useStickyState } from '../hooks/useStickyState'
 import Badge from '../ui/Badge'
 import { plannerBadge, type OpenPo } from './openPos'
@@ -47,7 +48,7 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
   const [reasons, setReasons] = useState<string[]>([])
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
-  const [client, setClient] = useState('')
+  const [client, setClient] = useState<string[]>([])   // several can be ticked; none = all
   const [q, setQ] = useState(initialQuery)
   const [picked, setPicked] = useState<string[]>([])
   const [reason, setReason] = useState('')
@@ -73,7 +74,7 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
   const clients = useMemo(() => [...new Set([...(rows ?? []).map(r => r.client), ...(closedRows ?? []).map(r => r.client)])].sort(), [rows, closedRows])
   const match = useCallback((r: { poNumber: string; client: string; runLabel?: string }) => {
     const needle = q.trim().toLowerCase()
-    return (!client || r.client === client) && (!needle || r.poNumber.toLowerCase().includes(needle) || r.client.toLowerCase().includes(needle) || (r.runLabel ?? '').toLowerCase().includes(needle))
+    return (!client.length || client.includes(r.client)) && (!needle || r.poNumber.toLowerCase().includes(needle) || r.client.toLowerCase().includes(needle) || (r.runLabel ?? '').toLowerCase().includes(needle))
   }, [client, q])
   const shown = useMemo(() => {
     const base = (rows ?? []).filter(r => (tab === 'needs' ? needs(r) : true) && match(r))
@@ -147,11 +148,8 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
           { value: 'closed', label: 'Recently closed' },
         ]} />
         {clients.length >= 2 && (
-          <select value={client} onChange={e => setClient(e.target.value)} aria-label="Client"
-            className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg max-w-[11rem]">
-            <option value="">All clients</option>
-            {clients.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
+          <ClientMultiSelect clients={clients} value={client} onChange={setClient}
+            className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg" />
         )}
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search PO / client" aria-label="Search"
           className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg w-44" />

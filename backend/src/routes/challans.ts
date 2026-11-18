@@ -129,8 +129,11 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   const from = parseMs(req.query.from)
   const to = parseMs(req.query.to)
   // Client narrowing happens IN the query (see buildDispatchHistory's clientName opt), not in the
-  // browser — one client is the common view and the org's other POs are pure waste on the wire.
-  const clientName = typeof req.query.client === 'string' && req.query.client.trim() ? req.query.client.trim() : undefined
+  // browser — one client (or a few) is the common view and the org's other POs are pure waste on the wire.
+  // ?client= may repeat: several clients combined. Capped so a request can't build a huge $in.
+  const clientList = (Array.isArray(req.query.client) ? req.query.client : [req.query.client])
+    .filter((c): c is string => typeof c === 'string' && !!c.trim()).map(c => c.trim()).slice(0, 50)
+  const clientName = clientList.length ? clientList : undefined
   const [history, shortNameByGstin, org, allClients] = await Promise.all([
     buildDispatchHistory(orgId, from, to, { includeUndispatchedInWindow: true, clientName }),
     shortNameMap(orgId),
