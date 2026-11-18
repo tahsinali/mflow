@@ -758,7 +758,7 @@ export default function TaskPlannerPage() {
             <span className="font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
             <button type="button" className={btn} aria-label="Next 7 days" title="The next 7 days" onClick={() => void load(addDays(data.start, 7))}>›</button>
           </div>
-          <PoAggregator dates={data.dates} today={data.today} onChanged={() => { clearProgressCache(); setDemandVer(v => v + 1); void reload() }} onJump={d => void load(d)} />
+          <PoAggregator today={data.today} onChanged={() => { clearProgressCache(); setDemandVer(v => v + 1); void reload() }} />
           <DemandPos key={`pos|${data.start}|${demandVer}`} start={data.start} sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />
           <WeekCompare key={`${data.start}|${demandVer}`} start={data.start} measures={['ordered']} trend families={data.families}
             sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} familyOf={sku => data.products.find(r => r.ourSku === sku)?.familyId ?? null} />

@@ -327,7 +327,6 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   const outRows = money ? rows : rows.map(r => ({
     ...r, dispatchedValue: 0, receivedValue: r.receivedValue == null ? null : 0, variance: 0,
     mlotTotal: null, mlotProvisional: false,
-    poFileUrl: null, poFileRemoved: false,   // the PO PDF prints prices
     demand: zeroTrip(r.demand), dispatched: zeroTrip(r.dispatched), accepted: zeroTrip(r.accepted),
     damaged: zeroTrip(r.damaged), rejected: zeroTrip(r.rejected),
   }))
@@ -884,10 +883,8 @@ router.get('/open-pos', requireAuth, async (_req, res) => {
   if (!canOperate(res) && !PLANNER_EDIT_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const { tz } = await plannerToday(res.locals.orgId)
-    const book = await openPoBook(res.locals.orgId, tz)
-    // The PO PDF prints prices: only workflow-₹ roles get its link (same rule as the board); others get PO details.
-    const files = hasWorkflowMoneyAccess(res)
-    res.json({ ...book, rows: files ? book.rows : book.rows.map(r => ({ ...r, poFileUrl: null, poFileRemoved: false })), reasons: CLOSE_REASON_LABELS })
+    // The PO PDF is the client's own document: every role here may open it (Tahsin 2026-11-18), prices and all.
+    res.json({ ...(await openPoBook(res.locals.orgId, tz)), reasons: CLOSE_REASON_LABELS })
   } catch (e) { console.error('[open-pos] load failed', e); res.status(500).json({ error: 'open_pos_failed' }) }
 })
 
