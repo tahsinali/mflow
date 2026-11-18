@@ -1,4 +1,4 @@
-import { withoutVoid } from './voidPos'
+import { loadVoidPos } from './voidPos'
 import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
 import { parseDispatchTarget, isRush } from './poDates'
@@ -21,7 +21,15 @@ const OPEN = ['buffering', 'review', 'created'] as ('buffering' | 'review' | 'cr
 // Every status but discarded: a completed or expired PO stays on its day, coloured by what shipped (Tahsin 2026-11-03).
 const SHOWN = [...OPEN, 'completed', 'expired'] as ('buffering' | 'review' | 'created' | 'completed' | 'expired')[]
 
-export interface AggregatorMember { poNumber: string; clientGstin: string; ordered: number; shipped: number; closed: boolean; closeNote: string | null }
+export interface AggregatorMember {
+  poNumber: string; clientGstin: string; ordered: number; shipped: number; closed: boolean; closeNote: string | null
+  // Still to ship (0 once closed) and its weight from each line's pack size; units with no pack size are counted apart,
+  // never guessed (Tahsin 2026-11-18).
+  owed: number; owedKg: number; owedUnsized: number
+  // What the aggregator's Total row adds up (Tahsin 2026-11-18): the PO's full ordered quantity — completed, closed and
+  // expired POs too, it is incoming demand — except a PO closed as Client cancelled or Duplicate (voided), which counts 0.
+  counted: number; countedKg: number; countedUnsized: number; voided: boolean
+}
 export interface AggregatorPo {
   draftId: string; brand: string; clientGstin: string; poNumbers: string[]; status: string
   target: string; expiry: string | null; units: number
@@ -37,11 +45,13 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
   const lo = parseDispatchTarget(from), hi = new Date(parseDispatchTarget(to).getTime() + 24 * 3600_000)
   const [all, short] = await Promise.all([
     PoDraft.find({ orgId, status: { $in: SHOWN }, dispatchTargetDate: { $gte: new Date(lo.getTime() - 24 * 3600_000), $lt: hi } })
-      .select('clientGstin clientName status dispatchTargetDate poExpiryDate poNumber targetMoved sourcePos.poNumber sourcePos.clientGstin sourcePos.parsedExpiryDate sourcePos.lines.clientSku sourcePos.lines.qty lines.clientSku lines.qty'),
+      .select('clientGstin clientName status dispatchTargetDate poExpiryDate poNumber targetMoved sourcePos.poNumber sourcePos.clientGstin sourcePos.parsedExpiryDate sourcePos.lines.clientSku sourcePos.lines.qty lines.clientSku lines.qty lines.packSizeGrams'),
     shortNameMap(orgId),
   ])
   const day = (d: Date | null | undefined) => (d ? localDateKey(new Date(d), tz) : null)
-  const drafts = (await withoutVoid(orgId, all)).filter(d => { const t = day(d.get('dispatchTargetDate') as Date); return !!t && t >= from && t <= to })
+  // Cancelled / duplicate POs are SHOWN here (marked voided) but never counted (Tahsin 2026-11-18: "rest all I want to see").
+  const voids = await loadVoidPos(orgId)
+  const drafts = all.filter(d => { const t = day(d.get('dispatchTargetDate') as Date); return !!t && t >= from && t <= to })
   const memberOf = new Map(drafts.map(d => [String(d._id), memberPosFromDraft(d)]))
   const keys = [...memberOf.values()].flat().map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin }))
   const [sent, closed] = await Promise.all([
@@ -57,10 +67,21 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
     const expiries = ownExpiries.length ? ownExpiries : [day(raw.poExpiryDate)].filter((x): x is string => !!x)
     const members: AggregatorMember[] = (memberOf.get(String(d._id)) ?? []).map(m => {
       const out = sent.get(poKey(m.poNumber, m.clientGstin))
-      let ordered = 0, shipped = 0
-      for (const [sku, o] of orderedLinesForPo(d, m.poNumber)) { ordered += o.qty; shipped += Math.min(out?.get(sku) ?? 0, o.qty) }
       const k = poKey(m.poNumber, m.clientGstin)
-      return { poNumber: m.poNumber, clientGstin: m.clientGstin, ordered, shipped, closed: noteOf.has(k), closeNote: noteOf.get(k) ?? null }
+      const isClosed = noteOf.has(k) || raw.status === 'completed' || raw.status === 'expired'
+      const voided = voids.has(m.poNumber, m.clientGstin)
+      let ordered = 0, shipped = 0, owed = 0, owedKg = 0, owedUnsized = 0, countedKg = 0, countedUnsized = 0
+      for (const [sku, o] of orderedLinesForPo(d, m.poNumber)) {
+        const went = Math.min(out?.get(sku) ?? 0, o.qty)
+        ordered += o.qty; shipped += went
+        const left = isClosed ? 0 : o.qty - went
+        owed += left
+        if (o.packSizeGrams) owedKg += (left * o.packSizeGrams) / 1000; else owedUnsized += left
+        if (!voided) { if (o.packSizeGrams) countedKg += (o.qty * o.packSizeGrams) / 1000; else countedUnsized += o.qty }
+      }
+      return { poNumber: m.poNumber, clientGstin: m.clientGstin, ordered, shipped, closed: noteOf.has(k), closeNote: noteOf.get(k) ?? null,
+        owed, owedKg: Math.round(owedKg * 10) / 10, owedUnsized,
+        counted: voided ? 0 : ordered, countedKg: Math.round(countedKg * 10) / 10, countedUnsized, voided }
     })
     const units = sourcePos.length
       ? sourcePos.reduce((a, m) => a + ((m.lines as any[]) ?? []).reduce((s, l) => s + (l.qty ?? 0), 0), 0)
