@@ -25,12 +25,12 @@ const router = Router()
 // Mirrors TASK_PLANNER_ROLES in frontend/src/nav/navItems.ts. Workers only get /my-day. hr added 2026-10-21 (Tahsin):
 // they plan people's hours and days off, so they work the planner too.
 export const PLANNER_EDIT_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'hr']
-// How many days a window shows: 7 unless asked (the Dispatch tab shows yesterday + 14 = 15). Capped so a request can't
-// make the planner build a month of hours. null = not a valid count.
+// How many days a window shows: 7 unless asked (the Dispatch tab loads 28 and slides as you scroll). Capped so a request
+// can't make the planner build months of hours. null = not a valid count.
 const windowDays = (v: unknown): number | null => {
   if (v === undefined) return 7
   const n = Number(v)
-  return Number.isInteger(n) && n >= 1 && n <= 21 ? n : null
+  return Number.isInteger(n) && n >= 1 && n <= 35 ? n : null
 }
 const canEdit = (res: Response) => PLANNER_EDIT_ROLES.some(r => hasRole(res, r))
 const STATUS: Record<PatchError, number> = { unknown_product: 404, step_off: 409, done_in_future: 400, unknown_assignee: 400, duplicate_cell: 400, split_cell: 409 }
@@ -373,7 +373,7 @@ router.get('/dispatch-orders', requireAuth, async (req, res) => {
   if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
   const days = windowDays(req.query.days)
   if (days === null) return res.status(400).json({ error: 'invalid_value' })
-  try { res.json(await dispatchOrders(res.locals.orgId, start, new Date(), days)) }
+  try { res.json(await dispatchOrders(res.locals.orgId, start, new Date(), days, req.query.outside === '1')) }
   catch (err) { console.error('[planner] dispatch orders failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 

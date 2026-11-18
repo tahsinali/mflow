@@ -78,8 +78,8 @@ test('the three-click sort', () => {
 test('the summary row: a channel filter totals its own orders, and leaves plans blank rather than guessing', () => {
   const fc = order('2026-11-09', 1000, 600), bk = order('2026-11-09', 500, 100, { channelKey: 'B', channel: 'Blinkit' })
   const r = dispatchRow(row([{ date: '2026-11-09', plannedUnits: 800 }]), orderRow([fc, bk]), dates, today)
-  expect(dispatchSummary([r], o => o.channelKey === 'F', true)).toEqual({ ordered: 1000, shipped: 600, stillToDeliver: 400, planned: null, stillToPlan: null, pctShipped: 60 })
-  expect(dispatchSummary([r], () => true, false)).toMatchObject({ ordered: 1500, shipped: 700, stillToDeliver: 800, planned: 800, stillToPlan: 0, pctShipped: 47 })
+  expect(dispatchSummary([r], o => o.channelKey === 'F', true, today)).toMatchObject({ ordered: 1000, shipped: 600, stillToDeliver: 400, planned: null, stillToPlan: null, pctShipped: 60 })
+  expect(dispatchSummary([r], () => true, false, today)).toMatchObject({ ordered: 1500, shipped: 700, stillToDeliver: 800, planned: 800, stillToPlan: 0, pctShipped: 47 })
 })
 
 test('family and name come from the order row (product setup), even when the grid does not carry the product', () => {
@@ -91,4 +91,18 @@ test('family and name come from the order row (product setup), even when the gri
 test('a product with only planned dispatches (no order row) takes its family from the grid row', () => {
   const r = dispatchRow({ ...row([{ date: '2026-11-07', plannedUnits: 10 }]), familyId: 'fam-x' } as PlannerRow, undefined, dates, today)
   expect(r.familyId).toBe('fam-x')
+})
+
+test('open orders outside the loaded days count in the totals but in no day column; past due = owed before today', () => {
+  const r = dispatchRow(row([{ date: '2026-11-07', plannedUnits: 100 }]), orderRow([
+    order('2026-10-20', 80, 30, { outside: true }),    // weeks ago, still open: 50 owed
+    order('2026-11-05', 40, 0),                         // yesterday, in the window
+    order('2026-11-09', 100, 0),
+    order('2026-11-30', 200, 0, { outside: true }),    // after the window
+  ]), dates, today)
+  expect([r.ordered, r.shipped, r.stillToDeliver, r.pastDue]).toEqual([420, 30, 390, 90])
+  // 390 owed, 100 planned ahead: 290 still to plan, including the order after the window.
+  expect(r.stillToPlan).toBe(290)
+  expect(r.days.flatMap(d => d.dues).map(o => o.target)).toEqual(['2026-11-05', '2026-11-09'])
+  expect(dispatchSummary([r], () => true, false, today).pastDue).toBe(90)
 })

@@ -62,7 +62,8 @@ const typing = () => {
 }
 
 const WEEK_DAYS = 7
-const DISPATCH_DAYS = 15   // yesterday + 14
+// Dispatch loads 4 weeks, starting a week before yesterday (so there is room to scroll back), and slides from there.
+const DISPATCH_DAYS = 28, DISPATCH_LEAD = 8
 // Today on this device, as a date key. Only a first guess: the server's own today (data.today) wins once loaded.
 const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
@@ -111,6 +112,7 @@ export default function TaskPlannerPage() {
   const version = useRef(0)
   const shownStart = useRef<string | undefined>(undefined)
   const shownDays = useRef(WEEK_DAYS)
+  const guessed = useRef<string | null>(null)
 
   // Returns what it loaded (or null), so a change can compare the grid before and after itself (undo).
   // days: 7 for every tab but Dispatch, which shows yesterday + 14 and never moves the other tabs' remembered week.
@@ -133,9 +135,10 @@ export default function TaskPlannerPage() {
   // for at the same time as the plan, not after it.
   useEffect(() => {
     if (tab === 'dispatch') {
-      // The first load guesses today from this device's clock; once the server's today is in, the window follows it.
-      const yesterday = addDays(data?.today ?? localToday(), -1)
-      if (!data || data.start !== yesterday || data.dates.length !== DISPATCH_DAYS) void load(yesterday, DISPATCH_DAYS)
+      // Coming to the tab opens a fresh window. Once there, scrolling slides it (onShift), so only the width is checked.
+      // The first load guesses today from this device's clock; if the server's today differs, it opens again on that.
+      if (!data || data.dates.length !== DISPATCH_DAYS) { guessed.current = addDays(localToday(), -DISPATCH_LEAD); void load(guessed.current, DISPATCH_DAYS); return }
+      if (guessed.current === data.start && data.start !== addDays(data.today, -DISPATCH_LEAD)) { guessed.current = null; void load(addDays(data.today, -DISPATCH_LEAD), DISPATCH_DAYS) }
       return
     }
     if (data && data.dates.length === WEEK_DAYS) return
@@ -729,7 +732,7 @@ export default function TaskPlannerPage() {
         // Neither tab places anything by itself, so these saves bring no automatic prep or dispatch.
         const assigneesOf = (sku: string, step: Step, date: string) => { const r = data.products.find(x => x.ourSku === sku); return (r && cellOf(r, step, date)?.assignees) ?? [] }
         return tab === 'dispatch' ? (
-          <DispatchSheet data={data}
+          <DispatchSheet data={data} onShift={n => load(addDays(data.start, n), DISPATCH_DAYS)}
             onOpenWork={product => { writePersisted('wrk-search', product); setTab('work') }}
             onSave={(sku, date, units) => {
               const row = data.products.find(r => r.ourSku === sku)

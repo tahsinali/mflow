@@ -5,6 +5,8 @@ export interface DispatchOrder {
   key: string; soCode: string; poNumbers: string[]; target: string
   channelKey: string; channel: string; brand: string
   ordered: number; shipped: number; owed: number
+  // An open order due outside the loaded days: in the totals, in no day column.
+  outside?: boolean
 }
 // name and familyId are the product's own setup (Setup → Families), sent with its orders — not borrowed from the grid.
 export interface DispatchOrderRow { ourSku: string; label: string | null; name?: string | null; familyId?: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[] }
@@ -16,6 +18,8 @@ export interface DispatchDay { date: string; planned: number; shipped: number | 
 export interface DispatchRow {
   ourSku: string; name: string; packSizeGrams: number | null; familyId: string | null; canPlan: boolean
   ordered: number; planned: number; shipped: number; stillToPlan: number; stillToDeliver: number
+  // Still owed on open orders due before today (any date, loaded or not).
+  pastDue: number
   plan: PlanState; ship: ShipState; missed: boolean
   orders: DispatchOrder[]; days: DispatchDay[]
 }
@@ -40,7 +44,10 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
   const shortOn = (d: string) => Math.max(0, owedBy(d) - planBy(d))
   const last = dates[dates.length - 1]
   const dueDays = dates.filter(d => d >= today && orders.some(o => o.target === d))
-  const stillToPlan = Math.max(shortOn(last), ...dueDays.map(shortOn), 0)
+  // Orders due after the last loaded day still need covering: everything owed, less everything planned ahead.
+  const owedAll = orders.reduce((a, o) => a + stillOwed(o), 0)
+  const planAll = dates.reduce((a, x) => a + ahead(x), 0)
+  const stillToPlan = Math.max(shortOn(last), ...dueDays.map(shortOn), owedAll - planAll, 0)
 
   const ordered = orders.reduce((a, o) => a + o.ordered, 0)
   const shipped = orders.reduce((a, o) => a + o.shipped, 0)
@@ -56,6 +63,7 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
     familyId: orderRow ? orderRow.familyId ?? null : row?.familyId ?? null,
     canPlan: row?.inCatalog ?? orderRow?.inCatalog ?? false,
     ordered, planned, shipped, stillToPlan, stillToDeliver: owed,
+    pastDue: orders.filter(o => o.target < today).reduce((a, o) => a + stillOwed(o), 0),
     // None yet = nothing planned and nothing gone. Something already shipped is part way, whatever is planned ahead.
     plan: stillToPlan === 0 ? 'full' : planned === 0 && shipped === 0 ? 'none' : 'part',
     ship: ordered > 0 && shipped >= ordered ? 'allship' : shipped > 0 ? 'partship' : 'noship',
@@ -89,12 +97,13 @@ export function dispatchRows(data: PlannerResponse, orderRows: DispatchOrderRow[
 
 // The summary row, for what the filters show. Orders are per channel and PO, so those totals follow a channel or PO filter.
 // Plans are per product and can't be split that way, so Planned and Still to plan are null then, not a guess.
-export interface DispatchSummary { ordered: number; shipped: number; stillToDeliver: number; planned: number | null; stillToPlan: number | null; pctShipped: number | null }
-export function dispatchSummary(rows: DispatchRow[], chosen: (o: DispatchOrder) => boolean, byOrder: boolean): DispatchSummary {
+export interface DispatchSummary { ordered: number; shipped: number; stillToDeliver: number; pastDue: number; planned: number | null; stillToPlan: number | null; pctShipped: number | null }
+export function dispatchSummary(rows: DispatchRow[], chosen: (o: DispatchOrder) => boolean, byOrder: boolean, today: string): DispatchSummary {
   const orders = rows.flatMap(r => r.orders).filter(chosen)
   const ordered = orders.reduce((a, o) => a + o.ordered, 0), shipped = orders.reduce((a, o) => a + o.shipped, 0)
   return {
     ordered, shipped, stillToDeliver: orders.reduce((a, o) => a + o.owed, 0),
+    pastDue: orders.filter(o => o.target < today).reduce((a, o) => a + o.owed, 0),
     planned: byOrder ? null : rows.reduce((a, r) => a + r.planned, 0),
     stillToPlan: byOrder ? null : rows.reduce((a, r) => a + r.stillToPlan, 0),
     pctShipped: ordered > 0 ? Math.round((shipped / ordered) * 100) : null,
@@ -116,7 +125,7 @@ export const STATUS_OPTIONS: { group: string; items: { key: string; label: strin
 ]
 export const statusItem = (key: string) => STATUS_OPTIONS.flatMap(g => g.items).find(i => i.key === key) ?? null
 
-export type SortKey = 'ordered' | 'planned' | 'shipped' | 'stillToPlan' | 'stillToDeliver'
+export type SortKey = 'ordered' | 'planned' | 'shipped' | 'stillToPlan' | 'stillToDeliver' | 'pastDue'
 export type SortDir = 'desc' | 'asc'
 /** Biggest first, then smallest first, then back to normal. */
 export const nextSort = (cur: { key: SortKey; dir: SortDir } | null, key: SortKey): { key: SortKey; dir: SortDir } | null =>

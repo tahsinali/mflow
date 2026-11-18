@@ -82,3 +82,27 @@ test('dispatch orders: each product carries its family and name from setup, and 
   expect((await pm.get('/api/planner/dispatch-orders?start=2026-10-14&days=99')).status).toBe(400)
   expect((await pm.get('/api/planner?start=2026-10-14&days=0')).status).toBe(400)
 })
+
+test('dispatch orders with outside: open orders still owed before or after the window come too, flagged', async () => {
+  await connectDB()
+  const ORG = 'planner-dispatch-outside'
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
+  const po = (n: string, due: string, qty: number, status: 'review' | 'completed' = 'review') => PoDraft.create({ orgId: ORG, clientName: 'FirstClub Bangalore', clientGstin: GSTIN, status, createdBy: 's', poNumber: n,
+    dispatchTargetDate: new Date(`${due}T07:30:00Z`), lines: [{ clientSku: 'A', qty, packSizeGrams: 500 }] })
+  await po('OLD', '2026-09-30', 80)            // weeks before the window, part shipped: 50 still owed
+  await po('OLDDONE', '2026-09-29', 60)        // before the window, shipped in full: nothing owed, left out
+  await po('OLDCLOSED', '2026-09-28', 90, 'completed')   // completed: not open, left out
+  await po('IN', '2026-10-16', 40)
+  await po('LATE', '2026-11-30', 200)          // after the window
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['OLD'], status: 'dispatched', createdBy: 's', dispatchedAt: new Date('2026-10-01T09:00:00Z'), lines: [{ clientSku: 'A', dispatchedUnits: 30 }] } as any)
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['OLDDONE'], status: 'dispatched', createdBy: 's', dispatchedAt: new Date('2026-10-01T09:00:00Z'), lines: [{ clientSku: 'A', dispatchedUnits: 60 }] } as any)
+
+  const plain = await dispatchOrders(ORG, '2026-10-14', NOW)
+  expect(plain[0].orders.map(o => o.poNumbers[0])).toEqual(['IN'])
+  const all = (await dispatchOrders(ORG, '2026-10-14', NOW, 7, true))[0].orders
+  const by = (n: string) => all.find(o => o.poNumbers[0] === n)
+  expect(all.map(o => o.poNumbers[0]).sort()).toEqual(['IN', 'LATE', 'OLD'])
+  expect([by('OLD')!.outside, by('OLD')!.ordered, by('OLD')!.shipped, by('OLD')!.owed]).toEqual([true, 80, 30, 50])
+  expect([by('LATE')!.outside, by('LATE')!.owed]).toEqual([true, 200])
+  expect(by('IN')!.outside).toBeUndefined()
+})
