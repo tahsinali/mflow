@@ -131,5 +131,6 @@ export function snapshotOf(inv: any): InvoiceSnapshot {
     stateName: inv.stateName, cityName: inv.cityName, placeOfSupply: inv.placeOfSupply,
     poNumber: inv.poNumber, showUpc: !!inv.showUpc, gstMode: inv.gstMode ?? 'intra',
     lines: (inv.lines ?? []) as InvoiceLine[],
+    cancelled: !!inv.voidedAt,
   }
 }

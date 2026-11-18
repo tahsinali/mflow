@@ -261,12 +261,14 @@ export async function syncChallanFg(orgId: string, challanId: unknown): Promise<
 
 async function syncChallan(orgId: string, challanId: unknown, what: { packing: boolean; raw: boolean; fg: boolean }): Promise<void> {
   const c = await Challan.findOne({ _id: challanId, orgId }).select(CHALLAN_FIELDS).lean() as unknown as ChallanDoc | null
-  if (!c || c.isTest || !(DISPATCHED_STATUSES as readonly string[]).includes(c.status)) return
+  if (!c || c.isTest || !(c.status === 'void' || (DISPATCHED_STATUSES as readonly string[]).includes(c.status))) return
   const at = c.dispatchedAt ? new Date(c.dispatchedAt) : new Date()
   if (at < STOCK_BACKFLUSH_FROM) return
   await withChallanLock(orgId, c._id, async () => {
     // Re-read inside the lock: a sync we waited on may have followed an amend this copy predates.
-    const fresh = await Challan.findOne({ _id: c._id, orgId }).select(CHALLAN_FIELDS).lean() as unknown as ChallanDoc
+    const read = await Challan.findOne({ _id: c._id, orgId }).select(CHALLAN_FIELDS).lean() as unknown as ChallanDoc
+    // A voided dispatch shipped nothing: syncing it to no lines gives back everything it took.
+    const fresh: ChallanDoc = read.status === 'void' ? { ...read, lines: [], packingPrepaid: [] } : read
     if (what.packing) await syncPacking(orgId, fresh, at)
     if (what.raw) await syncRaw(orgId, fresh, at)
     if (what.fg) await syncFg(orgId, fresh, at)

@@ -7,6 +7,7 @@ import Badge from '../ui/Badge'
 import { plannerBadge, type OpenPo } from './openPos'
 import SegmentedControl from '../ui/SegmentedControl'
 import { buttonClasses } from '../ui/Button'
+import CancelShippedChoice, { needsChoice, type ShippedSkip } from '../planner/CancelShippedChoice'
 
 // ── Open POs: the one place a PO is closed (Tahsin 2026-10-18) ────────────────────────────────
 // No date closes a PO any more — only shipping every unit, or a person here. Needs closing = open POs past their
@@ -52,6 +53,7 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
   const [q, setQ] = useState(initialQuery)
   const [picked, setPicked] = useState<string[]>([])
   const [reason, setReason] = useState('')
+  const [choose, setChoose] = useState<{ skips: ShippedSkip[]; reason: string } | null>(null)
   const [note, setNote] = useState('')
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -105,10 +107,14 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
     setBusy(true); setErr(''); setMsg('')
     try {
       const fullReason = note.trim() ? `${reason} — ${note.trim()}` : reason
-      const r = await apiPost<{ closed: string[]; skipped: { poNumber: string; reason: string }[] }>('/challans/close-pos', {
+      const r = await apiPost<{ closed: string[]; skipped: ShippedSkip[] }>('/challans/close-pos', {
         reason: fullReason, pos: pickedRows.map(p => ({ poNumber: p.poNumber, clientGstin: p.clientGstin })),
       })
-      setMsg(`Closed ${r.closed.length} PO${r.closed.length === 1 ? '' : 's'}${r.skipped.length ? ` · ${r.skipped.length} skipped (${r.skipped.map(s => `${s.poNumber}: ${s.reason === 'already_closed' ? 'already closed' : 'not found'}`).join(', ')})` : ''}.`)
+      // A cancel on a PO that already shipped some of it waits for the keep / delete choice (CancelShippedChoice).
+      const ask = r.skipped.filter(needsChoice)
+      const other = r.skipped.filter(s => !needsChoice(s))
+      if (ask.length) setChoose({ skips: ask, reason: fullReason })
+      setMsg(`Closed ${r.closed.length} PO${r.closed.length === 1 ? '' : 's'}${other.length ? ` · ${other.length} skipped (${other.map(s => `${s.poNumber}: ${s.reason === 'already_closed' ? 'already closed' : 'not found'}`).join(', ')})` : ''}${ask.length ? ` · ${ask.length} already shipped some — choose below` : ''}.`)
       pick([]); setNote('')
       await load()
     } catch { setErr('Closing failed — nothing shown as closed was changed. Try again.') } finally { setBusy(false) }
@@ -157,6 +163,9 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
 
       {err && <p className="text-sm text-bad">{err}</p>}
       {msg && <p className="text-sm text-good">{msg}</p>}
+      {choose && <CancelShippedChoice skips={choose.skips} reason={choose.reason}
+        onDone={(text, done) => { setChoose(c => { const left = c ? c.skips.filter(x => x !== done) : []; return c && left.length ? { ...c, skips: left } : null }); setMsg(text); void load() }}
+        onCancel={() => setChoose(null)} />}
 
       {tab !== 'closed' && pickedRows.length > 0 && (
         <div className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-accent bg-accent-soft px-3 py-2 text-sm">

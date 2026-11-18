@@ -58,7 +58,7 @@ describe('close and reopen', () => {
     const r = await closePos(ORG, 'uid-1', [{ poNumber: 'A', clientGstin: 'G1' }, { poNumber: 'B', clientGstin: 'G1' }], 'Client cancelled', NOW)
     expect(r.closed).toEqual(['A', 'B'])
     expect(((await PoDraft.findById(a._id).lean()) as any).status).toBe('completed')
-    expect((await closePos(ORG, 'uid-1', [{ poNumber: 'A', clientGstin: 'G1' }], 'again', NOW)).skipped).toEqual([{ poNumber: 'A', reason: 'already_closed' }])
+    expect((await closePos(ORG, 'uid-1', [{ poNumber: 'A', clientGstin: 'G1' }], 'again', NOW)).skipped).toEqual([{ poNumber: 'A', clientGstin: 'G1', reason: 'already_closed' }])
     expect((await recentlyClosedPos(ORG, 30, NOW)).find(x => x.poNumber === 'A')).toMatchObject({ note: 'Client cancelled' })
 
     expect(await reopenMemberPo(ORG, 'A', 'G1')).toBe('ok')

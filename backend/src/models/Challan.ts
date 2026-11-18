@@ -50,7 +50,13 @@ const ChallanSchema = new mongoose.Schema({
   invoiceNoSetBy: String,    // 'grn-attribution' (automatic) or the uid who confirmed it
   gstMode: { type: String, enum: ['intra', 'inter'] },
   lines: { type: [ChallanLineSchema], default: [] },
-  status: { type: String, enum: ['draft', 'dispatched', 'reconciled', 'discrepancy'], default: 'draft' },
+  // 'void': the dispatch was undone because its PO was cancelled before anything came of it (services/cancelShipped).
+  // Kept, not deleted, so its challan and invoice numbers stay accounted for; every reader of shipments filters on
+  // DISPATCHED_STATUSES, so a void one counts nowhere, and its stock deductions are reversed.
+  status: { type: String, enum: ['draft', 'dispatched', 'reconciled', 'discrepancy', 'void'], default: 'draft' },
+  voidedAt: Date,
+  voidedBy: String,
+  voidNote: String,
   // Legacy single-GRN slot (pre-multi-GRN). Read as a fallback for challans reconciled before `grns`
   // existed; on the next upload it is migrated into `grns[0]`. New writes go to `grns` + `grnReconciliation`.
   grn: {

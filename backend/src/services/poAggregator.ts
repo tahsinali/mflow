@@ -70,18 +70,22 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
       const k = poKey(m.poNumber, m.clientGstin)
       const isClosed = noteOf.has(k) || raw.status === 'completed' || raw.status === 'expired'
       const voided = voids.has(m.poNumber, m.clientGstin)
-      let ordered = 0, shipped = 0, owed = 0, owedKg = 0, owedUnsized = 0, countedKg = 0, countedUnsized = 0
+      // Cancelled with its shipped part kept: it counts only what shipped (Tahsin 2026-11-18).
+      const kept = voids.kept(m.poNumber, m.clientGstin)
+      let ordered = 0, shipped = 0, owed = 0, owedKg = 0, owedUnsized = 0, countedUnits = 0, countedKg = 0, countedUnsized = 0
       for (const [sku, o] of orderedLinesForPo(d, m.poNumber)) {
         const went = Math.min(out?.get(sku) ?? 0, o.qty)
         ordered += o.qty; shipped += went
         const left = isClosed ? 0 : o.qty - went
         owed += left
         if (o.packSizeGrams) owedKg += (left * o.packSizeGrams) / 1000; else owedUnsized += left
-        if (!voided) { if (o.packSizeGrams) countedKg += (o.qty * o.packSizeGrams) / 1000; else countedUnsized += o.qty }
+        const count = voided ? 0 : kept ? Math.min(o.qty, kept.get(sku) ?? 0) : o.qty
+        countedUnits += count
+        if (o.packSizeGrams) countedKg += (count * o.packSizeGrams) / 1000; else countedUnsized += count
       }
       return { poNumber: m.poNumber, clientGstin: m.clientGstin, ordered, shipped, closed: noteOf.has(k), closeNote: noteOf.get(k) ?? null,
         owed, owedKg: Math.round(owedKg * 10) / 10, owedUnsized,
-        counted: voided ? 0 : ordered, countedKg: Math.round(countedKg * 10) / 10, countedUnsized, voided }
+        counted: countedUnits, countedKg: Math.round(countedKg * 10) / 10, countedUnsized, voided }
     })
     const units = sourcePos.length
       ? sourcePos.reduce((a, m) => a + ((m.lines as any[]) ?? []).reduce((s, l) => s + (l.qty ?? 0), 0), 0)
@@ -156,9 +160,7 @@ export async function findPos(orgId: string, tz: string, q: string, limit = 10):
     shortNameMap(orgId),
   ])
   const members = drafts.flatMap(d => memberPosFromDraft({ get: (k: string) => d[k] }).filter(m => re.test(m.poNumber)).map(m => ({ d, m })))
-  const voided = members.length
-    ? new Set((await PoCloseout.find({ orgId, poNumber: { $in: members.map(x => x.m.poNumber) }, reasonCode: { $in: ['client_cancelled', 'duplicate'] } }).select('poNumber clientGstin').lean() as any[]).map(c => poKey(c.poNumber, c.clientGstin)))
-    : new Set<string>()
+  const v = members.length ? await loadVoidPos(orgId) : null
   const seen = new Set<string>()
   const out: FoundPo[] = []
   for (const { d, m } of members) {
@@ -167,7 +169,7 @@ export async function findPos(orgId: string, tz: string, q: string, limit = 10):
     seen.add(k)
     out.push({
       poNumber: m.poNumber, brand: shortNames.get(String(d.clientGstin)) || tidyClientName(String(d.clientName ?? d.clientGstin ?? '')),
-      target: d.dispatchTargetDate ? localDateKey(new Date(d.dispatchTargetDate), tz) : null, status: String(d.status), voided: voided.has(k),
+      target: d.dispatchTargetDate ? localDateKey(new Date(d.dispatchTargetDate), tz) : null, status: String(d.status), voided: !!v?.has(m.poNumber, m.clientGstin),
     })
     if (out.length >= limit) break
   }

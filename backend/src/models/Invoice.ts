@@ -58,6 +58,11 @@ const InvoiceSchema = new mongoose.Schema({
   // trail that says the document was rewritten, and when.
   amendedAt: Date,
   amendedBy: String,
+
+  // Set when the dispatch was undone (its PO cancelled while still safe to undo — services/cancelShipped). The number
+  // stays taken, never reused: the PDF prints CANCELLED, and it drops out of every bill and receivable.
+  voidedAt: Date,
+  voidedBy: String,
 }, { timestamps: true })
 
 // An invoice number is a legal identity: never two of the same in one org.
