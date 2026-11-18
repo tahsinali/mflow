@@ -1,3 +1,4 @@
+import { withoutVoid } from './voidPos'
 import RawMaterial from '../models/RawMaterial'
 import PackingMaterial from '../models/PackingMaterial'
 import MaterialPO from '../models/MaterialPO'
@@ -58,7 +59,7 @@ export async function computeCoverage(orgId: string, now: Date): Promise<Coverag
   const pos = await PoDraft.find({
     orgId, status: { $in: ['review', 'created'] }, dispatchTargetDate: { $ne: null },
     $or: [{ poExpiryDate: null }, { poExpiryDate: { $gte: now } }],
-  })
+  }).then(r => withoutVoid(orgId, r))
   const members = pos.flatMap(po => {
     const sourcePos = (po.get('sourcePos') as any[] | undefined) ?? []
     const gstin = po.get('clientGstin') as string

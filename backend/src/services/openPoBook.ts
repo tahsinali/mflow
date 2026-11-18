@@ -1,3 +1,4 @@
+import { withoutVoid } from './voidPos'
 import PoDraft from '../models/PoDraft'
 import PoCloseout from '../models/PoCloseout'
 import User from '../models/User'
@@ -40,7 +41,7 @@ const FIELDS = 'poNumber clientGstin clientName dispatchTargetDate poExpiryDate 
 
 export async function openPoBook(orgId: string, tz: string, now: Date = new Date()): Promise<{ today: string; rows: OpenPoRow[] }> {
   const today = localDateKey(now, tz)
-  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] } }).select(FIELDS)
+  const drafts = await withoutVoid(orgId, await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] } }).select(FIELDS))
   let members = drafts.flatMap(d => memberPosFromDraft(d).map(m => ({ draft: d, poNumber: m.poNumber, clientGstin: m.clientGstin })))
   if (!members.length) return { today, rows: [] }
   const closed = new Set((await PoCloseout.find({ orgId, poNumber: { $in: [...new Set(members.map(m => m.poNumber))] } }).select('poNumber clientGstin').lean() as any[])

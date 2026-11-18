@@ -1,3 +1,4 @@
+import { withoutVoid } from './voidPos'
 import PoDraft from '../models/PoDraft'
 import PoCloseout from '../models/PoCloseout'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -120,7 +121,9 @@ export async function windowOwed(orgId: string, tz: string, from: string, to: st
 
 // skipClosed: leave out member POs that have been closed (open demand). History (windowOrders) keeps them: an order
 // that came is demand, whatever happened to it after.
-async function demandOf(orgId: string, tz: string, drafts: any[], skipClosed = false): Promise<ProductDemand[]> {
+async function demandOf(orgId: string, tz: string, all: any[], skipClosed = false): Promise<ProductDemand[]> {
+  // A cancelled or duplicate PO was never an order (services/voidPos).
+  const drafts = await withoutVoid(orgId, all)
   if (!drafts.length) return []
   let members = drafts.flatMap(d => memberPosFromDraft(d).map(m => ({ draft: d, poNumber: m.poNumber, clientGstin: m.clientGstin })))
   if (skipClosed && members.length) {

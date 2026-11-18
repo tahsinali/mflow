@@ -1,3 +1,4 @@
+import { withoutVoid } from './voidPos'
 import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
@@ -109,7 +110,7 @@ export async function buildTracerRows(orgId: string, now: Date = new Date()): Pr
       { status: 'created' },
       { status: 'completed', dispatchTargetDate: { $gte: completedCutoff } },
     ],
-  })
+  }).then(r => withoutVoid(orgId, r))
 
   // One pass to collect every job across every SO, so the per-task aggregations are 3 batched queries
   // (PackTally / MillRun / SubLot) rather than N×jobs round-trips.

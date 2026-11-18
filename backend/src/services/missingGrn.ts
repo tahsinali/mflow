@@ -10,6 +10,7 @@
 // Each PO carries the reason it was closed (PoCloseout.closeNote) — a client-cancelled PO stays listed, but says so,
 // so it doesn't read as an order we failed to fulfil.
 
+import { withoutVoid } from './voidPos'
 import PoDraft from '../models/PoDraft'
 import GrnReceipt from '../models/GrnReceipt'
 import GrnDocument from '../models/GrnDocument'
@@ -39,7 +40,7 @@ const istDay = (d: Date) => new Date(+new Date(d) + 5.5 * 3600e3).toISOString().
 export async function missingGrnPos(orgId: string, month: string): Promise<MissingGrnPo[]> {
   const { start, end } = istMonthRange(month)
   const runs = await PoDraft.find({ orgId, status: { $in: [...LIVE_RUN] }, dispatchTargetDate: { $gte: start, $lt: end } })
-    .select('poNumber clientGstin clientName sourcePos dispatchTargetDate status').lean() as any[]
+    .select('poNumber clientGstin clientName sourcePos dispatchTargetDate status').lean().then(r => withoutVoid(orgId, r)) as any[]
 
   const pos = new Map<string, MissingGrnPo>()
   for (const r of runs) {

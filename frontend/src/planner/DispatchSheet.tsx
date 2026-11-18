@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { apiGet } from '../api/client'
-import { addDays, fmtDay, fmtDayMonth } from './dates'
+import { addDays, fmtDayMonth } from './dates'
 import { clientCode } from './PlanGrid'
 import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
@@ -27,6 +27,7 @@ const frozen = (i: number): React.CSSProperties => {   // -1 = Product, 0.. = th
 }
 // Scrolling within this many pixels of either end loads STEP more days that way (the window slides; it stays 28 wide).
 const EDGE_PX = 360, STEP = 7
+const daysApart = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5)
 const SORT_HELP = 'Click: biggest first. Again: smallest first. Again: back to normal.'
 
 const moveTo = (sku: string, dayIndex: number, dr: number, dc: number, rows: string[], dayCount: number) => {
@@ -148,18 +149,16 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     return () => { live = false }
   }, [liveData.start])
 
-  // Endless dates: remember the first date in view, slide the window, then put that date back where it was.
+  // Endless dates: slide the window, and when the new days land move the view by exactly the days added, from wherever
+  // it is THEN — scrolling done while they loaded is kept (Tahsin 2026-11-18: remembering the spot at the start of the
+  // load snapped the view back, so the range seemed to reset itself).
   const scroller = useRef<HTMLDivElement>(null)
-  const anchor = useRef<{ date: string; offset: number } | null>(null)
   const shifting = useRef(false)
+  const prevStart = useRef<string | null>(null)
   const shift = (n: number) => {
-    const el = scroller.current
-    if (!el || shifting.current) return
-    const viewStart = el.scrollLeft + FROZEN_W
-    const first = [...el.querySelectorAll<HTMLElement>('th[data-date]')].find(th => th.offsetLeft + th.offsetWidth > viewStart)
-    anchor.current = first ? { date: first.dataset.date!, offset: first.offsetLeft - viewStart } : null
+    if (!scroller.current || shifting.current) return
     shifting.current = true
-    void onShift(n).then(r => { if (!r) { shifting.current = false; anchor.current = null } })
+    void onShift(n).then(r => { if (!r) shifting.current = false })
   }
   const onScroll = () => {
     const el = scroller.current
@@ -171,11 +170,15 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el || !tableShown) return
-    const a = anchor.current
-    const target = a?.date ?? addDays(data.today, -1)   // a fresh window opens on yesterday
-    const th = el.querySelector<HTMLElement>(`th[data-date="${target}"]`)
-    if (th) el.scrollLeft = th.offsetLeft - FROZEN_W - (a?.offset ?? 0)
-    anchor.current = null
+    const prev = prevStart.current
+    prevStart.current = data.start
+    if (prev && shifting.current) {
+      // Every date moved by the days the start moved: keep the same dates in view.
+      el.scrollLeft -= daysApart(prev, data.start) * DAY_W
+    } else {
+      const th = el.querySelector<HTMLElement>(`th[data-date="${addDays(data.today, -1)}"]`)   // a fresh window opens on yesterday
+      if (th) el.scrollLeft = th.offsetLeft - FROZEN_W
+    }
     shifting.current = false
   }, [data.start, tableShown]) // eslint-disable-line react-hooks/exhaustive-deps
   const [channels, setChannels] = usePersisted<string[]>('dsp-channels', [])
@@ -401,7 +404,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
                 const due = visible.flatMap(r => r.orders).filter(o => o.target === d && !tagDim(o)).reduce((a, o) => a + o.ordered, 0)
                 return (
                   <th key={d} scope="col" data-date={d} style={{ width: DAY_W }} className={`sticky top-0 z-20 border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>
-                    {fmtDay(d)}{d === data.today ? ' · today' : ''}
+                    {fmtDayMonth(d)}{d === data.today ? ' · today' : ''}
                     <span className="block text-[10px] font-semibold">{due ? `${num(due)} due` : 'nothing due'}</span>
                   </th>
                 )

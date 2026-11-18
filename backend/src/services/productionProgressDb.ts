@@ -1,3 +1,4 @@
+import { withoutVoid } from './voidPos'
 import MillRun from '../models/MillRun'
 import PackTally from '../models/PackTally'
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
@@ -231,7 +232,8 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
   // a short line's shortfall is re-produced (and dispatched) by child jobs, so their milled/
   // sieved/packed/shipped belong to the original line — otherwise a made-up line reads as barely
   // started even after most of it shipped.
-  const openSos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] } }).select('lines createdJobIds').lean()
+  const openSos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] } })
+    .select('poNumber clientGstin lines createdJobIds sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty').lean().then(r => withoutVoid(orgId, r))
   // jobId → its owning SO, so a product's SO count is DISTINCT sales orders, not job lines.
   const soByJob = new Map<string, string>()
   const lineJobIds = new Set<string>()   // roots — carry target
@@ -312,7 +314,7 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
   const pos = await PoDraft.find({
     orgId, status: { $in: ['review', 'created', 'completed', 'expired'] },
     dispatchTargetDate: { $gte: lo, $lte: hi },
-  }).sort({ dispatchTargetDate: 1 }).lean()
+  }).sort({ dispatchTargetDate: 1 }).lean().then(r => withoutVoid(orgId, r))
 
   // gather jobs referenced by all lines AND their makeup children (createdJobIds), + sieved totals.
   // Lines carry target; the makeup subtree adds production so a line made up by child jobs shows

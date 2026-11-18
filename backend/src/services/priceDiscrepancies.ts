@@ -1,3 +1,4 @@
+import { withoutVoid } from './voidPos'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import PriceChange from '../models/PriceChange'
@@ -33,7 +34,7 @@ export async function listPriceDiscrepancies(orgId: string): Promise<PriceDiscre
   const [maps, drafts] = await Promise.all([
     ClientSkuMapping.find({ orgId }).select('clientGstin clientSku nlc productLabel').lean(),
     PoDraft.find({ orgId, status: { $in: ['review', 'created'] } })
-      .select('poNumber clientName clientGstin sourcePos lines createdAt').sort({ createdAt: -1 }).lean(),
+      .select('poNumber clientName clientGstin sourcePos lines createdAt').sort({ createdAt: -1 }).lean().then(r => withoutVoid(orgId, r)),
   ])
   const masterByKey = new Map((maps as any[]).map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
   // Only the LATEST quote per SKU is compared with the master. Open POs can quote different prices

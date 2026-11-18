@@ -1,3 +1,4 @@
+import { withoutVoid } from './voidPos'
 import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
 import { parseDispatchTarget, isRush } from './poDates'
@@ -40,7 +41,7 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
     shortNameMap(orgId),
   ])
   const day = (d: Date | null | undefined) => (d ? localDateKey(new Date(d), tz) : null)
-  const drafts = all.filter(d => { const t = day(d.get('dispatchTargetDate') as Date); return !!t && t >= from && t <= to })
+  const drafts = (await withoutVoid(orgId, all)).filter(d => { const t = day(d.get('dispatchTargetDate') as Date); return !!t && t >= from && t <= to })
   const memberOf = new Map(drafts.map(d => [String(d._id), memberPosFromDraft(d)]))
   const keys = [...memberOf.values()].flat().map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin }))
   const [sent, closed] = await Promise.all([
