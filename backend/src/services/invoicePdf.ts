@@ -36,6 +36,8 @@ export interface InvoiceSnapshot {
   showUpc: boolean            // MOKSH/NOICE only
   gstMode: 'intra' | 'inter'  // intra -> CGST+SGST, inter -> IGST
   lines: InvoiceLine[]
+  // The dispatch was undone (PO cancelled — services/cancelShipped): printed CANCELLED, number kept.
+  cancelled?: boolean
   // Brand mark, read LIVE at render rather than stored on each invoice. Everything else here is
   // snapshotted because changing it would alter what the document says was charged; a logo says
   // nothing about the charge, and copying tens of KB of base64 onto every invoice to freeze a mark
@@ -122,7 +124,9 @@ function drawInvoice(doc: PDFKit.PDFDocument, inv: InvoiceSnapshot): void {
   if (inv.logo?.data) doc.y = Math.max(doc.y, headTop + LOGO_H)
 
   doc.moveDown(0.6)
-  doc.fontSize(13).font('Helvetica-Bold').text('Tax Invoice', L, doc.y, { width: W, align: 'center' })
+  if (inv.cancelled) doc.fillColor('#b91c1c')
+  doc.fontSize(13).font('Helvetica-Bold').text(inv.cancelled ? 'Tax Invoice (CANCELLED)' : 'Tax Invoice', L, doc.y, { width: W, align: 'center' })
+  doc.fillColor('black')
   doc.moveDown(0.4)
 
   // ── Invoice + buyer identity ───────────────────────────────────────────────────────────────────

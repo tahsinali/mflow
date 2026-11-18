@@ -11,6 +11,10 @@ import { shippedCheck } from './services/cancelShipped'
 import { closePos } from './services/openPoBook'
 import { dispatchOrders } from './services/plannerDispatch'
 import { aggregatorPos } from './services/poAggregator'
+import MaterialBom from './models/MaterialBom'
+import MaterialLedger from './models/MaterialLedger'
+import { syncChallanStock } from './services/dispatchBackflush'
+import { Types } from 'mongoose'
 
 const G = '29ABCDE1234F1Z5'
 const NOW = new Date('2026-11-18T06:00:00Z')
@@ -54,10 +58,6 @@ test('cancel with shipments: stops for a choice; keep closes it and the PO then 
   expect(first.skipped.map(s => s.reason)).toEqual(['has_shipments'])
   expect(await PoCloseout.countDocuments({ orgId: ORG })).toBe(0)
 
-  // Delete is stage 2: refused for now, nothing closed.
-  const del = await closePos(ORG, 'u', [{ poNumber: 'K1', clientGstin: G }], 'Client cancelled', NOW, { shipped: 'delete' })
-  expect([del.closed, del.skipped.map(s => s.reason)]).toEqual([[], ['delete_not_ready']])
-
   const keep = await closePos(ORG, 'u', [{ poNumber: 'K1', clientGstin: G }], 'Client cancelled', NOW, { shipped: 'keep' })
   expect(keep.closed).toEqual(['K1'])
   // Dispatch tab (window covering its day): ordered = the 30 shipped, owes nothing.
@@ -77,4 +77,39 @@ test('cancel with nothing shipped: closes straight away and the PO is never an o
   expect((await closePos(ORG, 'u', [{ poNumber: 'N1', clientGstin: G }], 'Client cancelled', NOW)).closed).toEqual(['N1'])
   expect(await dispatchOrders(ORG, '2026-11-15', NOW, 7, true)).toEqual([])
   expect((await aggregatorPos(ORG, 'Asia/Kolkata', '2026-11-19', '2026-11-19'))[0].members[0].voided).toBe(true)
+})
+
+test('delete all shipped: dispatch + invoice voided (number kept), stock back, receivable cancelled, PO counts nothing', async () => {
+  await connectDB()
+  const ORG = 'cs-del'
+  const pouch = new Types.ObjectId()
+  await MaterialBom.create({ orgId: ORG, productSku: 'A', lines: [{ materialId: pouch, qty: 1 }], updatedBy: 's' } as any)
+  const c = await setup(ORG, 'D1')
+  await syncChallanStock(ORG, c._id)
+  const net = async () => (await MaterialLedger.find({ orgId: ORG, materialId: pouch }).lean()).reduce((a, r: any) => a + r.delta, 0)
+  expect(await net()).toBe(-30)
+
+  const r = await closePos(ORG, 'u', [{ poNumber: 'D1', clientGstin: G }], 'Client cancelled', NOW, { shipped: 'delete' })
+  expect([r.closed, r.skipped]).toEqual([['D1'], []])
+  expect(((await Challan.findById(c._id).lean()) as any).status).toBe('void')
+  expect(((await Invoice.findOne({ orgId: ORG, invoiceNo: 'MS-D1' }).lean()) as any).voidedAt).toBeTruthy()
+  expect(((await AccountEntry.findOne({ orgId: ORG, 'source.id': c._id }).lean()) as any).status).toBe('cancelled')
+  expect(await net()).toBe(0)
+  expect(await PoCloseout.countDocuments({ orgId: ORG, poNumber: 'D1' })).toBe(1)
+  // Never an order now: off the Dispatch tab, crossed out on the aggregator.
+  expect(await dispatchOrders(ORG, '2026-11-15', NOW, 7, true)).toEqual([])
+  expect((await aggregatorPos(ORG, 'Asia/Kolkata', '2026-11-19', '2026-11-19'))[0].members[0].voided).toBe(true)
+  // A re-sync of the void challan adds nothing.
+  await syncChallanStock(ORG, c._id)
+  expect(await net()).toBe(0)
+})
+
+test('delete refused when no longer safe: nothing voided, PO left open', async () => {
+  await connectDB()
+  const ORG = 'cs-del-no'
+  const c = await setup(ORG, 'D2', { invoiceDate: '2026-10-28' })
+  const r = await closePos(ORG, 'u', [{ poNumber: 'D2', clientGstin: G }], 'Duplicate / entered by mistake', NOW, { shipped: 'delete' })
+  expect([r.closed, r.skipped.map(s => s.reason)]).toEqual([[], ['delete_not_allowed']])
+  expect(((await Challan.findById(c._id).lean()) as any).status).toBe('dispatched')
+  expect(await PoCloseout.countDocuments({ orgId: ORG })).toBe(0)
 })

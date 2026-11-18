@@ -9,7 +9,7 @@ import { localDateKey } from './attendance'
 import { shortNameMap } from './clientShortNames'
 import { tidyClientName, OPEN_SO_STATUSES } from './plannerDemand'
 import { reconcileReceivableCreditForPo } from './accountEntries'
-import { isVoidReason, shippedCheck, type ShippedCheck } from './cancelShipped'
+import { DeleteRefused, deleteShipped, isVoidReason, shippedCheck, type ShippedCheck } from './cancelShipped'
 
 // Every open client PO, one row per member PO, with where it stands and whether the Task Planner counts it
 // (Tahsin 2026-10-18: POs are closed by a person on the Dispatcher's Open POs view, not by date rules — and he
@@ -120,7 +120,7 @@ export async function recentlyClosedPos(orgId: string, days = 30, now: Date = ne
 // (the PO then counts only what shipped); 'delete' voids its dispatches first.
 export type CloseSkip =
   | { poNumber: string; clientGstin: string; reason: 'already_closed' | 'not_found' }
-  | { poNumber: string; clientGstin: string; reason: 'has_shipments' | 'delete_not_allowed' | 'delete_not_ready'; check: ShippedCheck }
+  | { poNumber: string; clientGstin: string; reason: 'has_shipments' | 'delete_not_allowed'; check: ShippedCheck }
 export async function closePos(orgId: string, uid: string, pos: { poNumber: string; clientGstin: string }[], note: string, now: Date = new Date(),
   opts: { shipped?: 'keep' | 'delete' } = {}) {
   const closed: string[] = [], skipped: CloseSkip[] = []
@@ -135,7 +135,11 @@ export async function closePos(orgId: string, uid: string, pos: { poNumber: stri
         if (!opts.shipped) { skipped.push({ ...p, reason: 'has_shipments', check }); continue }
         if (opts.shipped === 'delete') {
           if (!check.deleteAllowed) { skipped.push({ ...p, reason: 'delete_not_allowed', check }); continue }
-          skipped.push({ ...p, reason: 'delete_not_ready', check }); continue   // stage 2: void the dispatches here
+          try { await deleteShipped(orgId, uid, p.poNumber, p.clientGstin, note, 'Asia/Kolkata', now) }
+          catch (e) {
+            if (e instanceof DeleteRefused) { skipped.push({ ...p, reason: 'delete_not_allowed', check: e.check }); continue }
+            throw e
+          }
         }
       }
     }

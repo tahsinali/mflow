@@ -3,6 +3,7 @@ import Invoice from '../models/Invoice'
 import AccountEntry from '../models/AccountEntry'
 import Payment from '../models/Payment'
 import GrnReceipt from '../models/GrnReceipt'
+import SystemFlag from '../models/SystemFlag'
 import { localDateKey } from './attendance'
 import { VOID_REASON_CODES } from './voidPos'
 import { closeReasonCodeOf } from './closeReasons'
@@ -64,4 +65,33 @@ export async function shippedCheck(orgId: string, poNumber: string, clientGstin:
     return null
   })()
   return { shippedUnits, dispatches, deleteAllowed: !blocker, blocker }
+}
+
+export class DeleteRefused extends Error {
+  constructor(public check: ShippedCheck) { super('delete_not_allowed') }
+}
+
+/** DELETE: undo every dispatch on this PO — challan and invoice voided (numbers kept, never reused), the stock it took
+ *  given back, the receivable cancelled. Re-checks the guards first and refuses (DeleteRefused) if any now fails. The
+ *  caller closes the PO afterwards. */
+export async function deleteShipped(orgId: string, uid: string, poNumber: string, clientGstin: string, note: string,
+  tz = 'Asia/Kolkata', now: Date = new Date()): Promise<{ voided: string[] }> {
+  const check = await shippedCheck(orgId, poNumber, clientGstin, tz, now)
+  if (!check.deleteAllowed) throw new DeleteRefused(check)
+  const { syncChallanStock } = await import('./dispatchBackflush')
+  const voided: string[] = []
+  for (const d of check.dispatches) {
+    // Only from 'dispatched': a GRN reconciling it in the meantime moves it on, and then it is not ours to undo.
+    const r = await Challan.updateOne({ _id: d.challanId, orgId, status: 'dispatched' },
+      { $set: { status: 'void', voidedAt: now, voidedBy: uid, voidNote: note } })
+    if (r.modifiedCount !== 1) continue
+    await Invoice.updateOne({ orgId, challanId: d.challanId }, { $set: { voidedAt: now, voidedBy: uid } })
+    await AccountEntry.updateMany({ orgId, 'source.kind': 'challan', 'source.id': d.challanId, status: 'open' }, { $set: { status: 'cancelled' } })
+    // Bought-in goods it couldn't cover are no longer owed by anything.
+    await SystemFlag.updateMany({ orgId, type: 'fg_dispatch_no_stock', status: { $ne: 'resolved' }, 'payload.challanId': d.challanId },
+      { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: now } })
+    try { await syncChallanStock(orgId, d.challanId) } catch (e) { console.error('[cancel delete] stock give-back failed (rerun the sync):', e) }
+    voided.push(d.invoiceNo ?? d.challanId)
+  }
+  return { voided }
 }

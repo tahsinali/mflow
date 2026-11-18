@@ -14,7 +14,7 @@ export interface ShippedCheck {
   blocker: { code: string; invoiceNo?: string | null; date?: string } | null
 }
 export interface ShippedSkip { poNumber: string; clientGstin: string; reason: string; check?: ShippedCheck }
-export const needsChoice = (s: ShippedSkip) => !!s.check && ['has_shipments', 'delete_not_allowed', 'delete_not_ready'].includes(s.reason)
+export const needsChoice = (s: ShippedSkip) => !!s.check && ['has_shipments', 'delete_not_allowed'].includes(s.reason)
 
 const n = (x: number) => x.toLocaleString('en-IN')
 const day = (d: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '—')
@@ -37,15 +37,18 @@ export default function CancelShippedChoice({ skips, reason, onDone, onCancel }:
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  // Delete can't be undone: the first click arms it for that PO, the second does it.
+  const [armed, setArmed] = useState<string | null>(null)
   const go = async (s: ShippedSkip, shipped: 'keep' | 'delete') => {
-    setBusy(true); setErr(null); setNote(null)
+    if (shipped === 'delete' && armed !== s.poNumber) { setArmed(s.poNumber); return }
+    setArmed(null); setBusy(true); setErr(null); setNote(null)
     try {
       const r = await apiPost<{ closed: string[]; skipped: ShippedSkip[] }>('/challans/close-pos', { reason, pos: [{ poNumber: s.poNumber, clientGstin: s.clientGstin }], shipped })
-      if (r.closed.length) onDone(shipped === 'keep' ? `Cancelled ${s.poNumber}, keeping the ${n(s.check!.shippedUnits)} units already shipped` : `Cancelled ${s.poNumber} and deleted its shipped quantities`, s)
+      if (r.closed.length) onDone(shipped === 'keep' ? `Cancelled ${s.poNumber}, keeping the ${n(s.check!.shippedUnits)} units already shipped`
+        : `Cancelled ${s.poNumber}: ${s.check!.dispatches.map(d => d.invoiceNo ?? 'its dispatch').join(', ')} voided, stock put back. Tell your CA the invoice number${s.check!.dispatches.length > 1 ? 's are' : ' is'} cancelled.`, s)
       else {
         const why = r.skipped[0]
-        setNote(why?.reason === 'delete_not_ready' ? 'Deleting shipped quantities is not switched on yet — keep the shipped part for now, or leave the PO open.'
-          : why?.check?.blocker ? `Can’t delete: ${blockerText(why.check.blocker)}.` : `Not closed: ${why?.reason ?? 'unknown'}`)
+        setNote(why?.check?.blocker ? `Can’t delete: ${blockerText(why.check.blocker)}.` : `Not closed: ${why?.reason ?? 'unknown'}`)
       }
     } catch (e) { setErr(errorText(e)) } finally { setBusy(false) }
   }
@@ -65,8 +68,11 @@ export default function CancelShippedChoice({ skips, reason, onDone, onCancel }:
             <button type="button" disabled={busy || !s.check!.deleteAllowed} onClick={() => void go(s, 'delete')}
               className="rounded-lg border border-bad bg-surface px-2 py-1 font-bold text-bad hover:bg-bad/10 disabled:cursor-not-allowed disabled:opacity-40"
               title={s.check!.deleteAllowed ? 'Undo every dispatch on this PO: invoices voided, stock back, receivables cancelled' : `Not possible: ${blockerText(s.check!.blocker)}`}>
-              Delete all shipped quantities</button>
+              {armed === s.poNumber ? 'Click again to delete — this can’t be undone' : 'Delete all shipped quantities'}</button>
           </span>
+          {armed === s.poNumber && (
+            <span className="text-bad">Deleting voids {s.check!.dispatches.map(d => d.invoiceNo ?? 'the dispatch').join(', ')} (the number{s.check!.dispatches.length > 1 ? 's stay' : ' stays'} taken, marked CANCELLED), puts the stock back and cancels what the client owes for it.</span>
+          )}
           {!s.check!.deleteAllowed && s.check!.blocker && (
             <span className="text-ink-soft">Delete isn’t possible: {blockerText(s.check!.blocker)}. To undo it, raise a credit note through your CA.</span>
           )}
