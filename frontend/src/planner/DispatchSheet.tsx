@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { apiGet } from '../api/client'
-import { fmtDay, fmtDayMonth } from './dates'
+import { addDays, fmtDay, fmtDayMonth } from './dates'
 import { clientCode } from './PlanGrid'
 import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
@@ -13,8 +13,20 @@ import type { PlannerResponse } from './types'
 // has gone in one view. Shipped comes from challans, so past days are locked. Filters use the list taken when clicked,
 // so a row never vanishes or jumps while someone types in it.
 const num = (n: number) => n.toLocaleString('en-IN')
-const COLUMNS: [SortKey, string][] = [['ordered', 'Ordered'], ['planned', 'Planned'], ['shipped', 'Shipped'], ['stillToPlan', 'Still to plan'], ['stillToDeliver', 'Still to deliver']]
-const LAST_TOTAL: SortKey = 'stillToDeliver'
+const COLUMNS: [SortKey, string][] = [['ordered', 'Ordered'], ['planned', 'Planned'], ['shipped', 'Shipped'], ['stillToPlan', 'Still to plan'], ['stillToDeliver', 'Still to deliver'], ['pastDue', 'Past due']]
+const LAST_TOTAL: SortKey = 'pastDue'
+// Product and the totals stay put while the dates scroll under them, so each frozen column has a fixed width and offset.
+const PRODUCT_W = 240, TOTAL_W = 66
+const FROZEN_W = PRODUCT_W + COLUMNS.length * TOTAL_W
+// Every column has a set width and the table is fixed-layout, so collapsing or expanding families (or filtering) never
+// changes a column's width (Tahsin 2026-11-18).
+const DAY_W = 116
+const frozen = (i: number): React.CSSProperties => {   // -1 = Product, 0.. = the totals
+  const w = i < 0 ? PRODUCT_W : TOTAL_W
+  return { left: i < 0 ? 0 : PRODUCT_W + i * TOTAL_W, width: w, minWidth: w, maxWidth: w }
+}
+// Scrolling within this many pixels of either end loads STEP more days that way (the window slides; it stays 28 wide).
+const EDGE_PX = 360, STEP = 7
 const SORT_HELP = 'Click: biggest first. Again: smallest first. Again: back to normal.'
 
 const moveTo = (sku: string, dayIndex: number, dr: number, dc: number, rows: string[], dayCount: number) => {
@@ -106,27 +118,66 @@ export function Menu({ label, active, wide, children }: { label: string; active:
 const rowBtn = 'block w-full border-b border-line-soft px-3 py-2 text-left hover:bg-surface-alt'
 const groupHead = 'border-b border-line-soft bg-surface-alt px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-soft'
 
-// No date picker: the page always loads yesterday + 14 days for this tab, and the columns scroll sideways.
-export default function DispatchSheet({ data, onSave, onOpenWork }: {
+// No date picker (Tahsin 2026-11-18): the page opens with yesterday as the first date in view and the dates scroll
+// back and forward without end — near either edge the window slides by STEP days and the view stays where it was.
+// Totals are everything still to do: the loaded days plus every open order still owed outside them (`outside=1`).
+export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onShift }: {
   data: PlannerResponse; onOpenWork: (product: string) => void
   onSave: (sku: string, date: string, units: number) => void
+  onShift: (days: number) => Promise<unknown>
 }) {
   const [orders, setOrders] = useState<{ start: string; rows: DispatchOrderRow[] } | null>(null)
   const [loadErr, setLoadErr] = useState(false)
   useEffect(() => {
     let live = true
     setLoadErr(false)
-    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${data.start}&days=${data.dates.length}`).then(r => { if (live) setOrders({ start: data.start, rows: r }) }, () => { if (live) setLoadErr(true) })
+    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${liveData.start}&days=${liveData.dates.length}&outside=1`).then(r => { if (live) setOrders({ start: liveData.start, rows: r }) }, () => { if (live) setLoadErr(true) })
     return () => { live = false }
-  }, [data.start, data.dates.length])
+  }, [liveData.start, liveData.dates.length])
+  // While a slid window's orders are on their way, keep showing the last window that had both, so the table never
+  // blanks out mid-scroll.
+  const shown = useRef<PlannerResponse | null>(null)
+  const ready = orders?.start === liveData.start
+  if (ready) shown.current = liveData
+  const data = ready ? liveData : shown.current ?? liveData
 
-  const [workTargets, setWorkTargets] = useState<WorkTarget[] | null>(null)
+  const [workTargets, setWorkTargets] = useState<{ start: string; list: WorkTarget[] } | null>(null)
   useEffect(() => {
     let live = true
-    setWorkTargets(null)
-    apiGet<WorkTarget[]>(`/planner/targets?start=${data.start}`).then(r => { if (live) setWorkTargets(r) }, () => {})
+    apiGet<WorkTarget[]>(`/planner/targets?start=${liveData.start}`).then(r => { if (live) setWorkTargets({ start: liveData.start, list: r }) }, () => {})
     return () => { live = false }
-  }, [data.start])
+  }, [liveData.start])
+
+  // Endless dates: remember the first date in view, slide the window, then put that date back where it was.
+  const scroller = useRef<HTMLDivElement>(null)
+  const anchor = useRef<{ date: string; offset: number } | null>(null)
+  const shifting = useRef(false)
+  const shift = (n: number) => {
+    const el = scroller.current
+    if (!el || shifting.current) return
+    const viewStart = el.scrollLeft + FROZEN_W
+    const first = [...el.querySelectorAll<HTMLElement>('th[data-date]')].find(th => th.offsetLeft + th.offsetWidth > viewStart)
+    anchor.current = first ? { date: first.dataset.date!, offset: first.offsetLeft - viewStart } : null
+    shifting.current = true
+    void onShift(n).then(r => { if (!r) { shifting.current = false; anchor.current = null } })
+  }
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el || shifting.current) return
+    if (el.scrollLeft < EDGE_PX) shift(-STEP)
+    else if (el.scrollWidth - el.clientWidth - el.scrollLeft < EDGE_PX) shift(STEP)
+  }
+  const tableShown = !!orders && orders.start === data.start
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || !tableShown) return
+    const a = anchor.current
+    const target = a?.date ?? addDays(data.today, -1)   // a fresh window opens on yesterday
+    const th = el.querySelector<HTMLElement>(`th[data-date="${target}"]`)
+    if (th) el.scrollLeft = th.offsetLeft - FROZEN_W - (a?.offset ?? 0)
+    anchor.current = null
+    shifting.current = false
+  }, [data.start, tableShown]) // eslint-disable-line react-hooks/exhaustive-deps
   const [channels, setChannels] = usePersisted<string[]>('dsp-channels', [])
   const [status, setStatus] = useState<{ key: string; ids: string[] } | null>(null)
   const [dayFilter, setDayFilter] = useState<{ date: string; ids: string[] } | null>(null)
@@ -167,9 +218,9 @@ export default function DispatchSheet({ data, onSave, onOpenWork }: {
   const filtered = hasChannel || !!poTicks.length || !!status || !!dayFilter || !!tokens.length
   const tagDim = (o: DispatchOrder) => (hasChannel && !channels.includes(o.channelKey)) || (!!poTicks.length && !o.poNumbers.some(p => poTicks.includes(p)))
 
-  const uncovered = useMemo(() => (orders?.start === data.start && workTargets ? uncoveredSkus(workSections(data, rows, workTargets, 'plan')) : new Set<string>()), [data, orders, rows, workTargets])
+  const uncovered = useMemo(() => (orders?.start === data.start && workTargets?.start === data.start ? uncoveredSkus(workSections(data, rows, workTargets.list, 'plan')) : new Set<string>()), [data, orders, rows, workTargets])
   const orderScoped = hasChannel || poTicks.length > 0
-  const summary = dispatchSummary(visible, o => !tagDim(o), orderScoped)
+  const summary = dispatchSummary(visible, o => !tagDim(o), orderScoped, data.today)
 
   const famName = new Map(data.families.map(f => [f.id, f.name]))
   const famIndex = new Map(data.families.map((f, i) => [f.id, i]))
@@ -228,7 +279,7 @@ export default function DispatchSheet({ data, onSave, onOpenWork }: {
   const [productOpen, setProductOpen] = useState(false)
 
   if (loadErr) return <p className="text-sm text-bad">Could not load this week's orders.</p>
-  if (!orders || orders.start !== data.start) return <p className="text-sm text-ink-faint">Loading orders…</p>
+  if (!tableShown) return <p className="text-sm text-ink-faint">Loading orders…</p>
 
   return (
     <section className="flex flex-col gap-2">
@@ -333,13 +384,13 @@ export default function DispatchSheet({ data, onSave, onOpenWork }: {
         </div>
       )}
 
-      <div className="max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid">
-        <table className="w-full min-w-[1180px] border-separate border-spacing-0 text-[13px] tabular-nums">
+      <div ref={scroller} onScroll={onScroll} className="max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid">
+        <table className="table-fixed border-separate border-spacing-0 text-[13px] tabular-nums" style={{ width: FROZEN_W + data.dates.length * DAY_W }}>
           <thead>
             <tr className="text-[11px] font-bold text-ink-soft">
-              <th scope="col" className="sticky left-0 top-0 z-30 border-b border-r border-line dsp-head px-3 py-2 text-left">Product</th>
-              {COLUMNS.map(([k, label]) => (
-                <th key={k} scope="col" aria-sort={sort?.key === k ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none'} className={`sticky top-0 z-20 w-[68px] border-b border-r border-line dsp-head-tot px-2 py-2 text-right ${k === LAST_TOTAL ? 'dsp-tot-end' : ''}`}>
+              <th scope="col" style={frozen(-1)} className="sticky top-0 z-30 border-b border-r border-line dsp-head px-3 py-2 text-left">Product</th>
+              {COLUMNS.map(([k, label], ci) => (
+                <th key={k} scope="col" aria-sort={sort?.key === k ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none'} style={frozen(ci)} className={`sticky top-0 z-30 border-b border-r border-line dsp-head-tot px-2 py-2 text-right ${k === LAST_TOTAL ? 'dsp-tot-end' : ''}`}>
                   <button type="button" title={SORT_HELP} className="font-bold hover:underline" onClick={() => clickSort(k)}>{label}{sort?.key === k ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : ''}</button>
                 </th>
               ))}
@@ -347,7 +398,7 @@ export default function DispatchSheet({ data, onSave, onOpenWork }: {
                 // Follows the filters: only the rows showing, and of those only the chosen channels' and POs' orders.
                 const due = visible.flatMap(r => r.orders).filter(o => o.target === d && !tagDim(o)).reduce((a, o) => a + o.ordered, 0)
                 return (
-                  <th key={d} scope="col" className={`sticky top-0 z-20 min-w-[116px] border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>
+                  <th key={d} scope="col" data-date={d} style={{ width: DAY_W }} className={`sticky top-0 z-20 border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>
                     {fmtDay(d)}{d === data.today ? ' · today' : ''}
                     <span className="block text-[10px] font-semibold">{due ? `${num(due)} due` : 'nothing due'}</span>
                   </th>
@@ -365,17 +416,18 @@ export default function DispatchSheet({ data, onSave, onOpenWork }: {
                   onToggle={() => setClosed(isClosed ? closed.filter(x => x !== s.id) : [...closed, s.id])}>
                   {!isClosed && s.rows.map(r => (
                     <tr key={r.ourSku}>
-                      <th scope="row" className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left font-semibold">
-                        <span className="block max-w-[300px] truncate" title={r.canPlan ? withPack(r.name, r.packSizeGrams) : `${r.name}: no SKU mapping yet, so it can't be planned`}>{withPack(r.name, r.packSizeGrams)}</span>
+                      <th scope="row" style={frozen(-1)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left font-semibold">
+                        <span className="block truncate" title={r.canPlan ? withPack(r.name, r.packSizeGrams) : `${r.name}: no SKU mapping yet, so it can't be planned`}>{withPack(r.name, r.packSizeGrams)}</span>
                         {uncovered.has(r.ourSku) && r.planned > 0 && <button type="button" className="mt-0.5 block whitespace-nowrap rounded bg-warn-soft px-1 text-[10px] font-bold text-warn" title="Filling or a step doesn't cover this yet, or is too late. Open it on the Work tab." onClick={() => onOpenWork(withPack(r.name, r.packSizeGrams))}>work not covered</button>}
                       </th>
-                      <td className="border-b border-r border-line-soft dsp-tot px-2 text-right">{num(r.ordered)}</td>
-                      <td className="border-b border-r border-line-soft dsp-tot px-2 text-right">{num(r.planned)}</td>
-                      <td className="border-b border-r border-line-soft dsp-tot px-2 text-right">{r.ordered > 0 && r.ship === 'allship' ? <span className="text-ink-faint">✓</span> : num(r.shipped)}</td>
-                      <td className="border-b border-r border-line-soft dsp-tot px-2 text-right">
+                      <td style={frozen(0)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{num(r.ordered)}</td>
+                      <td style={frozen(1)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{num(r.planned)}</td>
+                      <td style={frozen(2)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{r.ordered > 0 && r.ship === 'allship' ? <span className="text-ink-faint">✓</span> : num(r.shipped)}</td>
+                      <td style={frozen(3)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">
                         {r.plan === 'none' ? <span className="whitespace-nowrap font-bold text-bad">None yet</span> : r.stillToPlan ? <b className="text-warn">{num(r.stillToPlan)}</b> : <span className="text-ink-faint">✓</span>}
                       </td>
-                      <td className="border-b border-r border-line-soft dsp-tot dsp-tot-end px-2 text-right">{r.stillToDeliver ? <b className="text-warn">{num(r.stillToDeliver)}</b> : <span className="text-ink-faint">✓</span>}</td>
+                      <td style={frozen(4)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{r.stillToDeliver ? <b className="text-warn">{num(r.stillToDeliver)}</b> : <span className="text-ink-faint">✓</span>}</td>
+                      <td style={frozen(5)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot dsp-tot-end px-2 text-right" title="Still owed on open orders due before today">{r.pastDue ? <b className="text-bad">{num(r.pastDue)}</b> : <span className="text-ink-faint">–</span>}</td>
                       {r.days.map((d, i) => (
                         <DayCell key={d.date} row={r} day={d} index={i} dayCount={data.dates.length} today={data.today} rowsRef={rowsRef} dimmed={tagDim} onSave={onSave} onTag={showPop} onTagLeave={hidePop} />
                       ))}
@@ -384,16 +436,16 @@ export default function DispatchSheet({ data, onSave, onOpenWork }: {
                 </FamilyRows>
               )
             })}
-            {!sections.length && <tr><td colSpan={6 + data.dates.length} className="px-3 py-6 text-center text-ink-soft">{rows.length ? 'No products match these filters.' : 'No orders or planned dispatches in these days.'}</td></tr>}
+            {!sections.length && <tr><td colSpan={1 + COLUMNS.length + data.dates.length} className="px-3 py-6 text-center text-ink-soft">{rows.length ? 'No products match these filters.' : 'No orders or planned dispatches in these days.'}</td></tr>}
           </tbody>
           {visible.length > 0 && (
             <tfoot>
               <tr className="font-bold">
-                <th scope="row" className="sticky bottom-0 left-0 z-20 border-r border-t border-line dsp-head px-3 py-1.5 text-left text-xs">
+                <th scope="row" style={frozen(-1)} className="sticky bottom-0 z-30 border-r border-t border-line dsp-head px-3 py-1.5 text-left text-xs">
                   {filtered ? `Total for ${visible.length} product${visible.length === 1 ? '' : 's'} shown` : 'Total'}{summary.pctShipped != null ? ` · ${summary.pctShipped}% shipped` : ''}
                 </th>
-                {[summary.ordered, summary.planned, summary.shipped, summary.stillToPlan, summary.stillToDeliver].map((v, i) => (
-                  <td key={i} title={v == null ? 'Plans are per product, so they cannot be split by channel or PO' : undefined} className={`sticky bottom-0 z-10 border-r border-t border-line dsp-head-tot px-2 text-right ${i === 4 ? 'dsp-tot-end' : ''}`}>{v == null ? '–' : num(v)}</td>
+                {[summary.ordered, summary.planned, summary.shipped, summary.stillToPlan, summary.stillToDeliver, summary.pastDue].map((v, i) => (
+                  <td key={i} style={frozen(i)} title={v == null ? 'Plans are per product, so they cannot be split by channel or PO' : undefined} className={`sticky bottom-0 z-30 border-r border-t border-line dsp-head-tot px-2 text-right ${i === COLUMNS.length - 1 ? 'dsp-tot-end' : ''}`}>{v == null ? '–' : num(v)}</td>
                 ))}
                 {data.dates.map((d, i) => {
                   const plan = visible.reduce((a, r) => a + r.days[i].planned, 0), went = visible.reduce((a, r) => a + (r.days[i].shipped ?? 0), 0)
@@ -404,7 +456,7 @@ export default function DispatchSheet({ data, onSave, onOpenWork }: {
           )}
         </table>
       </div>
-      <p className="text-[11px] text-ink-soft print:hidden">Type packs on today or later; = takes the balance. Cells show shipped/planned; shipped comes from challans, and past days are locked. A tag is an order due that day: red means it isn't covered by then. Hover a tag for its PO numbers.</p>
+      <p className="text-[11px] text-ink-soft print:hidden">Type packs on today or later; = takes the balance. Cells show shipped/planned; shipped comes from challans, and past days are locked. A tag is an order due that day: red means it isn't covered by then. Hover a tag for its PO numbers. Scroll sideways for earlier or later days. The totals are everything still to do: these days plus every open order still owed on any other date; Past due is what open orders due before today still owe.</p>
 
       {pop && (
         <div role="tooltip" onMouseEnter={() => clearTimeout(popTimer.current)} onMouseLeave={hidePop}
@@ -427,14 +479,15 @@ function FamilyRows({ toneClass, name, isClosed, sum, dates, rows, onToggle, chi
   return (
     <>
       <tr className={`font-bold ${toneClass}`}>
-        <th scope="rowgroup" className={`sticky left-0 z-10 border-b border-r border-line px-2 py-1 text-left ${toneClass}`}>
+        <th scope="rowgroup" style={frozen(-1)} className={`sticky z-10 border-b border-r border-line px-2 py-1 text-left ${toneClass}`}>
           <button type="button" className="inline-flex items-center gap-1.5 font-bold" aria-expanded={!isClosed} onClick={onToggle}><span aria-hidden className="w-4 text-sm">{isClosed ? '▸' : '▾'}</span>{name}</button>
         </th>
-        <td className="border-b border-r border-line dsp-tot px-2 text-right">{sum(r => r.ordered)}</td>
-        <td className="border-b border-r border-line dsp-tot px-2 text-right">{sum(r => r.planned)}</td>
-        <td className="border-b border-r border-line dsp-tot px-2 text-right">{sum(r => r.shipped)}</td>
-        <td className="border-b border-r border-line dsp-tot px-2 text-right">{sum(r => r.stillToPlan)}</td>
-        <td className="border-b border-r border-line dsp-tot dsp-tot-end px-2 text-right">{sum(r => r.stillToDeliver)}</td>
+        <td style={frozen(0)} className={`sticky z-10 border-b border-r border-line ${toneClass} dsp-tot px-2 text-right`}>{sum(r => r.ordered)}</td>
+        <td style={frozen(1)} className={`sticky z-10 border-b border-r border-line ${toneClass} dsp-tot px-2 text-right`}>{sum(r => r.planned)}</td>
+        <td style={frozen(2)} className={`sticky z-10 border-b border-r border-line ${toneClass} dsp-tot px-2 text-right`}>{sum(r => r.shipped)}</td>
+        <td style={frozen(3)} className={`sticky z-10 border-b border-r border-line ${toneClass} dsp-tot px-2 text-right`}>{sum(r => r.stillToPlan)}</td>
+        <td style={frozen(4)} className={`sticky z-10 border-b border-r border-line ${toneClass} dsp-tot px-2 text-right`}>{sum(r => r.stillToDeliver)}</td>
+        <td style={frozen(5)} className={`sticky z-10 border-b border-r border-line ${toneClass} dsp-tot dsp-tot-end px-2 text-right`}>{sum(r => r.pastDue)}</td>
         {dates.map((d, i) => <td key={d} className="border-b border-r border-line px-2 text-right">{(t => (t ? num(t) : ''))(rows.reduce((a, r) => a + r.days[i].planned, 0))}</td>)}
       </tr>
       {children}

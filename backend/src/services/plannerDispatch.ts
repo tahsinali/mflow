@@ -1,4 +1,4 @@
-import { windowOrders, windowOwed } from './plannerDemand'
+import { windowOrders, windowOwed, openOwedOutside } from './plannerDemand'
 import { channelLabel } from './plannerDemandTrend'
 import { plannerToday } from './plannerBoard'
 import { shiftDate } from './attendanceCalendar'
@@ -14,15 +14,29 @@ export interface DispatchOrder {
   // What is still to go: until it ships or a person closes the PO, whatever its dates say. 0 once closed, including a PO
   // closed inside a batch.
   owed: number
+  // Due outside the requested days (sent only with `outside`): an open order still owed, counted in the totals but in no
+  // day column.
+  outside?: boolean
 }
 // familyId and name come from the product's own setup (Setup → Families), never from whether the planner grid happens
 // to carry the product this week: a product whose only order has shipped in full still belongs to its family.
 export interface DispatchOrderRow { ourSku: string; label: string | null; name: string | null; familyId: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[] }
 
-export async function dispatchOrders(orgId: string, start: string, now: Date = new Date(), days = 7): Promise<DispatchOrderRow[]> {
+// outside: also every open order due before or after the window that still owes something (the Dispatch tab's totals).
+export async function dispatchOrders(orgId: string, start: string, now: Date = new Date(), days = 7, outside = false): Promise<DispatchOrderRow[]> {
   const { tz } = await plannerToday(orgId, now)
   const end = shiftDate(start, days - 1)
-  const [{ rows }, owedOf] = await Promise.all([windowOrders(orgId, tz, start, end), windowOwed(orgId, tz, start, end)])
+  const [{ rows: inWindow }, owedOf, beyond] = await Promise.all([
+    windowOrders(orgId, tz, start, end), windowOwed(orgId, tz, start, end), outside ? openOwedOutside(orgId, tz, start, end) : Promise.resolve([]),
+  ])
+  // One row per product: the window's orders, then its open orders outside the window (flagged).
+  const rowOf = new Map(inWindow.map(r => [r.ourSku, { ...r, sos: r.sos.map(s => ({ ...s, outside: false })) }]))
+  for (const b of beyond) {
+    const row = rowOf.get(b.ourSku) ?? { ...b, sos: [] }
+    row.sos.push(...b.sos.map(s => ({ ...s, outside: true })))
+    rowOf.set(b.ourSku, row)
+  }
+  const rows = [...rowOf.values()]
   const skus = rows.filter(r => r.inCatalog).map(r => r.ourSku)
   const [products, families] = await Promise.all([
     skus.length ? PlannerProduct.find({ orgId, ourSku: { $in: skus } }).select('ourSku displayName familyId').lean() : Promise.resolve([] as any[]),
@@ -39,7 +53,8 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
     orders: r.sos.map(s => ({
       key: s.key, soCode: s.soCode, poNumbers: s.poNumbers, target: s.target!,
       channelKey: (s.clientGstin ?? '').slice(2, 12) || s.brand, channel: channelLabel(s.brand), brand: s.brand,
-      ordered: s.orderedUnits, shipped: s.dispatchedUnits, owed: owedOf.get(`${r.ourSku}|${s.key}`) ?? 0,
+      ordered: s.orderedUnits, shipped: s.dispatchedUnits, owed: s.outside ? Math.max(0, s.remainingUnits) : owedOf.get(`${r.ourSku}|${s.key}`) ?? 0,
+      ...(s.outside ? { outside: true } : {}),
     })),
   }
   })

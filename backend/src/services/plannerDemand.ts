@@ -100,6 +100,15 @@ export async function windowOrders(orgId: string, tz: string, from: string, to: 
   return { rows, statusOf }
 }
 
+// Open orders due OUTSIDE [from, to] that still owe something, any date (Tahsin 2026-11-18): the Dispatch tab's totals are
+// everything still to produce, past, present and future, not only the days loaded. A PO a person closed owes nothing.
+export async function openOwedOutside(orgId: string, tz: string, from: string, to: string): Promise<ProductDemand[]> {
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES] }, dispatchTargetDate: { $ne: null } }).select(DEMAND_FIELDS)
+  return (await demandOf(orgId, tz, drafts, true))
+    .map(r => ({ ...r, sos: r.sos.filter(s => s.remainingUnits > 0 && !!s.target && (s.target < from || s.target > to)) }))
+    .filter(r => r.sos.length > 0)
+}
+
 // What each order due in [from, to] still owes, keyed `${ourSku}|${run}`, for the Dispatch tab. Dates never stop an order
 // counting here (Tahsin 2026-11-06): past its expiry it still owes until it ships or a person closes the PO.
 export async function windowOwed(orgId: string, tz: string, from: string, to: string): Promise<Map<string, number>> {
