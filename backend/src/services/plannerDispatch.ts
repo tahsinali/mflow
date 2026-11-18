@@ -10,6 +10,7 @@ import PlannerFamily from '../models/PlannerFamily'
 export interface DispatchOrder {
   key: string; soCode: string; poNumbers: string[]; target: string
   channelKey: string; channel: string; brand: string
+  // Shipped + still owed: a closed PO counts only what shipped against it.
   ordered: number; shipped: number
   // What is still to go: until it ships or a person closes the PO, whatever its dates say. 0 once closed, including a PO
   // closed inside a batch.
@@ -50,12 +51,18 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
     return {
     ourSku: r.ourSku, label: r.labels[0] ?? null, name: p?.displayName ?? null, familyId: fam && famIds.has(fam) ? fam : null,
     packSizeGrams: r.packSizeGrams, inCatalog: r.inCatalog,
-    orders: r.sos.map(s => ({
-      key: s.key, soCode: s.soCode, poNumbers: s.poNumbers, target: s.target!,
-      channelKey: (s.clientGstin ?? '').slice(2, 12) || s.brand, channel: channelLabel(s.brand), brand: s.brand,
-      ordered: s.orderedUnits, shipped: s.dispatchedUnits, owed: s.outside ? Math.max(0, s.remainingUnits) : owedOf.get(`${r.ourSku}|${s.key}`) ?? 0,
-      ...(s.outside ? { outside: true } : {}),
-    })),
+    // A closed PO counts only what shipped against it (Tahsin 2026-11-18, replacing "demand is demand" of 11-06 for this
+    // tab): Ordered = shipped + still owed. An open order is unchanged (ordered = shipped + owed); a closed one is just
+    // what went; a batch with some POs closed loses only their unshipped part. One that comes to nothing is left out.
+    orders: r.sos.map(s => {
+      const owed = s.outside ? Math.max(0, s.remainingUnits) : owedOf.get(`${r.ourSku}|${s.key}`) ?? 0
+      return {
+        key: s.key, soCode: s.soCode, poNumbers: s.poNumbers, target: s.target!,
+        channelKey: (s.clientGstin ?? '').slice(2, 12) || s.brand, channel: channelLabel(s.brand), brand: s.brand,
+        ordered: s.dispatchedUnits + owed, shipped: s.dispatchedUnits, owed,
+        ...(s.outside ? { outside: true } : {}),
+      }
+    }).filter(o => o.ordered > 0),
   }
-  })
+  }).filter(r => r.orders.length > 0)
 }
