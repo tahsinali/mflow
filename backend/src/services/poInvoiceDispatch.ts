@@ -264,7 +264,11 @@ export async function commitAmend(
 ): Promise<CommittedDispatch> {
   const { ctx, challanLines, units } = prepared
   const { challan, invoice, poNumber, clientGstin } = ctx
-  const dispatchedAt = opts.dispatchedAt ?? (challan.get('dispatchedAt') as Date) ?? new Date()
+  // A correction keeps the original dispatch time: the form sends back a date only, which would otherwise snap the
+  // stamp to midnight (MS001440, 10 Nov). Only a different day replaces it; the correction itself is amendedAt.
+  const original = challan.get('dispatchedAt') as Date | undefined
+  const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
+  const dispatchedAt = opts.dispatchedAt && !(original && istDay(opts.dispatchedAt) === istDay(original)) ? opts.dispatchedAt : original ?? new Date()
 
   challan.set({
     lines: challanLines, dispatchedAt,

@@ -55,6 +55,10 @@ export interface RegisterRow {
   importedInvoiceIds: string[]        // invoices made outside MFlow (the old sheet) on this row
   dispatchDate: string | null         // YYYY-MM-DD — the MFlow dispatch, else the sheet invoice's dispatch date
   dispatchDateAssumed: boolean        // true ⇒ the sheet gave no dispatch date, so it's the invoice date
+  // When MFlow raised the invoice (= the dispatch), for dispatches from 1 Nov 2026 (owner 2026-11-18). null before
+  // that, for back-dated ones (a date with no time), and for anything MFlow didn't dispatch. correctedAt: last fix.
+  dispatchTime: string | null
+  correctedAt: string | null
   dispatchInMflow: boolean            // false ⇒ goods shipped (GRN / sheet invoice) but MFlow has no dispatch record
   // A sheet invoice whose PO's GRNs were recorded as one lumped dispatch (GRNDISP-*) under ANOTHER of the PO's invoice
   // numbers: the goods are dispatched in MFlow, just not on this row. The invoice numbers that dispatch carries.
@@ -86,6 +90,14 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 const iso = (d: any) => (d ? new Date(d).toISOString() : null)
 const istDay = (d: Date | string | number) => new Date(new Date(d).getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
 const DAY = 24 * 3600 * 1000
+// Dispatch times are shown from 1 Nov 2026 IST. A back-dated dispatch is stamped with its date only (UTC midnight,
+// 05:30 IST) and carries no real time, so it shows none.
+const TIMES_FROM = Date.parse('2026-11-01T00:00:00+05:30')
+const timedDispatch = (d: any): string | null => {
+  if (!d) return null
+  const t = new Date(d)
+  return t.getTime() >= TIMES_FROM && t.getTime() % DAY !== 0 ? t.toISOString() : null
+}
 
 const invoiceValueOf = (lines: any[], mode: 'intra' | 'inter') =>
   r2((lines ?? []).reduce((s, l) => s + lineValue(Number(l.dispatchedUnits) || 0, Number(l.unitSellPrice) || 0, Number(l.gstRate) || 0, mode), 0))
@@ -124,7 +136,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
 
   // Atlas M0 hands back documents slowly (~90 KB/s per connection, 2026-10-18), so every read asks only for the fields
   // used here, and reads that don't depend on each other run together.
-  const challanSel = 'challanNo clientGstin clientName poNumbers externalInvoiceNo invoiceNoSource gstMode dispatchedAt lines.clientSku lines.dispatchedUnits lines.unitSellPrice lines.gstRate lines.jobId'
+  const challanSel = 'challanNo clientGstin clientName poNumbers externalInvoiceNo invoiceNoSource gstMode dispatchedAt amendedAt lines.clientSku lines.dispatchedUnits lines.unitSellPrice lines.gstRate lines.jobId'
   const importSel = 'invoiceNo looseKey clientGstin clientName invoiceDate dispatchDate dispatchDateSource poNumber total source fileUrl'
   const docSel = 'fileHash fileUrl fileRemovedAt source uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber challanIds importedInvoiceIds lines.invoiceDate lines.invoiceKey lines.invoiceNo lines.clientSku lines.qty lines.value lines.amountMismatch'
   const knownPosP = PoDraft.distinct('sourcePos.poNumber', { orgId })
@@ -479,6 +491,8 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
       importedInvoiceIds: imps.map(i => String(i._id)), dispatchInMflow: chs.length > 0, dispatchedUnder: [],
       dispatchDate: realChs[0]?.dispatchedAt ? istDay(realChs[0].dispatchedAt) : imps[0]?.dispatchDate ?? (chs[0]?.dispatchedAt ? istDay(chs[0].dispatchedAt) : null),
       dispatchDateAssumed: !realChs.length && !!imps.length && imps[0].dispatchDateSource !== 'sheet',
+      dispatchTime: timedDispatch(realChs[0]?.dispatchedAt),
+      correctedAt: timedDispatch(realChs[0]?.dispatchedAt) ? iso(realChs[0].amendedAt) : null,
       grnDocs: groupDocs.map(d => ({ id: String(d._id), fileUrl: d.fileUrl ?? null, fileRemoved: !!d.fileRemovedAt, grnNumber: d.grnNumber ?? null,
         value: r2(gLines.filter(l => l.docId === String(d._id)).reduce((s, l) => s + (l.value ?? 0), 0)), source: d.source ?? null, uploadedAt: iso(d.uploadedAt) })),
       importedInvoices: imps.map(i => ({ id: String(i._id), invoiceNo: i.invoiceNo, total: Number(i.total) || 0, source: i.source === 'pdf' ? 'pdf' : 'sheet', fileUrl: i.fileUrl ?? null })),
