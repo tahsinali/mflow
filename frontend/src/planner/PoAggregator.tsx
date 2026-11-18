@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
 import { fmtDayMonth } from './dates'
 import { errorText } from './view'
-import { btn, btnPrimary } from './ui'
+import { btn, btnPrimary, field } from './ui'
 import ClosePo from './ClosePo'
 import CopyPos from './CopyPos'
 import PastExpiryPos from './PastExpiryPos'
@@ -38,7 +38,21 @@ export function fillClass(shipped: number, ordered: number): string {
 const memberLine = (p: AggPo, m: AggMember) =>
   `• ${m.poNumber} · ${n(m.shipped)} of ${n(m.ordered)} shipped (${pct(m.shipped, m.ordered)}%) · ${m.closed ? `Closed${m.closeNote ? ` — ${m.closeNote}` : ''}` : STATUS[p.status] ?? p.status}`
 
-export default function PoAggregator({ dates, today, onChanged }: { dates: string[]; today: string; onChanged: () => void }) {
+interface FoundPo { poNumber: string; brand: string; target: string | null; status: string; voided: boolean }
+
+// Find PO (Tahsin 2026-11-18): type part of a PO number. In this week: its pill opens, the PO is marked, other pills
+// fade. Anywhere else: where it ships, with Go there (onJump moves the page's week to start on that day).
+export default function PoAggregator({ dates, today, onChanged, onJump }: { dates: string[]; today: string; onChanged: () => void; onJump?: (date: string) => void }) {
+  const [q, setQ] = useState('')
+  const [found, setFound] = useState<FoundPo[] | null>(null)
+  const needle = q.trim().toLowerCase()
+  const hit = (p: AggPo) => needle.length >= 3 && p.poNumbers.some(x => x.toLowerCase().includes(needle))
+  useEffect(() => {
+    if (needle.length < 3) { setFound(null); return }
+    let live = true
+    const t = setTimeout(() => { apiGet<FoundPo[]>(`/po/aggregator/find?q=${encodeURIComponent(needle)}`).then(r => { if (live) setFound(r) }, () => { if (live) setFound([]) }) }, 250)
+    return () => { live = false; clearTimeout(t) }
+  }, [needle])
   const [pos, setPos] = useState<AggPo[] | null>(null)
   const [canMove, setCanMove] = useState(false)
   const [canClose, setCanClose] = useState(false)
@@ -97,6 +111,37 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
         <span className="planner-flag po-part-low">under ⅓</span><span className="planner-flag">none</span><span className="planner-flag po-closed">closed</span><span className="planner-flag po-expired">expired</span>
         <span>· hover a pill for each PO’s status. Completed and expired POs stay on their day and cannot be moved.{canClose ? ' Open a pill to close a PO with a reason (client cancelled, will not fulfill…): it leaves the plan and goes grey everywhere in the planner.' : ''}</span>
       </p>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Find PO number…" aria-label="Find PO number" className={`${field} w-56`} />
+        {q && <button type="button" className="font-bold text-accent-ink underline" onClick={() => setQ('')}>Clear</button>}
+        {needle.length > 0 && needle.length < 3 && <span className="text-ink-faint">Type at least 3 characters.</span>}
+        {needle.length >= 3 && (() => {
+          const here = (pos ?? []).filter(hit).length
+          const elsewhere = (found ?? []).filter(f => f.voided || !f.target || f.target < from || f.target > to)
+          if (found === null) return <span className="text-ink-faint">Searching…</span>
+          if (!here && !found.length) return <span className="text-ink-soft">No PO matches “{q.trim()}”.</span>
+          return (<>
+            {here > 0 && <span className="font-bold text-ink-soft">{here} in these days, marked below.</span>}
+            {elsewhere.length > 0 && (
+              <ul className="basis-full flex flex-col gap-1">
+                {elsewhere.map(f => (
+                  <li key={`${f.poNumber}|${f.brand}`} className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold">{f.poNumber}</span><span className="text-ink-soft">{f.brand}</span>
+                    {f.voided
+                      ? <span className="text-ink-faint">closed as cancelled / duplicate — not counted as demand</span>
+                      : f.target
+                        ? <>
+                            <span className="text-ink-soft">ships {fmtDayMonth(f.target)} · {STATUS[f.status] ?? f.status}</span>
+                            {onJump && <button type="button" className={btn} onClick={() => onJump(f.target!)}>Go there</button>}
+                          </>
+                        : <span className="text-ink-faint">no ship day yet</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>)
+        })()}
+      </div>
       {pending && (
         <div role="alert" className="mt-2 rounded-xl border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
           <b>{pending.late.length} PO{pending.late.length === 1 ? '' : 's'} expire{pending.late.length === 1 ? 's' : ''} before {fmtDayMonth(pending.date)}:</b>{' '}
@@ -128,8 +173,9 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
                 const shipped = list.reduce((a, p) => a + (p.shipped ?? 0), 0)
                 const ordered = list.reduce((a, p) => a + orderedOf(p), 0)
                 const ids = list.filter(movable).map(p => p.draftId), dragOk = canMove && ids.length > 0
+                const searching = needle.length >= 3, matched = searching && list.some(hit)
                 return (
-                  <div key={k} className="flex flex-col items-stretch">
+                  <div key={k} className={`flex flex-col items-stretch ${searching && !matched ? 'opacity-30' : ''}`}>
                     <button type="button" draggable={dragOk} onDragStart={drag(ids)} onClick={() => setOpen(o => (o === k ? null : k))}
                       className={`planner-flag po-pill text-left ${grey ? 'po-closed' : expired ? 'po-expired' : fillClass(shipped, ordered)} ${dragOk ? 'cursor-grab active:cursor-grabbing' : ''}`}
                       title={[`${grey ? 'CLOSED — not planned. ' : expired ? 'EXPIRED — the PO lapsed. ' : ''}${brand}: ${count} PO${count === 1 ? '' : 's'}, ${n(units)} units due ${fmtDayMonth(d)} — ${n(shipped)} shipped (${pct(shipped, ordered)}%).${dragOk ? ' Drag to another day to move the open ones; click to see each.' : ''}`,
@@ -137,11 +183,11 @@ export default function PoAggregator({ dates, today, onChanged }: { dates: strin
                           .map(line => `${line}${p.movedFrom ? ` · moved by hand from ${fmtDayMonth(p.movedFrom)}` : ''}${p.expiry ? ` · expires ${fmtDayMonth(p.expiry)}` : ''}`))].join('\n')}>
                       {moved && <span aria-label="moved by hand">✋ </span>}{late && <span aria-label="past expiry">⏳ </span>}⚑ {brand} · {count} PO{count === 1 ? '' : 's'} · {n(units)}
                     </button>
-                    {open === k && (
+                    {(open === k || matched) && (
                       <ul className="mt-1.5 flex flex-col gap-2 rounded-lg border border-line bg-surface px-2 py-2 text-[11px] leading-relaxed">
                         {list.length > 1 && <li><CopyPos poNumbers={[...new Set(list.flatMap(p => p.poNumbers))]} label={`Copy all ${new Set(list.flatMap(p => p.poNumbers)).size} PO numbers`} /></li>}
                         {list.map(p => (
-                          <li key={p.draftId} draggable={canMove && movable(p)} onDragStart={drag([p.draftId])} className={canMove && movable(p) ? 'cursor-grab' : ''}
+                          <li key={p.draftId} draggable={canMove && movable(p)} onDragStart={drag([p.draftId])} className={`${canMove && movable(p) ? 'cursor-grab' : ''} ${hit(p) ? '-mx-1 rounded bg-warn-soft px-1 ring-2 ring-warn' : ''}`}
                             title={[...(p.members ?? []).map(m => memberLine(p, m)), canMove && movable(p) ? 'Drag this PO alone to another day' : ''].filter(Boolean).join('\n') || undefined}>
                             <span className={`planner-flag mr-1 !px-1.5 !py-0 ${p.status === 'expired' ? 'po-expired' : closedShort(p) ? 'po-closed' : fillClass(p.shipped ?? 0, orderedOf(p))}`}>{pct(p.shipped ?? 0, orderedOf(p))}%</span>
                             <span className={`font-mono ${closedShort(p) ? 'text-ink-faint line-through' : ''}`}>{poList(p)}</span><CopyPos poNumbers={p.poNumbers} /> · {n(p.units)} · <span className="text-ink-faint">{STATUS[p.status] ?? p.status}{p.closed ? [...new Set((p.members ?? []).map(m => m.closeNote).filter(Boolean))].map(x => ` · ${x}`).join('') : ''}</span>

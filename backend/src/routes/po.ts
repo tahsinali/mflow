@@ -26,7 +26,7 @@ import PoCloseout from '../models/PoCloseout'
 import { memberPosFromDraft } from '../services/poCloseout'
 import { savePoFile } from '../services/grnFileStore'
 import mongoose from 'mongoose'
-import { aggregatorPos, movePoTargets } from '../services/poAggregator'
+import { aggregatorPos, movePoTargets, findPos } from '../services/poAggregator'
 import { plannerToday, forgetPlannerOrders } from '../services/plannerBoard'
 
 const router = Router()
@@ -300,6 +300,16 @@ router.get('/aggregator', requireAuth, async (req, res) => {
     // canClose: closing a PO is the Dispatcher's Open POs action (challans CHALLAN_ROLES), offered here too.
     res.json({ pos: await aggregatorPos(res.locals.orgId, tz, from, to), canMove: MANAGER_ROLES.some(r => hasRole(res, r)), canClose: VIEW_ROLES.some(r => hasRole(res, r)) })
   } catch (err) { console.error('[po aggregator] list failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
+})
+
+// Find a PO by (part of) its number: where it is, so the aggregator can go to its week.
+router.get('/aggregator/find', requireAuth, async (req, res) => {
+  if (![...VIEW_ROLES, 'hr'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const q = String(req.query.q ?? '').slice(0, 60)
+  try {
+    const { tz } = await plannerToday(res.locals.orgId)
+    res.json(await findPos(res.locals.orgId, tz, q))
+  } catch (err) { console.error('[po aggregator] find failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
 })
 
 router.post('/aggregator/move', requireAuth, async (req, res) => {
