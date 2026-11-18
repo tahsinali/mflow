@@ -29,11 +29,11 @@ test('dispatch orders: every order due in the window, including one already ship
   const rows = await dispatchOrders(ORG, '2026-10-14', NOW)
   expect(rows.map(r => r.ourSku)).toEqual(['MS-A'])
   const orders = [...rows[0].orders].sort((a, b) => a.target.localeCompare(b.target))
-  // A closed PO is still ordered, but nothing more is owed on it.
-  expect(orders.map(o => [o.target, o.ordered, o.shipped, o.owed])).toEqual([['2026-10-18', 70, 0, 0], ['2026-10-19', 100, 100, 0], ['2026-10-20', 200, 50, 150]])
-  expect(orders[1].poNumbers).toEqual(['FULL'])
-  expect(orders[1].channelKey).toBe('ABCDE1234F')
-  expect(orders[1].channel).toBe('FirstClub')
+  // A closed PO counts only what shipped: DONE (completed, nothing shipped) is gone; FULL shipped in full stays.
+  expect(orders.map(o => [o.target, o.ordered, o.shipped, o.owed])).toEqual([['2026-10-19', 100, 100, 0], ['2026-10-20', 200, 50, 150]])
+  expect(orders[0].poNumbers).toEqual(['FULL'])
+  expect(orders[0].channelKey).toBe('ABCDE1234F')
+  expect(orders[0].channel).toBe('FirstClub')
 })
 
 test('dispatch orders: dates never stop an order counting; only shipping or a person closing the PO does', async () => {
@@ -46,8 +46,9 @@ test('dispatch orders: dates never stop an order counting; only shipping or a pe
   await late('EXPIRED', 200, '2026-10-15')  // past its expiry
   const owed = async () => (await dispatchOrders(ORG, '2026-10-14', NOW))[0].orders.map(o => o.owed).sort((a, b) => a - b)
   expect(await owed()).toEqual([100, 200])
+  // Closed with nothing shipped: it leaves the Dispatch tab altogether (Tahsin 2026-11-18).
   await closePos(ORG, 'u1', [{ poNumber: 'EXPIRED', clientGstin: GSTIN }], 'Will not fulfill')
-  expect(await owed()).toEqual([0, 100])
+  expect(await owed()).toEqual([100])
 })
 
 test('dispatch orders route: editors only, needs a start', async () => {
@@ -105,4 +106,16 @@ test('dispatch orders with outside: open orders still owed before or after the w
   expect([by('OLD')!.outside, by('OLD')!.ordered, by('OLD')!.shipped, by('OLD')!.owed]).toEqual([true, 80, 30, 50])
   expect([by('LATE')!.outside, by('LATE')!.owed]).toEqual([true, 200])
   expect(by('IN')!.outside).toBeUndefined()
+})
+
+test('dispatch orders: a PO closed after part shipped counts only what shipped', async () => {
+  await connectDB()
+  const ORG = 'planner-dispatch-closed-part'
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
+  await PoDraft.create({ orgId: ORG, clientName: 'Cloudkart', clientGstin: GSTIN, status: 'review', createdBy: 's', poNumber: 'PART',
+    dispatchTargetDate: new Date('2026-10-16T07:30:00Z'), lines: [{ clientSku: 'A', qty: 1000, packSizeGrams: 500 }] })
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PART'], status: 'dispatched', createdBy: 's', dispatchedAt: new Date('2026-10-15T09:00:00Z'), lines: [{ clientSku: 'A', dispatchedUnits: 300 }] } as any)
+  await closePos(ORG, 'u1', [{ poNumber: 'PART', clientGstin: GSTIN }], 'Will not fulfill')
+  const o = (await dispatchOrders(ORG, '2026-10-14', NOW, 7, true))[0].orders
+  expect(o.map(x => [x.ordered, x.shipped, x.owed])).toEqual([[300, 300, 0]])
 })
