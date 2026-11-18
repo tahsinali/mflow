@@ -18,6 +18,9 @@ const LAST_TOTAL: SortKey = 'pastDue'
 // Product and the totals stay put while the dates scroll under them, so each frozen column has a fixed width and offset.
 const PRODUCT_W = 240, TOTAL_W = 66
 const FROZEN_W = PRODUCT_W + COLUMNS.length * TOTAL_W
+// Every column has a set width and the table is fixed-layout, so collapsing or expanding families (or filtering) never
+// changes a column's width (Tahsin 2026-11-18).
+const DAY_W = 116
 const frozen = (i: number): React.CSSProperties => {   // -1 = Product, 0.. = the totals
   const w = i < 0 ? PRODUCT_W : TOTAL_W
   return { left: i < 0 ? 0 : PRODUCT_W + i * TOTAL_W, width: w, minWidth: w, maxWidth: w }
@@ -382,7 +385,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
       )}
 
       <div ref={scroller} onScroll={onScroll} className="max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid">
-        <table className="border-separate border-spacing-0 text-[13px] tabular-nums">
+        <table className="table-fixed border-separate border-spacing-0 text-[13px] tabular-nums" style={{ width: FROZEN_W + data.dates.length * DAY_W }}>
           <thead>
             <tr className="text-[11px] font-bold text-ink-soft">
               <th scope="col" style={frozen(-1)} className="sticky top-0 z-30 border-b border-r border-line dsp-head px-3 py-2 text-left">Product</th>
@@ -395,7 +398,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
                 // Follows the filters: only the rows showing, and of those only the chosen channels' and POs' orders.
                 const due = visible.flatMap(r => r.orders).filter(o => o.target === d && !tagDim(o)).reduce((a, o) => a + o.ordered, 0)
                 return (
-                  <th key={d} scope="col" data-date={d} className={`sticky top-0 z-20 min-w-[116px] border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>
+                  <th key={d} scope="col" data-date={d} style={{ width: DAY_W }} className={`sticky top-0 z-20 border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>
                     {fmtDay(d)}{d === data.today ? ' · today' : ''}
                     <span className="block text-[10px] font-semibold">{due ? `${num(due)} due` : 'nothing due'}</span>
                   </th>
