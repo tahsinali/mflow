@@ -6,6 +6,8 @@ import Challan from './models/Challan'
 import { as } from './test/http'
 import { dispatchOrders } from './services/plannerDispatch'
 import { closePos } from './services/openPoBook'
+import PlannerProduct from './models/PlannerProduct'
+import PlannerFamily from './models/PlannerFamily'
 
 const NOW = new Date('2026-10-16T06:00:00Z')   // Fri 16 Oct; window starts Wed 14
 const GSTIN = '29ABCDE1234F1Z5'
@@ -54,4 +56,29 @@ test('dispatch orders route: editors only, needs a start', async () => {
   expect((await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).get('/api/planner/dispatch-orders?start=2026-10-14')).status).toBe(403)
   expect((await as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' }).get('/api/planner/dispatch-orders')).status).toBe(400)
   expect((await as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' }).get('/api/planner/dispatch-orders?start=2026-10-14')).status).toBe(200)
+})
+
+test('dispatch orders: each product carries its family and name from setup, and days widens the window', async () => {
+  await connectDB()
+  const ORG = 'planner-dispatch-family'
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
+  const fam = await PlannerFamily.create({ orgId: ORG, name: 'Pancakes' })
+  await PlannerProduct.create({ orgId: ORG, ourSku: 'MS-A', displayName: 'Blueberry Pancake', familyId: String(fam._id) })
+  const po = (n: string, due: string) => PoDraft.create({ orgId: ORG, clientName: 'FirstClub Bangalore', clientGstin: GSTIN, status: 'review', createdBy: 's', poNumber: n,
+    dispatchTargetDate: new Date(`${due}T07:30:00Z`), lines: [{ clientSku: 'A', qty: 50, packSizeGrams: 500 }] })
+  await po('IN', '2026-10-19')
+  await po('LATER', '2026-10-27')   // day 14 from the 14th: only in a 15-day window
+  // Shipped in full but still open — the case that lost its family when the family came from the grid.
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['IN'], status: 'dispatched', createdBy: 's', dispatchedAt: new Date('2026-10-15T09:00:00Z'), lines: [{ clientSku: 'A', dispatchedUnits: 50 }] } as any)
+
+  const week = await dispatchOrders(ORG, '2026-10-14', NOW)
+  expect([week[0].familyId, week[0].name]).toEqual([String(fam._id), 'Blueberry Pancake'])
+  expect(week[0].orders.map(o => o.poNumbers[0])).toEqual(['IN'])
+  const wide = await dispatchOrders(ORG, '2026-10-14', NOW, 15)
+  expect(wide[0].orders.map(o => o.poNumbers[0]).sort()).toEqual(['IN', 'LATER'])
+
+  const pm = as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' })
+  expect((await pm.get('/api/planner/dispatch-orders?start=2026-10-14&days=15')).status).toBe(200)
+  expect((await pm.get('/api/planner/dispatch-orders?start=2026-10-14&days=99')).status).toBe(400)
+  expect((await pm.get('/api/planner?start=2026-10-14&days=0')).status).toBe(400)
 })

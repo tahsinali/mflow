@@ -93,10 +93,10 @@ function slowParts(orgId: string, tz: string, now: Date, from: string, to: strin
   return v
 }
 
-export async function buildPlanner(orgId: string, start?: string, now: Date = new Date()): Promise<PlannerResponse> {
+export async function buildPlanner(orgId: string, start?: string, now: Date = new Date(), days = 7): Promise<PlannerResponse> {
   const { tz, today } = await plannerToday(orgId, now)
   const from = start ?? today
-  const dates = windowDates(from)
+  const dates = windowDates(from, days)
   const [[open, closed, shipped], catalog] = await Promise.all([slowParts(orgId, tz, now, from, dates[dates.length - 1], today), catalogKeys(orgId)])
   // A product whose only orders this window are past their date still gets its row, for the closed flag
   // and the work already done for it. No open orders = nothing to cover, so it is never short.

@@ -14,11 +14,12 @@ import type { PlannerResponse } from './types'
 // so a row never vanishes or jumps while someone types in it.
 const num = (n: number) => n.toLocaleString('en-IN')
 const COLUMNS: [SortKey, string][] = [['ordered', 'Ordered'], ['planned', 'Planned'], ['shipped', 'Shipped'], ['stillToPlan', 'Still to plan'], ['stillToDeliver', 'Still to deliver']]
+const LAST_TOTAL: SortKey = 'stillToDeliver'
 const SORT_HELP = 'Click: biggest first. Again: smallest first. Again: back to normal.'
 
-const moveTo = (sku: string, dayIndex: number, dr: number, dc: number, rows: string[]) => {
+const moveTo = (sku: string, dayIndex: number, dr: number, dc: number, rows: string[], dayCount: number) => {
   let r = rows.indexOf(sku) + dr, c = dayIndex + dc
-  while (r >= 0 && r < rows.length && c >= 0 && c <= 6) {
+  while (r >= 0 && r < rows.length && c >= 0 && c < dayCount) {
     const el = document.getElementById(`dsp-${rows[r]}-${c}`) as HTMLInputElement | null
     if (el && !el.disabled) { el.focus(); return }
     r += dr; c += dc
@@ -27,8 +28,8 @@ const moveTo = (sku: string, dayIndex: number, dr: number, dc: number, rows: str
 
 type Pop = { order: DueOrder; product: string; x: number; y: number }
 
-function DayCell({ row, day, index, today, rowsRef, dimmed, onSave, onTag, onTagLeave }: {
-  row: DispatchRow; day: DispatchDay; index: number; today: string; rowsRef: { current: string[] }; dimmed: (o: DispatchOrder) => boolean
+function DayCell({ row, day, index, dayCount, today, rowsRef, dimmed, onSave, onTag, onTagLeave }: {
+  row: DispatchRow; day: DispatchDay; index: number; dayCount: number; today: string; rowsRef: { current: string[] }; dimmed: (o: DispatchOrder) => boolean
   onSave: (sku: string, date: string, units: number) => void
   onTag: (o: DueOrder, product: string, el: HTMLElement) => void; onTagLeave: () => void
 }) {
@@ -46,7 +47,7 @@ function DayCell({ row, day, index, today, rowsRef, dimmed, onSave, onTag, onTag
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     const m = ({ ArrowDown: [1, 0], Enter: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] } as Record<string, [number, number]>)[e.key]
     if (e.key === 'Escape') { setText(value); e.currentTarget.blur(); return }
-    if (m) { e.preventDefault(); e.currentTarget.blur(); moveTo(row.ourSku, index, m[0], m[1], rowsRef.current) }
+    if (m) { e.preventDefault(); e.currentTarget.blur(); moveTo(row.ourSku, index, m[0], m[1], rowsRef.current, dayCount) }
   }
   const locked = day.locked || !row.canPlan
   const shipped = day.shipped
@@ -105,8 +106,9 @@ export function Menu({ label, active, wide, children }: { label: string; active:
 const rowBtn = 'block w-full border-b border-line-soft px-3 py-2 text-left hover:bg-surface-alt'
 const groupHead = 'border-b border-line-soft bg-surface-alt px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-soft'
 
-export default function DispatchSheet({ data, onSave, onOpenWork, windowControls }: {
-  data: PlannerResponse; windowControls: React.ReactNode; onOpenWork: (product: string) => void
+// No date picker: the page always loads yesterday + 14 days for this tab, and the columns scroll sideways.
+export default function DispatchSheet({ data, onSave, onOpenWork }: {
+  data: PlannerResponse; onOpenWork: (product: string) => void
   onSave: (sku: string, date: string, units: number) => void
 }) {
   const [orders, setOrders] = useState<{ start: string; rows: DispatchOrderRow[] } | null>(null)
@@ -114,9 +116,9 @@ export default function DispatchSheet({ data, onSave, onOpenWork, windowControls
   useEffect(() => {
     let live = true
     setLoadErr(false)
-    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${data.start}`).then(r => { if (live) setOrders({ start: data.start, rows: r }) }, () => { if (live) setLoadErr(true) })
+    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${data.start}&days=${data.dates.length}`).then(r => { if (live) setOrders({ start: data.start, rows: r }) }, () => { if (live) setLoadErr(true) })
     return () => { live = false }
-  }, [data.start])
+  }, [data.start, data.dates.length])
 
   const [workTargets, setWorkTargets] = useState<WorkTarget[] | null>(null)
   useEffect(() => {
@@ -307,7 +309,6 @@ export default function DispatchSheet({ data, onSave, onOpenWork, windowControls
           </>)}
         </Menu>
         <button type="button" className={btn} onClick={() => setClosed(allClosed ? [] : sections.map(s => s.id))}>{allClosed ? 'Expand all' : 'Collapse all'}</button>
-        <span className="ml-auto flex flex-wrap items-center gap-2">{windowControls}</span>
       </div>
 
       <p className="text-xs font-bold text-ink-soft">
@@ -338,7 +339,7 @@ export default function DispatchSheet({ data, onSave, onOpenWork, windowControls
             <tr className="text-[11px] font-bold text-ink-soft">
               <th scope="col" className="sticky left-0 top-0 z-30 border-b border-r border-line dsp-head px-3 py-2 text-left">Product</th>
               {COLUMNS.map(([k, label]) => (
-                <th key={k} scope="col" aria-sort={sort?.key === k ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none'} className="sticky top-0 z-20 w-[68px] border-b border-r border-line dsp-head px-2 py-2 text-right">
+                <th key={k} scope="col" aria-sort={sort?.key === k ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none'} className={`sticky top-0 z-20 w-[68px] border-b border-r border-line dsp-head-tot px-2 py-2 text-right ${k === LAST_TOTAL ? 'dsp-tot-end' : ''}`}>
                   <button type="button" title={SORT_HELP} className="font-bold hover:underline" onClick={() => clickSort(k)}>{label}{sort?.key === k ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : ''}</button>
                 </th>
               ))}
@@ -368,22 +369,22 @@ export default function DispatchSheet({ data, onSave, onOpenWork, windowControls
                         <span className="block max-w-[300px] truncate" title={r.canPlan ? withPack(r.name, r.packSizeGrams) : `${r.name}: no SKU mapping yet, so it can't be planned`}>{withPack(r.name, r.packSizeGrams)}</span>
                         {uncovered.has(r.ourSku) && r.planned > 0 && <button type="button" className="mt-0.5 block whitespace-nowrap rounded bg-warn-soft px-1 text-[10px] font-bold text-warn" title="Filling or a step doesn't cover this yet, or is too late. Open it on the Work tab." onClick={() => onOpenWork(withPack(r.name, r.packSizeGrams))}>work not covered</button>}
                       </th>
-                      <td className="border-b border-r border-line-soft px-2 text-right">{num(r.ordered)}</td>
-                      <td className="border-b border-r border-line-soft px-2 text-right">{num(r.planned)}</td>
-                      <td className="border-b border-r border-line-soft px-2 text-right">{r.ordered > 0 && r.ship === 'allship' ? <span className="text-ink-faint">✓</span> : num(r.shipped)}</td>
-                      <td className="border-b border-r border-line-soft px-2 text-right">
+                      <td className="border-b border-r border-line-soft dsp-tot px-2 text-right">{num(r.ordered)}</td>
+                      <td className="border-b border-r border-line-soft dsp-tot px-2 text-right">{num(r.planned)}</td>
+                      <td className="border-b border-r border-line-soft dsp-tot px-2 text-right">{r.ordered > 0 && r.ship === 'allship' ? <span className="text-ink-faint">✓</span> : num(r.shipped)}</td>
+                      <td className="border-b border-r border-line-soft dsp-tot px-2 text-right">
                         {r.plan === 'none' ? <span className="whitespace-nowrap font-bold text-bad">None yet</span> : r.stillToPlan ? <b className="text-warn">{num(r.stillToPlan)}</b> : <span className="text-ink-faint">✓</span>}
                       </td>
-                      <td className="border-b border-r border-line-soft px-2 text-right">{r.stillToDeliver ? <b className="text-warn">{num(r.stillToDeliver)}</b> : <span className="text-ink-faint">✓</span>}</td>
+                      <td className="border-b border-r border-line-soft dsp-tot dsp-tot-end px-2 text-right">{r.stillToDeliver ? <b className="text-warn">{num(r.stillToDeliver)}</b> : <span className="text-ink-faint">✓</span>}</td>
                       {r.days.map((d, i) => (
-                        <DayCell key={d.date} row={r} day={d} index={i} today={data.today} rowsRef={rowsRef} dimmed={tagDim} onSave={onSave} onTag={showPop} onTagLeave={hidePop} />
+                        <DayCell key={d.date} row={r} day={d} index={i} dayCount={data.dates.length} today={data.today} rowsRef={rowsRef} dimmed={tagDim} onSave={onSave} onTag={showPop} onTagLeave={hidePop} />
                       ))}
                     </tr>
                   ))}
                 </FamilyRows>
               )
             })}
-            {!sections.length && <tr><td colSpan={13} className="px-3 py-6 text-center text-ink-soft">{rows.length ? 'No products match these filters.' : 'No orders or planned dispatches in these days.'}</td></tr>}
+            {!sections.length && <tr><td colSpan={6 + data.dates.length} className="px-3 py-6 text-center text-ink-soft">{rows.length ? 'No products match these filters.' : 'No orders or planned dispatches in these days.'}</td></tr>}
           </tbody>
           {visible.length > 0 && (
             <tfoot>
@@ -392,7 +393,7 @@ export default function DispatchSheet({ data, onSave, onOpenWork, windowControls
                   {filtered ? `Total for ${visible.length} product${visible.length === 1 ? '' : 's'} shown` : 'Total'}{summary.pctShipped != null ? ` · ${summary.pctShipped}% shipped` : ''}
                 </th>
                 {[summary.ordered, summary.planned, summary.shipped, summary.stillToPlan, summary.stillToDeliver].map((v, i) => (
-                  <td key={i} title={v == null ? 'Plans are per product, so they cannot be split by channel or PO' : undefined} className="sticky bottom-0 z-10 border-r border-t border-line dsp-head px-2 text-right">{v == null ? '–' : num(v)}</td>
+                  <td key={i} title={v == null ? 'Plans are per product, so they cannot be split by channel or PO' : undefined} className={`sticky bottom-0 z-10 border-r border-t border-line dsp-head-tot px-2 text-right ${i === 4 ? 'dsp-tot-end' : ''}`}>{v == null ? '–' : num(v)}</td>
                 ))}
                 {data.dates.map((d, i) => {
                   const plan = visible.reduce((a, r) => a + r.days[i].planned, 0), went = visible.reduce((a, r) => a + (r.days[i].shipped ?? 0), 0)
@@ -429,11 +430,11 @@ function FamilyRows({ toneClass, name, isClosed, sum, dates, rows, onToggle, chi
         <th scope="rowgroup" className={`sticky left-0 z-10 border-b border-r border-line px-2 py-1 text-left ${toneClass}`}>
           <button type="button" className="inline-flex items-center gap-1.5 font-bold" aria-expanded={!isClosed} onClick={onToggle}><span aria-hidden className="w-4 text-sm">{isClosed ? '▸' : '▾'}</span>{name}</button>
         </th>
-        <td className="border-b border-r border-line px-2 text-right">{sum(r => r.ordered)}</td>
-        <td className="border-b border-r border-line px-2 text-right">{sum(r => r.planned)}</td>
-        <td className="border-b border-r border-line px-2 text-right">{sum(r => r.shipped)}</td>
-        <td className="border-b border-r border-line px-2 text-right">{sum(r => r.stillToPlan)}</td>
-        <td className="border-b border-r border-line px-2 text-right">{sum(r => r.stillToDeliver)}</td>
+        <td className="border-b border-r border-line dsp-tot px-2 text-right">{sum(r => r.ordered)}</td>
+        <td className="border-b border-r border-line dsp-tot px-2 text-right">{sum(r => r.planned)}</td>
+        <td className="border-b border-r border-line dsp-tot px-2 text-right">{sum(r => r.shipped)}</td>
+        <td className="border-b border-r border-line dsp-tot px-2 text-right">{sum(r => r.stillToPlan)}</td>
+        <td className="border-b border-r border-line dsp-tot dsp-tot-end px-2 text-right">{sum(r => r.stillToDeliver)}</td>
         {dates.map((d, i) => <td key={d} className="border-b border-r border-line px-2 text-right">{(t => (t ? num(t) : ''))(rows.reduce((a, r) => a + r.days[i].planned, 0))}</td>)}
       </tr>
       {children}

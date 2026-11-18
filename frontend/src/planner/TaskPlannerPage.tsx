@@ -61,6 +61,11 @@ const typing = () => {
   return !!t && ['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName)
 }
 
+const WEEK_DAYS = 7
+const DISPATCH_DAYS = 15   // yesterday + 14
+// Today on this device, as a date key. Only a first guess: the server's own today (data.today) wins once loaded.
+const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+
 export default function TaskPlannerPage() {
   const [data, setData] = useState<PlannerResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -105,25 +110,41 @@ export default function TaskPlannerPage() {
   const saves = useRef<Promise<unknown>>(Promise.resolve())
   const version = useRef(0)
   const shownStart = useRef<string | undefined>(undefined)
+  const shownDays = useRef(WEEK_DAYS)
 
   // Returns what it loaded (or null), so a change can compare the grid before and after itself (undo).
-  const load = useCallback(async (start?: string): Promise<PlannerResponse | null> => {
+  // days: 7 for every tab but Dispatch, which shows yesterday + 14 and never moves the other tabs' remembered week.
+  const load = useCallback(async (start?: string, days: number = WEEK_DAYS): Promise<PlannerResponse | null> => {
     try {
       const v = ++version.current
-      const r = await apiGet<PlannerResponse>(`/planner${start ? `?start=${start}` : ''}`)
-      if (v === version.current) { setData(r); shownStart.current = r.start; writePersisted('windowStart', r.start); setErr(null) }
+      const q = [start ? `start=${start}` : '', days !== WEEK_DAYS ? `days=${days}` : ''].filter(Boolean).join('&')
+      const r = await apiGet<PlannerResponse>(`/planner${q ? `?${q}` : ''}`)
+      if (v === version.current) {
+        setData(r); shownStart.current = r.start; shownDays.current = days
+        if (days === WEEK_DAYS) writePersisted('windowStart', r.start)
+        setErr(null)
+      }
       return r
     } catch { setErr('Could not load the plan. Check the connection and reload.'); return null }
   }, [])
-  // Come back to the window you left (this tab only); the server clamps a start it will not show. Opening on Incoming
-  // demand or Progress, their week (and the one before) is asked for at the same time as the plan, not after it.
+  // The Dispatch tab always opens on yesterday, 15 days wide (Tahsin 2026-11-18); every other tab comes back to the
+  // week you left (this tab only; the server clamps a start it will not show). Switching between them reloads only
+  // when the window has to change. Opening on Incoming demand or Progress, their week (and the one before) is asked
+  // for at the same time as the plan, not after it.
   useEffect(() => {
+    if (tab === 'dispatch') {
+      // The first load guesses today from this device's clock; once the server's today is in, the window follows it.
+      const yesterday = addDays(data?.today ?? localToday(), -1)
+      if (!data || data.start !== yesterday || data.dates.length !== DISPATCH_DAYS) void load(yesterday, DISPATCH_DAYS)
+      return
+    }
+    if (data && data.dates.length === WEEK_DAYS) return
     const start = readPersisted<string | undefined>('windowStart', undefined)
-    if (tab === 'demand' || tab === 'progress') { const s = start ?? defaultWeekStart(); void getProgress(s).catch(() => {}); if (tab === 'demand') void getProgress(addDays(s, -7)).catch(() => {}) }
+    if (!data && (tab === 'demand' || tab === 'progress')) { const s = start ?? defaultWeekStart(); void getProgress(s).catch(() => {}); if (tab === 'demand') void getProgress(addDays(s, -7)).catch(() => {}) }
     void load(start)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load])
-  const reload = useCallback(() => load(shownStart.current), [load])
+  }, [load, tab, data?.today])
+  const reload = useCallback(() => load(shownStart.current, shownDays.current), [load])
   // Show a change before the server has it.
   const showNow = (patches: LocalPatch[]) => { version.current++; setData(d => d && withPatches(d, patches)) }
   const queueSave = <T,>(send: () => Promise<T>): Promise<T> => {
@@ -708,7 +729,7 @@ export default function TaskPlannerPage() {
         // Neither tab places anything by itself, so these saves bring no automatic prep or dispatch.
         const assigneesOf = (sku: string, step: Step, date: string) => { const r = data.products.find(x => x.ourSku === sku); return (r && cellOf(r, step, date)?.assignees) ?? [] }
         return tab === 'dispatch' ? (
-          <DispatchSheet data={data} windowControls={windowControls}
+          <DispatchSheet data={data}
             onOpenWork={product => { writePersisted('wrk-search', product); setTab('work') }}
             onSave={(sku, date, units) => {
               const row = data.products.find(r => r.ourSku === sku)
