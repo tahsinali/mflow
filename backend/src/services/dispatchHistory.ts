@@ -100,7 +100,8 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   // Narrow to ONE client at the query, not after the fact. Dispatcher defaults to a single client, and
   // without this every request still paid for the whole org (263 of 310 POs are one client) just to have
   // the browser discard the rest. A PO's client never changes, so this is safe to push all the way down.
-  clientName?: string
+  // Several clients can be picked at once (owner 2026-11-18).
+  clientName?: string | string[]
 }): Promise<DispatchHistoryRow[]> {
   const fromMs = from?.getTime(), toMs = to?.getTime()
   const windowed = fromMs != null || toMs != null
@@ -116,7 +117,8 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   // value is fetched below for only the POs that actually end up relevant to this call.
   const LIGHT_DRAFT_FIELDS = 'sourcePos.poNumber sourcePos.clientGstin poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status'
   const draftQuery: Record<string, unknown> = { orgId, status: { $ne: 'discarded' } }
-  if (opts?.clientName) draftQuery.clientName = opts.clientName
+  const clientNames = opts?.clientName == null ? [] : Array.isArray(opts.clientName) ? opts.clientName : [opts.clientName]
+  if (clientNames.length) draftQuery.clientName = clientNames.length === 1 ? clientNames[0] : { $in: clientNames }
 
   // The window is pushed INTO the draft query rather than applied to the results. This used to fetch
   // every non-discarded draft in the org on every request and narrow afterwards in JS — measured at

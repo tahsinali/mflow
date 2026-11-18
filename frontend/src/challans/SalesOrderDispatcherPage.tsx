@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { apiGet, apiPost, apiDownloadFile } from '../api/client'
-import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
+import { useStickyState } from '../hooks/useStickyState'
 import ThemeToggle from '../ui/ThemeToggle'
 import Card from '../ui/Card'
 import Badge, { type BadgeTone } from '../ui/Badge'
@@ -10,6 +10,7 @@ import SegmentedControl from '../ui/SegmentedControl'
 import { buttonClasses } from '../ui/Button'
 import DateRangePicker from '../ui/DateRangePicker'
 import OpenPosView from './OpenPosView'
+import ClientMultiSelect from '../ui/ClientMultiSelect'
 
 // ── Dispatcher — every PO, dispatch/GRN state, and close-out in one table ────────────────────
 type GrnStatus = 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled'
@@ -127,7 +128,11 @@ export default function SalesOrderDispatcherPage() {
   //
   // The cost of not narrowing is small: the window filter (default "today") already bounds the query,
   // so the client filter was never carrying the weight on a first load.
-  const [clientFilter, setClientFilter] = useStickyState('grn.client', '')
+  // Several clients can be ticked (owner 2026-11-18). Kept as one sticky string, one client per line, so a single
+  // client saved before this reads back as itself.
+  const [clientRaw, setClientRaw] = useStickyState('grn.client', '')
+  const clientFilter = useMemo(() => clientRaw.split('\n').filter(Boolean), [clientRaw])
+  const setClientFilter = useCallback((list: string[]) => setClientRaw(list.join('\n')), [setClientRaw])
   const [q, setQ] = useStickyState('grn.q')
   // Sort defaults to Dispatch Target ASCENDING — soonest-due first, which is what this board is for
   // (what ships next), not the largest reconciliation gap. Sticky like every other control here so
@@ -194,7 +199,7 @@ export default function SalesOrderDispatcherPage() {
       if (range.to != null) params.set('to', String(range.to))
       // Sent so the SERVER narrows to this client — it used to be a browser-side filter, which meant
       // every request paid for the whole org's POs and then discarded most of them.
-      if (clientFilter) params.set('client', clientFilter)
+      for (const c of clientFilter) params.append('client', c)
       const qs = params.toString()
       const r = await apiGet<{ rows: OverviewRow[]; counts: Counts; moneyAccess: boolean; clients?: string[] }>(`/challans/grn-overview${qs ? `?${qs}` : ''}`)
       setOverview(r.rows)
@@ -270,7 +275,12 @@ export default function SalesOrderDispatcherPage() {
   // fixes a silent bug: a client with no POs in the current window (e.g. the FirstClub default on a day
   // it has none) used to be pruned out of the sticky filter on load, resetting it to "All clients".
   const clients = allClients
-  usePruneStaleFilter(clientFilter, setClientFilter, clients, loaded)
+  // Drop a ticked client the org no longer has (see usePruneStaleFilter: never against an empty or unloaded list).
+  useEffect(() => {
+    if (!loaded || !clients.length || !clientFilter.length) return
+    const kept = clientFilter.filter(c => clients.includes(c))
+    if (kept.length !== clientFilter.length) setClientFilter(kept)
+  }, [loaded, clients, clientFilter, setClientFilter])
 
   // A PO's fill/rejection only mean something once we have its GRN — an awaiting-GRN or not-yet-shipped PO
   // has demand but zero accepted, which would drag fill rate to 0 for no real reason. So fill rate's
@@ -296,7 +306,7 @@ export default function SalesOrderDispatcherPage() {
     const needle = q.trim().toLowerCase()
     return overview
       .filter(r => !closedOnly || r.poStatus === 'closed')
-      .filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
+      .filter(r => !clientFilter.length || clientFilter.includes((r.clientName ?? '').trim()))
       .filter(r => !needle || r.poNumber.toLowerCase().includes(needle) || (r.clientName ?? '').toLowerCase().includes(needle) || r.clientGstin.toLowerCase().includes(needle)
         || (r.invoiceNos ?? []).some(i => i.toLowerCase().includes(needle)))
   }, [overview, closedOnly, clientFilter, q])
@@ -428,11 +438,8 @@ export default function SalesOrderDispatcherPage() {
         {clients.length >= 2 && (
           <label className="flex items-center gap-1 text-xs text-ink-faint">
             Client
-            <select value={clientFilter} onChange={e => { setClientFilter(e.target.value); setPage(1) }}
-              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg max-w-[11rem]">
-              <option value="">All clients</option>
-              {clients.map(c => <option key={c} value={c}>{c}</option>)}
-            </select>
+            <ClientMultiSelect clients={clients} value={clientFilter} onChange={v => { setClientFilter(v); setPage(1) }}
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg" />
           </label>
         )}
         <label className="flex items-center gap-1 text-xs text-ink-faint">
