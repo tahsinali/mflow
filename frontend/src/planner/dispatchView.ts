@@ -95,17 +95,42 @@ export function dispatchRows(data: PlannerResponse, orderRows: DispatchOrderRow[
     .sort((a, b) => a.name.localeCompare(b.name) || (a.packSizeGrams ?? 0) - (b.packSizeGrams ?? 0))
 }
 
-// The summary row, for what the filters show. Orders are per channel and PO, so those totals follow a channel or PO filter.
-// Plans are per product and can't be split that way, so Planned and Still to plan are null then, not a guess.
-export interface DispatchSummary { ordered: number; shipped: number; stillToDeliver: number; pastDue: number; planned: number | null; stillToPlan: number | null; pctShipped: number | null }
-export function dispatchSummary(rows: DispatchRow[], chosen: (o: DispatchOrder) => boolean, byOrder: boolean, today: string): DispatchSummary {
-  const orders = rows.flatMap(r => r.orders).filter(chosen)
-  const ordered = orders.reduce((a, o) => a + o.ordered, 0), shipped = orders.reduce((a, o) => a + o.shipped, 0)
+// A product's numbers for some of its orders (a channel or PO filter, Tahsin 2026-11-18). Ordered, Shipped, Still to
+// deliver and Past due are the chosen orders' own. Plans are per product, so the plan ahead (today on, less what already
+// left today) is shared out to the open orders earliest-due first: a day's plan covers an order due that day or later,
+// and an order already past due takes any day's plan (it goes late, but it goes). Planned = shipped + plan covering it;
+// Still to plan = what it still owes that no plan covers.
+export interface Totals { ordered: number; planned: number; shipped: number; stillToPlan: number; stillToDeliver: number; pastDue: number }
+export function scopedTotals(r: DispatchRow, chosen: (o: DispatchOrder) => boolean, today: string): Totals {
+  const pool = r.days.filter(d => d.date >= today).map(d => ({ date: d.date, left: d.date === today ? Math.max(0, d.planned - (d.shipped ?? 0)) : d.planned }))
+  const covered = new Map<string, number>()
+  for (const o of [...r.orders].filter(o => o.owed > 0).sort((a, b) => a.target.localeCompare(b.target) || a.key.localeCompare(b.key))) {
+    let need = o.owed
+    for (const p of pool) {
+      if (!need) break
+      if (o.target >= today && p.date > o.target) break
+      const take = Math.min(need, p.left)
+      p.left -= take; need -= take
+    }
+    covered.set(o.key, o.owed - need)
+  }
+  const mine = r.orders.filter(chosen)
+  const add = (f: (o: DispatchOrder) => number) => mine.reduce((a, o) => a + f(o), 0)
+  const shipped = add(o => o.shipped), cover = add(o => covered.get(o.key) ?? 0), owed = add(o => o.owed)
   return {
-    ordered, shipped, stillToDeliver: orders.reduce((a, o) => a + o.owed, 0),
-    pastDue: orders.filter(o => o.target < today).reduce((a, o) => a + o.owed, 0),
-    planned: byOrder ? null : rows.reduce((a, r) => a + r.planned, 0),
-    stillToPlan: byOrder ? null : rows.reduce((a, r) => a + r.stillToPlan, 0),
+    ordered: add(o => o.ordered), shipped, planned: shipped + cover, stillToPlan: owed - cover, stillToDeliver: owed,
+    pastDue: add(o => (o.target < today ? o.owed : 0)),
+  }
+}
+
+// The summary row, for what the filters show: the whole products, or (a channel or PO filter) just the chosen orders.
+export interface DispatchSummary extends Totals { pctShipped: number | null }
+export function dispatchSummary(rows: DispatchRow[], chosen: (o: DispatchOrder) => boolean, byOrder: boolean, today: string): DispatchSummary {
+  const ts: Totals[] = byOrder ? rows.map(r => scopedTotals(r, chosen, today)) : rows
+  const add = (k: keyof Totals) => ts.reduce((a, t) => a + t[k], 0)
+  const ordered = add('ordered'), shipped = add('shipped')
+  return {
+    ordered, shipped, planned: add('planned'), stillToPlan: add('stillToPlan'), stillToDeliver: add('stillToDeliver'), pastDue: add('pastDue'),
     pctShipped: ordered > 0 ? Math.round((shipped / ordered) * 100) : null,
   }
 }
