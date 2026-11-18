@@ -81,6 +81,12 @@ const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN'
 // due" fallback (server side, includeUndispatchedInWindow) counts an undispatched PO as in-window
 // whenever its target date is after `from` with no upper cap, which would sweep in every
 // future-dated open PO — most of them — and defeat the point of a window.
+// A local 'YYYY-MM-DD' `days` from `now` — the default Custom range's ends.
+function dayKey(now: number, days: number): string {
+  const d = new Date(now)
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + days)
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`
+}
 function windowRange(w: Win, now: number): { from: number | null; to: number | null } {
   if (w === 'custom') return { from: null, to: null }
   const d = new Date(now)
@@ -132,14 +138,15 @@ export default function SalesOrderDispatcherPage() {
   useEffect(() => { if (sortKey === 'rejected' || sortKey === 'mlotTotal') setSortKey('dispatchTargetDate') }, [sortKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const [sortDir, setSortDir] = useStickyState('grn.sortDir', 'asc') as ['asc' | 'desc', (v: 'asc' | 'desc') => void]
   const [basis, setBasis] = useStickyState('grn.basis', 'units') as [Basis, (v: Basis) => void]  // Units / Kg / ₹
-  const [win, setWin] = useStickyState('grn.win', 'today') as [Win, (v: Win) => void]            // time window (dispatch date)
+  // Opens on Custom range, last 7 days to the next 7 (Tahsin 2026-11-18); a tab remembers what was last picked.
+  const [win, setWin] = useStickyState('grn.win', 'custom') as [Win, (v: Win) => void]           // time window (dispatch date)
   // A tab's sessionStorage can still hold a preset key retired by an earlier simplification of this
   // control (month/30d/90d/FY, then last-7/next-7/all) — coerce anything unrecognised back to the
   // default, or the dropdown would render with no option selected and silently behave as "today".
   const WINS: Win[] = ['today', 'yesterday', 'tomorrow', 'custom']
-  useEffect(() => { if (!WINS.includes(win)) setWin('today') }, [win])   // eslint-disable-line react-hooks/exhaustive-deps
-  const [customFrom, setCustomFrom] = useStickyState('grn.from')
-  const [customTo, setCustomTo] = useStickyState('grn.to')
+  useEffect(() => { if (!WINS.includes(win)) setWin('custom') }, [win])   // eslint-disable-line react-hooks/exhaustive-deps
+  const [customFrom, setCustomFrom] = useStickyState('grn.from', dayKey(now, -7))
+  const [customTo, setCustomTo] = useStickyState('grn.to', dayKey(now, 7))
   const [closedOnly, setClosedOnly] = useStickyState('grn.closed')   // '1' = only closed POs (truer fill rate)
   const [page, setPage] = useState(1)
   // Multi-PO dispatch selection, keyed `po|gstin` like every other row key here. Deliberately NOT
