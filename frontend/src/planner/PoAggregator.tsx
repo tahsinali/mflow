@@ -48,7 +48,16 @@ const owedOf = (c: Chip) => (c.dead ? 0 : c.m.owed ?? Math.max(0, c.m.ordered - 
 // incoming demand — except one closed as Client cancelled or Duplicate, which shows but counts nothing.
 const countedOf = (c: Chip) => c.m.counted ?? (c.m.voided ? 0 : c.m.ordered)
 
-const CHAN_W = 150       // the pinned channel column
+// Rows (Tahsin 2026-11-18): one per channel group and city. Blinkit, Hyperpure and Zomato are one group (Zomato owns
+// them); the city is the GSTIN's state (29 Karnataka = Bangalore, 36 Telangana = Hyderabad, 33 Tamil Nadu = Chennai).
+const GROUP_OF: [RegExp, string][] = [[/^(blinkit|hyperpure|zomato)/i, 'Zomato · Blinkit, Hyperpure']]
+const CITY_OF: Record<string, string> = { '29': 'Bangalore', '36': 'Hyderabad', '33': 'Chennai', '27': 'Mumbai', '07': 'Delhi' }
+const CITY_WORDS = /\s+(bangalore|bengaluru|hyderabad|chennai|mumbai|delhi)$/i
+const groupOf = (brand: string) => GROUP_OF.find(([re]) => re.test(brand))?.[1] ?? brand.replace(CITY_WORDS, '')
+const cityOf = (gstin: string | undefined) => (gstin ? CITY_OF[gstin.slice(0, 2)] ?? `State ${gstin.slice(0, 2)}` : '')
+const rowOf = (p: { brand: string; clientGstin?: string }) => { const c = cityOf(p.clientGstin); return c ? `${groupOf(p.brand)} — ${c}` : groupOf(p.brand) }
+
+const CHAN_W = 170       // the pinned channel column
 const COL_W = 168        // px per day: fixed, so adding days keeps the view put
 const LEAD = 8           // days loaded before yesterday, so there is room to scroll back at once
 const STEP = 7           // days added at an edge
@@ -138,9 +147,11 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
   if (!shown) return <p className="text-xs text-ink-faint">Loading POs…</p>
   const days = Array.from({ length: shown.days }, (_, i) => addDays(shown.from, i))
   const shownTo = days[days.length - 1]
-  const channels = [...new Set(pos.map(p => p.brand))].sort((a, b) => a.localeCompare(b))
-  const chipsAt = (channel: string, d: string) => pos.filter(p => p.brand === channel && p.target === d)
-    .sort((a, b) => a.draftId.localeCompare(b.draftId)).flatMap(chipsOf)
+  const channels = [...new Set(pos.map(rowOf))].sort((a, b) => a.localeCompare(b))
+  // A row holding more than one client (Blinkit + Hyperpure) names the client on each chip.
+  const mixed = new Set(channels.filter(ch => new Set(pos.filter(p => rowOf(p) === ch).map(p => p.brand.replace(CITY_WORDS, ''))).size > 1))
+  const chipsAt = (channel: string, d: string) => pos.filter(p => rowOf(p) === channel && p.target === d)
+    .sort((a, b) => a.brand.localeCompare(b.brand) || a.draftId.localeCompare(b.draftId)).flatMap(chipsOf)
   const dayChips = (d: string) => pos.filter(p => p.target === d).flatMap(chipsOf)
   const drag = (ids: string[]) => (e: React.DragEvent) => { e.dataTransfer.setData('text/plain', ids.join(',')); e.dataTransfer.effectAllowed = 'move' }
   const searching = needle.length >= 3
@@ -157,7 +168,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
       <summary className="cursor-pointer"><b>PO aggregator</b>
         <span className="ml-2 text-ink-soft">{canMove ? 'drag a PO to another day to move its ship day' : 'POs by ship day'}</span></summary>
       <p className="mt-2 text-xs leading-relaxed text-ink-faint">
-        One row per channel, one column per ship day, every PO its own chip showing what is left to ship; the Total row is everything ordered for that day.
+        One row per channel and city (Blinkit, Hyperpure and Zomato together), one column per ship day, every PO its own chip showing what is left to ship; the Total row is everything ordered for that day.
         Scroll sideways for earlier or later days. POs that came in as one batch share a ship day: their chips sit together under a bracket and move together.
         <span className="ml-1">✋ = ship day moved by hand · ⏳ = past its expiry date. Click a PO for its details.</span>
       </p>
@@ -246,6 +257,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                               <button type="button" draggable={canDrag} onDragStart={drag([c.run.draftId])} onClick={() => setOpen(o => (o === k ? null : k))}
                                 title={`${c.m.poNumber} · ${c.run.brand} · ${n(c.m.shipped)} of ${n(c.m.ordered)} shipped (${pct(c.m.shipped, c.m.ordered)}%) · ${c.m.closed ? `Closed${c.m.closeNote ? ` — ${c.m.closeNote}` : ''}` : STATUS[c.run.status] ?? c.run.status}${batch ? `\nIn a batch of ${c.inBatch} POs: they move together.` : ''}${canDrag ? '\nDrag to another day to move its ship day.' : ''}`}
                                 className={`planner-flag !m-0 !block w-full !rounded-md !px-1.5 !py-1 text-left !normal-case !tracking-normal ${tone} ${hit(c.m.poNumber) ? 'ring-2 ring-warn ring-offset-1' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}>
+                                {mixed.has(ch) && <span className="block text-[10px] font-bold uppercase opacity-80">{c.run.brand.replace(CITY_WORDS, '')}</span>}
                                 <span className="flex items-center gap-1">
                                   <span className={`break-all font-mono ${c.m.voided ? 'line-through' : ''}`}>{c.m.poNumber}</span>
                                   {c.run.movedFrom && <span aria-label="moved by hand">✋</span>}
