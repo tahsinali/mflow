@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { dispatchRow, dispatchSummary, nextSort, type DispatchOrder, type DispatchOrderRow } from './dispatchView'
+import { dispatchRow, dispatchSummary, nextSort, scopedTotals, type DispatchOrder, type DispatchOrderRow } from './dispatchView'
 import type { PlannerRow } from './types'
 
 const dates = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-10']
@@ -75,10 +75,10 @@ test('the three-click sort', () => {
   expect(nextSort(b, 'shipped')).toEqual({ key: 'shipped', dir: 'desc' })
 })
 
-test('the summary row: a channel filter totals its own orders, and leaves plans blank rather than guessing', () => {
+test('the summary row: a channel filter totals its own orders, plans shared out earliest-due first', () => {
   const fc = order('2026-11-09', 1000, 600), bk = order('2026-11-09', 500, 100, { channelKey: 'B', channel: 'Blinkit' })
   const r = dispatchRow(row([{ date: '2026-11-09', plannedUnits: 800 }]), orderRow([fc, bk]), dates, today)
-  expect(dispatchSummary([r], o => o.channelKey === 'F', true, today)).toMatchObject({ ordered: 1000, shipped: 600, stillToDeliver: 400, planned: null, stillToPlan: null, pctShipped: 60 })
+  expect(dispatchSummary([r], o => o.channelKey === 'F', true, today)).toMatchObject({ ordered: 1000, shipped: 600, stillToDeliver: 400, planned: 1000, stillToPlan: 0, pctShipped: 60 })
   expect(dispatchSummary([r], () => true, false, today)).toMatchObject({ ordered: 1500, shipped: 700, stillToDeliver: 800, planned: 800, stillToPlan: 0, pctShipped: 47 })
 })
 
@@ -105,4 +105,15 @@ test('open orders outside the loaded days count in the totals but in no day colu
   expect(r.stillToPlan).toBe(290)
   expect(r.days.flatMap(d => d.dues).map(o => o.target)).toEqual(['2026-11-05', '2026-11-09'])
   expect(dispatchSummary([r], () => true, false, today).pastDue).toBe(90)
+})
+
+test('channel totals: the plan ahead goes to the earliest-due orders; a plan after a date cannot cover it, unless it is already past due', () => {
+  const fc = order('2026-11-07', 300, 0, { key: 'fc' })                                          // due Sat
+  const bk = order('2026-11-09', 200, 0, { key: 'bk', channelKey: 'B', channel: 'Blinkit' })   // due Mon
+  const late = order('2026-11-04', 100, 40, { key: 'late', channelKey: 'B', channel: 'Blinkit' }) // past due, 60 owed
+  // 250 planned Sat, 150 Mon. Past due takes first (60 of Sat), FC gets the other 190 of Sat (Mon is after its date),
+  // Blinkit's Monday order gets Monday's 150.
+  const r = dispatchRow(row([{ date: '2026-11-07', plannedUnits: 250 }, { date: '2026-11-09', plannedUnits: 150 }]), orderRow([fc, bk, late]), dates, today)
+  expect(scopedTotals(r, o => o.channelKey === 'F', today)).toEqual({ ordered: 300, shipped: 0, planned: 190, stillToPlan: 110, stillToDeliver: 300, pastDue: 0 })
+  expect(scopedTotals(r, o => o.channelKey === 'B', today)).toEqual({ ordered: 300, shipped: 40, planned: 250, stillToPlan: 50, stillToDeliver: 260, pastDue: 60 })
 })

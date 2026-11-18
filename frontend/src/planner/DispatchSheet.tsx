@@ -5,7 +5,7 @@ import { clientCode } from './PlanGrid'
 import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, field, withPack } from './ui'
-import { dispatchRows, dispatchSummary, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
+import { dispatchRows, dispatchSummary, scopedTotals, type Totals, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
 import { uncoveredSkus, workSections, type WorkTarget } from './workView'
 import type { PlannerResponse } from './types'
 
@@ -221,6 +221,8 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   const uncovered = useMemo(() => (orders?.start === data.start && workTargets?.start === data.start ? uncoveredSkus(workSections(data, rows, workTargets.list, 'plan')) : new Set<string>()), [data, orders, rows, workTargets])
   const orderScoped = hasChannel || poTicks.length > 0
   const summary = dispatchSummary(visible, o => !tagDim(o), orderScoped, data.today)
+  // A channel or PO filter: every total column shows only the chosen orders' numbers.
+  const tot = (r: DispatchRow): Totals => (orderScoped ? scopedTotals(r, o => !tagDim(o), data.today) : r)
 
   const famName = new Map(data.families.map(f => [f.id, f.name]))
   const famIndex = new Map(data.families.map((f, i) => [f.id, i]))
@@ -239,7 +241,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     const n = nextSort(sort && { key: sort.key, dir: sort.dir }, key)
     if (!n) { setSort(null); return }
     const sign = n.dir === 'desc' ? -1 : 1
-    setSort({ ...n, order: [...rows].sort((a, b) => sign * (a[key] - b[key])).map(r => r.ourSku) })
+    setSort({ ...n, order: [...rows].sort((a, b) => sign * (tot(a)[key] - tot(b)[key])).map(r => r.ourSku) })
   }
   const pickStatus = (key: string | null, close: () => void) => {
     const item = key ? statusItem(key) : null
@@ -267,9 +269,9 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   useEffect(() => { const off = () => setPop(null); window.addEventListener('scroll', off, true); return () => window.removeEventListener('scroll', off, true) }, [])
 
   // Headline counts follow the filters, like the table under them.
-  const totalToPlan = visible.reduce((a, r) => a + r.stillToPlan, 0)
-  const totalToDeliver = visible.reduce((a, r) => a + r.stillToDeliver, 0)
-  const notStarted = visible.filter(r => r.plan === 'none').length
+  const totalToPlan = summary.stillToPlan
+  const totalToDeliver = summary.stillToDeliver
+  const notStarted = visible.filter(r => { const t = tot(r); return t.stillToPlan > 0 && t.planned === 0 && t.shipped === 0 }).length
   const statusName = status ? statusItem(status.key)!.label : null
   const allClosed = sections.length > 0 && sections.every(s => closed.includes(s.id))
   const shownPos = poList.filter(p => (!hasChannel || channels.includes(p.channelKey)) && (!poQuery || p.po.toLowerCase().includes(poQuery.toLowerCase()) || p.channel.toLowerCase().includes(poQuery.toLowerCase())))
@@ -380,7 +382,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
             <button key={f.label} type="button" aria-label={`Remove filter ${f.label}`} onClick={f.off} className="rounded-md border border-accent bg-accent-soft px-2 py-1 font-bold text-accent-ink">{f.label} ×</button>
           ))}
           <button type="button" className={btn} onClick={clearAll}>Clear all</button>
-          {(hasChannel || poTicks.length > 0) && <span className="basis-full text-[11px] text-ink-soft">Columns are for the whole product, because plans are per product. Tags show the chosen orders; other orders are grey.</span>}
+          {(hasChannel || poTicks.length > 0) && <span className="basis-full text-[11px] text-ink-soft">Totals are for the chosen orders only. Plans are per product, so a product's plan is shared out to its orders earliest-due first; the date columns show the whole product. Tags show the chosen orders; other orders are grey.</span>}
         </div>
       )}
 
@@ -409,30 +411,30 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
           <tbody>
             {sections.map(s => {
               const isClosed = closed.includes(s.id)
-              const sum = (f: (r: DispatchRow) => number) => num(s.rows.reduce((a, r) => a + f(r), 0))
+              const sum = (f: (t: Totals) => number) => num(s.rows.reduce((a, r) => a + f(tot(r)), 0))
               const toneClass = s.colour >= 0 ? `dsp-fam dsp-fam-${s.colour}` : 'dsp-head'
               return (
                 <FamilyRows key={s.id} toneClass={toneClass} name={s.name} isClosed={isClosed} sum={sum} dates={data.dates} rows={s.rows}
                   onToggle={() => setClosed(isClosed ? closed.filter(x => x !== s.id) : [...closed, s.id])}>
-                  {!isClosed && s.rows.map(r => (
+                  {!isClosed && s.rows.map(r => { const t = tot(r); return (
                     <tr key={r.ourSku}>
                       <th scope="row" style={frozen(-1)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left font-semibold">
                         <span className="block truncate" title={r.canPlan ? withPack(r.name, r.packSizeGrams) : `${r.name}: no SKU mapping yet, so it can't be planned`}>{withPack(r.name, r.packSizeGrams)}</span>
                         {uncovered.has(r.ourSku) && r.planned > 0 && <button type="button" className="mt-0.5 block whitespace-nowrap rounded bg-warn-soft px-1 text-[10px] font-bold text-warn" title="Filling or a step doesn't cover this yet, or is too late. Open it on the Work tab." onClick={() => onOpenWork(withPack(r.name, r.packSizeGrams))}>work not covered</button>}
                       </th>
-                      <td style={frozen(0)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{num(r.ordered)}</td>
-                      <td style={frozen(1)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{num(r.planned)}</td>
-                      <td style={frozen(2)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{r.ordered > 0 && r.ship === 'allship' ? <span className="text-ink-faint">✓</span> : num(r.shipped)}</td>
+                      <td style={frozen(0)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{num(t.ordered)}</td>
+                      <td style={frozen(1)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{num(t.planned)}</td>
+                      <td style={frozen(2)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{t.ordered > 0 && t.shipped >= t.ordered ? <span className="text-ink-faint">✓</span> : num(t.shipped)}</td>
                       <td style={frozen(3)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">
-                        {r.plan === 'none' ? <span className="whitespace-nowrap font-bold text-bad">None yet</span> : r.stillToPlan ? <b className="text-warn">{num(r.stillToPlan)}</b> : <span className="text-ink-faint">✓</span>}
+                        {t.stillToPlan > 0 && t.planned === 0 && t.shipped === 0 ? <span className="whitespace-nowrap font-bold text-bad">None yet</span> : t.stillToPlan ? <b className="text-warn">{num(t.stillToPlan)}</b> : <span className="text-ink-faint">✓</span>}
                       </td>
-                      <td style={frozen(4)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{r.stillToDeliver ? <b className="text-warn">{num(r.stillToDeliver)}</b> : <span className="text-ink-faint">✓</span>}</td>
-                      <td style={frozen(5)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot dsp-tot-end px-2 text-right" title="Still owed on open orders due before today">{r.pastDue ? <b className="text-bad">{num(r.pastDue)}</b> : <span className="text-ink-faint">–</span>}</td>
+                      <td style={frozen(4)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{t.stillToDeliver ? <b className="text-warn">{num(t.stillToDeliver)}</b> : <span className="text-ink-faint">✓</span>}</td>
+                      <td style={frozen(5)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot dsp-tot-end px-2 text-right" title="Still owed on open orders due before today">{t.pastDue ? <b className="text-bad">{num(t.pastDue)}</b> : <span className="text-ink-faint">–</span>}</td>
                       {r.days.map((d, i) => (
                         <DayCell key={d.date} row={r} day={d} index={i} dayCount={data.dates.length} today={data.today} rowsRef={rowsRef} dimmed={tagDim} onSave={onSave} onTag={showPop} onTagLeave={hidePop} />
                       ))}
                     </tr>
-                  ))}
+                  ) })}
                 </FamilyRows>
               )
             })}
@@ -474,7 +476,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
 }
 
 function FamilyRows({ toneClass, name, isClosed, sum, dates, rows, onToggle, children }: {
-  toneClass: string; name: string; isClosed: boolean; sum: (f: (r: DispatchRow) => number) => string; dates: string[]; rows: DispatchRow[]; onToggle: () => void; children: React.ReactNode
+  toneClass: string; name: string; isClosed: boolean; sum: (f: (t: Totals) => number) => string; dates: string[]; rows: DispatchRow[]; onToggle: () => void; children: React.ReactNode
 }) {
   return (
     <>
