@@ -9,6 +9,7 @@ import { localDateKey } from './attendance'
 import { shortNameMap } from './clientShortNames'
 import { tidyClientName, OPEN_SO_STATUSES } from './plannerDemand'
 import { reconcileReceivableCreditForPo } from './accountEntries'
+import { isVoidReason, shippedCheck, type ShippedCheck } from './cancelShipped'
 
 // Every open client PO, one row per member PO, with where it stands and whether the Task Planner counts it
 // (Tahsin 2026-10-18: POs are closed by a person on the Dispatcher's Open POs view, not by date rules — and he
@@ -114,12 +115,30 @@ export async function recentlyClosedPos(orgId: string, days = 30, now: Date = ne
 
 
 // Close several member POs with one reason — the per-PO primitive (closeMemberPo) in a loop, each one on its own.
-export async function closePos(orgId: string, uid: string, pos: { poNumber: string; clientGstin: string }[], note: string, now: Date = new Date()) {
-  const closed: string[] = [], skipped: { poNumber: string; reason: 'already_closed' | 'not_found' }[] = []
+// Client cancelled / Duplicate on a PO that has shipped some of it needs the person's choice (services/cancelShipped):
+// without `shipped` it is skipped as has_shipments, with what went out and whether Delete is allowed; 'keep' closes it
+// (the PO then counts only what shipped); 'delete' voids its dispatches first.
+export type CloseSkip =
+  | { poNumber: string; clientGstin: string; reason: 'already_closed' | 'not_found' }
+  | { poNumber: string; clientGstin: string; reason: 'has_shipments' | 'delete_not_allowed' | 'delete_not_ready'; check: ShippedCheck }
+export async function closePos(orgId: string, uid: string, pos: { poNumber: string; clientGstin: string }[], note: string, now: Date = new Date(),
+  opts: { shipped?: 'keep' | 'delete' } = {}) {
+  const closed: string[] = [], skipped: CloseSkip[] = []
+  const voiding = isVoidReason(note)
   for (const p of pos) {
-    if (await isPoClosed(orgId, p.poNumber, p.clientGstin)) { skipped.push({ poNumber: p.poNumber, reason: 'already_closed' }); continue }
+    if (await isPoClosed(orgId, p.poNumber, p.clientGstin)) { skipped.push({ ...p, reason: 'already_closed' }); continue }
     const draft = await draftForMemberPo(orgId, p.poNumber, p.clientGstin)
-    if (!draft) { skipped.push({ poNumber: p.poNumber, reason: 'not_found' }); continue }
+    if (!draft) { skipped.push({ ...p, reason: 'not_found' }); continue }
+    if (voiding) {
+      const check = await shippedCheck(orgId, p.poNumber, p.clientGstin, 'Asia/Kolkata', now)
+      if (check.shippedUnits > 0) {
+        if (!opts.shipped) { skipped.push({ ...p, reason: 'has_shipments', check }); continue }
+        if (opts.shipped === 'delete') {
+          if (!check.deleteAllowed) { skipped.push({ ...p, reason: 'delete_not_allowed', check }); continue }
+          skipped.push({ ...p, reason: 'delete_not_ready', check }); continue   // stage 2: void the dispatches here
+        }
+      }
+    }
     await closeMemberPo(orgId, String(draft._id), p.poNumber, p.clientGstin, uid, now, note)
     try { await reconcileReceivableCreditForPo(orgId, p.poNumber, p.clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
     closed.push(p.poNumber)

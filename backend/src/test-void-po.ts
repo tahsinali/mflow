@@ -8,7 +8,7 @@ import { closePos, reopenMemberPo, openPoBook } from './services/openPoBook'
 
 const GSTIN = '29ABCDE1234F1Z5'
 const NOW = new Date('2026-10-16T06:00:00Z')
-const v = (keys: string[]) => ({ has: (p: string, g: string) => keys.includes(`${p}|${g}`), size: keys.length })
+const v = (keys: string[], kept: Record<string, Record<string, number>> = {}) => ({ has: (p: string, g: string) => keys.includes(`${p}|${g}`), kept: (p: string, g: string) => (kept[`${p}|${g}`] ? new Map(Object.entries(kept[`${p}|${g}`])) : undefined), size: keys.length + Object.keys(kept).length })
 
 test('applyVoid: a wholly void run goes; a mixed run keeps only its live POs and re-sums its lines', () => {
   const run = { poNumber: 'A + B', clientGstin: 'G', sourcePos: [

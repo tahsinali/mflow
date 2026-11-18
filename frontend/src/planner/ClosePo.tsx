@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { apiPost } from '../api/client'
 import { errorText } from './view'
+import CancelShippedChoice, { needsChoice, type ShippedSkip } from './CancelShippedChoice'
 
 // Close a client PO with a reason, or reopen it (Tahsin 2026-11-04) — the Dispatcher's Open POs close action, offered
 // on Incoming demand and Progress too. One fixed reason list (server: services/closeReasons, which refuses any other);
@@ -16,6 +17,7 @@ export default function ClosePo({ pos, closed, onDone }: {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [choose, setChoose] = useState<{ skips: ShippedSkip[]; reason: string } | null>(null)   // cancels that shipped
   const label = pos.map(p => p.poNumber).join(', ')
   const stop = (e: React.SyntheticEvent) => e.stopPropagation()
   const link = 'font-bold text-accent-ink underline disabled:opacity-50'
@@ -24,8 +26,10 @@ export default function ClosePo({ pos, closed, onDone }: {
     if (!reason) return
     setBusy(true); setErr(null)
     try {
-      const r = await apiPost<{ closed: string[] }>('/challans/close-pos', {
-        reason: note.trim() ? `${reason} — ${note.trim()}` : reason, pos })
+      const full = note.trim() ? `${reason} — ${note.trim()}` : reason
+      const r = await apiPost<{ closed: string[]; skipped: ShippedSkip[] }>('/challans/close-pos', { reason: full, pos })
+      const ask = r.skipped.filter(needsChoice)
+      if (ask.length) { setChoose({ skips: ask, reason: full }); if (r.closed.length) onDone(`Closed ${r.closed.join(', ')}: ${reason}`); return }
       setOpen(false); setReason(''); setNote('')
       onDone(`Closed ${r.closed.join(', ') || label}: ${reason}`)
     } catch (e) { setErr(errorText(e)) } finally { setBusy(false) }
@@ -42,6 +46,15 @@ export default function ClosePo({ pos, closed, onDone }: {
     } catch (e) { setErr(errorText(e)) } finally { setBusy(false) }
   }
 
+  if (choose) return (
+    <CancelShippedChoice skips={choose.skips} reason={choose.reason}
+      onDone={(text, done) => {
+        const left = choose.skips.filter(x => x !== done)
+        if (left.length) setChoose({ ...choose, skips: left }); else { setChoose(null); setOpen(false); setReason(''); setNote('') }
+        onDone(text)
+      }}
+      onCancel={() => setChoose(null)} />
+  )
   if (closed) return (
     <span className="ml-1.5 inline-flex items-center gap-1" onClick={stop}>
       <button type="button" className={link} disabled={busy} title="Open this PO again: it goes back into the plan" onClick={() => void reopen()}>Reopen</button>

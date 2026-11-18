@@ -1,3 +1,4 @@
+import { isVoidReason, shippedCheck } from '../services/cancelShipped'
 import { Router } from 'express'
 import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
@@ -910,7 +911,9 @@ router.post('/close-pos', requireAuth, async (req, res) => {
   if (!isPickableReason(reason)) return res.status(400).json({ error: 'invalid_reason' })
   if (!pos.length) return res.status(400).json({ error: 'po_required' })
   try {
-    const r = await closePos(res.locals.orgId, res.locals.uid, pos, reason)
+    // A cancel on a PO that has shipped asks keep / delete (services/cancelShipped): 'keep' | 'delete', or absent.
+    const shipped = req.body?.shipped === 'keep' || req.body?.shipped === 'delete' ? req.body.shipped : undefined
+    const r = await closePos(res.locals.orgId, res.locals.uid, pos, reason, new Date(), { shipped })
     forgetPlannerOrders(res.locals.orgId)   // the planner shows it closed (grey) on its next load, not after its cache
     res.json(r)
   }
@@ -947,6 +950,11 @@ router.post('/close-po', requireAuth, async (req, res) => {
   if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed', poNumber })
   const draft = await draftForMemberPo(orgId, poNumber, clientGstin)
   if (!draft) return res.status(404).json({ error: 'not_found' })
+  // A cancel on a PO that has shipped goes through close-pos, where the person chooses keep / delete.
+  if (isVoidReason(reason)) {
+    const check = await shippedCheck(orgId, poNumber, clientGstin)
+    if (check.shippedUnits > 0) return res.status(409).json({ error: 'has_shipments', poNumber, ...check })
+  }
   await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin, res.locals.uid, new Date(), reason)
   try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
   forgetPlannerOrders(orgId)
