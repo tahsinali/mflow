@@ -68,3 +68,17 @@ describe('close and reopen', () => {
     expect((await openPoBook(ORG, TZ, NOW)).rows.map(x => x.poNumber)).toEqual(['A'])
   })
 })
+
+it('open POs route: the PO PDF link goes only to workflow-money roles (it prints prices)', async () => {
+  const { connectDB } = await import('./db')
+  const PoDraftM = (await import('./models/PoDraft')).default
+  const { as } = await import('./test/http')
+  await connectDB()
+  const ORG = 'open-po-pdf'
+  await PoDraftM.create({ orgId: ORG, clientName: 'C', clientGstin: '29ABCDE1234F1Z5', status: 'review', createdBy: 's', poNumber: 'PDF1',
+    dispatchTargetDate: new Date('2026-11-20T07:30:00Z'), lines: [{ clientSku: 'A', qty: 5 }],
+    sourcePos: [{ poNumber: 'PDF1', clientGstin: '29ABCDE1234F1Z5', fileUrl: 'https://files.example/po.pdf', lines: [{ clientSku: 'A', qty: 5 }] }] })
+  const url = async (roles: string[]) => (await as({ roles, orgId: ORG, uid: 'u' }).get('/api/challans/open-pos')).body.rows?.find((r: any) => r.poNumber === 'PDF1')?.poFileUrl
+  expect(await url(['plant_manager'])).toBe('https://files.example/po.pdf')
+  expect(await url(['hr'])).toBe(null)
+})

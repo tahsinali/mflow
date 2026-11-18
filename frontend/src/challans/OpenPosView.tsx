@@ -224,7 +224,11 @@ export default function OpenPosView({ initialQuery = '' }: { initialQuery?: stri
                           </button>
                         )}
                         <button type="button" className="text-[11px] font-semibold text-bad hover:underline mr-2" onClick={() => pick([k])}>Close…</button>
-                        <Link to={`/po/review/${r.draftId}`} className="text-[11px] font-semibold text-accent hover:underline">Open PO</Link>
+                        {/* The client's PO PDF (Tahsin 2026-11-18). Files are kept 30 days; after that, the PO's details page. */}
+                        {r.poFileUrl
+                          ? <a href={r.poFileUrl} target="_blank" rel="noreferrer" className="text-[11px] font-semibold text-accent hover:underline" title="The PO as the client sent it">Open PO ↗</a>
+                          : <Link to={`/po/review/${r.draftId}`} className="text-[11px] font-semibold text-accent hover:underline"
+                              title={r.poFileRemoved ? 'PO files are kept 30 days — this one is gone, so this opens the PO details' : 'No PO file was kept for this PO — this opens the PO details'}>PO details</Link>}
                       </td>
                     </tr>
                     {expanded[k] && (

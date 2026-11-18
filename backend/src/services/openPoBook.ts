@@ -23,6 +23,8 @@ export interface OpenPoRow {
   receivedOn: string; target: string | null; expiry: string | null; poExpiry: string | null
   orderedUnits: number; shippedUnits: number; remainingUnits: number; remainingKg: number; unsizedUnits: number
   daysLate: number | null; planner: PlannerState; counted: boolean; lines: OpenPoLine[]
+  // The client's PO PDF (kept 30 days): what "Open PO" opens (Tahsin 2026-11-18). Removed = past the 30 days.
+  poFileUrl: string | null; poFileRemoved: boolean
 }
 
 const DAY = 24 * 60 * 60 * 1000
@@ -35,7 +37,7 @@ export function plannerStateOf(remainingUnits: number, target: string | null, ex
   return expiry && expiry >= today ? 'late_open' : 'late_expired'
 }
 
-const FIELDS = 'poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status sourcePos.poNumber sourcePos.clientGstin sourcePos.parsedExpiryDate ' +
+const FIELDS = 'poNumber clientGstin clientName dispatchTargetDate poExpiryDate createdAt status sourcePos.poNumber sourcePos.clientGstin sourcePos.parsedExpiryDate sourcePos.fileUrl sourcePos.fileRemovedAt ' +
   'sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.hsn sourcePos.lines.description ' +
   'lines.clientSku lines.qty lines.unitPrice lines.gstRate lines.hsn lines.description lines.productLabel lines.packSizeGrams'
 
@@ -79,6 +81,7 @@ export async function openPoBook(orgId: string, tz: string, now: Date = new Date
       daysLate: target && target < today ? daysBetween(target, today) : null,
       // Marked Will not fulfill in the planner's PO aggregator: openDemand leaves it out, so it is not counted.
       planner, counted: (planner === 'due' || planner === 'late_open'), lines,
+      poFileUrl: member?.fileUrl ?? null, poFileRemoved: !!member?.fileRemovedAt,
     }
   })
   return { today, rows: rows.sort((a, b) => (a.target ?? '9999').localeCompare(b.target ?? '9999') || a.poNumber.localeCompare(b.poNumber)) }

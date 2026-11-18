@@ -884,7 +884,10 @@ router.get('/open-pos', requireAuth, async (_req, res) => {
   if (!canOperate(res) && !PLANNER_EDIT_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const { tz } = await plannerToday(res.locals.orgId)
-    res.json({ ...(await openPoBook(res.locals.orgId, tz)), reasons: CLOSE_REASON_LABELS })
+    const book = await openPoBook(res.locals.orgId, tz)
+    // The PO PDF prints prices: only workflow-₹ roles get its link (same rule as the board); others get PO details.
+    const files = hasWorkflowMoneyAccess(res)
+    res.json({ ...book, rows: files ? book.rows : book.rows.map(r => ({ ...r, poFileUrl: null, poFileRemoved: false })), reasons: CLOSE_REASON_LABELS })
   } catch (e) { console.error('[open-pos] load failed', e); res.status(500).json({ error: 'open_pos_failed' }) }
 })
 
