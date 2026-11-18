@@ -120,3 +120,35 @@ export async function movePoTargets(orgId: string, uid: string, tz: string, move
   }
   return out
 }
+
+export interface FoundPo { poNumber: string; brand: string; target: string | null; status: string; voided: boolean }
+
+/** Find POs by number (part of it, any case), newest first, for the aggregator's Find box (Tahsin 2026-11-18): where is
+ *  it, so the page can go to its week. Cancelled / duplicate POs are found too, marked voided (they are not demand). */
+export async function findPos(orgId: string, tz: string, q: string, limit = 10): Promise<FoundPo[]> {
+  const text = q.trim()
+  if (text.length < 3) return []
+  const re = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+  const [drafts, shortNames] = await Promise.all([
+    PoDraft.find({ orgId, status: { $in: SHOWN }, $or: [{ poNumber: re }, { 'sourcePos.poNumber': re }] })
+      .select('poNumber clientGstin clientName status dispatchTargetDate sourcePos.poNumber sourcePos.clientGstin').sort({ createdAt: -1 }).limit(50).lean() as Promise<any[]>,
+    shortNameMap(orgId),
+  ])
+  const members = drafts.flatMap(d => memberPosFromDraft({ get: (k: string) => d[k] }).filter(m => re.test(m.poNumber)).map(m => ({ d, m })))
+  const voided = members.length
+    ? new Set((await PoCloseout.find({ orgId, poNumber: { $in: members.map(x => x.m.poNumber) }, reasonCode: { $in: ['client_cancelled', 'duplicate'] } }).select('poNumber clientGstin').lean() as any[]).map(c => poKey(c.poNumber, c.clientGstin)))
+    : new Set<string>()
+  const seen = new Set<string>()
+  const out: FoundPo[] = []
+  for (const { d, m } of members) {
+    const k = poKey(m.poNumber, m.clientGstin)
+    if (seen.has(k)) continue
+    seen.add(k)
+    out.push({
+      poNumber: m.poNumber, brand: shortNames.get(String(d.clientGstin)) || tidyClientName(String(d.clientName ?? d.clientGstin ?? '')),
+      target: d.dispatchTargetDate ? localDateKey(new Date(d.dispatchTargetDate), tz) : null, status: String(d.status), voided: voided.has(k),
+    })
+    if (out.length >= limit) break
+  }
+  return out
+}
