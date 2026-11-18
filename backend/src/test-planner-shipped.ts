@@ -17,8 +17,8 @@ test('allocateShipped: same-day plan first, then the earliest plan with room; ex
   expect(allocateShipped([p('2026-10-15', 300)], [s('2026-10-16', 300)])).toEqual([{ from: '2026-10-15', to: '2026-10-16', units: 300 }])
   // A shipment meets its own day's plan before an earlier one.
   expect(allocateShipped([p('2026-10-15', 300), p('2026-10-16', 300)], [s('2026-10-16', 300)])).toEqual([{ from: '2026-10-16', to: '2026-10-16', units: 300 }])
-  // Shipped early in one go → both plans move to that day.
-  expect(allocateShipped([p('2026-10-14', 300), p('2026-10-15', 300)], [s('2026-10-14', 600)])).toEqual([
+  // Shipped early in one go → both plans move to that day (the 15th's plan was made before the 14th, on the 13th).
+  expect(allocateShipped([p('2026-10-14', 300), { ...p('2026-10-15', 300), madeOn: '2026-10-13' }], [s('2026-10-14', 600)])).toEqual([
     { from: '2026-10-14', to: '2026-10-14', units: 300 }, { from: '2026-10-15', to: '2026-10-14', units: 300 }])
   // More than planned → the extra has no plan. Nothing shipped → no moves (never a 0).
   expect(allocateShipped([p('2026-10-14', 300)], [s('2026-10-16', 450)])).toEqual([{ from: '2026-10-14', to: '2026-10-16', units: 300 }, { from: null, to: '2026-10-16', units: 150 }])
@@ -59,4 +59,14 @@ test('the window opens on the most recent Wednesday (today if it is one)', async
   const r = await as({ roles: ['supervisor'], orgId: 'planner-shipped-start', uid: 's' }).get('/api/planner')
   expect(r.status).toBe(200)
   expect(new Date(`${r.body.start}T00:00:00Z`).getUTCDay()).toBe(3)
+})
+
+test('allocateShipped: a shipment never takes a later plan made on or after its own day; an earlier-made one it may', () => {
+  // NOICE, 2026-11-18: unplanned daily shipments on the 16th-18th, Thursday's plan typed on the 18th.
+  const ships = [{ date: '2026-11-16', units: 751 }, { date: '2026-11-17', units: 530 }, { date: '2026-11-18', units: 256 }]
+  expect(allocateShipped([{ date: '2026-11-19', plannedUnits: 484, madeOn: '2026-11-18' }], ships).filter(m => m.from)).toEqual([])
+  // Made on the 17th for the 19th, shipped early on the 18th: that is the plan, gone early.
+  expect(allocateShipped([{ date: '2026-11-19', plannedUnits: 300, madeOn: '2026-11-17' }], [{ date: '2026-11-18', units: 300 }])).toEqual([{ from: '2026-11-19', to: '2026-11-18', units: 300 }])
+  // Planned Thu, shipped Fri (late) still moves, whenever the plan was made.
+  expect(allocateShipped([{ date: '2026-11-19', plannedUnits: 100, madeOn: '2026-11-19' }], [{ date: '2026-11-20', units: 100 }])).toEqual([{ from: '2026-11-19', to: '2026-11-20', units: 100 }])
 })

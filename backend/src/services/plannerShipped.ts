@@ -44,13 +44,19 @@ export async function shippedLines(orgId: string, tz: string, from: string, to: 
  * A shipment first meets a plan on its own day; what is left fills the earliest planned cell with room; what is
  * left after every plan is full has no plan (from: null). Each move says which plan day it came from, so the grid
  * can carry that plan to the day it shipped.
+ * A shipment can only be a plan that existed when it went (Tahsin 2026-11-18: NOICE's unplanned daily shipments of the
+ * 16th and 17th swallowed the Thursday plan typed on the 18th, so it vanished as it was entered). So it may meet any
+ * plan dated on or before its day (gone late), but a later-dated plan only if that plan was made before its day (gone
+ * early). Not the same day: the 18th's own batch is not the plan typed on the 18th for the 19th (NOICE ships daily).
+ * madeOn = the local day the cell was created; missing = treat it as made on its own date.
  */
 export interface ShipMove { from: string | null; to: string; units: number }
-export function allocateShipped(planned: { date: string; plannedUnits: number }[], ships: { date: string; units: number }[]): ShipMove[] {
+export function allocateShipped(planned: { date: string; plannedUnits: number; madeOn?: string | null }[], ships: { date: string; units: number }[]): ShipMove[] {
   const cells = planned.filter(c => c.plannedUnits > 0).sort((a, b) => a.date.localeCompare(b.date)).map(c => ({ ...c, got: 0 }))
   const left = [...ships].sort((a, b) => a.date.localeCompare(b.date)).map(s => ({ ...s }))
   const moves: ShipMove[] = []
   const take = (c: typeof cells[number], s: typeof left[number]) => {
+    if (c.date > s.date && (c.madeOn ?? c.date) >= s.date) return   // planned for a later day, made on or after this one
     const n = Math.min(s.units, c.plannedUnits - c.got)
     if (n <= 0) return
     c.got += n; s.units -= n

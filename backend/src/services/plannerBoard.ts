@@ -152,6 +152,8 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
   const isWin = (d: string) => d >= dates[0] && d <= dates[dates.length - 1]
   const shipsOf = new Map<string, { date: string; units: number }[]>()
   for (const s of shipped) shipsOf.set(s.key, [...(shipsOf.get(s.key) ?? []), { date: s.date, units: s.units }])
+  // The day each Dispatch cell was made: a shipment can't be a plan made after it went (allocateShipped).
+  const madeOn = new Map((cells as any[]).filter(c => c.step === 'dispatch' && c.createdAt).map(c => [`${c.ourSku}|${c.date}`, localDateKey(new Date(c.createdAt), tz)]))
   for (const [sku, ships] of shipsOf) {
     if (!products.has(sku)) continue
     const list = cellsOf.get(`${sku}|dispatch`) ?? []
@@ -160,7 +162,7 @@ export async function buildPlanner(orgId: string, start?: string, now: Date = ne
       if (!c) { c = { date: d, plannedUnits: 0, doneUnits: null, assignees: [], hours: 0, machine: null, machineUnits: 0, handUnits: 0, fromRhythm: false, bySystem: false }; list.push(c) }
       return c
     }
-    for (const m of allocateShipped(list.filter(c => isWin(c.date)), ships)) {
+    for (const m of allocateShipped(list.filter(c => isWin(c.date)).map(c => ({ ...c, madeOn: madeOn.get(`${sku}|${c.date}`) ?? null })), ships)) {
       const to = at(m.to)
       if (!to.shipped) { to.shipped = true; to.doneUnits = 0 }
       to.doneUnits = (to.doneUnits ?? 0) + m.units
