@@ -6,7 +6,8 @@ export interface DispatchOrder {
   channelKey: string; channel: string; brand: string
   ordered: number; shipped: number; owed: number
 }
-export interface DispatchOrderRow { ourSku: string; label: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[] }
+// name and familyId are the product's own setup (Setup → Families), sent with its orders — not borrowed from the grid.
+export interface DispatchOrderRow { ourSku: string; label: string | null; name?: string | null; familyId?: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[] }
 
 export type PlanState = 'none' | 'part' | 'full'
 export type ShipState = 'noship' | 'partship' | 'allship'
@@ -48,9 +49,11 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
 
   return {
     ourSku: row?.ourSku ?? orderRow!.ourSku,
-    name: row?.displayName ?? orderRow?.label ?? orderRow?.ourSku ?? '',
+    name: row?.displayName ?? orderRow?.name ?? orderRow?.label ?? orderRow?.ourSku ?? '',
     packSizeGrams: row?.packSizeGrams ?? orderRow?.packSizeGrams ?? null,
-    familyId: row?.familyId ?? null,
+    // The family is the product's setting. A product with orders carries it on its order row; one with only planned
+    // dispatches (no order in the window) has a grid row, which carries the same setting.
+    familyId: orderRow ? orderRow.familyId ?? null : row?.familyId ?? null,
     canPlan: row?.inCatalog ?? orderRow?.inCatalog ?? false,
     ordered, planned, shipped, stillToPlan, stillToDeliver: owed,
     // None yet = nothing planned and nothing gone. Something already shipped is part way, whatever is planned ahead.

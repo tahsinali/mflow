@@ -54,6 +54,11 @@
 .dsp-head { background-color: var(--color-surface-solid); background-image: linear-gradient(rgba(127, 127, 127, 0.12), rgba(127, 127, 127, 0.12)); }
 .dsp-head-today { background-color: var(--color-surface-solid); background-image: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)); }
 .dsp-fam { color: var(--color-ink); }
+/* Dispatch's five total columns (Ordered … Still to deliver) are sums, not days: shaded, with a heavy line before the
+   first date (Tahsin 2026-11-18). The shade is an overlay, so it sits on a family row's colour too. */
+.dsp-tot { background-image: linear-gradient(rgba(127, 127, 127, 0.07), rgba(127, 127, 127, 0.07)); }
+.dsp-head-tot { background-color: var(--color-surface-solid); background-image: linear-gradient(rgba(127, 127, 127, 0.22), rgba(127, 127, 127, 0.22)); }
+.dsp-tot-end { border-right: 3px solid var(--color-ink-soft); }
 .dsp-fam-0 { background-color: #bcd8f3; } .dsp-fam-1 { background-color: #c5e6c0; } .dsp-fam-2 { background-color: #f8d79f; } .dsp-fam-3 { background-color: #f4c0b2; }
 .dsp-fam-4 { background-color: #d8c8f0; } .dsp-fam-5 { background-color: #c9e4dc; } .dsp-fam-6 { background-color: #ece0a8; } .dsp-fam-7 { background-color: #f0c9e0; }
 @media (prefers-color-scheme: dark) {

@@ -81,3 +81,14 @@ test('the summary row: a channel filter totals its own orders, and leaves plans 
   expect(dispatchSummary([r], o => o.channelKey === 'F', true)).toEqual({ ordered: 1000, shipped: 600, stillToDeliver: 400, planned: null, stillToPlan: null, pctShipped: 60 })
   expect(dispatchSummary([r], () => true, false)).toMatchObject({ ordered: 1500, shipped: 700, stillToDeliver: 800, planned: 800, stillToPlan: 0, pctShipped: 47 })
 })
+
+test('family and name come from the order row (product setup), even when the grid does not carry the product', () => {
+  // Blueberry, 2026-11-18: its only order this window had shipped in full, so the grid left it out — it must keep its family.
+  const r = dispatchRow(undefined, { ...orderRow([order('2026-11-09', 50, 50)]), name: 'Blueberry Pancake', familyId: 'fam-pancakes' }, dates, today)
+  expect([r.familyId, r.name]).toEqual(['fam-pancakes', 'Blueberry Pancake'])
+})
+
+test('a product with only planned dispatches (no order row) takes its family from the grid row', () => {
+  const r = dispatchRow({ ...row([{ date: '2026-11-07', plannedUnits: 10 }]), familyId: 'fam-x' } as PlannerRow, undefined, dates, today)
+  expect(r.familyId).toBe('fam-x')
+})
