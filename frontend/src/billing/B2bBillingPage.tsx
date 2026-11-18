@@ -33,6 +33,8 @@ interface Row {
   // importedInvoiceIds: invoices made outside MFlow (the old sheet). dispatchDate: MFlow's dispatch, else the sheet's
   // dispatch date — or the invoice date when the sheet gave none (dispatchDateAssumed).
   importedInvoiceIds: string[]; dispatchInMflow: boolean; dispatchDate: string | null; dispatchDateAssumed: boolean
+  // dispatchTime: when MFlow raised the invoice (Nov 2026 on, not back-dated). correctedAt: when it was last corrected.
+  dispatchTime: string | null; correctedAt: string | null
   // dispatchedUnder: the PO's GRN-recorded dispatch carries another of its invoice numbers (FirstClub) — shipped, not on this row.
   dispatchedUnder?: string[]
   // grnDocs[].value: that GRN's lines on THIS row. importedInvoices: the sheet invoice(s) behind it.
@@ -169,6 +171,8 @@ const MILL_STORY_GST_RATE = 5
 const SELLER_STATE = '29'
 
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
+// 12-hour clock in IST, e.g. "4:15 pm".
+const fmtTime = (s: string) => new Date(s).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'
 // A YYYY-MM-DD calendar day (already IST) — formatted without a timezone shift.
 const fmtDay = (d: string | null) => d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }) : '—'
@@ -422,6 +426,8 @@ export default function B2bBillingPage() {
     { header: 'Dated by', value: r => r.dateSource },
     { header: 'Dispatch date', value: r => r.dispatchDate ?? '' },
     { header: 'Dispatch date assumed (invoice date)', value: r => r.dispatchDateAssumed ? 'yes' : '' },
+    { header: 'Dispatch time', value: r => r.dispatchTime ? fmtTime(r.dispatchTime) : '' },
+    { header: 'Corrected at', value: r => r.correctedAt ? `${r.correctedAt.slice(0, 10)} ${fmtTime(r.correctedAt)}` : '' },
     { header: 'Invoice from', value: r => r.invoiceNoSource === 'sheet' ? 'invoice sheet' : r.challanIds.length ? 'MFlow' : '' },
     { header: 'Invoice no', value: r => r.invoiceNo ?? 'PENDING' },
     { header: 'PO no', value: r => r.poNumbers.join(' / ') },
@@ -585,6 +591,14 @@ export default function B2bBillingPage() {
                     <span className={`block text-[10px] ${r.dispatchDateAssumed ? 'text-warn' : 'text-ink-faint'}`}
                       title={r.dispatchDateAssumed ? 'The invoice sheet has no dispatch date for this invoice, so this is the invoice date. Add a "Dispatch date" column to the sheet and re-import to correct it.' : 'Dispatch date'}>
                       dispatched {fmtDay(r.dispatchDate)}{r.dispatchDateAssumed ? '?' : ''}
+                    </span>
+                  )}
+                  {r.dispatchTime && (
+                    <span className={`block text-[10px] ${r.correctedAt ? 'font-bold text-warn' : 'text-ink-faint'}`}
+                      title={r.correctedAt
+                        ? `Dispatched ${fmtTime(r.dispatchTime)}. Corrected ${fmtDate(r.correctedAt)}, ${fmtTime(r.correctedAt)}.`
+                        : 'When the invoice was raised (the dispatch)'}>
+                      {fmtTime(r.dispatchTime)}
                     </span>
                   )}
                 </td>

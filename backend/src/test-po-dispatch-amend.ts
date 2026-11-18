@@ -141,6 +141,18 @@ describe('POST /api/challans/po-dispatch/:id/amend', () => {
     expect((await amend(org, r.body.challanId, 7, { dispatchedAt: future })).body.error).toBe('future_dispatch_date')
   })
 
+  it('keeps the original dispatch time when the correction sends back the same day', async () => {
+    const org = await seedOrg()
+    await seedPo(org, 'AM-TIME')
+    const r = await raise(org, 'AM-TIME', 10)
+    const before = (await Challan.findById(r.body.challanId).lean() as any).dispatchedAt as Date
+    const sameDay = new Date(before.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10)
+    expect((await amend(org, r.body.challanId, 8, { dispatchedAt: sameDay })).status).toBe(200)
+    const after = await Challan.findById(r.body.challanId).lean() as any
+    expect(new Date(after.dispatchedAt).getTime()).toBe(before.getTime())
+    expect(after.amendedAt).toBeTruthy()
+  })
+
   // ── The guards ────────────────────────────────────────────────────────────────────────────────
 
   it('refuses once a GRN has landed on the PO', async () => {

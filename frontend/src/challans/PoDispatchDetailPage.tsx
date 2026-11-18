@@ -275,22 +275,33 @@ export default function PoDispatchDetailPage() {
     return l.remainingUnits + own
   }
 
+  // Short of what's owed reads red; exactly what's owed, green. Nothing typed yet stays plain.
+  const shortTone = (x: { units: number; owed: number; items: number; itemsOwed: number }) =>
+    x.units <= 0 ? 'text-ink-faint' : x.units < x.owed || x.items < x.itemsOwed ? 'text-bad font-semibold' : 'text-good-ink'
+
   const totals = useMemo(() => {
-    const perPo = new Map<string, { units: number; value: number; over: number }>()
-    let units = 0, value = 0, over = 0, posWithQty = 0
+    // owed / items: what the PO still owes (units, and SKU lines with anything owed), so the summary can read
+    // "40 of 50 units" and turn red on a short invoice — a guard against typos (owner 2026-11-18). The batch
+    // figures count only the POs being shipped now; a PO left at 0 gets no invoice.
+    const perPo = new Map<string, { units: number; value: number; over: number; owed: number; items: number; itemsOwed: number }>()
+    let units = 0, value = 0, over = 0, posWithQty = 0, owed = 0, items = 0, itemsOwed = 0
     for (const p of pos) {
-      let pu = 0, pv = 0, po = 0
+      let pu = 0, pv = 0, po = 0, pOwed = 0, pItems = 0, pItemsOwed = 0
       for (const l of p.lines) {
         const n = Number(shipNow[cellKey(p.header.poNumber, l.clientSku)]) || 0
+        const cap = capOf(p, l)
         pu += n
         pv += n * (l.unitSellPrice ?? 0)
-        if (n > capOf(p, l)) po++
+        if (n > cap) po++
+        pOwed += cap
+        if (cap > 0) pItemsOwed++
+        if (n > 0) pItems++
       }
-      perPo.set(p.header.poNumber, { units: pu, value: pv, over: po })
+      perPo.set(p.header.poNumber, { units: pu, value: pv, over: po, owed: pOwed, items: pItems, itemsOwed: pItemsOwed })
       units += pu; value += pv; over += po
-      if (pu > 0) posWithQty++
+      if (pu > 0) { posWithQty++; owed += pOwed; items += pItems; itemsOwed += pItemsOwed }
     }
-    return { perPo, units, value, over, posWithQty }
+    return { perPo, units, value, over, posWithQty, owed, items, itemsOwed }
   }, [pos, shipNow, amendPo]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Raising the invoice IS recording the dispatch — one action, one document per PO, no second
@@ -415,7 +426,7 @@ export default function PoDispatchDetailPage() {
       )}
 
       {(amendPo ? pos.filter(p => p.header.poNumber === amendPo) : pos).map(p => {
-        const t = totals.perPo.get(p.header.poNumber) ?? { units: 0, value: 0, over: 0 }
+        const t = totals.perPo.get(p.header.poNumber) ?? { units: 0, value: 0, over: 0, owed: 0, items: 0, itemsOwed: 0 }
         const last = p.header.lastDispatch
         const correcting = amendPo === p.header.poNumber
         return (
@@ -455,8 +466,8 @@ export default function PoDispatchDetailPage() {
             <div className="flex items-end justify-between flex-wrap gap-2 pt-1">
               <div>
                 <h2 className="text-sm font-display font-bold">{p.header.poNumber}</h2>
-                <p className="text-[11px] text-ink-faint">
-                  {t.units.toLocaleString('en-IN')} units on this invoice{t.value > 0 ? ` · ${inr(t.value)}` : ''}
+                <p className={`text-[11px] ${shortTone(t)}`}>
+                  {t.units.toLocaleString('en-IN')} of {t.owed.toLocaleString('en-IN')} units owed · {t.items} of {t.itemsOwed} items on this invoice{t.value > 0 ? ` · ${inr(t.value)}` : ''}
                 </p>
               </div>
               {expiryControl(p)}
@@ -547,8 +558,10 @@ export default function PoDispatchDetailPage() {
 
       <div className="bg-surface border border-line rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="text-sm">
-            Shipping <b className="tabular-nums">{totals.units.toLocaleString('en-IN')}</b> units
+          <div className={`text-sm ${totals.units > 0 ? shortTone(totals) : ''}`}
+            title="Owed: what the PO still owes. Red: this invoice ships less than that — check the quantities for a typo.">
+            Shipping <b className="tabular-nums">{totals.units.toLocaleString('en-IN')}</b> of <b className="tabular-nums">{totals.owed.toLocaleString('en-IN')}</b> units owed
+            {' '}· <b className="tabular-nums">{totals.items}</b> of {totals.itemsOwed} items
             {totals.value > 0 && <> · <b className="tabular-nums">{inr(totals.value)}</b></>}
             {multi && !amendPo && <> across <b>{totals.posWithQty}</b> of {pos.length} POs</>}
           </div>
