@@ -91,7 +91,7 @@ test('dispatch orders with outside: open orders still owed before or after the w
   const po = (n: string, due: string, qty: number, status: 'review' | 'completed' = 'review') => PoDraft.create({ orgId: ORG, clientName: 'FirstClub Bangalore', clientGstin: GSTIN, status, createdBy: 's', poNumber: n,
     dispatchTargetDate: new Date(`${due}T07:30:00Z`), lines: [{ clientSku: 'A', qty, packSizeGrams: 500 }] })
   await po('OLD', '2026-09-30', 80)            // weeks before the window, part shipped: 50 still owed
-  await po('OLDDONE', '2026-09-29', 60)        // before the window, shipped in full: nothing owed, left out
+  await po('OLDDONE', '2026-09-29', 60)        // before the window, shipped in full but still open: counts (owes 0)
   await po('OLDCLOSED', '2026-09-28', 90, 'completed')   // completed: not open, left out
   await po('IN', '2026-10-16', 40)
   await po('LATE', '2026-11-30', 200)          // after the window
@@ -102,7 +102,8 @@ test('dispatch orders with outside: open orders still owed before or after the w
   expect(plain[0].orders.map(o => o.poNumbers[0])).toEqual(['IN'])
   const all = (await dispatchOrders(ORG, '2026-10-14', NOW, 7, true))[0].orders
   const by = (n: string) => all.find(o => o.poNumbers[0] === n)
-  expect(all.map(o => o.poNumbers[0]).sort()).toEqual(['IN', 'LATE', 'OLD'])
+  expect(all.map(o => o.poNumbers[0]).sort()).toEqual(['IN', 'LATE', 'OLD', 'OLDDONE'])
+  expect([by('OLDDONE')!.outside, by('OLDDONE')!.ordered, by('OLDDONE')!.shipped, by('OLDDONE')!.owed]).toEqual([true, 60, 60, 0])
   expect([by('OLD')!.outside, by('OLD')!.ordered, by('OLD')!.shipped, by('OLD')!.owed]).toEqual([true, 80, 30, 50])
   expect([by('LATE')!.outside, by('LATE')!.owed]).toEqual([true, 200])
   expect(by('IN')!.outside).toBeUndefined()
@@ -118,4 +119,24 @@ test('dispatch orders: a PO closed after part shipped counts only what shipped',
   await closePos(ORG, 'u1', [{ poNumber: 'PART', clientGstin: GSTIN }], 'Will not fulfill')
   const o = (await dispatchOrders(ORG, '2026-10-14', NOW, 7, true))[0].orders
   expect(o.map(x => [x.ordered, x.shipped, x.owed])).toEqual([[300, 300, 0]])
+})
+
+test('dispatch orders (outside): each order says whether its PO is open; the product carries its whole plan from today on', async () => {
+  const PlanCell = (await import('./models/PlanCell')).default
+  await connectDB()
+  const ORG = 'planner-dispatch-open-ahead'
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
+  const po = (n: string, due: string, status: 'review' | 'completed' = 'review') => PoDraft.create({ orgId: ORG, clientName: 'FirstClub Bangalore', clientGstin: GSTIN, status, createdBy: 's', poNumber: n,
+    dispatchTargetDate: new Date(`${due}T07:30:00Z`), lines: [{ clientSku: 'A', qty: 100, packSizeGrams: 500 }] })
+  await po('OPEN', '2026-10-17')
+  await po('DONE', '2026-10-15', 'completed')
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['DONE'], status: 'dispatched', createdBy: 's', dispatchedAt: new Date('2026-10-14T09:00:00Z'), lines: [{ clientSku: 'A', dispatchedUnits: 100 }] } as any)
+  // Today (16 Oct): 50 planned, 20 already went; 30 on the 18th; 999 well after the window; 70 yesterday (past, not ahead).
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['OPEN'], status: 'dispatched', createdBy: 's', dispatchedAt: new Date('2026-10-16T05:00:00Z'), lines: [{ clientSku: 'A', dispatchedUnits: 20 }] } as any)
+  for (const [date, plannedUnits] of [['2026-10-15', 70], ['2026-10-16', 50], ['2026-10-18', 30], ['2026-12-30', 999]] as const)
+    await PlanCell.create({ orgId: ORG, ourSku: 'MS-A', step: 'dispatch', date, plannedUnits, updatedBy: 'u' })
+  const [row] = await dispatchOrders(ORG, '2026-10-14', NOW, 7, true)
+  expect(Object.fromEntries(row.orders.map(o => [o.poNumbers[0], o.open]))).toEqual({ OPEN: true, DONE: false })
+  expect(row.ahead).toEqual([{ date: '2026-10-16', units: 30 }, { date: '2026-10-18', units: 30 }, { date: '2026-12-30', units: 999 }])
+  expect((await dispatchOrders(ORG, '2026-10-14', NOW, 7, false))[0].ahead).toBeUndefined()
 })

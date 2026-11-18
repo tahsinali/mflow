@@ -78,7 +78,7 @@ test('the three-click sort', () => {
 test('the summary row: a channel filter totals its own orders, plans shared out earliest-due first', () => {
   const fc = order('2026-11-09', 1000, 600), bk = order('2026-11-09', 500, 100, { channelKey: 'B', channel: 'Blinkit' })
   const r = dispatchRow(row([{ date: '2026-11-09', plannedUnits: 800 }]), orderRow([fc, bk]), dates, today)
-  expect(dispatchSummary([r], o => o.channelKey === 'F', true, today)).toMatchObject({ ordered: 1000, shipped: 600, stillToDeliver: 400, planned: 1000, stillToPlan: 0, pctShipped: 60 })
+  expect(dispatchSummary([r], o => o.channelKey === 'F', true, today)).toMatchObject({ ordered: 1000, shipped: 600, stillToDeliver: 400, planned: 400, stillToPlan: 0, pctShipped: 60 })
   expect(dispatchSummary([r], () => true, false, today)).toMatchObject({ ordered: 1500, shipped: 700, stillToDeliver: 800, planned: 800, stillToPlan: 0, pctShipped: 47 })
 })
 
@@ -115,5 +115,16 @@ test('channel totals: the plan ahead goes to the earliest-due orders; a plan aft
   // Blinkit's Monday order gets Monday's 150.
   const r = dispatchRow(row([{ date: '2026-11-07', plannedUnits: 250 }, { date: '2026-11-09', plannedUnits: 150 }]), orderRow([fc, bk, late]), dates, today)
   expect(scopedTotals(r, o => o.channelKey === 'F', today)).toEqual({ ordered: 300, shipped: 0, planned: 190, stillToPlan: 110, stillToDeliver: 300, pastDue: 0 })
-  expect(scopedTotals(r, o => o.channelKey === 'B', today)).toEqual({ ordered: 300, shipped: 40, planned: 250, stillToPlan: 50, stillToDeliver: 260, pastDue: 60 })
+  expect(scopedTotals(r, o => o.channelKey === 'B', today)).toEqual({ ordered: 300, shipped: 40, planned: 210, stillToPlan: 50, stillToDeliver: 260, pastDue: 60 })
+})
+
+test('totals count open POs only, and plan from the server\'s whole plan ahead, so scrolling never changes them', () => {
+  const closedDone = order('2026-11-05', 200, 200, { key: 'c', open: false, owed: 0 })   // shipped and closed: on its day, not in totals
+  const live = order('2026-11-09', 300, 100, { key: 'l', open: true })                    // open, 200 owed
+  const later = order('2026-12-20', 100, 0, { key: 'x', open: true, outside: true })      // open, far after the loaded days
+  const or = { ...orderRow([closedDone, live, later]), ahead: [{ date: '2026-11-08', units: 150 }, { date: '2026-12-19', units: 100 }] }
+  const r = dispatchRow(row([]), or, dates, today)
+  expect([r.ordered, r.shipped, r.stillToDeliver, r.planned, r.stillToPlan]).toEqual([400, 100, 300, 250, 50])
+  // The closed order still shows its tag on its day.
+  expect(r.days[1].dues.map(o => o.key)).toEqual(['c'])
 })

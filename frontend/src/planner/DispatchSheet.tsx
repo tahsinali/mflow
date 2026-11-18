@@ -121,7 +121,7 @@ const groupHead = 'border-b border-line-soft bg-surface-alt px-3 py-1 text-[10px
 
 // No date picker (Tahsin 2026-11-18): the page opens with yesterday as the first date in view and the dates scroll
 // back and forward without end — near either edge the window slides by STEP days and the view stays where it was.
-// Totals are everything still to do: the loaded days plus every open order still owed outside them (`outside=1`).
+// Totals are every open PO, any date, and the whole plan from today on (`outside=1`): they never change with the scroll.
 export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onShift }: {
   data: PlannerResponse; onOpenWork: (product: string) => void
   onSave: (sku: string, date: string, units: number) => void
@@ -468,7 +468,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
           )}
         </table>
       </div>
-      <p className="text-[11px] text-ink-soft print:hidden">Type packs on today or later; = takes the balance. Cells show shipped/planned; shipped comes from challans, and past days are locked. A tag is an order due that day: red means it isn't covered by then. Hover a tag for its PO numbers. Scroll sideways for earlier or later days. The totals are everything still to do: these days plus every open order still owed on any other date; Past due is what open orders due before today still owe.</p>
+      <p className="text-[11px] text-ink-soft print:hidden">Type packs on today or later; = takes the balance. Cells show shipped/planned; shipped comes from challans, and past days are locked. A tag is an order due that day: red means it isn't covered by then. Hover a tag for its PO numbers. Scroll sideways for earlier or later days — the totals never change with it: Ordered, Shipped and Still to deliver are every open PO, any date (a closed PO still shows its tag on its day but is not counted); Planned and Still to plan are the whole plan from today on; Past due is what open POs due before today still owe.</p>
 
       {pop && (
         <div role="tooltip" onMouseEnter={() => clearTimeout(popTimer.current)} onMouseLeave={hidePop}

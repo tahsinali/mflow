@@ -7,9 +7,13 @@ export interface DispatchOrder {
   ordered: number; shipped: number; owed: number
   // An open order due outside the loaded days: in the totals, in no day column.
   outside?: boolean
+  // Still an open PO. When the server says (the Dispatch tab), totals count open POs only — never what scrolling loaded.
+  open?: boolean
 }
 // name and familyId are the product's own setup (Setup → Families), sent with its orders — not borrowed from the grid.
-export interface DispatchOrderRow { ourSku: string; label: string | null; name?: string | null; familyId?: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[] }
+export interface DispatchOrderRow { ourSku: string; label: string | null; name?: string | null; familyId?: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[]
+  // The product's whole dispatch plan from today on (today's less what already left today), whatever days are loaded.
+  ahead?: { date: string; units: number }[] }
 
 export type PlanState = 'none' | 'part' | 'full'
 export type ShipState = 'noship' | 'partship' | 'allship'
@@ -22,10 +26,15 @@ export interface DispatchRow {
   pastDue: number
   plan: PlanState; ship: ShipState; missed: boolean
   orders: DispatchOrder[]; days: DispatchDay[]
+  // The plan from today on that totals use (the server's whole plan when sent, else the loaded days').
+  ahead: { date: string; units: number }[]
 }
 
-// A closed PO owes nothing, so it needs no plan. It still counts as ordered (demand is demand).
+// A closed PO owes nothing, so it needs no plan.
 const stillOwed = (o: DispatchOrder) => o.owed
+// The totals' orders (Tahsin 2026-11-18): open POs only, so they never change with the scroll. An order the server did
+// not mark (Work tab, older backend) counts.
+export const inTotals = (o: DispatchOrder) => o.open !== false
 
 export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrderRow | undefined, dates: string[], today: string): DispatchRow {
   const orders = [...(orderRow?.orders ?? [])].sort((a, b) => a.target.localeCompare(b.target))
@@ -39,20 +48,24 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
     return d === today ? Math.max(0, c.plannedUnits - (c.shipped ? c.doneUnits ?? 0 : 0)) : c.plannedUnits
   }
   // Each date's shortfall: everything still owed up to then, less the plan up to then.
+  // The plan ahead: the server's whole plan from today on (Dispatch tab), else what the loaded days hold.
+  const aheadList = orderRow?.ahead ?? dates.map(d => ({ date: d, units: ahead(d) })).filter(x => x.units > 0)
   const owedBy = (d: string) => orders.filter(o => o.target <= d).reduce((a, o) => a + stillOwed(o), 0)
-  const planBy = (d: string) => dates.filter(x => x <= d).reduce((a, x) => a + ahead(x), 0)
+  const planBy = (d: string) => aheadList.filter(x => x.date <= d).reduce((a, x) => a + x.units, 0)
   const shortOn = (d: string) => Math.max(0, owedBy(d) - planBy(d))
   const last = dates[dates.length - 1]
   const dueDays = dates.filter(d => d >= today && orders.some(o => o.target === d))
   // Orders due after the last loaded day still need covering: everything owed, less everything planned ahead.
   const owedAll = orders.reduce((a, o) => a + stillOwed(o), 0)
-  const planAll = dates.reduce((a, x) => a + ahead(x), 0)
+  const planAll = aheadList.reduce((a, x) => a + x.units, 0)
   const stillToPlan = Math.max(shortOn(last), ...dueDays.map(shortOn), owedAll - planAll, 0)
 
-  const ordered = orders.reduce((a, o) => a + o.ordered, 0)
-  const shipped = orders.reduce((a, o) => a + o.shipped, 0)
-  const owed = orders.reduce((a, o) => a + stillOwed(o), 0)
-  const planned = dates.reduce((a, d) => a + (cellOn(d)?.plannedUnits ?? 0), 0)
+  const counted = orders.filter(inTotals)
+  const ordered = counted.reduce((a, o) => a + o.ordered, 0)
+  const shipped = counted.reduce((a, o) => a + o.shipped, 0)
+  const owed = counted.reduce((a, o) => a + stillOwed(o), 0)
+  // Planned: with the server's plan, everything planned from today on; else the loaded days' plan (Work tab).
+  const planned = orderRow?.ahead ? planAll : dates.reduce((a, d) => a + (cellOn(d)?.plannedUnits ?? 0), 0)
 
   return {
     ourSku: row?.ourSku ?? orderRow!.ourSku,
@@ -63,7 +76,7 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
     familyId: orderRow ? orderRow.familyId ?? null : row?.familyId ?? null,
     canPlan: row?.inCatalog ?? orderRow?.inCatalog ?? false,
     ordered, planned, shipped, stillToPlan, stillToDeliver: owed,
-    pastDue: orders.filter(o => o.target < today).reduce((a, o) => a + stillOwed(o), 0),
+    pastDue: counted.filter(o => o.target < today).reduce((a, o) => a + stillOwed(o), 0),
     // None yet = nothing planned and nothing gone. Something already shipped is part way, whatever is planned ahead.
     plan: stillToPlan === 0 ? 'full' : planned === 0 && shipped === 0 ? 'none' : 'part',
     ship: ordered > 0 && shipped >= ordered ? 'allship' : shipped > 0 ? 'partship' : 'noship',
@@ -71,7 +84,7 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
       const c = cellOn(d)
       return d < today && !!c && c.plannedUnits > (c.shipped ? c.doneUnits ?? 0 : 0)
     }),
-    orders,
+    orders, ahead: aheadList,
     days: dates.map(d => {
       const c = cellOn(d)
       return {
@@ -98,11 +111,11 @@ export function dispatchRows(data: PlannerResponse, orderRows: DispatchOrderRow[
 // A product's numbers for some of its orders (a channel or PO filter, Tahsin 2026-11-18). Ordered, Shipped, Still to
 // deliver and Past due are the chosen orders' own. Plans are per product, so the plan ahead (today on, less what already
 // left today) is shared out to the open orders earliest-due first: a day's plan covers an order due that day or later,
-// and an order already past due takes any day's plan (it goes late, but it goes). Planned = shipped + plan covering it;
+// and an order already past due takes any day's plan (it goes late, but it goes). Planned = the plan covering it;
 // Still to plan = what it still owes that no plan covers.
 export interface Totals { ordered: number; planned: number; shipped: number; stillToPlan: number; stillToDeliver: number; pastDue: number }
 export function scopedTotals(r: DispatchRow, chosen: (o: DispatchOrder) => boolean, today: string): Totals {
-  const pool = r.days.filter(d => d.date >= today).map(d => ({ date: d.date, left: d.date === today ? Math.max(0, d.planned - (d.shipped ?? 0)) : d.planned }))
+  const pool = r.ahead.map(x => ({ date: x.date, left: x.units }))
   const covered = new Map<string, number>()
   for (const o of [...r.orders].filter(o => o.owed > 0).sort((a, b) => a.target.localeCompare(b.target) || a.key.localeCompare(b.key))) {
     let need = o.owed
@@ -114,11 +127,11 @@ export function scopedTotals(r: DispatchRow, chosen: (o: DispatchOrder) => boole
     }
     covered.set(o.key, o.owed - need)
   }
-  const mine = r.orders.filter(chosen)
+  const mine = r.orders.filter(o => chosen(o) && inTotals(o))
   const add = (f: (o: DispatchOrder) => number) => mine.reduce((a, o) => a + f(o), 0)
   const shipped = add(o => o.shipped), cover = add(o => covered.get(o.key) ?? 0), owed = add(o => o.owed)
   return {
-    ordered: add(o => o.ordered), shipped, planned: shipped + cover, stillToPlan: owed - cover, stillToDeliver: owed,
+    ordered: add(o => o.ordered), shipped, planned: cover, stillToPlan: owed - cover, stillToDeliver: owed,
     pastDue: add(o => (o.target < today ? o.owed : 0)),
   }
 }

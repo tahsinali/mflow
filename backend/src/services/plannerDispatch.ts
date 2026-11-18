@@ -4,6 +4,8 @@ import { plannerToday } from './plannerBoard'
 import { shiftDate } from './attendanceCalendar'
 import PlannerProduct from '../models/PlannerProduct'
 import PlannerFamily from '../models/PlannerFamily'
+import PlanCell from '../models/PlanCell'
+import { shippedLines } from './plannerShipped'
 
 // Every order due in a window (7 days, or `days`), shipped or not, for the Dispatch tab (Tahsin 2026-11-06). The planner grid only
 // carries orders still open, so a PO shipped in full before its date would vanish from "Ordered".
@@ -18,18 +20,28 @@ export interface DispatchOrder {
   // Due outside the requested days (sent only with `outside`): an open order still owed, counted in the totals but in no
   // day column.
   outside?: boolean
+  // Still an open PO (its run open, the PO not closed). The Dispatch tab's totals count open POs only (Tahsin
+  // 2026-11-18): they must not change as the days scroll. A closed or fully shipped one still shows on its day.
+  open?: boolean
 }
 // familyId and name come from the product's own setup (Setup → Families), never from whether the planner grid happens
 // to carry the product this week: a product whose only order has shipped in full still belongs to its family.
-export interface DispatchOrderRow { ourSku: string; label: string | null; name: string | null; familyId: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[] }
+export interface DispatchOrderRow { ourSku: string; label: string | null; name: string | null; familyId: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[]
+  // With `outside`: the product's whole dispatch plan from today on, whatever days are loaded — today's less what already
+  // left today — so Planned and Still to plan never depend on the scroll.
+  ahead?: { date: string; units: number }[]
+}
 
 // outside: also every open order due before or after the window that still owes something (the Dispatch tab's totals).
 export async function dispatchOrders(orgId: string, start: string, now: Date = new Date(), days = 7, outside = false): Promise<DispatchOrderRow[]> {
-  const { tz } = await plannerToday(orgId, now)
+  const { tz, today } = await plannerToday(orgId, now)
   const end = shiftDate(start, days - 1)
-  const [{ rows: inWindow }, owedOf, beyond] = await Promise.all([
-    windowOrders(orgId, tz, start, end), windowOwed(orgId, tz, start, end), outside ? openOwedOutside(orgId, tz, start, end) : Promise.resolve([]),
+  const [{ rows: inWindow }, windowOwedOf, beyondAll] = await Promise.all([
+    windowOrders(orgId, tz, start, end), windowOwed(orgId, tz, start, end), outside ? openOwedOutside(orgId, tz, start, end) : Promise.resolve({ rows: [], owedOf: new Map<string, number>() }),
   ])
+  const beyond = beyondAll.rows
+  // What each order still owes — and, by being there, that its PO is open: the window's and the outside ones' alike.
+  const owedOf = new Map([...windowOwedOf, ...beyondAll.owedOf])
   // One row per product: the window's orders, then its open orders outside the window (flagged).
   const rowOf = new Map(inWindow.map(r => [r.ourSku, { ...r, sos: r.sos.map(s => ({ ...s, outside: false })) }]))
   for (const b of beyond) {
@@ -44,6 +56,21 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
     PlannerFamily.find({ orgId }).select('_id').lean(),
   ])
   const famIds = new Set((families as any[]).map(f => String(f._id)))
+  // The plan from today on, per product (only for the Dispatch tab's totals).
+  const aheadOf = new Map<string, { date: string; units: number }[]>()
+  if (outside && skus.length) {
+    const [cells, shippedToday] = await Promise.all([
+      PlanCell.find({ orgId, step: 'dispatch', ourSku: { $in: skus }, date: { $gte: today } }).select('ourSku date plannedUnits').lean() as Promise<any[]>,
+      shippedLines(orgId, tz, today, today),
+    ])
+    const wentToday = new Map<string, number>()
+    for (const l of shippedToday) wentToday.set(l.key, (wentToday.get(l.key) ?? 0) + l.units)
+    for (const c of cells) {
+      const units = c.date === today ? Math.max(0, (c.plannedUnits ?? 0) - (wentToday.get(c.ourSku) ?? 0)) : c.plannedUnits ?? 0
+      if (units > 0) aheadOf.set(c.ourSku, [...(aheadOf.get(c.ourSku) ?? []), { date: c.date, units }])
+    }
+    for (const list of aheadOf.values()) list.sort((a, b) => a.date.localeCompare(b.date))
+  }
   const productOf = new Map((products as any[]).map(p => [p.ourSku as string, p]))
   return rows.map(r => {
     const p = productOf.get(r.ourSku)
@@ -51,16 +78,19 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
     return {
     ourSku: r.ourSku, label: r.labels[0] ?? null, name: p?.displayName ?? null, familyId: fam && famIds.has(fam) ? fam : null,
     packSizeGrams: r.packSizeGrams, inCatalog: r.inCatalog,
+    ...(outside ? { ahead: aheadOf.get(r.ourSku) ?? [] } : {}),
     // A closed PO counts only what shipped against it (Tahsin 2026-11-18, replacing "demand is demand" of 11-06 for this
     // tab): Ordered = shipped + still owed. An open order is unchanged (ordered = shipped + owed); a closed one is just
     // what went; a batch with some POs closed loses only their unshipped part. One that comes to nothing is left out.
     orders: r.sos.map(s => {
-      const owed = s.outside ? Math.max(0, s.remainingUnits) : owedOf.get(`${r.ourSku}|${s.key}`) ?? 0
+      const owedKey = `${r.ourSku}|${s.key}`
+      const owed = owedOf.get(owedKey) ?? 0
+      const open = owedOf.has(owedKey)
       return {
         key: s.key, soCode: s.soCode, poNumbers: s.poNumbers, target: s.target!,
         channelKey: (s.clientGstin ?? '').slice(2, 12) || s.brand, channel: channelLabel(s.brand), brand: s.brand,
         ordered: s.dispatchedUnits + owed, shipped: s.dispatchedUnits, owed,
-        ...(s.outside ? { outside: true } : {}),
+        ...(s.outside ? { outside: true } : {}), open,
       }
     }).filter(o => o.ordered > 0),
   }
