@@ -8,6 +8,7 @@ export interface OpenPo {
   receivedOn: string; target: string | null; expiry: string | null; poExpiry: string | null
   orderedUnits: number; shippedUnits: number; remainingUnits: number; remainingKg: number; unsizedUnits: number
   daysLate: number | null; planner: PlannerState; counted: boolean; lines: OpenPoLine[]
+  poFileUrl?: string | null; poFileRemoved?: boolean   // the client's PO PDF (kept 30 days)
 }
 
 const day = (k: string | null) => k ? new Date(`${k}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '—'
