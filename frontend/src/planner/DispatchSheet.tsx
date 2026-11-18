@@ -226,6 +226,13 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   const summary = dispatchSummary(visible, o => !tagDim(o), orderScoped, data.today)
   // A channel or PO filter: every total column shows only the chosen orders' numbers.
   const tot = (r: DispatchRow): Totals => (orderScoped ? scopedTotals(r, o => !tagDim(o), data.today) : r)
+  // Past due on hover (Tahsin 2026-11-18): each late order — packs, channel, PO, the day it was due — so it can be found.
+  const pastDueHover = (r: DispatchRow) => {
+    const late = r.orders.filter(o => o.target < data.today && o.owed > 0 && (!orderScoped || !tagDim(o))).sort((a, b) => a.target.localeCompare(b.target))
+    if (!late.length) return 'Still owed on open orders due before today'
+    const ago = (d: string) => Math.round((Date.parse(`${data.today}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 864e5)
+    return ['Past due:', ...late.map(o => `${num(o.owed)} · ${o.channel} · PO ${o.poNumbers.join(', ')} · was due ${fmtDayMonth(o.target)} (${ago(o.target)} day${ago(o.target) === 1 ? '' : 's'} ago)`)].join('\n')
+  }
 
   const famName = new Map(data.families.map(f => [f.id, f.name]))
   const famIndex = new Map(data.families.map((f, i) => [f.id, i]))
@@ -432,7 +439,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
                         {t.stillToPlan > 0 && t.planned === 0 && t.shipped === 0 ? <span className="whitespace-nowrap font-bold text-bad">None yet</span> : t.stillToPlan ? <b className="text-warn">{num(t.stillToPlan)}</b> : <span className="text-ink-faint">✓</span>}
                       </td>
                       <td style={frozen(4)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{t.stillToDeliver ? <b className="text-warn">{num(t.stillToDeliver)}</b> : <span className="text-ink-faint">✓</span>}</td>
-                      <td style={frozen(5)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot dsp-tot-end px-2 text-right" title="Still owed on open orders due before today">{t.pastDue ? <b className="text-bad">{num(t.pastDue)}</b> : <span className="text-ink-faint">–</span>}</td>
+                      <td style={frozen(5)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot dsp-tot-end px-2 text-right" title={pastDueHover(r)}>{t.pastDue ? <b className="text-bad">{num(t.pastDue)}</b> : <span className="text-ink-faint">–</span>}</td>
                       {r.days.map((d, i) => (
                         <DayCell key={d.date} row={r} day={d} index={i} dayCount={data.dates.length} today={data.today} rowsRef={rowsRef} dimmed={tagDim} onSave={onSave} onTag={showPop} onTagLeave={hidePop} />
                       ))}
