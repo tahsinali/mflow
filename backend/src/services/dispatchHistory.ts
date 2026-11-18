@@ -1,4 +1,3 @@
-import { withoutVoid } from './voidPos'
 import PoDraft from '../models/PoDraft'
 import PoCloseout from '../models/PoCloseout'
 import Challan from '../models/Challan'
@@ -140,7 +139,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
     if (!or.length) return []            // nothing shipped in-window and no due-date fallback → no rows
     draftQuery.$or = or
   }
-  const drafts = await withoutVoid(orgId, await PoDraft.find(draftQuery).select(LIGHT_DRAFT_FIELDS))
+  const drafts = await PoDraft.find(draftQuery).select(LIGHT_DRAFT_FIELDS)
 
   // Dedupe member POs (first draft wins), remembering the PO's target date. orderedValue is a 0
   // placeholder here (lines wasn't fetched) — filled in for real below, for whichever POs are relevant.

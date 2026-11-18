@@ -1,7 +1,9 @@
 import PoCloseout from '../models/PoCloseout'
 
 // A PO closed as "Client cancelled" or "Duplicate / entered by mistake" was never an order (Tahsin 2026-11-18): it
-// leaves every count, list, chart, alarm and forecast — the moment it is closed that way, with nothing to fix by hand.
+// must not cloud production targets — demand, ordered, owed and fill numbers, forecasts — the moment it is closed that
+// way, with nothing to fix by hand. Records of closed POs (Dispatch History, the Open PO book's recently-closed list,
+// the PO archive) still show it: "otherwise they don't bother me".
 // The PoCloseout row stays as the record of who closed it and why; reopening the PO brings it straight back, because
 // nothing is changed on the run itself. A run (PoDraft) can hold several POs: only the void ones drop out of it, and a
 // run whose POs are all void drops out whole.
