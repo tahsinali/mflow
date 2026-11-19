@@ -182,10 +182,11 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     shifting.current = false
   }, [data.start, tableShown]) // eslint-disable-line react-hooks/exhaustive-deps
   const [channels, setChannels] = usePersisted<string[]>('dsp-channels', [])
-  const [status, setStatus] = useState<{ key: string; ids: string[] } | null>(null)
-  const [dayFilter, setDayFilter] = useState<{ date: string; ids: string[] } | null>(null)
+  // Kept across a reload (Tahsin 2026-11-19), like channel and product; the product lists are re-worked once orders load.
+  const [status, setStatus] = usePersisted<{ key: string; ids: string[] } | null>('dsp-status', null)
+  const [dayFilter, setDayFilter] = usePersisted<{ date: string; ids: string[] } | null>('dsp-day', null)
   const [product, setProduct] = usePersisted('dsp-product', '')
-  const [poTicks, setPoTicks] = useState<string[]>([])
+  const [poTicks, setPoTicks] = usePersisted<string[]>('dsp-po-ticks', [])
   const [poQuery, setPoQuery] = useState('')
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir; order: string[] } | null>(null)
   const [closed, setClosed] = usePersisted<string[]>('dsp-closed', [])
@@ -264,6 +265,15 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     setDayFilter(date ? { date, ids: rows.filter(r => onDay(r, date)).map(r => r.ourSku) } : null)
     close()
   }
+  // A kept Status or Dispatching-on choice: once the orders load, its products are worked out afresh from today's plan
+  // and orders (the saved list may be stale); a day no longer on the sheet, or a status that no longer exists, is dropped.
+  const reworked = useRef(false)
+  useEffect(() => {
+    if (reworked.current || !rows.length) return
+    reworked.current = true
+    if (status) { const item = statusItem(status.key); setStatus(item ? { key: item.key, ids: rows.filter(item.hit).map(r => r.ourSku) } : null) }
+    if (dayFilter) setDayFilter(data.dates.includes(dayFilter.date) ? { date: dayFilter.date, ids: rows.filter(r => onDay(r, dayFilter.date)).map(r => r.ourSku) } : null)
+  }, [rows]) // eslint-disable-line react-hooks/exhaustive-deps
   const clearAll = () => { setChannels([]); setStatus(null); setDayFilter(null); setProduct(''); setPoTicks([]); setPoQuery('') }
 
   const showPop = (order: DueOrder, productName: string, el: HTMLElement) => {
@@ -284,7 +294,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   const totalToPlan = summary.stillToPlan
   const totalToDeliver = summary.stillToDeliver
   const notStarted = visible.filter(r => { const t = tot(r); return t.stillToPlan > 0 && t.planned === 0 && t.shipped === 0 }).length
-  const statusName = status ? statusItem(status.key)!.label : null
+  const statusName = status ? statusItem(status.key)?.label ?? null : null
   const allClosed = sections.length > 0 && sections.every(s => closed.includes(s.id))
   const shownPos = poList.filter(p => (!hasChannel || channels.includes(p.channelKey)) && (!poQuery || p.po.toLowerCase().includes(poQuery.toLowerCase()) || p.channel.toLowerCase().includes(poQuery.toLowerCase())))
   const poDates = [...new Set(shownPos.map(p => p.date))]
