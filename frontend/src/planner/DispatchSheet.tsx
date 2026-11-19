@@ -122,19 +122,47 @@ const groupHead = 'border-b border-line-soft bg-surface-alt px-3 py-1 text-[10px
 // No date picker (Tahsin 2026-11-18): the page opens with yesterday as the first date in view and the dates scroll
 // back and forward without end — near either edge the window slides by STEP days and the view stays where it was.
 // Totals are every open PO, any date, and the whole plan from today on (`outside=1`): they never change with the scroll.
-export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onShift }: {
+export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onShift, onRefresh }: {
   data: PlannerResponse; onOpenWork: (product: string) => void
+  onRefresh: () => Promise<unknown>
   onSave: (sku: string, date: string, units: number) => void
   onShift: (days: number) => Promise<unknown>
 }) {
   const [orders, setOrders] = useState<{ start: string; rows: DispatchOrderRow[] } | null>(null)
   const [loadErr, setLoadErr] = useState(false)
+  const ordersRef = useRef(orders)
+  ordersRef.current = orders
+  // Auto-refresh (Tahsin 2026-11-19): an open sheet went stale — a PO's date moved in the aggregator, or someone else's
+  // plan, showed only after a reload. Every minute while the tab is visible, and on coming back to it, the plan and the
+  // orders are read again. Not while a box is being typed in or the window is sliding; the scroll position is kept.
+  const [tick, setTick] = useState(0)
+  const refreshRef = useRef(onRefresh)
+  refreshRef.current = onRefresh
+  useEffect(() => {
+    let last = Date.now()
+    const go = () => {
+      if (document.visibilityState !== 'visible' || shifting.current) return
+      if (document.activeElement instanceof HTMLInputElement && document.activeElement.id.startsWith('dsp-')) return
+      if (Date.now() - last < 15_000) return
+      last = Date.now()
+      setTick(t => t + 1)
+      void refreshRef.current()
+    }
+    const id = setInterval(go, 60_000)
+    const back = () => { if (document.visibilityState === 'visible') go() }
+    document.addEventListener('visibilitychange', back)
+    window.addEventListener('focus', back)
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', back); window.removeEventListener('focus', back) }
+  }, [])
   useEffect(() => {
     let live = true
-    setLoadErr(false)
-    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${liveData.start}&days=${liveData.dates.length}&outside=1`).then(r => { if (live) setOrders({ start: liveData.start, rows: r }) }, () => { if (live) setLoadErr(true) })
+    const start = liveData.start
+    // A failed background refresh keeps the table it has; only a window with nothing to show says it could not load.
+    const background = ordersRef.current?.start === start
+    if (!background) setLoadErr(false)
+    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${start}&days=${liveData.dates.length}&outside=1`).then(r => { if (live) { setOrders({ start, rows: r }); setLoadErr(false) } }, () => { if (live && !background) setLoadErr(true) })
     return () => { live = false }
-  }, [liveData.start, liveData.dates.length])
+  }, [liveData.start, liveData.dates.length, tick])
   // While a slid window's orders are on their way, keep showing the last window that had both, so the table never
   // blanks out mid-scroll.
   const shown = useRef<PlannerResponse | null>(null)
@@ -147,7 +175,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     let live = true
     apiGet<WorkTarget[]>(`/planner/targets?start=${liveData.start}`).then(r => { if (live) setWorkTargets({ start: liveData.start, list: r }) }, () => {})
     return () => { live = false }
-  }, [liveData.start])
+  }, [liveData.start, tick])
 
   // Endless dates: slide the window, and when the new days land move the view by exactly the days added, from wherever
   // it is THEN — scrolling done while they loaded is kept (Tahsin 2026-11-18: remembering the spot at the start of the
