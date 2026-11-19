@@ -66,7 +66,13 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
   }
   // Each date's shortfall: everything still owed up to then, less the plan up to then.
   // The plan ahead: the server's whole plan from today on (Dispatch tab), else what the loaded days hold.
-  const aheadList = orderRow?.ahead ?? dates.map(d => ({ date: d, units: ahead(d) })).filter(x => x.units > 0)
+  // The loaded days come from the grid, so a plan typed in shows at once (Tahsin 2026-11-19: Still to plan only moved on a
+  // reload); the server's plan fills in the days not loaded. A product with no grid row keeps the server's whole list.
+  const local = dates.map(d => ({ date: d, units: ahead(d) })).filter(x => x.units > 0)
+  const loaded = new Set(dates)
+  const aheadList = !orderRow?.ahead ? local
+    : !row ? orderRow.ahead
+    : [...orderRow.ahead.filter(x => !loaded.has(x.date)), ...local].sort((a, b) => a.date.localeCompare(b.date))
   const owedBy = (d: string) => orders.filter(o => o.target <= d).reduce((a, o) => a + stillOwed(o), 0)
   const planBy = (d: string) => aheadList.filter(x => x.date <= d).reduce((a, x) => a + x.units, 0)
   const shortOn = (d: string) => Math.max(0, owedBy(d) - planBy(d))

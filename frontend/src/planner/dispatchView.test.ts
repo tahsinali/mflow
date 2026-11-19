@@ -123,7 +123,7 @@ test('totals count open POs only, and plan from the server\'s whole plan ahead, 
   const live = order('2026-11-09', 300, 100, { key: 'l', open: true })                    // open, 200 owed
   const later = order('2026-12-20', 100, 0, { key: 'x', open: true, outside: true })      // open, far after the loaded days
   const or = { ...orderRow([closedDone, live, later]), ahead: [{ date: '2026-11-08', units: 150 }, { date: '2026-12-19', units: 100 }] }
-  const r = dispatchRow(row([]), or, dates, today)
+  const r = dispatchRow(row([{ date: '2026-11-08', plannedUnits: 150 }]), or, dates, today)   // the grid holds the loaded day's plan too
   expect([r.ordered, r.shipped, r.stillToDeliver, r.planned, r.stillToPlan]).toEqual([400, 100, 300, 250, 50])
   // The closed order still shows its tag on its day.
   expect(r.days[1].dues.map(o => o.key)).toEqual(['c'])
@@ -142,4 +142,11 @@ test('tag colours: blue full, orange part by share, red overdue, grey closed wit
   expect(tagTone(o('2026-11-09', 90, 0), today)).toBe('open')
   const r = dispatchRow(row([]), orderRow([o('2026-11-09', 100, 100, { shippedOn: '2026-11-05' })]), dates, today)
   expect(r.days.find(x => x.date === '2026-11-09')!.dues).toHaveLength(1)           // stays on its due day
+})
+
+test('a plan typed into a loaded day counts at once, over the server\'s copy; days not loaded keep the server\'s plan', () => {
+  const server = { ...orderRow([order('2026-11-09', 300)]), ahead: [{ date: '2026-11-07', units: 50 }, { date: '2026-11-20', units: 40 }] }
+  const r = dispatchRow(row([{ date: '2026-11-07', plannedUnits: 200 }]), server, dates, today)
+  expect(r.planned).toBe(240)                 // 200 typed on the 7th (not the server's stale 50) + 40 on the 20th
+  expect(r.days[5].dues[0].short).toBe(100)   // 300 due on the 9th, 200 planned by then
 })
