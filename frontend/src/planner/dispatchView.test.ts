@@ -128,3 +128,18 @@ test('totals count open POs only, and plan from the server\'s whole plan ahead, 
   // The closed order still shows its tag on its day.
   expect(r.days[1].dues.map(o => o.key)).toEqual(['c'])
 })
+
+test('a dispatched order shows on the day it went, not its due day; an unshipped or part-shipped open one on its due day', () => {
+  const r = dispatchRow(row([]), orderRow([
+    order('2026-11-09', 100, 100, { key: 'sent-early', shippedOn: '2026-11-05' }),            // shipped in full before its due day
+    order('2026-11-04', 50, 30, { key: 'closed-part', owed: 0, shippedOn: '2026-11-07' }),  // closed after part went
+    order('2026-11-08', 40, 0, { key: 'closed-none', owed: 0 }),                            // closed, nothing went
+    order('2026-11-10', 60, 20, { key: 'open-part', shippedOn: '2026-11-05' }),             // part went, still owes
+  ]), dates, today)
+  const on = (d: string) => r.days.find(x => x.date === d)!.dues.map(o => o.key)
+  expect(on('2026-11-05')).toEqual(['sent-early'])
+  expect(on('2026-11-07')).toEqual(['closed-part'])
+  expect(on('2026-11-08')).toEqual(['closed-none'])
+  expect(on('2026-11-10')).toEqual(['open-part'])
+  expect([...on('2026-11-04'), ...on('2026-11-09')]).toEqual([])
+})

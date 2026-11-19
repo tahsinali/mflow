@@ -11,6 +11,8 @@ import { shippedLines } from './plannerShipped'
 // carries orders still open, so a PO shipped in full before its date would vanish from "Ordered".
 export interface DispatchOrder {
   key: string; soCode: string; poNumbers: string[]; target: string
+  // Local date of its latest dispatch (null = nothing shipped yet): a dispatched order shows on this day.
+  shippedOn: string | null
   channelKey: string; channel: string; brand: string
   // Shipped + still owed: a closed PO counts only what shipped against it.
   ordered: number; shipped: number
@@ -37,7 +39,7 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
   const { tz, today } = await plannerToday(orgId, now)
   const end = shiftDate(start, days - 1)
   const [{ rows: inWindow }, windowOwedOf, beyondAll] = await Promise.all([
-    windowOrders(orgId, tz, start, end), windowOwed(orgId, tz, start, end), outside ? openOwedOutside(orgId, tz, start, end) : Promise.resolve({ rows: [], owedOf: new Map<string, number>() }),
+    windowOrders(orgId, tz, start, end, true), windowOwed(orgId, tz, start, end), outside ? openOwedOutside(orgId, tz, start, end) : Promise.resolve({ rows: [], owedOf: new Map<string, number>() }),
   ])
   const beyond = beyondAll.rows
   // What each order still owes — and, by being there, that its PO is open: the window's and the outside ones' alike.
@@ -46,7 +48,9 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
   const rowOf = new Map(inWindow.map(r => [r.ourSku, { ...r, sos: r.sos.map(s => ({ ...s, outside: false })) }]))
   for (const b of beyond) {
     const row = rowOf.get(b.ourSku) ?? { ...b, sos: [] }
-    row.sos.push(...b.sos.map(s => ({ ...s, outside: true })))
+    // An order due outside the days but dispatched inside them is already in the window's list.
+    const have = new Set(row.sos.map(s => s.key))
+    row.sos.push(...b.sos.filter(s => !have.has(s.key)).map(s => ({ ...s, outside: true })))
     rowOf.set(b.ourSku, row)
   }
   const rows = [...rowOf.values()]
@@ -87,7 +91,7 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
       const owed = owedOf.get(owedKey) ?? 0
       const open = owedOf.has(owedKey)
       return {
-        key: s.key, soCode: s.soCode, poNumbers: s.poNumbers, target: s.target!,
+        key: s.key, soCode: s.soCode, poNumbers: s.poNumbers, target: s.target!, shippedOn: s.shippedOn ?? null,
         channelKey: (s.clientGstin ?? '').slice(2, 12) || s.brand, channel: channelLabel(s.brand), brand: s.brand,
         ordered: s.dispatchedUnits + owed, shipped: s.dispatchedUnits, owed,
         ...(s.outside ? { outside: true } : {}), open,

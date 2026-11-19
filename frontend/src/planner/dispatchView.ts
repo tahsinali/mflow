@@ -5,6 +5,8 @@ export interface DispatchOrder {
   key: string; soCode: string; poNumbers: string[]; target: string
   channelKey: string; channel: string; brand: string
   ordered: number; shipped: number; owed: number
+  // Local date of its latest dispatch (null/absent = nothing shipped yet).
+  shippedOn?: string | null
   // An open order due outside the loaded days: in the totals, in no day column.
   outside?: boolean
   // Still an open PO. When the server says (the Dispatch tab), totals count open POs only — never what scrolling loaded.
@@ -29,6 +31,11 @@ export interface DispatchRow {
   // The plan from today on that totals use (the server's whole plan when sent, else the loaded days').
   ahead: { date: string; units: number }[]
 }
+
+// Dispatched (Tahsin 2026-11-19): nothing more to go and something went — shipped in full, or closed after part of it
+// went. It shows on the day it went (blue); anything else shows on its due day.
+export const isDispatched = (o: DispatchOrder) => o.owed === 0 && o.shipped > 0 && !!o.shippedOn
+export const shownOn = (o: DispatchOrder) => (isDispatched(o) ? o.shippedOn! : o.target)
 
 // A closed PO owes nothing, so it needs no plan.
 const stillOwed = (o: DispatchOrder) => o.owed
@@ -90,7 +97,7 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
       return {
         date: d, locked: d < today, planned: c?.plannedUnits ?? 0, shipped: c?.shipped ? c.doneUnits ?? 0 : null,
         // A date gone by is short by what that order still owes; a date ahead by what the plan leaves uncovered.
-        dues: orders.filter(o => o.target === d).map(o => ({ ...o, short: d < today ? stillOwed(o) : Math.min(stillOwed(o), shortOn(d)) })),
+        dues: orders.filter(o => shownOn(o) === d).map(o => ({ ...o, short: d < today ? stillOwed(o) : Math.min(stillOwed(o), shortOn(d)) })),
       }
     }),
   }

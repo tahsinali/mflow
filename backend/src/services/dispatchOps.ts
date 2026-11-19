@@ -17,6 +17,9 @@ export const poKey = (poNumber: string, clientGstin: string) => `${poNumber}|||$
 // units — a consolidated 5-PO challan made a makeup job look fully dispatched and vanish from dispatch.)
 export async function dispatchedByPo(
   orgId: string, pos: { poNumber: string; clientGstin: string }[],
+  // Optional: filled with the latest dispatchedAt per (PO, clientSku) among the lines counted (the Dispatch tab places a
+  // dispatched order on its day).
+  lastAt?: Map<string, Map<string, Date>>,
 ): Promise<Map<string, Map<string, number>>> {
   const out = new Map<string, Map<string, number>>()
   if (!pos.length) return out
@@ -25,7 +28,7 @@ export async function dispatchedByPo(
     orgId, status: { $in: DISPATCHED },
     clientGstin: { $in: [...new Set(pos.map(p => p.clientGstin))] },
     poNumbers: { $in: [...new Set(pos.map(p => p.poNumber))] },
-  }).select('lines poNumbers clientGstin').lean()
+  }).select('lines poNumbers clientGstin dispatchedAt').lean()
   // Drop job-LESS lines (jobId: null) — GRN-recognized late shipments book a line with no production job
   // (see grnDispatchRecognition). Leaving them in would feed "null" into the ObjectId `$in` below and throw
   // a CastError (500). They are attributed by the challan's PO tag instead (below).
@@ -51,6 +54,13 @@ export async function dispatchedByPo(
         const m = out.get(k) ?? new Map<string, number>()
         out.set(k, m)
         m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.dispatchedUnits) || 0))
+        const at = (c as any).dispatchedAt as Date | undefined
+        if (lastAt && at && (Number(l.dispatchedUnits) || 0) > 0) {
+          const a = lastAt.get(k) ?? new Map<string, Date>()
+          lastAt.set(k, a)
+          const prev = a.get(l.clientSku)
+          if (!prev || at > prev) a.set(l.clientSku, at)
+        }
       }
     }
   }
