@@ -151,7 +151,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
 }) {
   const { orderRows, targets, failed, setTargetsLocal, crews, setCrewsLocal } = useWorkData(data.start)
   const [mode, setMode] = usePersisted<WorkMode>('wrk-mode', 'plan')
-  const [channels, setChannels] = usePersisted<string[]>('dsp-channels', [])
+  const [channels, setChannels] = usePersisted<string[]>('dsp-chan-groups', [])   // new key 2026-11-19: channel group × city (old PAN keys dropped)
   const [search, setSearch] = usePersisted('wrk-search', '')
   const [closed, setClosed] = usePersisted<string[]>('wrk-closed', [])
   const [leftSnap, setLeftSnap] = useState<string[] | null>(null)
@@ -164,7 +164,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
   const channelList = useMemo(() => {
     const m = new Map<string, { key: string; label: string; skus: Set<string> }>()
     for (const r of dispatch) for (const o of r.orders) {
-      const c = m.get(o.channelKey) ?? { key: o.channelKey, label: o.channel, skus: new Set() }
+      const c = m.get(o.channelKey) ?? { key: o.channelKey, label: o.channelKey, skus: new Set() }
       c.skus.add(r.ourSku); m.set(o.channelKey, c)
     }
     return [...m.values()].sort((a, b) => a.label.localeCompare(b.label))

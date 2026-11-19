@@ -6,6 +6,7 @@ import { btn, eyebrow, field } from './ui'
 import WeekCompare from './WeekCompare'
 import { getProgressRange, clearProgressCache } from './progressFetch'
 import { Menu, rowBtn, groupHead } from './DispatchSheet'
+import { channelGroupOf } from './channelGroup'
 import ClosePo from './ClosePo'
 
 // What got done over the planner's 7-day window, and how each order due in it is doing. Same window as the grid
@@ -43,7 +44,7 @@ const pct = (a: number, b: number) => (b ? `${Math.round((Math.min(a, b) / b) * 
 // packing and dispatch). Channel and PO narrow the orders, and the production tables to the products on those orders.
 // start: the planner's week, for the week comparison only.
 const DAYS_BACK = 1, DAYS_AHEAD = 14
-const chanKey = (r: ProgressRun) => (r.clientGstin ?? '').slice(2, 12) || r.channel
+const chanKey = (r: ProgressRun) => channelGroupOf({ brand: r.channel, clientGstin: r.clientGstin })
 export default function ProgressView({ start, today, onChanged, families = [], sizeOf = () => null, familyOf = () => null }: {
   start: string; today: string; onChanged?: () => void
   families?: { id: string; name: string }[]; sizeOf?: (ourSku: string) => number | null; familyOf?: (ourSku: string) => string | null
@@ -79,7 +80,7 @@ export default function ProgressView({ start, today, onChanged, families = [], s
   const allRuns = data?.runs ?? []
   const chanList = useMemo(() => {
     const m = new Map<string, { key: string; label: string; pos: Set<string> }>()
-    for (const r of allRuns) { const k = chanKey(r); const c = m.get(k) ?? { key: k, label: r.channel, pos: new Set() }; r.poNumbers.forEach(p => c.pos.add(p)); m.set(k, c) }
+    for (const r of allRuns) { const k = chanKey(r); const c = m.get(k) ?? { key: k, label: k, pos: new Set() }; r.poNumbers.forEach(p => c.pos.add(p)); m.set(k, c) }
     return [...m.values()].sort((a, b) => a.label.localeCompare(b.label))
   }, [allRuns])
   const hasChan = chans.length > 0

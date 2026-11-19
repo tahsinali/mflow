@@ -215,7 +215,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     }
     shifting.current = false
   }, [data.start, tableShown]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [channels, setChannels] = usePersisted<string[]>('dsp-channels', [])
+  const [channels, setChannels] = usePersisted<string[]>('dsp-chan-groups', [])   // new key 2026-11-19: channel group × city (old PAN keys dropped)
   // Kept across a reload (Tahsin 2026-11-19), like channel; the day's product list is re-worked once orders load.
   const [dayFilter, setDayFilter] = usePersisted<{ date: string; ids: string[] } | null>('dsp-day', null)
   const [poTicks, setPoTicks] = usePersisted<string[]>('dsp-po-ticks', [])
@@ -231,7 +231,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   const channelList = useMemo(() => {
     const m = new Map<string, { key: string; label: string; pos: Set<string>; skus: Set<string> }>()
     for (const o of allOrders) {
-      const c = m.get(o.channelKey) ?? { key: o.channelKey, label: o.channel, pos: new Set(), skus: new Set() }
+      const c = m.get(o.channelKey) ?? { key: o.channelKey, label: o.channelKey, pos: new Set(), skus: new Set() }
       o.poNumbers.forEach(p => c.pos.add(p)); c.skus.add(o.sku); m.set(o.channelKey, c)
     }
     return [...m.values()].sort((a, b) => a.label.localeCompare(b.label))
