@@ -5,6 +5,8 @@ export interface DispatchOrder {
   key: string; soCode: string; poNumbers: string[]; target: string
   channelKey: string; channel: string; brand: string
   ordered: number; shipped: number; owed: number
+  // Local date of its latest dispatch (null/absent = nothing shipped yet), on the tag's hover.
+  shippedOn?: string | null
   // An open order due outside the loaded days: in the totals, in no day column.
   outside?: boolean
   // Still an open PO. When the server says (the Dispatch tab), totals count open POs only — never what scrolling loaded.
@@ -30,6 +32,21 @@ export interface DispatchRow {
   ahead: { date: string; units: number }[]
 }
 
+// A tag's colour (Tahsin 2026-11-19), the PO aggregator's shipped scale, on the order's DUE day:
+//   sent      blue    — shipped in full
+//   part-*    orange  — part shipped (high ≥ 2/3, mid ≥ 1/3, low below; deeper = less shipped), not overdue
+//   overdue   red     — due before today and still owes something
+//   closed    grey    — PO closed with nothing shipped
+//   open      purple  — not due yet, nothing shipped (a red outline when the plan up to its day does not cover it)
+export type TagTone = 'sent' | 'part-high' | 'part-mid' | 'part-low' | 'overdue' | 'closed' | 'open'
+export function tagTone(o: DispatchOrder, today: string): TagTone {
+  if (o.ordered > 0 && o.shipped >= o.ordered) return 'sent'
+  if (o.owed > 0 && o.target < today) return 'overdue'
+  if (o.shipped > 0) { const f = o.shipped / o.ordered; return f >= 2 / 3 ? 'part-high' : f >= 1 / 3 ? 'part-mid' : 'part-low' }
+  if (o.owed === 0) return 'closed'
+  return 'open'
+}
+
 // A closed PO owes nothing, so it needs no plan.
 const stillOwed = (o: DispatchOrder) => o.owed
 // The totals' orders (Tahsin 2026-11-18): open POs only, so they never change with the scroll. An order the server did
@@ -49,7 +66,13 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
   }
   // Each date's shortfall: everything still owed up to then, less the plan up to then.
   // The plan ahead: the server's whole plan from today on (Dispatch tab), else what the loaded days hold.
-  const aheadList = orderRow?.ahead ?? dates.map(d => ({ date: d, units: ahead(d) })).filter(x => x.units > 0)
+  // The loaded days come from the grid, so a plan typed in shows at once (Tahsin 2026-11-19: Still to plan only moved on a
+  // reload); the server's plan fills in the days not loaded. A product with no grid row keeps the server's whole list.
+  const local = dates.map(d => ({ date: d, units: ahead(d) })).filter(x => x.units > 0)
+  const loaded = new Set(dates)
+  const aheadList = !orderRow?.ahead ? local
+    : !row ? orderRow.ahead
+    : [...orderRow.ahead.filter(x => !loaded.has(x.date)), ...local].sort((a, b) => a.date.localeCompare(b.date))
   const owedBy = (d: string) => orders.filter(o => o.target <= d).reduce((a, o) => a + stillOwed(o), 0)
   const planBy = (d: string) => aheadList.filter(x => x.date <= d).reduce((a, x) => a + x.units, 0)
   const shortOn = (d: string) => Math.max(0, owedBy(d) - planBy(d))

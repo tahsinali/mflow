@@ -39,6 +39,9 @@ export interface SoDemand {
   orderedUnits: number
   dispatchedUnits: number
   remainingUnits: number
+  // Local date of this order's latest dispatch of the product (null = nothing shipped): the Dispatch tab's tag hover
+  // (Tahsin 2026-11-19).
+  shippedOn?: string | null
 }
 export interface ProductDemand {
   ourSku: string         // catalog code ('<code>~roll' when the client's SKU is packed from rolls), or 'unmapped:<gstin>:<clientSku>'
@@ -142,8 +145,9 @@ async function demandOf(orgId: string, tz: string, all: any[], skipClosed = fals
     for (const s of ordered.keys()) skus.add(s)
     return { ...m, ordered }
   })
+  const lastAt = new Map<string, Map<string, Date>>()
   const [dispatched, mappings, shortNames] = await Promise.all([
-    dispatchedByPo(orgId, members.map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin }))),
+    dispatchedByPo(orgId, members.map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin })), lastAt),
     ClientSkuMapping.find({ orgId, clientSku: { $in: [...skus] } }).select('clientGstin clientSku ourSku onRolls').lean(),
     shortNameMap(orgId),
   ])
@@ -179,7 +183,7 @@ async function demandOf(orgId: string, tz: string, all: any[], skipClosed = fals
           movedFrom: d.get('targetMoved')?.from ? localDateKey(new Date(d.get('targetMoved').from as Date), tz) : null,
           closed: d.get('status') === 'completed',
           expired: d.get('status') === 'expired',
-          orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0,
+          orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0, shippedOn: null,
         }
         row.sos.push(so)
       }
@@ -188,6 +192,8 @@ async function demandOf(orgId: string, tz: string, all: any[], skipClosed = fals
       so.orderedUnits += o.qty
       so.dispatchedUnits += out
       so.remainingUnits += o.qty - out
+      const at = out > 0 ? lastAt.get(poKey(m.poNumber, m.clientGstin))?.get(sku) : undefined
+      if (at) { const day = localDateKey(at, tz); if (!so.shippedOn || day > so.shippedOn) so.shippedOn = day }
     }
   }
   return [...rows.values()]

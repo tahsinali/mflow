@@ -11,6 +11,8 @@ import { shippedLines } from './plannerShipped'
 // carries orders still open, so a PO shipped in full before its date would vanish from "Ordered".
 export interface DispatchOrder {
   key: string; soCode: string; poNumbers: string[]; target: string
+  // Local date of its latest dispatch (null = nothing shipped yet), shown on the tag's hover.
+  shippedOn: string | null
   channelKey: string; channel: string; brand: string
   // Shipped + still owed: a closed PO counts only what shipped against it.
   ordered: number; shipped: number
@@ -87,7 +89,7 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
       const owed = owedOf.get(owedKey) ?? 0
       const open = owedOf.has(owedKey)
       return {
-        key: s.key, soCode: s.soCode, poNumbers: s.poNumbers, target: s.target!,
+        key: s.key, soCode: s.soCode, poNumbers: s.poNumbers, target: s.target!, shippedOn: s.shippedOn ?? null,
         channelKey: (s.clientGstin ?? '').slice(2, 12) || s.brand, channel: channelLabel(s.brand), brand: s.brand,
         ordered: s.dispatchedUnits + owed, shipped: s.dispatchedUnits, owed,
         ...(s.outside ? { outside: true } : {}), open,

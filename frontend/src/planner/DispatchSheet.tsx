@@ -5,7 +5,7 @@ import { clientCode } from './PlanGrid'
 import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, field, withPack } from './ui'
-import { dispatchRows, dispatchSummary, scopedTotals, type Totals, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
+import { dispatchRows, dispatchSummary, tagTone, type TagTone, scopedTotals, type Totals, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
 import { uncoveredSkus, workSections, type WorkTarget } from './workView'
 import type { PlannerResponse } from './types'
 
@@ -41,6 +41,12 @@ const moveTo = (sku: string, dayIndex: number, dr: number, dc: number, rows: str
 
 type Pop = { order: DueOrder; product: string; x: number; y: number }
 
+// Tag colours: the PO aggregator's shipped scale (planner.css .po-*), plus overdue red, closed grey and open purple.
+const TAG_CLASS: Record<TagTone, string> = {
+  sent: 'bg-[#2f6fdb] text-white', 'part-high': 'bg-[#f5a524] text-[#3b2300]', 'part-mid': 'bg-[#ea7a12] text-white', 'part-low': 'bg-[#c2410c] text-white',
+  overdue: 'bg-bad text-white', closed: 'bg-surface-alt text-ink-soft line-through', open: 'bg-accent-soft text-accent-ink',
+}
+
 function DayCell({ row, day, index, dayCount, today, rowsRef, dimmed, onSave, onTag, onTagLeave }: {
   row: DispatchRow; day: DispatchDay; index: number; dayCount: number; today: string; rowsRef: { current: string[] }; dimmed: (o: DispatchOrder) => boolean
   onSave: (sku: string, date: string, units: number) => void
@@ -73,7 +79,7 @@ function DayCell({ row, day, index, dayCount, today, rowsRef, dimmed, onSave, on
         {day.dues.map(o => (
           <button key={o.key} type="button" onMouseEnter={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)} onFocus={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)}
             onClick={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)} onMouseLeave={onTagLeave} onBlur={onTagLeave}
-            className={`mr-auto rounded px-1 font-mono text-[10px] font-bold leading-4 ${dimmed(o) || (o.owed === 0 && o.shipped < o.ordered) ? 'bg-surface-alt text-ink-soft' : o.short > 0 ? 'bg-bad text-white' : 'bg-accent-soft text-accent-ink'}`}>
+            className={`mr-auto rounded px-1 font-mono text-[10px] font-bold leading-4 ${dimmed(o) ? 'bg-surface-alt text-ink-soft' : TAG_CLASS[tagTone(o, today)]} ${!dimmed(o) && tagTone(o, today) === 'open' && o.short > 0 ? 'ring-2 ring-inset ring-bad' : ''}`}>
             {clientCode(o.channel)} {num(o.ordered)}
           </button>
         ))}
@@ -122,19 +128,47 @@ const groupHead = 'border-b border-line-soft bg-surface-alt px-3 py-1 text-[10px
 // No date picker (Tahsin 2026-11-18): the page opens with yesterday as the first date in view and the dates scroll
 // back and forward without end — near either edge the window slides by STEP days and the view stays where it was.
 // Totals are every open PO, any date, and the whole plan from today on (`outside=1`): they never change with the scroll.
-export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onShift }: {
+export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onShift, onRefresh }: {
   data: PlannerResponse; onOpenWork: (product: string) => void
+  onRefresh: () => Promise<unknown>
   onSave: (sku: string, date: string, units: number) => void
   onShift: (days: number) => Promise<unknown>
 }) {
   const [orders, setOrders] = useState<{ start: string; rows: DispatchOrderRow[] } | null>(null)
   const [loadErr, setLoadErr] = useState(false)
+  const ordersRef = useRef(orders)
+  ordersRef.current = orders
+  // Auto-refresh (Tahsin 2026-11-19): an open sheet went stale — a PO's date moved in the aggregator, or someone else's
+  // plan, showed only after a reload. Every minute while the tab is visible, and on coming back to it, the plan and the
+  // orders are read again. Not while a box is being typed in or the window is sliding; the scroll position is kept.
+  const [tick, setTick] = useState(0)
+  const refreshRef = useRef(onRefresh)
+  refreshRef.current = onRefresh
+  useEffect(() => {
+    let last = Date.now()
+    const go = () => {
+      if (document.visibilityState !== 'visible' || shifting.current) return
+      if (document.activeElement instanceof HTMLInputElement && document.activeElement.id.startsWith('dsp-')) return
+      if (Date.now() - last < 15_000) return
+      last = Date.now()
+      setTick(t => t + 1)
+      void refreshRef.current()
+    }
+    const id = setInterval(go, 60_000)
+    const back = () => { if (document.visibilityState === 'visible') go() }
+    document.addEventListener('visibilitychange', back)
+    window.addEventListener('focus', back)
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', back); window.removeEventListener('focus', back) }
+  }, [])
   useEffect(() => {
     let live = true
-    setLoadErr(false)
-    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${liveData.start}&days=${liveData.dates.length}&outside=1`).then(r => { if (live) setOrders({ start: liveData.start, rows: r }) }, () => { if (live) setLoadErr(true) })
+    const start = liveData.start
+    // A failed background refresh keeps the table it has; only a window with nothing to show says it could not load.
+    const background = ordersRef.current?.start === start
+    if (!background) setLoadErr(false)
+    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${start}&days=${liveData.dates.length}&outside=1`).then(r => { if (live) { setOrders({ start, rows: r }); setLoadErr(false) } }, () => { if (live && !background) setLoadErr(true) })
     return () => { live = false }
-  }, [liveData.start, liveData.dates.length])
+  }, [liveData.start, liveData.dates.length, tick])
   // While a slid window's orders are on their way, keep showing the last window that had both, so the table never
   // blanks out mid-scroll.
   const shown = useRef<PlannerResponse | null>(null)
@@ -147,7 +181,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     let live = true
     apiGet<WorkTarget[]>(`/planner/targets?start=${liveData.start}`).then(r => { if (live) setWorkTargets({ start: liveData.start, list: r }) }, () => {})
     return () => { live = false }
-  }, [liveData.start])
+  }, [liveData.start, tick])
 
   // Endless dates: slide the window, and when the new days land move the view by exactly the days added, from wherever
   // it is THEN — scrolling done while they loaded is kept (Tahsin 2026-11-18: remembering the spot at the start of the
@@ -490,6 +524,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
           className="fixed z-50 w-72 select-text rounded-xl border border-line bg-surface-solid p-3 text-xs shadow-xl" style={{ left: Math.max(8, pop.x), top: pop.y }}>
           <b className="block text-sm">{pop.order.channel}</b>
           <span className="block text-ink-soft">{pop.product} · due {fmtDayMonth(pop.order.target)}</span>
+          {pop.order.shippedOn && <span className="mt-1 block font-bold">Last shipped {fmtDayMonth(pop.order.shippedOn)}</span>}
           <span className="mt-1 block">{num(pop.order.ordered)} ordered · {num(pop.order.shipped)} shipped{pop.order.owed === 0 && pop.order.shipped < pop.order.ordered ? ' · PO closed' : ''}</span>
           <span className="mt-1.5 block font-mono font-bold">{pop.order.poNumbers.map(p => <span key={p} className="block">{p}</span>)}</span>
           {pop.order.short > 0 && <span className="mt-1 block font-bold text-bad">Short by {num(pop.order.short)}</span>}

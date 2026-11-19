@@ -156,6 +156,13 @@ export default function TaskPlannerPage() {
     return p
   }
 
+  // A background refresh (Dispatch tab's auto-refresh): waits for saves in flight, and is skipped if anything changed on
+  // screen meanwhile — that change's own reload brings the server's numbers.
+  const refresh = useCallback(() => {
+    const v = version.current
+    return saves.current.catch(() => undefined).then(() => (v === version.current ? reload() : null))
+  }, [reload])
+
   const [demandVer, setDemandVer] = useState(0)   // bumped when the PO aggregator moves dates: demand views re-read
   const say = (text: string, undoable = false) => { setToast(text); setToastUndo(undoable) }
   useEffect(() => {
@@ -732,7 +739,7 @@ export default function TaskPlannerPage() {
         // Neither tab places anything by itself, so these saves bring no automatic prep or dispatch.
         const assigneesOf = (sku: string, step: Step, date: string) => { const r = data.products.find(x => x.ourSku === sku); return (r && cellOf(r, step, date)?.assignees) ?? [] }
         return tab === 'dispatch' ? (
-          <DispatchSheet data={data} onShift={n => load(addDays(data.start, n), DISPATCH_DAYS)}
+          <DispatchSheet data={data} onRefresh={refresh} onShift={n => load(addDays(data.start, n), DISPATCH_DAYS)}
             onOpenWork={product => { writePersisted('wrk-search', product); setTab('work') }}
             onSave={(sku, date, units) => {
               const row = data.products.find(r => r.ourSku === sku)
