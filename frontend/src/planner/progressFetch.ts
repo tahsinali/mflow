@@ -15,6 +15,16 @@ export function getProgress(start: string): Promise<ProgressResponse> {
   p.catch(() => cache.delete(start))
   return p
 }
+// Any span of days (Progress's filters, Tahsin 2026-11-19), cached the same way. The server takes up to 31 days.
+export function getProgressRange(from: string, to: string): Promise<ProgressResponse> {
+  const k = `${from}|${to}`
+  const hit = cache.get(k)
+  if (hit && Date.now() - hit.at < TTL) return hit.p
+  const p = apiGet<ProgressResponse>(`/planner/progress?from=${from}&to=${to}`)
+  cache.set(k, { at: Date.now(), p })
+  p.catch(() => cache.delete(k))
+  return p
+}
 // The planner's own default window: the most recent Wednesday (backend weekStartFor), from the local date.
 export function defaultWeekStart(now = new Date()): string {
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)

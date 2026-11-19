@@ -32,7 +32,7 @@ test('dispatch orders: every order due in the window, including one already ship
   // A closed PO counts only what shipped: DONE (completed, nothing shipped) is gone; FULL shipped in full stays.
   expect(orders.map(o => [o.target, o.ordered, o.shipped, o.owed])).toEqual([['2026-10-19', 100, 100, 0], ['2026-10-20', 200, 50, 150]])
   expect(orders[0].poNumbers).toEqual(['FULL'])
-  expect(orders[0].channelKey).toBe('ABCDE1234F')
+  expect(orders[0].channelKey).toBe('FirstClub — Bangalore')   // channel group × city (Tahsin 2026-11-19)
   expect(orders[0].channel).toBe('FirstClub')
 })
 
@@ -139,4 +139,13 @@ test('dispatch orders (outside): each order says whether its PO is open; the pro
   expect(Object.fromEntries(row.orders.map(o => [o.poNumbers[0], o.open]))).toEqual({ OPEN: true, DONE: false })
   expect(row.ahead).toEqual([{ date: '2026-10-16', units: 30 }, { date: '2026-10-18', units: 30 }, { date: '2026-12-30', units: 999 }])
   expect((await dispatchOrders(ORG, '2026-10-14', NOW, 7, false))[0].ahead).toBeUndefined()
+})
+
+import { channelGroupOf } from './services/plannerDispatch'
+test('channel groups: Blinkit/Hyperpure/Zomato one group per city; FirstClub split by city', () => {
+  expect(channelGroupOf('Blinkit Hyderabad', '36AAFCG9846E1Z1')).toBe('Zomato · Blinkit, Hyperpure — Hyderabad')
+  expect(channelGroupOf('Hyperpure Hyderabad', '36AAACZ0000A1Z1')).toBe('Zomato · Blinkit, Hyperpure — Hyderabad')
+  expect(channelGroupOf('Zomato Hyperpure', '29AAACZ0000A1Z1')).toBe('Zomato · Blinkit, Hyperpure — Bangalore')
+  expect(channelGroupOf('FirstClub Bangalore', '29AAGCF0834Q1Z1')).toBe('FirstClub — Bangalore')
+  expect(channelGroupOf('FirstClub Hyderabad', '36AAGCF0834Q1Z1')).toBe('FirstClub — Hyderabad')
 })

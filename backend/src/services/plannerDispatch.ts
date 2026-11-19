@@ -7,6 +7,17 @@ import PlannerFamily from '../models/PlannerFamily'
 import PlanCell from '../models/PlanCell'
 import { shippedLines } from './plannerShipped'
 
+// The Channel filter's group (Tahsin 2026-11-19): channel group × city, as the PO aggregator's rows — Blinkit, Hyperpure
+// and Zomato are one group; FirstClub Bangalore and Hyderabad are separate. Keep in step with frontend planner/channelGroup.ts.
+const GROUP_OF: [RegExp, string][] = [[/^(blinkit|hyperpure|zomato)/i, 'Zomato · Blinkit, Hyperpure']]
+const CITY_OF: Record<string, string> = { '29': 'Bangalore', '36': 'Hyderabad', '33': 'Chennai', '27': 'Mumbai', '07': 'Delhi' }
+const CITY_WORDS = /\s+(bangalore|bengaluru|hyderabad|chennai|mumbai|delhi)$/i
+export function channelGroupOf(brand: string, clientGstin?: string | null): string {
+  const group = GROUP_OF.find(([re]) => re.test(brand))?.[1] ?? brand.replace(CITY_WORDS, '')
+  const city = clientGstin ? CITY_OF[clientGstin.slice(0, 2)] ?? `State ${clientGstin.slice(0, 2)}` : ''
+  return city ? `${group} — ${city}` : group
+}
+
 // Every order due in a window (7 days, or `days`), shipped or not, for the Dispatch tab (Tahsin 2026-11-06). The planner grid only
 // carries orders still open, so a PO shipped in full before its date would vanish from "Ordered".
 export interface DispatchOrder {
@@ -90,7 +101,7 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
       const open = owedOf.has(owedKey)
       return {
         key: s.key, soCode: s.soCode, poNumbers: s.poNumbers, target: s.target!, shippedOn: s.shippedOn ?? null,
-        channelKey: (s.clientGstin ?? '').slice(2, 12) || s.brand, channel: channelLabel(s.brand), brand: s.brand,
+        channelKey: channelGroupOf(s.brand, s.clientGstin), channel: channelLabel(s.brand), brand: s.brand,
         ordered: s.dispatchedUnits + owed, shipped: s.dispatchedUnits, owed,
         ...(s.outside ? { outside: true } : {}), open,
       }

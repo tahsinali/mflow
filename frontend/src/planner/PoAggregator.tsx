@@ -6,6 +6,7 @@ import { btn, btnPrimary, field } from './ui'
 import ClosePo from './ClosePo'
 import CopyPos from './CopyPos'
 import PastExpiryPos from './PastExpiryPos'
+import { CITY_WORDS, channelGroupOf } from './channelGroup'
 
 // PO aggregator (Tahsin 2026-10-21): an ETL step on incoming demand — move POs between ship days.
 // A grid (Tahsin 2026-11-18): one row per channel, one column per ship day, every PO its own chip in its cell, coloured
@@ -50,12 +51,7 @@ const countedOf = (c: Chip) => c.m.counted ?? (c.m.voided ? 0 : c.m.ordered)
 
 // Rows (Tahsin 2026-11-18): one per channel group and city. Blinkit, Hyperpure and Zomato are one group (Zomato owns
 // them); the city is the GSTIN's state (29 Karnataka = Bangalore, 36 Telangana = Hyderabad, 33 Tamil Nadu = Chennai).
-const GROUP_OF: [RegExp, string][] = [[/^(blinkit|hyperpure|zomato)/i, 'Zomato · Blinkit, Hyperpure']]
-const CITY_OF: Record<string, string> = { '29': 'Bangalore', '36': 'Hyderabad', '33': 'Chennai', '27': 'Mumbai', '07': 'Delhi' }
-const CITY_WORDS = /\s+(bangalore|bengaluru|hyderabad|chennai|mumbai|delhi)$/i
-const groupOf = (brand: string) => GROUP_OF.find(([re]) => re.test(brand))?.[1] ?? brand.replace(CITY_WORDS, '')
-const cityOf = (gstin: string | undefined) => (gstin ? CITY_OF[gstin.slice(0, 2)] ?? `State ${gstin.slice(0, 2)}` : '')
-const rowOf = (p: { brand: string; clientGstin?: string }) => { const c = cityOf(p.clientGstin); return c ? `${groupOf(p.brand)} — ${c}` : groupOf(p.brand) }
+const rowOf = channelGroupOf
 
 const CHAN_W = 170       // the pinned channel column
 const COL_W = 168        // px per day: fixed, so adding days keeps the view put
