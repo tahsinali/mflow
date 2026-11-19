@@ -212,15 +212,18 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
 
   const tokens = product.toLowerCase().split(/\s+/).filter(Boolean)
   const hasChannel = channels.length > 0
+  const tagDim = (o: DispatchOrder) => (hasChannel && !channels.includes(o.channelKey)) || (!!poTicks.length && !o.poNumbers.some(p => poTicks.includes(p)))
+  // Dispatching on a day with a Channel or PO filter (Tahsin 2026-11-19): only products with a CHOSEN order due that day.
+  // A day's plan is per product, not per client, so it cannot say which channel it is for — it does not count here.
+  const dueChosenOn = (r: DispatchRow, date: string) => !!r.days.find(x => x.date === date)?.dues.some(o => !tagDim(o))
   const passes = (r: DispatchRow) =>
     tokens.every(t => withPack(r.name, r.packSizeGrams).toLowerCase().includes(t)) &&
     (!hasChannel || r.orders.some(o => channels.includes(o.channelKey))) &&
     (!poTicks.length || r.orders.some(o => o.poNumbers.some(p => poTicks.includes(p)))) &&
     (!status || status.ids.includes(r.ourSku)) &&
-    (!dayFilter || dayFilter.ids.includes(r.ourSku))
+    (!dayFilter || (hasChannel || poTicks.length > 0 ? dueChosenOn(r, dayFilter.date) : dayFilter.ids.includes(r.ourSku)))
   const visible = rows.filter(passes)
   const filtered = hasChannel || !!poTicks.length || !!status || !!dayFilter || !!tokens.length
-  const tagDim = (o: DispatchOrder) => (hasChannel && !channels.includes(o.channelKey)) || (!!poTicks.length && !o.poNumbers.some(p => poTicks.includes(p)))
 
   const uncovered = useMemo(() => (orders?.start === data.start && workTargets?.start === data.start ? uncoveredSkus(workSections(data, rows, workTargets.list, 'plan')) : new Set<string>()), [data, orders, rows, workTargets])
   const orderScoped = hasChannel || poTicks.length > 0
@@ -378,7 +381,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
             {data.dates.map(d => (
               <button key={d} type="button" className={`${rowBtn} font-bold`} onClick={() => pickDay(d, close)}>
                 {dayFilter?.date === d ? '✓ ' : ''}{fmtDayMonth(d)}{d === data.today ? ' · today' : ''}
-                <span className="block text-[11px] font-normal text-ink-soft">{rows.filter(r => onDay(r, d)).length} products</span>
+                <span className="block text-[11px] font-normal text-ink-soft">{rows.filter(r => (hasChannel || poTicks.length > 0 ? dueChosenOn(r, d) : onDay(r, d))).length} products</span>
               </button>
             ))}
           </>)}
