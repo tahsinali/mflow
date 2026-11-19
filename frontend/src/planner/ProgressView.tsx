@@ -5,7 +5,8 @@ import { addDays, fmtDayMonth } from './dates'
 import { btn, eyebrow, field } from './ui'
 import { getProgressRange, clearProgressCache } from './progressFetch'
 import { Menu, rowBtn, groupHead } from './DispatchSheet'
-import { channelGroupOf } from './channelGroup'
+import { channelGroupOf, tidyClientName } from './channelGroup'
+import { apiGet } from '../api/client'
 import ClosePo from './ClosePo'
 
 // What got done over the planner's 7-day window, and how each order due in it is doing. Same window as the grid
@@ -76,11 +77,20 @@ export default function ProgressView({ today, onChanged, families = [], sizeOf =
   const start0 = from, end = to
 
   const allRuns = data?.runs ?? []
+  // Every client from Client Setup is a Channel choice, with 0 when it has no order in these days (Tahsin 2026-11-19).
+  const [clientGroups, setClientGroups] = useState<string[]>([])
+  useEffect(() => {
+    let live = true
+    apiGet<{ clients: { clientGstin: string; clientName: string; shortName?: string }[] }>('/client-terms')
+      .then(r => { if (live) setClientGroups([...new Set(r.clients.map(c => channelGroupOf({ brand: c.shortName || tidyClientName(c.clientName || c.clientGstin), clientGstin: c.clientGstin })))]) }, () => {})
+    return () => { live = false }
+  }, [])
   const chanList = useMemo(() => {
     const m = new Map<string, { key: string; label: string; pos: Set<string> }>()
+    for (const k of clientGroups) m.set(k, { key: k, label: k, pos: new Set() })
     for (const r of allRuns) { const k = chanKey(r); const c = m.get(k) ?? { key: k, label: k, pos: new Set() }; r.poNumbers.forEach(p => c.pos.add(p)); m.set(k, c) }
     return [...m.values()].sort((a, b) => a.label.localeCompare(b.label))
-  }, [allRuns])
+  }, [allRuns, clientGroups])
   const hasChan = chans.length > 0
   const scoped = hasChan || poTicks.length > 0
   const runsShown = allRuns.filter(r => (!hasChan || chans.includes(chanKey(r))) && (!poTicks.length || r.poNumbers.some(p => poTicks.includes(p))))
@@ -110,10 +120,10 @@ export default function ProgressView({ today, onChanged, families = [], sizeOf =
             {chanList.map(c => (
               <label key={c.key} className="flex cursor-pointer items-start gap-2 border-b border-line-soft px-3 py-2 hover:bg-surface-alt">
                 <input type="checkbox" className="mt-0.5" checked={chans.includes(c.key)} onChange={e => setChans(e.target.checked ? [...chans, c.key] : chans.filter(k => k !== c.key))} />
-                <span><b>{c.label}</b><span className="block text-[11px] text-ink-soft">{c.pos.size} PO{c.pos.size === 1 ? '' : 's'}</span></span>
+                <span className={c.pos.size ? '' : 'text-ink-soft'}><b>{c.label}</b> ({c.pos.size})</span>
               </label>
             ))}
-            {!chanList.length && <p className="px-3 py-2 text-ink-soft">No orders in these days.</p>}
+            {!chanList.length && <p className="px-3 py-2 text-ink-soft">No clients set up yet.</p>}
           </>)}
         </Menu>
         <Menu label={day ? `Dispatching on: ${fmtDayMonth(day)}` : `Dispatching on: all days (${fmtDayMonth(dates[0])} – ${fmtDayMonth(dates[dates.length - 1])})`} active={!!day}>
