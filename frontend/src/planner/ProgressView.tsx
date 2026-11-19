@@ -3,7 +3,6 @@ import { usePersisted } from './persist'
 import type { OrderStatus, ProgressResponse, ProgressRun, RunState } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { btn, eyebrow, field } from './ui'
-import WeekCompare from './WeekCompare'
 import { getProgressRange, clearProgressCache } from './progressFetch'
 import { Menu, rowBtn, groupHead } from './DispatchSheet'
 import { channelGroupOf } from './channelGroup'
@@ -42,12 +41,11 @@ const pct = (a: number, b: number) => (b ? `${Math.round((Math.min(a, b) / b) * 
 // Filters (Tahsin 2026-11-19), as on the Dispatch tab: Channel · Dispatching on · PO, in place of the week picker. The
 // days are yesterday to two weeks ahead; Dispatching on narrows them to one day (orders due that day, and that day's
 // packing and dispatch). Channel and PO narrow the orders, and the production tables to the products on those orders.
-// start: the planner's week, for the week comparison only.
 const DAYS_BACK = 1, DAYS_AHEAD = 14
 const chanKey = (r: ProgressRun) => channelGroupOf({ brand: r.channel, clientGstin: r.clientGstin })
-export default function ProgressView({ start, today, onChanged, families = [], sizeOf = () => null, familyOf = () => null }: {
-  start: string; today: string; onChanged?: () => void
-  families?: { id: string; name: string }[]; sizeOf?: (ourSku: string) => number | null; familyOf?: (ourSku: string) => string | null
+export default function ProgressView({ today, onChanged, families = [], sizeOf = () => null }: {
+  today: string; onChanged?: () => void
+  families?: { id: string; name: string }[]; sizeOf?: (ourSku: string) => number | null
 }) {
   const [data, setData] = useState<ProgressResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -249,8 +247,6 @@ export default function ProgressView({ start, today, onChanged, families = [], s
                 </table>
               </div>
             </div>
-
-            <WeekCompare start={start} families={families} sizeOf={sizeOf} familyOf={familyOf} />
 
             {/* By category (the planner's families), the same columns summed — packs, plus kg where the pack size is
                 known, since a category mixes sizes (Tahsin 2026-10-18). */}
