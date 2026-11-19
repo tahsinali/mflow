@@ -40,7 +40,14 @@
   .planner-flag.closed { background: #fff !important; color: #000 !important; outline: 1px solid #000 !important; }
   .day-card { break-inside: avoid; border: 1px solid #000 !important; border-radius: 0 !important; background: #fff !important; }
   .day-card.empty { display: none !important; }
+  /* Work tab sheets for the floor (WorkPrint): a day's sheets print portrait, a section's week landscape. */
+  .wp-portrait { page: wp-portrait; }
+  .wp-page { break-after: page; }
+  .wp-page:last-child { break-after: auto; }
+  .wp-line { break-inside: avoid; page-break-inside: avoid; }
+  .wp-sheet thead { display: table-header-group; }
 }
+@page wp-portrait { size: A4 portrait; margin: 12mm; }
 
 /* Chart series (demand trend by channel): the dataviz categorical slots 1–4, validated for both surfaces
    (validate_palette.js: CVD + normal-vision PASS; light contrast WARN → every line is also direct-labelled + legend). */

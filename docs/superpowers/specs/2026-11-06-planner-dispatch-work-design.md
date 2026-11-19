@@ -43,7 +43,7 @@ Has its own Plan/Actual switch. All counts are entered here. Actual locks future
 - **Needed:**
   - Stickering and Batch-coding are seeded from PO quantities in the window and editable.
   - Other steps equal the planned dispatch total.
-- **Placement:** nothing lands on a day automatically, except when someone presses Plan the week. "Put all here" adds everything left in the visible rows of a section to one day, with undo.
+- **Placement:** nothing lands on a day automatically, except when someone presses Plan the week. **Changed 2026-11-19 (ops, filling only):** what a planned dispatch still needs filled is placed by the server on the last working day before it (org weekly offs and holidays skipped; not placed when that day has gone). These cells are the app's (`source: auto`) and follow the dispatch until a planner moves or types over one. See `services/plannerAutoFill.ts`. "Put all here" adds everything left in the visible rows of a section to one day, with undo.
 - **Too late:** by some day, filling is behind dispatch, or a step is behind filling. Same day counts as on time.
 - **Copy and paste:** copy from Needed (Shift+arrows or Shift-click for several rows) and paste into a day. Rows paste down and columns paste across, also from Excel. Keep Ctrl+Z from the live planner.
 - **Filters:** Channel (shared with Dispatch), product search, Only what is left.

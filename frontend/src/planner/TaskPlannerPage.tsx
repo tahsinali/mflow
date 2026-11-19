@@ -736,7 +736,7 @@ export default function TaskPlannerPage() {
           <span className="font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
           <button type="button" className={btn} aria-label="Next 7 days" title="The next 7 days" onClick={() => void load(addDays(data.start, 7))}>›</button>
         </>)
-        // Neither tab places anything by itself, so these saves bring no automatic prep or dispatch.
+        // These saves bring no prep or dispatch from the page; the server places filling behind a dispatch (plannerAutoFill).
         const assigneesOf = (sku: string, step: Step, date: string) => { const r = data.products.find(x => x.ourSku === sku); return (r && cellOf(r, step, date)?.assignees) ?? [] }
         return tab === 'dispatch' ? (
           <DispatchSheet data={data} onRefresh={refresh} onShift={n => load(addDays(data.start, n), DISPATCH_DAYS)}

@@ -9,11 +9,13 @@ import { dispatchRows, type DispatchOrderRow } from './dispatchView'
 import { crewGrid, parsePaste, putAllPatches, sectionHours, workSections, type CrewRow, type WorkDay, type WorkRow, type WorkTarget } from './workView'
 import { nameOptions, overLimit } from './crew'
 import WhoCell from './WhoCell'
+import { PrintMenu, WorkPrintSheet, type PrintChoice } from './WorkPrint'
 import { errorText, personName } from './view'
 import type { PlannerResponse, Step } from './types'
 
 // Work (Tahsin 2026-11-06): everything behind a dispatch, one section per task, listing only the products that need it,
-// with a count per day. Nothing lands on a day by itself. Plan and Actual each lock the days they can't change: Plan the
+// with a count per day. Nothing lands on a day by itself, except filling: the server places what a dispatch still needs
+// filled on the working day before it (2026-11-19, plannerAutoFill), until someone changes it. Plan and Actual each lock the days they can't change: Plan the
 // days gone by, Actual the days to come. Filters use the list taken when clicked, so a row never vanishes while typing.
 const num = (n: number) => n.toLocaleString('en-IN')
 export type WorkMode = 'plan' | 'actual'
@@ -86,6 +88,8 @@ function DayCell({ row, day, col, mode, today, rowsRef, onSave, onPaste }: {
   return (
     <td className={`border-b border-r border-line-soft px-1 py-0.5 ${day.date === today ? 'bg-accent-soft/40' : ''}`}>
       <div className="flex min-h-7 items-center justify-end font-mono text-[13px] tabular-nums">
+        {!isActual && day.auto && day.planned > 0 && <span className="mr-auto rounded bg-surface-alt px-1 text-[9px] font-bold uppercase text-ink-soft"
+          title="Placed by the app on the working day before the dispatch. It moves with the dispatch until you change it.">auto</span>}
         {!isActual && day.done != null && <span className={`font-bold ${met ? 'text-good-ink' : under ? 'text-warn' : 'text-ink-soft'}`}>{num(day.done)}/</span>}
         <input id={cellId(row.key, col)} inputMode="numeric" disabled={locked} value={shown} placeholder={isActual && day.planned && !locked ? '–' : ''}
           aria-label={`${withPack(row.name, row.packSizeGrams)}, ${row.step}, ${fmtDayMonth(day.date)}`}
@@ -157,6 +161,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
   const [leftSnap, setLeftSnap] = useState<string[] | null>(null)
   const [range, setRange] = useState<{ from: string; to: string } | null>(null)
   const [saveErr, setSaveErr] = useState<string | null>(null)
+  const [printing, setPrinting] = useState<PrintChoice | null>(null)
   const anchor = useRef<string | null>(null)
 
   const dispatch = useMemo(() => (orderRows ? dispatchRows(data, orderRows) : []), [data, orderRows])
@@ -257,6 +262,11 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
     } catch { setSaveErr(`Could not save the target for ${row.name}.`) }
   }
 
+  const dispatchOf = (sku: string) => dispatch.find(x => x.ourSku === sku)
+  const printCtx = { sections: allSections, dates: data.dates, today: data.today, crewOf, hoursOf, dispatchOf,
+    nameOf: (id: string) => personName(id, names), label: (r: WorkRow) => withPack(r.name, r.packSizeGrams) }
+  const hideOnPrint = printing ? 'print:hidden' : ''
+
   if (failed) return <p className="text-sm text-bad">Could not load this week's orders.</p>
   if (!orderRows || !targets) return <p className="text-sm text-ink-faint">Loading work…</p>
 
@@ -285,15 +295,17 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
           <input type="checkbox" checked={!!leftSnap} onChange={e => setLeftSnap(e.target.checked ? allSections.flatMap(s => s.rows).filter(r => r.left > 0).map(r => r.key) : null)} /> Only what is left
         </label>
         <button type="button" className={btn} onClick={() => setClosed(allClosed ? [] : sections.map(s => s.def.key))}>{allClosed ? 'Expand all' : 'Collapse all'}</button>
+        <PrintMenu ctx={printCtx} onPrint={setPrinting} />
         <span className="ml-auto flex flex-wrap items-center gap-2">{windowControls}</span>
       </div>
 
+      {printing && <WorkPrintSheet ctx={printCtx} choice={printing} />}
       {isActual
-        ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs font-bold text-ink">Entering actuals. Type what was done each day. Days still to come are locked.</p>
-        : <p className="text-xs font-bold text-ink-soft">{totalLeft ? `${num(totalLeft)} units of work still to place` : 'All work is placed'}</p>}
+        ? <p className={`rounded-lg bg-warn-soft px-3 py-2 text-xs font-bold text-ink ${hideOnPrint}`}>Entering actuals. Type what was done each day. Days still to come are locked.</p>
+        : <p className={`text-xs font-bold text-ink-soft ${hideOnPrint}`}>{totalLeft ? `${num(totalLeft)} units of work still to place` : 'All work is placed'}</p>}
       {saveErr && <p role="alert" className="text-xs text-bad">{saveErr}</p>}
 
-      <div className="max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid">
+      <div className={`max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid ${hideOnPrint}`}>
         <table className="w-full min-w-[1100px] table-fixed border-separate border-spacing-0 text-[13px] tabular-nums">
           <thead>
             <tr className="text-[11px] font-bold text-ink-soft">
@@ -384,7 +396,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
           </tbody>
         </table>
       </div>
-      <p className="text-[11px] text-ink-soft print:hidden">Type a count under the day it will be done. = takes what is left. <b>Put all here</b> puts everything left in that section on that day. Copy from Needed and paste into a day; Shift+arrows selects several rows. Stickering and Batch-coding targets start from POs in these 7 days and can be edited; other steps need what Dispatch plans.</p>
+      <p className="text-[11px] text-ink-soft print:hidden">Type a count under the day it will be done. = takes what is left. <b>Put all here</b> puts everything left in that section on that day. Copy from Needed and paste into a day; Shift+arrows selects several rows. Stickering and Batch-coding targets start from POs in these 7 days and can be edited; other steps need what Dispatch plans. Filling is placed by itself (<b>auto</b>) on the working day before each dispatch and follows the dispatch; type it on another day to move it, and it stays where you put it. <b>Print…</b> makes the sheets for the floor.</p>
     </section>
   )
 }
