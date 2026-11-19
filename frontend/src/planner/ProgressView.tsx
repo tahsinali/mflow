@@ -4,7 +4,8 @@ import type { OrderStatus, ProgressResponse, ProgressRun, RunState } from './typ
 import { addDays, fmtDayMonth } from './dates'
 import { btn, eyebrow, field } from './ui'
 import WeekCompare from './WeekCompare'
-import { getProgress, clearProgressCache } from './progressFetch'
+import { getProgressRange, clearProgressCache } from './progressFetch'
+import { Menu, rowBtn, groupHead } from './DispatchSheet'
 import ClosePo from './ClosePo'
 
 // What got done over the planner's 7-day window, and how each order due in it is doing. Same window as the grid
@@ -37,8 +38,14 @@ const pct = (a: number, b: number) => (b ? `${Math.round((Math.min(a, b) / b) * 
 // families: the planner's product families — the categories (Spice in jars, NOICE Flour, …), in their order.
 // sizeOf: a product's pack size in grams, for kg totals (a category mixes 400 g and 5 kg packs).
 // onChanged: a PO was closed or reopened here — the grid and Incoming demand reload too.
-export default function ProgressView({ start, today, onStart, onChanged, families = [], sizeOf = () => null, familyOf = () => null }: {
-  start: string; today: string; onStart: (start: string) => void; onChanged?: () => void
+// Filters (Tahsin 2026-11-19), as on the Dispatch tab: Channel · Dispatching on · PO, in place of the week picker. The
+// days are yesterday to two weeks ahead; Dispatching on narrows them to one day (orders due that day, and that day's
+// packing and dispatch). Channel and PO narrow the orders, and the production tables to the products on those orders.
+// start: the planner's week, for the week comparison only.
+const DAYS_BACK = 1, DAYS_AHEAD = 14
+const chanKey = (r: ProgressRun) => (r.clientGstin ?? '').slice(2, 12) || r.channel
+export default function ProgressView({ start, today, onChanged, families = [], sizeOf = () => null, familyOf = () => null }: {
+  start: string; today: string; onChanged?: () => void
   families?: { id: string; name: string }[]; sizeOf?: (ourSku: string) => number | null; familyOf?: (ourSku: string) => string | null
 }) {
   const [data, setData] = useState<ProgressResponse | null>(null)
@@ -47,57 +54,127 @@ export default function ProgressView({ start, today, onStart, onChanged, familie
   const [ver, setVer] = useState(0)
   const [note, setNote] = useState<string | null>(null)
   const closedDone = (text: string) => { setNote(text); clearProgressCache(); setVer(v => v + 1); onChanged?.() }
-  const [shownStart, setShownStart] = useState(start)
+  const [chans, setChans] = usePersisted<string[]>('prg-channels', [])
+  const [day, setDay] = usePersisted<string | null>('prg-day', null)
+  const [poTicks, setPoTicks] = usePersisted<string[]>('prg-po-ticks', [])
+  const [poQuery, setPoQuery] = useState('')
+  const dates = useMemo(() => Array.from({ length: DAYS_BACK + DAYS_AHEAD + 1 }, (_, i) => addDays(today, i - DAYS_BACK)), [today])
+  // A kept day that has slid off the list is dropped.
+  useEffect(() => { if (day && !dates.includes(day)) setDay(null) }, [day, dates, setDay])
+  const from = day ?? dates[0], to = day ?? dates[dates.length - 1]
+  const [shownKey, setShownKey] = useState(`${from}|${to}`)
   useEffect(() => {
     let live = true
-    // A new week blanks the view; a refresh after closing a PO keeps it (no jump) until the new answer lands.
-    if (shownStart !== start) { setData(null); setShownStart(start) }
-    getProgress(start)
+    // New days blank the view; a refresh after closing a PO keeps it (no jump) until the new answer lands.
+    if (shownKey !== `${from}|${to}`) { setData(null); setShownKey(`${from}|${to}`) }
+    getProgressRange(from, to)
       .then(r => { if (live) { setData(r); setErr(null) } })
       .catch(() => { if (live) setErr('Could not load progress.') })
     return () => { live = false }
-  }, [start, ver])
+  }, [from, to, ver]) // eslint-disable-line react-hooks/exhaustive-deps
   const n = (x: number) => x.toLocaleString('en-IN')
   const card = 'rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg'
-  const end = addDays(start, 6)
+  const start0 = from, end = to
+
+  const allRuns = data?.runs ?? []
+  const chanList = useMemo(() => {
+    const m = new Map<string, { key: string; label: string; pos: Set<string> }>()
+    for (const r of allRuns) { const k = chanKey(r); const c = m.get(k) ?? { key: k, label: r.channel, pos: new Set() }; r.poNumbers.forEach(p => c.pos.add(p)); m.set(k, c) }
+    return [...m.values()].sort((a, b) => a.label.localeCompare(b.label))
+  }, [allRuns])
+  const hasChan = chans.length > 0
+  const scoped = hasChan || poTicks.length > 0
+  const runsShown = allRuns.filter(r => (!hasChan || chans.includes(chanKey(r))) && (!poTicks.length || r.poNumbers.some(p => poTicks.includes(p))))
+  const poList = allRuns.filter(r => !hasChan || chans.includes(chanKey(r))).flatMap(r => r.poNumbers.map(po => ({ po, date: r.due, channel: r.channel })))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.po.localeCompare(b.po))
+  const shownPos = poList.filter(p => !poQuery || p.po.toLowerCase().includes(poQuery.toLowerCase()) || p.channel.toLowerCase().includes(poQuery.toLowerCase()))
+  const poDates = [...new Set(shownPos.map(p => p.date))]
+  // With a Channel or PO filter, the production tables keep only the products on the chosen orders.
+  const skusShown = new Set(runsShown.flatMap(r => r.items.map(i => i.ourSku)))
+  const productsShown = (data?.products ?? []).filter(p => !scoped || skusShown.has(p.ourSku))
 
   const channels = useMemo(() => {
-    const runs = (data?.runs ?? []).filter(r => !riskOnly || AT_RISK.includes(r.state))
+    const runs = runsShown.filter(r => !riskOnly || AT_RISK.includes(r.state))
     const by = new Map<string, ProgressRun[]>()
     for (const r of runs) by.set(r.channel, [...(by.get(r.channel) ?? []), r])
-    const names = [...new Set((data?.runs ?? []).map(r => r.channel))].sort((a, b) => a.localeCompare(b))
+    const names = [...new Set(allRuns.map(r => r.channel))].sort((a, b) => a.localeCompare(b))
     return [...by].sort((a, b) => a[0].localeCompare(b[0])).map(([name, rs]) => ({ name, runs: rs, color: CHANNEL_COLORS[names.indexOf(name) % CHANNEL_COLORS.length] }))
-  }, [data, riskOnly])
+  }, [runsShown, allRuns, riskOnly]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <section className="flex flex-col gap-3">
-      {/* The planner's own window: one start date for the grid and Progress. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2 backdrop-blur-lg" aria-label="Dates shown">
-        <h2 className="mr-auto font-display text-lg font-bold">Progress · {fmtDayMonth(start)} – {fmtDayMonth(end)}</h2>
-        <button type="button" className={btn} aria-label="Previous 7 days" onClick={() => onStart(addDays(start, -7))}>‹</button>
-        <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>
-          Start <input type="date" className={field} aria-label="Progress start date" value={start} onChange={e => e.target.value && onStart(e.target.value)} />
-        </label>
-        <button type="button" className={btn} aria-label="Next 7 days" onClick={() => onStart(addDays(start, 7))}>›</button>
-        {(today < start || today > end) && <button type="button" className={btn} onClick={() => onStart(today)}>This week</button>}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Filters">
+        <h2 className="mr-2 font-display text-lg font-bold">Progress · {start0 === end ? fmtDayMonth(start0) : `${fmtDayMonth(start0)} – ${fmtDayMonth(end)}`}</h2>
+        <Menu label={hasChan ? `Channel: ${chanList.filter(c => chans.includes(c.key)).map(c => c.label).join(', ') || chans.length}` : 'Channel'} active={hasChan}>
+          {() => (<>
+            {chanList.map(c => (
+              <label key={c.key} className="flex cursor-pointer items-start gap-2 border-b border-line-soft px-3 py-2 hover:bg-surface-alt">
+                <input type="checkbox" className="mt-0.5" checked={chans.includes(c.key)} onChange={e => setChans(e.target.checked ? [...chans, c.key] : chans.filter(k => k !== c.key))} />
+                <span><b>{c.label}</b><span className="block text-[11px] text-ink-soft">{c.pos.size} PO{c.pos.size === 1 ? '' : 's'}</span></span>
+              </label>
+            ))}
+            {!chanList.length && <p className="px-3 py-2 text-ink-soft">No orders in these days.</p>}
+          </>)}
+        </Menu>
+        <Menu label={day ? `Dispatching on: ${fmtDayMonth(day)}` : 'Dispatching on'} active={!!day}>
+          {close => (<>
+            <button type="button" className={`${rowBtn} font-bold`} onClick={() => { setDay(null); close() }}>{!day ? '✓ ' : ''}All days <span className="block text-[11px] font-normal text-ink-soft">{fmtDayMonth(dates[0])} – {fmtDayMonth(dates[dates.length - 1])}</span></button>
+            {dates.map(d => (
+              <button key={d} type="button" className={`${rowBtn} font-bold`} onClick={() => { setDay(d); close() }}>
+                {day === d ? '✓ ' : ''}{fmtDayMonth(d)}{d === today ? ' · today' : ''}
+              </button>
+            ))}
+          </>)}
+        </Menu>
+        <Menu label={poTicks.length ? `PO: ${poTicks.length === 1 ? poTicks[0] : `${poTicks.length} ticked`}` : 'PO'} active={!!poTicks.length} wide>
+          {() => (<>
+            <div className="sticky top-0 border-b border-line bg-surface-solid p-2">
+              <input type="search" className={`${field} w-full`} placeholder="Search PO number or client" aria-label="Search POs" value={poQuery} onChange={e => setPoQuery(e.target.value)} />
+            </div>
+            {poDates.map(d => {
+              const here = poList.filter(p => p.date === d)
+              const ticked = here.filter(p => poTicks.includes(p.po)).length
+              return (
+                <div key={d}>
+                  <label className={`${groupHead} flex cursor-pointer items-center gap-2 !text-[11px] !normal-case !tracking-normal`}>
+                    <input type="checkbox" checked={ticked === here.length} onChange={() => {
+                      const pos = here.map(p => p.po)
+                      setPoTicks(ticked === here.length ? poTicks.filter(p => !pos.includes(p)) : [...new Set([...poTicks, ...pos])])
+                    }} />
+                    {fmtDayMonth(d)}{d === today ? ' · today' : ''} ({here.length}){ticked && ticked < here.length ? ` · ${ticked} ticked` : ''}
+                  </label>
+                  {shownPos.filter(p => p.date === d).map(p => (
+                    <label key={p.po} className="flex cursor-pointer items-start gap-2 border-b border-line-soft py-1.5 pl-6 pr-3 hover:bg-surface-alt">
+                      <input type="checkbox" className="mt-0.5" checked={poTicks.includes(p.po)} onChange={e => setPoTicks(e.target.checked ? [...poTicks, p.po] : poTicks.filter(x => x !== p.po))} />
+                      <span><b className="font-mono">{p.po}</b><span className="block text-[11px] text-ink-soft">{p.channel}</span></span>
+                    </label>
+                  ))}
+                </div>
+              )
+            })}
+            {!poDates.length && <p className="px-3 py-2 text-ink-soft">No POs match.</p>}
+          </>)}
+        </Menu>
+        {(hasChan || day || poTicks.length > 0) && <button type="button" className={btn} onClick={() => { setChans([]); setDay(null); setPoTicks([]); setPoQuery('') }}>Clear filters</button>}
+        {scoped && <span className="basis-full text-[11px] text-ink-soft">Orders show the chosen channels and POs only; the production tables show only the products on those orders (packing is per product, so their numbers are the whole product's).</span>}
       </div>
       {err && <p className="text-xs text-bad">{err}</p>}
       {note && <p role="status" className="text-xs text-good">{note}</p>}
       {!data && !err && <p className="text-sm text-ink-soft">Loading…</p>}
       {data && (() => {
-        const counted = data.products.reduce((a, p) => a + p.planned - p.notCounted, 0)
-        const packed = data.products.reduce((a, p) => a + p.packed, 0)
+        const counted = productsShown.reduce((a, p) => a + p.planned - p.notCounted, 0)
+        const packed = productsShown.reduce((a, p) => a + p.packed, 0)
         const shippedOf = (p: typeof data.products[number]) => p.dispatched.reduce((x, d) => x + d.units, 0)
         // Dispatch fill rate: shipped (challans) against the Dispatch cells planned, product by product, capped at
         // the plan — an extra shipment of one product never hides a shortfall on another.
-        const dPlanned = data.products.reduce((a, p) => a + (p.dispatchPlanned ?? 0), 0)
-        const dFilled = data.products.reduce((a, p) => a + Math.min(shippedOf(p), p.dispatchPlanned ?? 0), 0)
-        const dExtra = data.products.reduce((a, p) => a + Math.max(0, shippedOf(p) - (p.dispatchPlanned ?? 0)), 0)
+        const dPlanned = productsShown.reduce((a, p) => a + (p.dispatchPlanned ?? 0), 0)
+        const dFilled = productsShown.reduce((a, p) => a + Math.min(shippedOf(p), p.dispatchPlanned ?? 0), 0)
+        const dExtra = productsShown.reduce((a, p) => a + Math.max(0, shippedOf(p) - (p.dispatchPlanned ?? 0)), 0)
         // Order fill rate: what has shipped on the orders due by today in this window (later ones are not due yet).
-        const due = (data.runs ?? []).filter(r => r.due <= data.today)
+        const due = runsShown.filter(r => r.due <= data.today)
         const oOrdered = due.reduce((a, r) => a + r.ordered, 0), oShipped = due.reduce((a, r) => a + Math.min(r.dispatched, r.ordered), 0)
-        const risk = (data.runs ?? []).filter(r => AT_RISK.includes(r.state)).length
-        const anyPast = start <= data.today
+        const risk = runsShown.filter(r => AT_RISK.includes(r.state)).length
+        const anyPast = start0 <= data.today
         return (
           <>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-2.5">
@@ -116,7 +193,7 @@ export default function ProgressView({ start, today, onStart, onChanged, familie
 
             <div className={card}>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="font-display text-base font-bold">Orders due {fmtDayMonth(start)} – {fmtDayMonth(end)}</h3>
+                <h3 className="font-display text-base font-bold">Orders due {start0 === end ? fmtDayMonth(start0) : `${fmtDayMonth(start0)} – ${fmtDayMonth(end)}`}</h3>
                 <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold text-ink-soft">
                   <input type="checkbox" className="accent-accent" checked={riskOnly} onChange={e => setRiskOnly(e.target.checked)} /> Only orders short or at risk
                 </label>
@@ -172,7 +249,7 @@ export default function ProgressView({ start, today, onStart, onChanged, familie
               </div>
             </div>
 
-            <WeekCompare start={start} cur={data} families={families} sizeOf={sizeOf} familyOf={familyOf} />
+            <WeekCompare start={start} families={families} sizeOf={sizeOf} familyOf={familyOf} />
 
             {/* By category (the planner's families), the same columns summed — packs, plus kg where the pack size is
                 known, since a category mixes sizes (Tahsin 2026-10-18). */}
@@ -180,7 +257,7 @@ export default function ProgressView({ start, today, onStart, onChanged, familie
               const order = new Map(families.map((f, i) => [f.id, i]))
               const name = new Map(families.map(f => [f.id, f.name]))
               const groups = new Map<string, typeof data.products>()
-              for (const p of data.products) { const k = p.familyId && name.has(p.familyId) ? p.familyId : ''; groups.set(k, [...(groups.get(k) ?? []), p]) }
+              for (const p of productsShown) { const k = p.familyId && name.has(p.familyId) ? p.familyId : ''; groups.set(k, [...(groups.get(k) ?? []), p]) }
               const rows = [...groups.entries()].sort((a, b) => (a[0] ? order.get(a[0])! : 999) - (b[0] ? order.get(b[0])! : 999)).map(([k, ps]) => {
                 const sum = (f: (p: typeof ps[number]) => number) => ps.reduce((a, p) => a + f(p), 0)
                 const kg = (f: (p: typeof ps[number]) => number) => sum(p => (sizeOf(p.ourSku) ?? 0) * f(p)) / 1000
@@ -231,7 +308,7 @@ export default function ProgressView({ start, today, onStart, onChanged, familie
                 <table className="w-full min-w-[900px] text-[13px] tabular-nums">
                   <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-right">Planned</th><th className="text-right">Packed</th><th className="text-right">Gap</th><th className="w-24" /><th className="text-right">Later</th><th className="pl-3 text-right">Dispatch plan</th><th className="pl-3 text-left">Dispatched</th><th className="text-right">Fill</th></tr></thead>
                   <tbody>
-                    {data.products.map(p => {
+                    {productsShown.map(p => {
                       const gap = p.packed - (p.planned - p.notCounted)
                       return (
                         <tr key={p.ourSku} className="border-t border-line-soft">
@@ -247,7 +324,7 @@ export default function ProgressView({ start, today, onStart, onChanged, familie
                         </tr>
                       )
                     })}
-                    {!data.products.length && <tr><td colSpan={9} className="py-3 text-ink-faint">Nothing planned or dispatched on these days.</td></tr>}
+                    {!productsShown.length && <tr><td colSpan={9} className="py-3 text-ink-faint">Nothing planned or dispatched on these days.</td></tr>}
                   </tbody>
                 </table>
               </div>

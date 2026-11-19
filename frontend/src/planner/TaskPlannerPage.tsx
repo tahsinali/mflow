@@ -771,7 +771,7 @@ export default function TaskPlannerPage() {
             sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} familyOf={sku => data.products.find(r => r.ourSku === sku)?.familyId ?? null} />
         </section>
       )}
-      {tab === 'progress' && <ProgressView start={data.start} today={data.today} onStart={s => void load(s)} onChanged={() => { setDemandVer(v => v + 1); void reload() }} families={data.families}
+      {tab === 'progress' && <ProgressView start={data.start} today={data.today} onChanged={() => { setDemandVer(v => v + 1); void reload() }} families={data.families}
         sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} familyOf={sku => data.products.find(r => r.ourSku === sku)?.familyId ?? null} />}
 
       {likeOpen && (

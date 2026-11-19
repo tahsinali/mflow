@@ -122,8 +122,8 @@ export function Menu({ label, active, wide, children }: { label: string; active:
     </div>
   )
 }
-const rowBtn = 'block w-full border-b border-line-soft px-3 py-2 text-left hover:bg-surface-alt'
-const groupHead = 'border-b border-line-soft bg-surface-alt px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-soft'
+export const rowBtn = 'block w-full border-b border-line-soft px-3 py-2 text-left hover:bg-surface-alt'
+export const groupHead = 'border-b border-line-soft bg-surface-alt px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-ink-soft'
 
 // No date picker (Tahsin 2026-11-18): the page opens with yesterday as the first date in view and the dates scroll
 // back and forward without end — near either edge the window slides by STEP days and the view stays where it was.
