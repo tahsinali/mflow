@@ -258,8 +258,10 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     setStatus(item ? { key: item.key, ids: rows.filter(item.hit).map(r => r.ourSku) } : null)
     close()
   }
+  // Dispatching on a day (Tahsin 2026-11-19): a product planned that day OR with a PO due that day — due-but-unplanned must show.
+  const onDay = (r: DispatchRow, date: string) => { const d = r.days.find(x => x.date === date); return !!d && (d.planned > 0 || d.dues.length > 0) }
   const pickDay = (date: string | null, close: () => void) => {
-    setDayFilter(date ? { date, ids: rows.filter(r => r.days.find(d => d.date === date)?.planned).map(r => r.ourSku) } : null)
+    setDayFilter(date ? { date, ids: rows.filter(r => onDay(r, date)).map(r => r.ourSku) } : null)
     close()
   }
   const clearAll = () => { setChannels([]); setStatus(null); setDayFilter(null); setProduct(''); setPoTicks([]); setPoQuery('') }
@@ -366,7 +368,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
             {data.dates.map(d => (
               <button key={d} type="button" className={`${rowBtn} font-bold`} onClick={() => pickDay(d, close)}>
                 {dayFilter?.date === d ? '✓ ' : ''}{fmtDayMonth(d)}{d === data.today ? ' · today' : ''}
-                <span className="block text-[11px] font-normal text-ink-soft">{rows.filter(r => r.days.find(x => x.date === d)?.planned).length} products</span>
+                <span className="block text-[11px] font-normal text-ink-soft">{rows.filter(r => onDay(r, d)).length} products</span>
               </button>
             ))}
           </>)}
