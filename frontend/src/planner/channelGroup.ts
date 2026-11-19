@@ -8,3 +8,10 @@ export const CITY_WORDS = /\s+(bangalore|bengaluru|hyderabad|chennai|mumbai|delh
 export const groupOf = (brand: string) => GROUP_OF.find(([re]) => re.test(brand))?.[1] ?? brand.replace(CITY_WORDS, '')
 export const cityOf = (gstin: string | undefined | null) => (gstin ? CITY_OF[gstin.slice(0, 2)] ?? `State ${gstin.slice(0, 2)}` : '')
 export const channelGroupOf = (p: { brand: string; clientGstin?: string | null }) => { const c = cityOf(p.clientGstin); return c ? `${groupOf(p.brand)} — ${c}` : groupOf(p.brand) }
+// A flag-sized client name when Client Setup has no short name (as backend plannerDemand tidyClientName).
+export function tidyClientName(name: string): string {
+  const t = name.replace(/\b(private|pvt|limited|ltd|technology|technologies|enterprises?|india|co)\b\.?/gi, ' ')
+    .replace(/[.,]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const words = (t || name).split(' ')
+  return words.map(w => (w === w.toUpperCase() && w.length > 1 ? w[0] + w.slice(1).toLowerCase() : w)).join(' ')
+}
