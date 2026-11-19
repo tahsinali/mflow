@@ -102,7 +102,8 @@ export default function ProgressView({ today, onChanged, families = [], sizeOf =
 
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Filters">
+      {/* relative z-30: the cards below blur their backdrop, which stacks them over an open dropdown otherwise. */}
+      <div className="relative z-30 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2 backdrop-blur-lg print:hidden" aria-label="Filters">
         <h2 className="mr-2 font-display text-lg font-bold">Progress · {start0 === end ? fmtDayMonth(start0) : `${fmtDayMonth(start0)} – ${fmtDayMonth(end)}`}</h2>
         <Menu label={hasChan ? `Channel: ${chanList.filter(c => chans.includes(c.key)).map(c => c.label).join(', ') || chans.length}` : 'Channel'} active={hasChan}>
           {() => (<>
