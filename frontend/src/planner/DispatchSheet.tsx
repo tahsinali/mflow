@@ -5,7 +5,7 @@ import { clientCode } from './PlanGrid'
 import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, field, withPack } from './ui'
-import { dispatchRows, dispatchSummary, tagTone, type TagTone, scopedTotals, type Totals, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
+import { dispatchRows, dispatchSummary, tagTone, type TagTone, scopedTotals, type Totals, nextSort, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
 import { uncoveredSkus, workSections, type WorkTarget } from './workView'
 import type { PlannerResponse } from './types'
 
@@ -216,10 +216,8 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     shifting.current = false
   }, [data.start, tableShown]) // eslint-disable-line react-hooks/exhaustive-deps
   const [channels, setChannels] = usePersisted<string[]>('dsp-channels', [])
-  // Kept across a reload (Tahsin 2026-11-19), like channel and product; the product lists are re-worked once orders load.
-  const [status, setStatus] = usePersisted<{ key: string; ids: string[] } | null>('dsp-status', null)
+  // Kept across a reload (Tahsin 2026-11-19), like channel; the day's product list is re-worked once orders load.
   const [dayFilter, setDayFilter] = usePersisted<{ date: string; ids: string[] } | null>('dsp-day', null)
-  const [product, setProduct] = usePersisted('dsp-product', '')
   const [poTicks, setPoTicks] = usePersisted<string[]>('dsp-po-ticks', [])
   const [poQuery, setPoQuery] = useState('')
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir; order: string[] } | null>(null)
@@ -244,20 +242,17 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     return [...m.values()].sort((a, b) => a.date.localeCompare(b.date) || a.po.localeCompare(b.po))
   }, [allOrders])
 
-  const tokens = product.toLowerCase().split(/\s+/).filter(Boolean)
   const hasChannel = channels.length > 0
   const tagDim = (o: DispatchOrder) => (hasChannel && !channels.includes(o.channelKey)) || (!!poTicks.length && !o.poNumbers.some(p => poTicks.includes(p)))
   // Dispatching on a day with a Channel or PO filter (Tahsin 2026-11-19): only products with a CHOSEN order due that day.
   // A day's plan is per product, not per client, so it cannot say which channel it is for — it does not count here.
   const dueChosenOn = (r: DispatchRow, date: string) => !!r.days.find(x => x.date === date)?.dues.some(o => !tagDim(o))
   const passes = (r: DispatchRow) =>
-    tokens.every(t => withPack(r.name, r.packSizeGrams).toLowerCase().includes(t)) &&
     (!hasChannel || r.orders.some(o => channels.includes(o.channelKey))) &&
     (!poTicks.length || r.orders.some(o => o.poNumbers.some(p => poTicks.includes(p)))) &&
-    (!status || status.ids.includes(r.ourSku)) &&
     (!dayFilter || (hasChannel || poTicks.length > 0 ? dueChosenOn(r, dayFilter.date) : dayFilter.ids.includes(r.ourSku)))
   const visible = rows.filter(passes)
-  const filtered = hasChannel || !!poTicks.length || !!status || !!dayFilter || !!tokens.length
+  const filtered = hasChannel || !!poTicks.length || !!dayFilter
 
   const uncovered = useMemo(() => (orders?.start === data.start && workTargets?.start === data.start ? uncoveredSkus(workSections(data, rows, workTargets.list, 'plan')) : new Set<string>()), [data, orders, rows, workTargets])
   const orderScoped = hasChannel || poTicks.length > 0
@@ -291,27 +286,21 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     const sign = n.dir === 'desc' ? -1 : 1
     setSort({ ...n, order: [...rows].sort((a, b) => sign * (tot(a)[key] - tot(b)[key])).map(r => r.ourSku) })
   }
-  const pickStatus = (key: string | null, close: () => void) => {
-    const item = key ? statusItem(key) : null
-    setStatus(item ? { key: item.key, ids: rows.filter(item.hit).map(r => r.ourSku) } : null)
-    close()
-  }
   // Dispatching on a day (Tahsin 2026-11-19): a product planned that day OR with a PO due that day — due-but-unplanned must show.
   const onDay = (r: DispatchRow, date: string) => { const d = r.days.find(x => x.date === date); return !!d && (d.planned > 0 || d.dues.length > 0) }
   const pickDay = (date: string | null, close: () => void) => {
     setDayFilter(date ? { date, ids: rows.filter(r => onDay(r, date)).map(r => r.ourSku) } : null)
     close()
   }
-  // A kept Status or Dispatching-on choice: once the orders load, its products are worked out afresh from today's plan
-  // and orders (the saved list may be stale); a day no longer on the sheet, or a status that no longer exists, is dropped.
+  // A kept Dispatching-on choice: once the orders load, its products are worked out afresh from today's plan
+  // and orders (the saved list may be stale); a day no longer on the sheet is dropped.
   const reworked = useRef(false)
   useEffect(() => {
     if (reworked.current || !rows.length) return
     reworked.current = true
-    if (status) { const item = statusItem(status.key); setStatus(item ? { key: item.key, ids: rows.filter(item.hit).map(r => r.ourSku) } : null) }
     if (dayFilter) setDayFilter(data.dates.includes(dayFilter.date) ? { date: dayFilter.date, ids: rows.filter(r => onDay(r, dayFilter.date)).map(r => r.ourSku) } : null)
   }, [rows]) // eslint-disable-line react-hooks/exhaustive-deps
-  const clearAll = () => { setChannels([]); setStatus(null); setDayFilter(null); setProduct(''); setPoTicks([]); setPoQuery('') }
+  const clearAll = () => { setChannels([]); setDayFilter(null); setPoTicks([]); setPoQuery('') }
 
   const showPop = (order: DueOrder, productName: string, el: HTMLElement) => {
     clearTimeout(popTimer.current)
@@ -331,13 +320,9 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   const totalToPlan = summary.stillToPlan
   const totalToDeliver = summary.stillToDeliver
   const notStarted = visible.filter(r => { const t = tot(r); return t.stillToPlan > 0 && t.planned === 0 && t.shipped === 0 }).length
-  const statusName = status ? statusItem(status.key)?.label ?? null : null
   const allClosed = sections.length > 0 && sections.every(s => closed.includes(s.id))
   const shownPos = poList.filter(p => (!hasChannel || channels.includes(p.channelKey)) && (!poQuery || p.po.toLowerCase().includes(poQuery.toLowerCase()) || p.channel.toLowerCase().includes(poQuery.toLowerCase())))
   const poDates = [...new Set(shownPos.map(p => p.date))]
-  const productNames = [...new Set(rows.map(r => withPack(r.name, r.packSizeGrams)))]
-  const productHits = productNames.filter(n => tokens.every(t => n.toLowerCase().includes(t)))
-  const [productOpen, setProductOpen] = useState(false)
 
   if (loadErr) return <p className="text-sm text-bad">Could not load this week's orders.</p>
   if (!tableShown) return <p className="text-sm text-ink-faint">Loading orders…</p>
@@ -356,30 +341,17 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
             {!channelList.length && <p className="px-3 py-2 text-ink-soft">No orders in these days.</p>}
           </>)}
         </Menu>
-        <Menu label={statusName ? `Status: ${statusName}` : 'Status'} active={!!status}>
+        <Menu label={dayFilter ? `Dispatching on: ${fmtDayMonth(dayFilter.date)}` : 'Dispatching on'} active={!!dayFilter}>
           {close => (<>
-            <button type="button" className={`${rowBtn} font-bold`} onClick={() => pickStatus(null, close)}>{!status ? '✓ ' : ''}All products <span className="block text-[11px] font-normal text-ink-soft">{rows.length} products</span></button>
-            {STATUS_OPTIONS.map(g => (
-              <div key={g.group}>
-                <div className={groupHead}>{g.group}</div>
-                {g.items.map(i => (
-                  <button key={i.key} type="button" className={`${rowBtn} font-bold`} onClick={() => pickStatus(i.key, close)}>
-                    {status?.key === i.key ? '✓ ' : ''}{i.label}<span className="block text-[11px] font-normal text-ink-soft">{rows.filter(i.hit).length} products</span>
-                  </button>
-                ))}
-              </div>
+            <button type="button" className={`${rowBtn} font-bold`} onClick={() => pickDay(null, close)}>{!dayFilter ? '✓ ' : ''}All days</button>
+            {data.dates.map(d => (
+              <button key={d} type="button" className={`${rowBtn} font-bold`} onClick={() => pickDay(d, close)}>
+                {dayFilter?.date === d ? '✓ ' : ''}{fmtDayMonth(d)}{d === data.today ? ' · today' : ''}
+                <span className="block text-[11px] font-normal text-ink-soft">{rows.filter(r => (hasChannel || poTicks.length > 0 ? dueChosenOn(r, d) : onDay(r, d))).length} products</span>
+              </button>
             ))}
           </>)}
         </Menu>
-        <div className="relative">
-          <input type="search" className={`${field} !py-1.5 w-52`} placeholder="Product: all" aria-label="Filter by product" value={product}
-            onChange={e => { setProduct(e.target.value); setProductOpen(true) }} onFocus={() => setProductOpen(true)} onBlur={() => setTimeout(() => setProductOpen(false), 120)} />
-          {productOpen && productHits.length > 0 && (
-            <div className="absolute left-0 z-40 mt-1 max-h-72 w-72 overflow-y-auto rounded-xl border border-line bg-surface-solid text-xs shadow-xl">
-              {productHits.map(n => <button key={n} type="button" className={`${rowBtn} font-bold`} onMouseDown={e => { e.preventDefault(); setProduct(n); setProductOpen(false) }}>{n}</button>)}
-            </div>
-          )}
-        </div>
         <Menu label={poTicks.length ? `PO: ${poTicks.length === 1 ? poTicks[0] : `${poTicks.length} ticked`}` : 'PO'} active={!!poTicks.length} wide>
           {() => (<>
             <div className="sticky top-0 border-b border-line bg-surface-solid p-2">
@@ -409,17 +381,6 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
             {!poDates.length && <p className="px-3 py-2 text-ink-soft">No POs match.</p>}
           </>)}
         </Menu>
-        <Menu label={dayFilter ? `Dispatching on: ${fmtDayMonth(dayFilter.date)}` : 'Dispatching on'} active={!!dayFilter}>
-          {close => (<>
-            <button type="button" className={`${rowBtn} font-bold`} onClick={() => pickDay(null, close)}>{!dayFilter ? '✓ ' : ''}All days</button>
-            {data.dates.map(d => (
-              <button key={d} type="button" className={`${rowBtn} font-bold`} onClick={() => pickDay(d, close)}>
-                {dayFilter?.date === d ? '✓ ' : ''}{fmtDayMonth(d)}{d === data.today ? ' · today' : ''}
-                <span className="block text-[11px] font-normal text-ink-soft">{rows.filter(r => (hasChannel || poTicks.length > 0 ? dueChosenOn(r, d) : onDay(r, d))).length} products</span>
-              </button>
-            ))}
-          </>)}
-        </Menu>
         <button type="button" className={btn} onClick={() => setClosed(allClosed ? [] : sections.map(s => s.id))}>{allClosed ? 'Expand all' : 'Collapse all'}</button>
       </div>
 
@@ -432,8 +393,6 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <b>Showing {visible.length} of {rows.length} products</b>
           {[
-            statusName && { label: statusName, off: () => setStatus(null) },
-            tokens.length > 0 && { label: `Product: ${product}`, off: () => setProduct('') },
             hasChannel && { label: `Channel: ${channelList.filter(c => channels.includes(c.key)).map(c => c.label).join(', ')}`, off: () => setChannels([]) },
             poTicks.length > 0 && { label: poTicks.length === 1 ? `PO: ${poTicks[0]}` : `PO: ${poTicks.length} ticked`, off: () => setPoTicks([]) },
             dayFilter && { label: `Dispatching on: ${fmtDayMonth(dayFilter.date)}`, off: () => setDayFilter(null) },
