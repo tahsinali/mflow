@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { dispatchRow, dispatchSummary, nextSort, scopedTotals, type DispatchOrder, type DispatchOrderRow } from './dispatchView'
+import { dispatchRow, dispatchSummary, tagTone, nextSort, scopedTotals, type DispatchOrder, type DispatchOrderRow } from './dispatchView'
 import type { PlannerRow } from './types'
 
 const dates = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-10']
@@ -129,17 +129,17 @@ test('totals count open POs only, and plan from the server\'s whole plan ahead, 
   expect(r.days[1].dues.map(o => o.key)).toEqual(['c'])
 })
 
-test('a dispatched order shows on the day it went, not its due day; an unshipped or part-shipped open one on its due day', () => {
-  const r = dispatchRow(row([]), orderRow([
-    order('2026-11-09', 100, 100, { key: 'sent-early', shippedOn: '2026-11-05' }),            // shipped in full before its due day
-    order('2026-11-04', 50, 30, { key: 'closed-part', owed: 0, shippedOn: '2026-11-07' }),  // closed after part went
-    order('2026-11-08', 40, 0, { key: 'closed-none', owed: 0 }),                            // closed, nothing went
-    order('2026-11-10', 60, 20, { key: 'open-part', shippedOn: '2026-11-05' }),             // part went, still owes
-  ]), dates, today)
-  const on = (d: string) => r.days.find(x => x.date === d)!.dues.map(o => o.key)
-  expect(on('2026-11-05')).toEqual(['sent-early'])
-  expect(on('2026-11-07')).toEqual(['closed-part'])
-  expect(on('2026-11-08')).toEqual(['closed-none'])
-  expect(on('2026-11-10')).toEqual(['open-part'])
-  expect([...on('2026-11-04'), ...on('2026-11-09')]).toEqual([])
+test('tag colours: blue full, orange part by share, red overdue, grey closed with nothing, purple open — all on the due day', () => {
+  const o = (target: string, ordered: number, shipped: number, extra: Partial<DispatchOrder> = {}) => order(target, ordered, shipped, extra)
+  expect(tagTone(o('2026-11-09', 100, 100), today)).toBe('sent')
+  expect(tagTone(o('2026-11-04', 100, 100), today)).toBe('sent')                   // shipped in full, past its day
+  expect(tagTone(o('2026-11-09', 90, 70), today)).toBe('part-high')
+  expect(tagTone(o('2026-11-09', 90, 40), today)).toBe('part-mid')
+  expect(tagTone(o('2026-11-09', 90, 10), today)).toBe('part-low')
+  expect(tagTone(o('2026-11-04', 90, 40), today)).toBe('overdue')                   // late and still owes, even part shipped
+  expect(tagTone(o('2026-11-04', 90, 40, { owed: 0 }), today)).toBe('part-mid')      // closed after part went
+  expect(tagTone(o('2026-11-04', 90, 0, { owed: 0 }), today)).toBe('closed')
+  expect(tagTone(o('2026-11-09', 90, 0), today)).toBe('open')
+  const r = dispatchRow(row([]), orderRow([o('2026-11-09', 100, 100, { shippedOn: '2026-11-05' })]), dates, today)
+  expect(r.days.find(x => x.date === '2026-11-09')!.dues).toHaveLength(1)           // stays on its due day
 })

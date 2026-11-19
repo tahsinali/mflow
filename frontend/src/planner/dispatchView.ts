@@ -5,7 +5,7 @@ export interface DispatchOrder {
   key: string; soCode: string; poNumbers: string[]; target: string
   channelKey: string; channel: string; brand: string
   ordered: number; shipped: number; owed: number
-  // Local date of its latest dispatch (null/absent = nothing shipped yet).
+  // Local date of its latest dispatch (null/absent = nothing shipped yet), on the tag's hover.
   shippedOn?: string | null
   // An open order due outside the loaded days: in the totals, in no day column.
   outside?: boolean
@@ -32,10 +32,20 @@ export interface DispatchRow {
   ahead: { date: string; units: number }[]
 }
 
-// Dispatched (Tahsin 2026-11-19): nothing more to go and something went — shipped in full, or closed after part of it
-// went. It shows on the day it went (blue); anything else shows on its due day.
-export const isDispatched = (o: DispatchOrder) => o.owed === 0 && o.shipped > 0 && !!o.shippedOn
-export const shownOn = (o: DispatchOrder) => (isDispatched(o) ? o.shippedOn! : o.target)
+// A tag's colour (Tahsin 2026-11-19), the PO aggregator's shipped scale, on the order's DUE day:
+//   sent      blue    — shipped in full
+//   part-*    orange  — part shipped (high ≥ 2/3, mid ≥ 1/3, low below; deeper = less shipped), not overdue
+//   overdue   red     — due before today and still owes something
+//   closed    grey    — PO closed with nothing shipped
+//   open      purple  — not due yet, nothing shipped (a red outline when the plan up to its day does not cover it)
+export type TagTone = 'sent' | 'part-high' | 'part-mid' | 'part-low' | 'overdue' | 'closed' | 'open'
+export function tagTone(o: DispatchOrder, today: string): TagTone {
+  if (o.ordered > 0 && o.shipped >= o.ordered) return 'sent'
+  if (o.owed > 0 && o.target < today) return 'overdue'
+  if (o.shipped > 0) { const f = o.shipped / o.ordered; return f >= 2 / 3 ? 'part-high' : f >= 1 / 3 ? 'part-mid' : 'part-low' }
+  if (o.owed === 0) return 'closed'
+  return 'open'
+}
 
 // A closed PO owes nothing, so it needs no plan.
 const stillOwed = (o: DispatchOrder) => o.owed
@@ -97,7 +107,7 @@ export function dispatchRow(row: PlannerRow | undefined, orderRow: DispatchOrder
       return {
         date: d, locked: d < today, planned: c?.plannedUnits ?? 0, shipped: c?.shipped ? c.doneUnits ?? 0 : null,
         // A date gone by is short by what that order still owes; a date ahead by what the plan leaves uncovered.
-        dues: orders.filter(o => shownOn(o) === d).map(o => ({ ...o, short: d < today ? stillOwed(o) : Math.min(stillOwed(o), shortOn(d)) })),
+        dues: orders.filter(o => o.target === d).map(o => ({ ...o, short: d < today ? stillOwed(o) : Math.min(stillOwed(o), shortOn(d)) })),
       }
     }),
   }

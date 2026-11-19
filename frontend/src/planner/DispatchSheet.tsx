@@ -5,7 +5,7 @@ import { clientCode } from './PlanGrid'
 import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, field, withPack } from './ui'
-import { dispatchRows, dispatchSummary, isDispatched, scopedTotals, type Totals, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
+import { dispatchRows, dispatchSummary, tagTone, type TagTone, scopedTotals, type Totals, nextSort, STATUS_OPTIONS, statusItem, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
 import { uncoveredSkus, workSections, type WorkTarget } from './workView'
 import type { PlannerResponse } from './types'
 
@@ -41,6 +41,12 @@ const moveTo = (sku: string, dayIndex: number, dr: number, dc: number, rows: str
 
 type Pop = { order: DueOrder; product: string; x: number; y: number }
 
+// Tag colours: the PO aggregator's shipped scale (planner.css .po-*), plus overdue red, closed grey and open purple.
+const TAG_CLASS: Record<TagTone, string> = {
+  sent: 'bg-[#2f6fdb] text-white', 'part-high': 'bg-[#f5a524] text-[#3b2300]', 'part-mid': 'bg-[#ea7a12] text-white', 'part-low': 'bg-[#c2410c] text-white',
+  overdue: 'bg-bad text-white', closed: 'bg-surface-alt text-ink-soft line-through', open: 'bg-accent-soft text-accent-ink',
+}
+
 function DayCell({ row, day, index, dayCount, today, rowsRef, dimmed, onSave, onTag, onTagLeave }: {
   row: DispatchRow; day: DispatchDay; index: number; dayCount: number; today: string; rowsRef: { current: string[] }; dimmed: (o: DispatchOrder) => boolean
   onSave: (sku: string, date: string, units: number) => void
@@ -73,7 +79,7 @@ function DayCell({ row, day, index, dayCount, today, rowsRef, dimmed, onSave, on
         {day.dues.map(o => (
           <button key={o.key} type="button" onMouseEnter={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)} onFocus={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)}
             onClick={e => onTag(o, withPack(row.name, row.packSizeGrams), e.currentTarget)} onMouseLeave={onTagLeave} onBlur={onTagLeave}
-            className={`mr-auto rounded px-1 font-mono text-[10px] font-bold leading-4 ${dimmed(o) || (o.owed === 0 && !isDispatched(o)) ? 'bg-surface-alt text-ink-soft' : isDispatched(o) ? 'bg-sent-soft text-sent-ink' : o.short > 0 ? 'bg-bad text-white' : 'bg-accent-soft text-accent-ink'}`}>
+            className={`mr-auto rounded px-1 font-mono text-[10px] font-bold leading-4 ${dimmed(o) ? 'bg-surface-alt text-ink-soft' : TAG_CLASS[tagTone(o, today)]} ${!dimmed(o) && tagTone(o, today) === 'open' && o.short > 0 ? 'ring-2 ring-inset ring-bad' : ''}`}>
             {clientCode(o.channel)} {num(o.ordered)}
           </button>
         ))}
@@ -517,7 +523,8 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
         <div role="tooltip" onMouseEnter={() => clearTimeout(popTimer.current)} onMouseLeave={hidePop}
           className="fixed z-50 w-72 select-text rounded-xl border border-line bg-surface-solid p-3 text-xs shadow-xl" style={{ left: Math.max(8, pop.x), top: pop.y }}>
           <b className="block text-sm">{pop.order.channel}</b>
-          <span className="block text-ink-soft">{pop.product} · due {fmtDayMonth(pop.order.target)}{pop.order.shippedOn ? ` · last shipped ${fmtDayMonth(pop.order.shippedOn)}` : ''}</span>
+          <span className="block text-ink-soft">{pop.product} · due {fmtDayMonth(pop.order.target)}</span>
+          {pop.order.shippedOn && <span className="mt-1 block font-bold">Last shipped {fmtDayMonth(pop.order.shippedOn)}</span>}
           <span className="mt-1 block">{num(pop.order.ordered)} ordered · {num(pop.order.shipped)} shipped{pop.order.owed === 0 && pop.order.shipped < pop.order.ordered ? ' · PO closed' : ''}</span>
           <span className="mt-1.5 block font-mono font-bold">{pop.order.poNumbers.map(p => <span key={p} className="block">{p}</span>)}</span>
           {pop.order.short > 0 && <span className="mt-1 block font-bold text-bad">Short by {num(pop.order.short)}</span>}

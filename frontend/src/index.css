@@ -37,8 +37,6 @@
   --color-accent-2: #d6478c;
   --color-accent-soft: #ece3ff;
   --color-accent-ink: #4a2e99;
-  --color-sent-soft: #d7ebff;
-  --color-sent-ink: #0b4a8a;
   --color-good: #1faa63;
   --color-good-soft: #dff5e7;
   /* Completed-stage trio, added for the launch board. A complete stage is LIGHT GREEN, not grey and
@@ -73,8 +71,6 @@
     --color-accent-2: #ec4899;
     --color-accent-soft: rgba(164, 92, 255, 0.16);
     --color-accent-ink: #e6d4ff;
-    --color-sent-soft: rgba(56, 152, 255, 0.22);
-    --color-sent-ink: #cfe6ff;
     --color-good: #3ddc84;
     --color-good-soft: rgba(61, 220, 132, 0.14);
     --color-good-ink: #8bf0b6;
@@ -102,8 +98,6 @@
   --color-accent-2: #ec4899;
   --color-accent-soft: rgba(164, 92, 255, 0.16);
   --color-accent-ink: #e6d4ff;
-  --color-sent-soft: rgba(56, 152, 255, 0.22);
-  --color-sent-ink: #cfe6ff;
   --color-good: #3ddc84;
   --color-good-soft: rgba(61, 220, 132, 0.14);
   --color-good-ink: #8bf0b6;

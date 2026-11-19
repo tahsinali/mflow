@@ -1,6 +1,5 @@
 import { withoutVoid } from './voidPos'
 import PoDraft from '../models/PoDraft'
-import Challan from '../models/Challan'
 import PoCloseout from '../models/PoCloseout'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import PlannerProduct from '../models/PlannerProduct'
@@ -40,8 +39,8 @@ export interface SoDemand {
   orderedUnits: number
   dispatchedUnits: number
   remainingUnits: number
-  // Local date of this order's latest dispatch of the product (null = nothing shipped). The Dispatch tab shows an order
-  // that has gone on this day, not its due day (Tahsin 2026-11-19).
+  // Local date of this order's latest dispatch of the product (null = nothing shipped): the Dispatch tab's tag hover
+  // (Tahsin 2026-11-19).
   shippedOn?: string | null
 }
 export interface ProductDemand {
@@ -95,24 +94,12 @@ export async function closedDemand(orgId: string, tz: string, from: string, to: 
 
 // Every order due in [from, to] — open, completed or expired (discarded runs never were orders) — for Progress:
 // what was ordered and what has shipped, per order run (batch). statusOf: each run's PoDraft status.
-export async function windowOrders(orgId: string, tz: string, from: string, to: string, withSent = false): Promise<{ rows: ProductDemand[]; statusOf: Map<string, string> }> {
-  const lo = dayBefore(from), hi = new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000)
-  const statuses = [...OPEN_SO_STATUSES, 'completed', 'expired'] as const
-  // withSent (Dispatch tab): also the orders DISPATCHED in the window, whatever their due date (Tahsin 2026-11-19: a
-  // dispatched order shows on the day it went).
-  const sentPos = !withSent ? [] : [...new Set((await Challan.find({ orgId, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] }, dispatchedAt: { $gte: lo, $lt: hi } })
-    .select('poNumbers').lean() as any[]).flatMap(c => (c.poNumbers as string[]) ?? []))]
-  const dueQ = PoDraft.find({ orgId, status: { $in: statuses }, dispatchTargetDate: { $gte: lo, $lt: hi } }).select(DEMAND_FIELDS)
-  const sentQ = sentPos.length
-    ? PoDraft.find({ orgId, status: { $in: statuses }, dispatchTargetDate: { $ne: null }, $or: [{ poNumber: { $in: sentPos } }, { 'sourcePos.poNumber': { $in: sentPos } }] }).select(DEMAND_FIELDS)
-    : null
-  const [dueDrafts, sentDrafts] = await Promise.all([dueQ, sentQ ?? Promise.resolve([])])
-  const seen = new Set(dueDrafts.map(d => String(d._id)))
-  const drafts = [...dueDrafts, ...sentDrafts.filter(d => !seen.has(String(d._id)))]
+export async function windowOrders(orgId: string, tz: string, from: string, to: string): Promise<{ rows: ProductDemand[]; statusOf: Map<string, string> }> {
+  const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES, 'completed', 'expired'] },
+    dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } }).select(DEMAND_FIELDS)
   const statusOf = new Map(drafts.map(d => [String(d._id), String(d.get('status'))]))
-  const inside = (d: string | null | undefined) => !!d && d >= from && d <= to
   const rows = (await demandOf(orgId, tz, drafts))
-    .map(r => ({ ...r, sos: r.sos.filter(s => inside(s.target) || (withSent && inside(s.shippedOn))) }))
+    .map(r => ({ ...r, sos: r.sos.filter(s => !!s.target && s.target >= from && s.target <= to) }))
     .filter(r => r.sos.length > 0)
   return { rows, statusOf }
 }
