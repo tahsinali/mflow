@@ -7,6 +7,7 @@ import { shiftDate } from '../services/attendanceCalendar'
 import { buildPlanner, buildDaySheet, plannerToday } from '../services/plannerBoard'
 import { parsePatch, applyPatches, moveCell, MAX_BATCH, MAX_UNITS, type PatchError, type MoveError } from '../services/plannerCells'
 import { runFill } from '../services/plannerFill'
+import { afterPlanWrite } from '../services/plannerAutoFill'
 import { planWeek } from '../services/plannerLikeLastWeek'
 import { demandTrend } from '../services/plannerDemandTrend'
 import { dispatchOrders } from '../services/plannerDispatch'
@@ -60,6 +61,7 @@ router.put('/cells', requireAuth, async (req, res) => {
   try {
     const r = await applyPatches(res.locals.orgId, res.locals.uid, [patch])
     if (r.skipped.length) { const e = r.skipped[0].error; return res.status(STATUS[e]).json({ error: e }) }
+    await afterPlanWrite(res.locals.orgId, res.locals.uid, [patch])
     res.json({ ok: true })
   } catch (err) {
     console.error('[planner] cell save failed', err)
@@ -77,7 +79,9 @@ router.post('/cells/batch', requireAuth, async (req, res) => {
   const bad = patches.findIndex(p => p === null)
   if (bad >= 0) return res.status(400).json({ error: 'invalid_value', index: bad })
   try {
-    res.json(await applyPatches(res.locals.orgId, res.locals.uid, patches as NonNullable<typeof patches[number]>[]))
+    const out = await applyPatches(res.locals.orgId, res.locals.uid, patches as NonNullable<typeof patches[number]>[])
+    await afterPlanWrite(res.locals.orgId, res.locals.uid, patches as NonNullable<typeof patches[number]>[])
+    res.json(out)
   } catch (err) {
     console.error('[planner] batch failed', err)
     res.status(500).json({ error: 'planner_cell_failed' })
@@ -93,6 +97,7 @@ router.post('/cells/move', requireAuth, async (req, res) => {
   try {
     const r = await moveCell(res.locals.orgId, res.locals.uid, { ourSku, step, from, to })
     if ('error' in r) return res.status(MOVE_STATUS[r.error]).json({ error: r.error })
+    await afterPlanWrite(res.locals.orgId, res.locals.uid, [{ ourSku, step }])
     res.json(r)
   } catch (err) { console.error('[planner] move failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
 })
@@ -107,6 +112,7 @@ router.post('/cells/share', requireAuth, async (req, res) => {
   try {
     const r = await applyPatches(res.locals.orgId, res.locals.uid, [patch])
     if (r.skipped.length) { const e = r.skipped[0].error; return res.status(STATUS[e]).json({ error: e }) }
+    await afterPlanWrite(res.locals.orgId, res.locals.uid, [patch])
     res.json({ ok: true })
   } catch (err) { console.error('[planner] share failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
 })
@@ -121,8 +127,11 @@ router.post('/cells/done', requireAuth, async (req, res) => {
     return p && p.doneUnits !== undefined && p.plannedUnits === undefined && p.assignees === undefined ? p : null
   })
   if (patches.some(p => p === null)) return res.status(400).json({ error: 'invalid_value' })
-  try { res.json(await applyPatches(res.locals.orgId, res.locals.uid, patches as NonNullable<typeof patches[number]>[])) }
-  catch (err) { console.error('[planner] done counts failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
+  try {
+    const out = await applyPatches(res.locals.orgId, res.locals.uid, patches as NonNullable<typeof patches[number]>[])
+    await afterPlanWrite(res.locals.orgId, res.locals.uid, patches as NonNullable<typeof patches[number]>[])
+    res.json(out)
+  } catch (err) { console.error('[planner] done counts failed', err); res.status(500).json({ error: 'planner_cell_failed' }) }
 })
 
 // Tick / untick an optional step. Unticking removes that step's plan for today and later; past days
@@ -143,6 +152,7 @@ router.patch('/products/:ourSku/steps', requireAuth, async (req, res) => {
       const { today } = await plannerToday(orgId)
       removedCells = (await PlanCell.deleteMany({ orgId, ourSku, step, date: { $gte: today } })).deletedCount ?? 0
     }
+    await afterPlanWrite(orgId, res.locals.uid, [{ ourSku, step: 'filling_casing' }])
     res.json({ optionalSteps: p.optionalSteps, removedCells })
   } catch (err) {
     console.error('[planner] step toggle failed', err)
@@ -157,7 +167,11 @@ router.post('/plan-week', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const { start, apply, from } = req.body ?? {}
   if (!isDateKey(start) || typeof apply !== 'boolean' || !['last_week', 'rhythm'].includes(from)) return res.status(400).json({ error: 'invalid_value' })
-  try { res.json(await planWeek(res.locals.orgId, res.locals.uid, start, new Date(), !apply, from)) }
+  try {
+    const out = await planWeek(res.locals.orgId, res.locals.uid, start, new Date(), !apply, from)
+    if (apply) await afterPlanWrite(res.locals.orgId, res.locals.uid, 'all')
+    res.json(out)
+  }
   catch (err) { console.error('[planner] plan week failed', err); res.status(500).json({ error: 'planner_fill_failed' }) }
 })
 
@@ -166,7 +180,11 @@ router.post('/fill', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const start = req.body?.start
   if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
-  try { res.json(await runFill(res.locals.orgId, res.locals.uid, start)) }
+  try {
+    const out = await runFill(res.locals.orgId, res.locals.uid, start)
+    await afterPlanWrite(res.locals.orgId, res.locals.uid, 'all')
+    res.json(out)
+  }
   catch (err) { console.error('[planner] fill failed', err); res.status(500).json({ error: 'planner_fill_failed' }) }
 })
 

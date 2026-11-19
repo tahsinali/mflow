@@ -15,7 +15,8 @@ export const SECTIONS: SectionDef[] = [
   { key: 'hand', name: 'Filling, by hand', step: 'filling_casing', filling: 'hand' },
 ]
 
-export interface WorkDay { date: string; planned: number; done: number | null; split: boolean; hours: number }
+// auto: filling the app placed behind a dispatch, not changed by hand since (it moves with the dispatch).
+export interface WorkDay { date: string; planned: number; done: number | null; split: boolean; hours: number; auto: boolean }
 export interface WorkRow {
   key: string; section: string; ourSku: string; name: string; packSizeGrams: number | null; step: Step
   needed: number; poQty: number; targetEdited: boolean; canEditTarget: boolean
@@ -32,7 +33,7 @@ const planOf = (r: PlannerRow | undefined, step: Step, date: string) => r?.steps
 export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefined, dates: string[], target: number | undefined, mode: 'plan' | 'actual', today: string): WorkRow {
   const days: WorkDay[] = dates.map(date => {
     const c = planOf(r, sec.step, date)
-    return { date, planned: c?.plannedUnits ?? 0, done: c?.doneUnits ?? null, split: !!c?.shares?.length, hours: c?.hours ?? 0 }
+    return { date, planned: c?.plannedUnits ?? 0, done: c?.doneUnits ?? null, split: !!c?.shares?.length, hours: c?.hours ?? 0, auto: !!c?.bySystem && !c.fromRhythm && sec.step === 'filling_casing' }
   })
   const poQty = d?.ordered ?? 0
   const prep = pouchPrep(sec.step)
@@ -123,4 +124,38 @@ export function crewGrid(crews: CrewRow[], dates: string[]): Map<string, string[
     out.set(c.section, row)
   }
   return out
+}
+
+// ---- Printed sheets for the floor (2026-11-19) ----------------------------------------------------------------------
+// What a crew is handed: per section, the products with work that day, the count, a box for the count done, and what
+// the work is for. Rows keep the screen's order, so the counts can be typed back in Actual line by line.
+export interface PrintLine { key: string; name: string; units: number; note: string }
+export interface PrintBlock { key: string; name: string; date: string; crew: string[]; lines: PrintLine[]; total: number; hours: number }
+
+/** What a line's work is for: the next day the product ships, from this day on, and the channels of the orders owed by
+ *  then (the earliest one when none is due by then). '' when nothing is planned to ship and nothing is owed. */
+export function forNote(d: DispatchRow | undefined, date: string, fmt: (date: string) => string): string {
+  if (!d) return ''
+  const ship = [...(d.ahead ?? []), ...d.days.map(x => ({ date: x.date, units: x.planned }))]
+    .filter(x => x.date >= date && x.units > 0).map(x => x.date).sort()[0] ?? null
+  const owed = d.orders.filter(o => o.owed > 0).sort((a, b) => a.target.localeCompare(b.target))
+  const due = ship ? owed.filter(o => o.target <= ship) : []
+  const names = [...new Set((due.length ? due : owed.slice(0, 1)).map(o => o.channel))]
+  const who = names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', ')
+  return [ship ? `ships ${fmt(ship)}` : '', who].filter(Boolean).join(' · ')
+}
+
+/** One block per section with work on `date`. */
+export function printDay(sections: WorkSection[], date: string, dates: string[], ctx: {
+  crewOf: Map<string, string[][]>; hoursOf: Map<string, number[]>; dispatchOf: (sku: string) => DispatchRow | undefined
+  nameOf: (id: string) => string; fmt: (date: string) => string; label: (r: WorkRow) => string
+}): PrintBlock[] {
+  const i = dates.indexOf(date)
+  if (i < 0) return []
+  return sections.map(s => {
+    const lines = s.rows.filter(r => r.days[i].planned > 0)
+      .map(r => ({ key: r.key, name: ctx.label(r), units: r.days[i].planned, note: forNote(ctx.dispatchOf(r.ourSku), date, ctx.fmt) }))
+    return { key: s.def.key, name: s.def.name, date, crew: (ctx.crewOf.get(s.def.key)?.[i] ?? []).map(ctx.nameOf), lines,
+      total: lines.reduce((a, l) => a + l.units, 0), hours: ctx.hoursOf.get(s.def.key)?.[i] ?? 0 }
+  }).filter(b => b.lines.length > 0)
 }

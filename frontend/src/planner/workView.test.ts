@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { parsePaste, putAllPatches, SECTIONS, uncoveredSkus, workRow, workSections } from './workView'
+import { forNote, parsePaste, printDay, putAllPatches, SECTIONS, uncoveredSkus, workRow, workSections } from './workView'
 import type { DispatchRow } from './dispatchView'
 import type { PlannerResponse, PlannerRow } from './types'
 
@@ -90,4 +90,37 @@ test('pasted text goes down by line and across by tab', () => {
   expect(parsePaste('1,000\n480\n')).toEqual([[1000], [480]])
   expect(parsePaste('10\t20\r\n\t5')).toEqual([[10, 20], [0, 5]])
   expect(parsePaste('24+24')).toEqual([[48]])
+})
+
+test('filling placed by the app is marked auto; the same cell edited by hand is not', () => {
+  const c = (bySystem: boolean, fromRhythm = false) => [{ date: dates[1], plannedUnits: 50, doneUnits: null, assignees: [], bySystem, fromRhythm }]
+  const row = (x: unknown[]) => product({ steps: [step('filling_casing', true, x as never)] })
+  expect(workRow(sec('ffs'), row(c(true)), disp(), dates, undefined, 'plan', dates[0]).days[1].auto).toBe(true)
+  expect(workRow(sec('ffs'), row(c(false)), disp(), dates, undefined, 'plan', dates[0]).days[1].auto).toBe(false)
+  expect(workRow(sec('ffs'), row(c(true, true)), disp(), dates, undefined, 'plan', dates[0]).days[1].auto).toBe(false)   // rhythm
+})
+
+test('a printed line says when it ships and for whom', () => {
+  const fmt = (d: string) => d.slice(8)
+  const order = (channel: string, target: string, owed = 10) => ({ channel, target, owed })
+  const d = (orders: unknown[], days: unknown[], ahead?: unknown[]) => ({ orders, days, ahead }) as unknown as DispatchRow
+  // Ships on the 7th: the orders owed by then, not the later one.
+  expect(forNote(d([order('Blinkit', '2026-11-06'), order('Zepto', '2026-11-07'), order('Swiggy', '2026-11-12')], [{ date: '2026-11-07', planned: 30 }]), '2026-11-05', fmt)).toBe('ships 07 · Blinkit, Zepto')
+  // The server's plan ahead counts too; nothing due by then names the earliest order.
+  expect(forNote(d([order('Swiggy', '2026-11-12')], [], [{ date: '2026-11-11', units: 5 }]), '2026-11-05', fmt)).toBe('ships 11 · Swiggy')
+  expect(forNote(d([order('Swiggy', '2026-11-12', 0)], []), '2026-11-05', fmt)).toBe('')
+  expect(forNote(undefined, '2026-11-05', fmt)).toBe('')
+})
+
+test('a day sheet lists each section with work that day, its crew, total and hours', () => {
+  const r = product({ steps: [step('filling_casing', true, cells({ '2026-11-05': 40 })), step('dispatch', true, cells({ '2026-11-06': 40 }))] })
+  const data = { products: [r], families: [{ id: 'f', filling: 'ffs' }], dates, today: dates[0] } as unknown as PlannerResponse
+  const secs = workSections(data, [disp({ planned: 40 })], [], 'plan')
+  const blocks = printDay(secs, '2026-11-05', dates, {
+    crewOf: new Map([['ffs', dates.map((_, i) => (i === 1 ? ['u1'] : []))]]), hoursOf: new Map([['ffs', dates.map(() => 2)]]),
+    dispatchOf: () => undefined, nameOf: id => (id === 'u1' ? 'Ramesh' : id), fmt: x => x, label: x => x.name,
+  })
+  expect(blocks).toEqual([{ key: 'ffs', name: 'Filling, FFS machine', date: '2026-11-05', crew: ['Ramesh'], total: 40, hours: 2,
+    lines: [{ key: 'ffs|A', name: 'Ragi Flour', units: 40, note: '' }] }])
+  expect(printDay(secs, '2026-11-08', dates, { crewOf: new Map(), hoursOf: new Map(), dispatchOf: () => undefined, nameOf: x => x, fmt: x => x, label: x => x.name })).toEqual([])
 })
