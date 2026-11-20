@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { fmtDayMonth } from './dates'
 import { errorText } from './view'
-import { btn, btnPrimary, withPack } from './ui'
+import { btn, btnGo, withPack } from './ui'
 import ClosePo from './ClosePo'
 import CopyPos from './CopyPos'
 
@@ -14,6 +14,7 @@ interface PoLine { clientSku: string; ourSku: string | null; name: string; packS
   ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean }
 interface Lines { lines: PoLine[]; closed: boolean; canEdit: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean }
 export interface PopupPo {
+  draftId: string      // the Sales Order the pill belongs to: the lines are read from that one
   poNumber: string; clientGstin: string; brand: string; statusText: string; due: string
   movedFrom: string | null; expiry: string | null; ordered: number; shipped: number
   batch: string[]   // the other POs in its batch (empty when alone)
@@ -32,7 +33,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
   const [d, setD] = useState<Lines | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const q = `poNumber=${encodeURIComponent(po.poNumber)}&clientGstin=${encodeURIComponent(po.clientGstin)}`
+  const q = `poNumber=${encodeURIComponent(po.poNumber)}&clientGstin=${encodeURIComponent(po.clientGstin)}&draftId=${encodeURIComponent(po.draftId)}`
   const load = () => apiGet<Lines>(`/po/aggregator/lines?${q}`).then(r => { setD(r); setErr(null) }, e => setErr(errorText(e)))
   useEffect(() => { void load() }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -57,7 +58,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
   const pastExpiry = !!po.expiry && po.expiry < today
   const blocked: string | null =
     po.voided ? 'Cancelled: this PO was never an order, so there is nothing to dispatch.'
-    : po.runStatus === 'buffering' ? 'Still arriving: it becomes a Sales Order within 15 minutes.'
+    : po.runStatus === 'buffering' ? 'Still arriving: it becomes a Sales Order within a minute.'
     : po.closed || d?.closed ? `Closed${po.runStatus === 'expired' ? ' (expired)' : ''}: reopen it ${po.canClose ? 'below' : 'in the Dispatcher'} to ship more.`
     : allSkipped ? 'Every product on it is marked Will not ship.'
     : remainingLive === 0 ? (po.shipped > 0 ? 'Everything on it has shipped.' : 'Nothing left to ship on it.')
@@ -110,7 +111,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
                     <td className="px-2 py-1.5 text-right font-mono">{n(l.ordered)}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{l.wontShip || !l.planned ? '–' : n(l.planned)}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{n(l.shipped)}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{l.wontShip ? '–' : l.remaining ? <b className="text-warn">{n(l.remaining)}</b> : <span className="text-good-ink">✓</span>}</td>
+                    <td className="px-2 py-1.5 text-right font-mono">{l.wontShip ? '–' : l.remaining ? <b className="text-warn">{n(l.remaining)}</b> : l.shipped >= l.ordered ? <span className="text-good-ink" title="Shipped in full">✓</span> : <span className="text-ink-faint" title="Nothing more will ship: the PO is closed">–</span>}</td>
                     <td className="px-2 py-1.5 text-center">
                       <input type="checkbox" className="size-4 accent-accent" checked={l.wontShip} disabled={!d.canEdit || busy != null || (d.closed && !l.wontShip)}
                         title={!d.canEdit ? 'Only plant, ops and supervisors can change this' : d.closed && !l.wontShip ? 'This PO is closed' : undefined}
@@ -148,11 +149,11 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
                 {/* A closed PO with something shipped: its last invoice can still be corrected (the Dispatcher's link). */}
                 {(po.closed || d.closed) && !po.voided && po.shipped > 0 && d.canEdit &&
                   <Link to={`${shipUrl}&correct=1`} className="text-xs font-bold text-accent-ink underline">Correct last invoice</Link>}
-                <button type="button" className={btnPrimary} disabled title={blocked}>Dispatch</button>
+                <button type="button" className={`${btnGo} !text-sm !px-4 !py-2`} disabled title={blocked}>Dispatch</button>
               </span>
             : <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 {pastExpiry && <span className="text-xs font-bold text-warn">Past its expiry date: check the client still takes it.</span>}
-                <Link to={shipUrl} className={btnPrimary} title="Opens the ship screen for this PO; you enter what is going (Remaining above shows what is left)">Dispatch →</Link>
+                <Link to={shipUrl} className={`${btnGo} !text-sm !px-4 !py-2`} title="Opens the ship screen for this PO; you enter what is going (Remaining above shows what is left)">Dispatch →</Link>
               </span>)}
         </div>
       </div>

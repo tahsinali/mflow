@@ -39,22 +39,24 @@ function memberPoNumbers(draft: any): string[] {
 }
 
 // Promote every past-window buffering run for ONE org. `now` is injectable for deterministic tests.
-export async function promoteBufferedPos(orgId: string, now: Date = new Date()): Promise<{ promoted: number; outcomes: PromoteOutcome[] }> {
+// onlyDraftId: settle just that one (the intake settles each PO as it lands, 2026-11-20). Each draft is CLAIMED first
+// (buffering → review in one step), so two runs at once never settle — and email — the same PO twice.
+export async function promoteBufferedPos(orgId: string, now: Date = new Date(), onlyDraftId?: string): Promise<{ promoted: number; outcomes: PromoteOutcome[] }> {
   const org = await Organization.findOne({ slug: orgId }).select('settings').lean() as any
   const settings = org?.settings
-  const drafts = await PoDraft.find({ orgId, status: 'buffering', bufferUntil: { $lte: now } })
+  const candidates = await PoDraft.find({ orgId, status: 'buffering', bufferUntil: { $lte: now }, ...(onlyDraftId ? { _id: onlyDraftId } : {}) }).select('_id')
   const outcomes: PromoteOutcome[] = []
 
-  for (const draft of drafts) {
+  for (const c of candidates) {
+    const draft = await PoDraft.findOneAndUpdate({ _id: c._id, status: 'buffering' }, { $set: { status: 'review', bufferUntil: null } }, { new: true })
+    if (!draft) continue   // another run settled it
     const draftId = String(draft._id)
     const poNumber = draft.get('poNumber') as string | undefined
     const clientName = (draft.get('clientName') as string) || 'client'
     const pos = memberPoNumbers(draft)
-    const received = `Received ${pos.length} PO${pos.length === 1 ? '' : 's'} from ${clientName} for delivery ${fmtDate(draft.get('dispatchTargetDate') as Date)}${pos.length ? `: ${pos.join(', ')}` : ''}.`
+    const received = `Received PO ${pos.join(', ') || poNumber || ''} from ${clientName} for delivery ${fmtDate(draft.get('dispatchTargetDate') as Date)}.`
 
     try {
-      draft.set({ status: 'review', bufferUntil: null })
-      await draft.save()
       const unconfirmed = await unconfirmedSkusFor(orgId, draft.get('clientGstin') as string | undefined, (draft.get('lines') as any[]) ?? [])
       const target = draft.get('dispatchTargetDate') as Date | undefined
       if (unconfirmed.length) {

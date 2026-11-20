@@ -274,7 +274,8 @@ router.get('/aggregator/lines', requireAuth, async (req, res) => {
   if (!PO_TEXT(poNumber) || !PO_TEXT(clientGstin)) return res.status(400).json({ error: 'invalid_value' })
   try {
     const { tz } = await plannerToday(res.locals.orgId)
-    const out = await poLines(res.locals.orgId, tz, new Date(), String(poNumber), String(clientGstin))
+    const draftId = typeof req.query.draftId === 'string' && mongoose.isValidObjectId(req.query.draftId) ? req.query.draftId : undefined
+    const out = await poLines(res.locals.orgId, tz, new Date(), String(poNumber), String(clientGstin), draftId)
     if (!out) return res.status(404).json({ error: 'not_found' })
     res.json({ ...out, canEdit: VIEW_ROLES.some(r => hasRole(res, r)) })
   } catch (err) { console.error('[po aggregator] lines failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }

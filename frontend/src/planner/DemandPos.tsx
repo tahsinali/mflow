@@ -24,11 +24,11 @@ export default function DemandPos({ start, sizeOf }: { start: string; sizeOf: (o
   return (
     <details className="rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-sm">
       <summary className="cursor-pointer">
-        <b>POs due this week, {fmtDayMonth(start)} – {fmtDayMonth(end)}: {runs ? runs.reduce((a, r) => a + r.poNumbers.length, 0) : '…'}</b>
+        <b>POs due in the last 7 days, {fmtDayMonth(start)} – {fmtDayMonth(end)}: {runs ? runs.reduce((a, r) => a + r.poNumbers.length, 0) : '…'}</b>
         {runs && <span className="ml-2 text-ink-soft">{n(units)} units ordered</span>}
       </summary>
       <p className="mt-1 text-xs text-ink-soft">
-        The planner only includes POs whose target date falls in this week. Target dates are set by rules and may
+        These are the POs whose target date falls in these 7 days. Target dates are set by rules and may
         not reflect changes made after the PO was issued — please check that every PO you expect is in the list below.
       </p>
       {runs && (runs.length ? (
@@ -61,7 +61,7 @@ export default function DemandPos({ start, sizeOf }: { start: string; sizeOf: (o
             ))}
           </tbody>
         </table>
-      ) : <p className="mt-2 text-xs text-ink-faint">No PO has a target date this week.</p>)}
+      ) : <p className="mt-2 text-xs text-ink-faint">No PO has a target date in these 7 days.</p>)}
     </details>
   )
 }

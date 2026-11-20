@@ -49,14 +49,14 @@ test('resolveInboundPoOrg maps the PO address (with plus-tag/case) to the org; d
 
 // ---- buffering + grouping ----------------------------------------------------------------------
 
-test('a good dated PO lands as its own Sales Order, settled on the next sweep (no grouping window)', async () => {
+test('a good dated PO is settled at once: open for planning, nothing left waiting (no grouping window)', async () => {
   await connectDB(); await seedOrgP()
   const out = await processInboundPo({ emailId: 'e1', from, to, subject: 'PO' }, deps(po()), NOW)
   expect(out).toMatchObject({ status: 'buffered', poNumber: 'MOKSH-1' })
   const draft = await PoDraft.findById(out.draftId).lean() as any
-  expect(draft.status).toBe('buffering')
+  expect(draft.status).toBe('review')
   expect(draft.source).toBe('inbound_email')
-  expect(new Date(draft.bufferUntil).getTime()).toBe(NOW.getTime())
+  expect(draft.bufferUntil ?? null).toBeNull()
   expect(draft.dispatchTargetDate).toBeTruthy()
   expect(draft.sourcePos).toHaveLength(1)
   expect(draft.lines).toHaveLength(1)
@@ -113,7 +113,7 @@ test('a client without a rule (channel tag alone) keeps the parsed dates', async
   await ClientTerms.deleteMany({ orgId: 'P' })
 })
 
-test('sends a per-PO acknowledgment email on buffer (client + delivery date)', async () => {
+test('sends exactly ONE email per PO as it lands (received, or what needs fixing)', async () => {
   await connectDB(); await seedOrgP()
   await Organization.updateOne({ slug: 'P' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
   const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
@@ -122,7 +122,7 @@ test('sends a per-PO acknowledgment email on buffer (client + delivery date)', a
   expect(spy).toHaveBeenCalledTimes(1)
   const [toList, subject] = spy.mock.calls[0]
   expect(toList).toContain('ops@millstory.in')
-  expect(subject).toMatch(/PO received/i)
+  expect(subject).toMatch(/PO (received|needs attention)/i)   // the fixture's SKU is unconfirmed → needs attention
   spy.mockRestore()
 })
 
@@ -131,7 +131,7 @@ test('a second PO, same client + same delivery day, is its own Sales Order (POs 
   await processInboundPo({ emailId: 'e1', from, to }, deps(po({ poNumber: 'MOKSH-1' })), NOW)
   const out2 = await processInboundPo({ emailId: 'e2', from, to }, deps(po({ poNumber: 'MOKSH-2', lines: [{ clientSku: 'MAIDA-1KG', description: 'Maida 1kg', qty: 4, hsn: null, unitPrice: 40, gstRate: 5 }] })), new Date(NOW.getTime() + 5 * 60_000))
   expect(out2.status).toBe('buffered')
-  const drafts = await PoDraft.find({ orgId: 'P', status: 'buffering' }).lean() as any[]
+  const drafts = await PoDraft.find({ orgId: 'P', status: 'review' }).lean() as any[]
   expect(drafts.map(d => d.poNumber).sort()).toEqual(['MOKSH-1', 'MOKSH-2'])
   expect(drafts.every(d => d.sourcePos.length === 1)).toBe(true)
 })
@@ -143,7 +143,7 @@ test('POs arriving TOGETHER each land as their own Sales Order — none lost (Mo
   const outs = await Promise.all(nums.map((n, i) =>
     processInboundPo({ emailId: `e${i}`, from, to }, slow(po({ poNumber: n }), 5 + (i % 3) * 3), NOW)))
   expect(outs.filter(o => o.status === 'buffered')).toHaveLength(5)
-  const drafts = await PoDraft.find({ orgId: 'P', status: 'buffering' }).lean() as any[]
+  const drafts = await PoDraft.find({ orgId: 'P', status: 'review' }).lean() as any[]
   expect(drafts.map(d => d.poNumber).sort()).toEqual(nums)
 })
 
@@ -151,7 +151,7 @@ test('the same PO forwarded twice at the same moment is created once', async () 
   await connectDB(); await seedOrgP()
   await processInboundPo({ emailId: 'e0', from, to }, deps(po({ poNumber: 'M-1' })), NOW)
   await Promise.all([1, 2].map(i => processInboundPo({ emailId: `e${i}`, from, to }, deps(po({ poNumber: 'M-2' })), NOW)))
-  const drafts = await PoDraft.find({ orgId: 'P', status: 'buffering' }).lean() as any[]
+  const drafts = await PoDraft.find({ orgId: 'P', status: 'review' }).lean() as any[]
   expect(drafts.map(d => d.poNumber).sort()).toEqual(['M-1', 'M-2'])
 })
 
@@ -160,7 +160,7 @@ test('a second PO for a DIFFERENT delivery day starts its own run (not grouped)'
   await processInboundPo({ emailId: 'e1', from, to }, deps(po({ poNumber: 'MOKSH-1', dispatchDate: '2026-08-12' })), NOW)
   const out2 = await processInboundPo({ emailId: 'e2', from, to }, deps(po({ poNumber: 'MOKSH-2', dispatchDate: '2026-08-13' })), NOW)
   expect(out2.status).toBe('buffered')
-  expect(await PoDraft.countDocuments({ orgId: 'P', status: 'buffering' })).toBe(2)
+  expect(await PoDraft.countDocuments({ orgId: 'P', status: 'review' })).toBe(2)
 })
 
 test('a re-forwarded PO (same PO number) is skipped as a duplicate AND emails a human (not silent)', async () => {

@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import { promoteBufferedPosAllOrgs } from './services/inboundPoPromote'
 import { createApp } from './app'
 import { connectDB } from './db'
 import { sweepExpiredPos } from './services/poExpiry'
@@ -12,6 +13,8 @@ connectDB().then(() => {
   app.listen(PORT, () => console.log(`Server running on port ${PORT}`))
   const runSweep = () => {
     sweepExpiredPos().catch(e => console.error('[po sweep]', e))
+    // Safety net for an emailed PO the intake created but could not settle (it settles at once now; the 15-min cron is off).
+    promoteBufferedPosAllOrgs().catch(e => console.error('[po promote]', e))
     runInventorySweepAllOrgs().catch(e => console.error('[inventory sweep]', e))
     // Nudges only — the attendance days themselves are materialized lazily on read, because this
     // interval cannot be relied on to fire (Cloud Run recycles the instance) and a payroll month

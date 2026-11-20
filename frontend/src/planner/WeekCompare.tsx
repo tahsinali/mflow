@@ -9,6 +9,20 @@ import { eyebrow, withPack } from './ui'
 // can follow it (Tahsin 2026-10-18). One measure at a time — ordered (units due that week, closed orders included),
 // planned packing, packed, dispatched (challans) — in packs, with kg where pack sizes are known.
 type Measure = 'ordered' | 'planned' | 'packed' | 'dispatched'
+// Sorting by Change or % (Tahsin 2026-11-20): click a header for biggest first, again for smallest first, again to go
+// back to the default (biggest this week first). New (nothing last week) counts as the biggest rise in %.
+type SortKey = 'change' | 'pct'
+type Sort = { key: SortKey; dir: 'desc' | 'asc' } | null
+const nextSort = (s: Sort, key: SortKey): Sort => (s?.key !== key ? { key, dir: 'desc' } : s.dir === 'desc' ? { key, dir: 'asc' } : null)
+const metric = (key: SortKey, now: number, was: number) => (key === 'change' ? now - was : was ? (now - was) / was : now ? Infinity : 0)
+function bySort<T>(rows: T[], s: Sort, nowOf: (r: T) => number, wasOf: (r: T) => number): T[] {
+  if (!s) return rows
+  const sign = s.dir === 'desc' ? -1 : 1
+  return [...rows].sort((a, b) => {
+    const x = metric(s.key, nowOf(a), wasOf(a)), y = metric(s.key, nowOf(b), wasOf(b))
+    return x === y ? 0 : sign * (x < y ? -1 : 1)
+  })
+}
 const MEASURES: [Measure, string, string][] = [
   ['ordered', 'Ordered', 'Units on orders due that week (shipped or not)'],
   ['planned', 'Planned', 'Filling planned on those days'],
@@ -35,6 +49,8 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   const cur = given ?? (own?.start === start ? own.data : null)
   const [prev, setPrev] = useState<{ start: string; data: ProgressResponse } | null>(null)
   const [picked, setM] = useState<Measure>(measures[0])
+  const [catSort, setCatSort] = useState<Sort>(null)
+  const [prodSort, setProdSort] = useState<Sort>(null)
   const m = measures.includes(picked) ? picked : measures[0]
   useEffect(() => {
     let live = true
@@ -51,6 +67,12 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
     else for (const p of d.products) add(p.ourSku, m === 'planned' ? p.planned : m === 'packed' ? p.packed : p.dispatched.reduce((a, x) => a + x.units, 0))
     return out
   }
+  const sortHead = (s: Sort, set: (s: Sort) => void, key: SortKey, label: string) => (
+    <th className="text-right" aria-sort={s?.key === key ? (s.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
+      <button type="button" className="font-bold uppercase hover:underline" title="Click: biggest first · again: smallest first · again: back to the usual order"
+        onClick={() => set(nextSort(s, key))}>{label}{s?.key === key ? (s.dir === 'desc' ? ' ↓' : ' ↑') : ''}</button>
+    </th>
+  )
   if (!cur) return <div className="rounded-2xl border border-line bg-surface p-3.5 text-sm text-ink-faint">Loading…</div>
   const famOf = new Map([...cur.products, ...(last?.products ?? [])].map(p => [p.ourSku, p.familyId ?? '']))
   // An order line carries its product's family (server); older answers fall back to this week's plan.
@@ -118,9 +140,9 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
       {!last ? <p className="mt-2 text-sm text-ink-faint">Loading {prevName}…</p> : (
         <div className="mt-2 overflow-x-auto">
           <table className="w-full min-w-[640px] text-[13px] tabular-nums">
-            <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right">{prevName}</th><th className="text-right">{curName}</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
+            <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right">{prevName}</th><th className="text-right">{curName}</th>{sortHead(catSort, setCatSort, 'change', 'Change')}{sortHead(catSort, setCatSort, 'pct', '%')}</tr></thead>
             <tbody>
-              {rows.map(r => (
+              {bySort(rows, catSort, r => r.now.packs, r => r.was.packs).map(r => (
                 <tr key={r.id || 'none'} className="border-t border-line-soft">
                   <td className="py-1.5 pr-2 font-bold">{r.label}{ongoing && daily(r.label) && (
                     <span className="ml-1 cursor-help font-normal text-ink-faint" title="All orders for the week may not have arrived. Please check yourself.">ⓘ</span>)}</td>
@@ -142,9 +164,9 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
           </table>
           <h4 className="mt-5 font-display text-sm font-bold">By product</h4>
           <table className="mt-1 w-full min-w-[720px] text-[13px] tabular-nums">
-            <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right">{prevName}</th><th className="text-right">{curName}</th><th className="text-right">Change</th><th className="text-right">%</th></tr></thead>
+            <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right">{prevName}</th><th className="text-right">{curName}</th>{sortHead(prodSort, setProdSort, 'change', 'Change')}{sortHead(prodSort, setProdSort, 'pct', '%')}</tr></thead>
             <tbody>
-              {prodRows.map(x => (
+              {bySort(prodRows, prodSort, x => x.now, x => x.was).map(x => (
                 <tr key={x.sku} className="border-t border-line-soft">
                   <td className="py-1.5 pr-2 font-bold">{x.name}</td>
                   <td className="pr-2 text-xs text-ink-soft">{x.cat}{ongoing && daily(x.cat) && (

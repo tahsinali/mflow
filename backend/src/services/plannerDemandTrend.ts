@@ -71,7 +71,7 @@ export async function demandTrend(orgId: string, start: string, now: Date = new 
   }
   return starts.map(s => {
     const w = stored.get(s)!
-    return { start: s, end: shiftDate(s, 6), units: w.units ?? 0, kg: w.kg ?? 0, unsizedUnits: w.unsizedUnits ?? 0, partial: shiftDate(s, 6) >= today,
+    return { start: s, end: shiftDate(s, 6), units: w.units ?? 0, kg: w.kg ?? 0, unsizedUnits: w.unsizedUnits ?? 0, partial: shiftDate(s, 6) > today,   // a window ending today counts in full (Incoming demand: last 7 days to today, Tahsin 2026-11-20)
       byChannel: (w.byChannel ?? []).map((c: any) => ({ key: c.key, label: c.label, units: c.units ?? 0, kg: c.kg ?? 0 })),
       shippedByDue: { units: w.shippedByDue?.units ?? 0, kg: w.shippedByDue?.kg ?? 0, unsizedUnits: w.shippedByDue?.unsizedUnits ?? 0,
         byChannel: (w.shippedByDue?.byChannel ?? []).map((c: any) => ({ key: c.key, label: c.label, units: c.units ?? 0, kg: c.kg ?? 0 })) } }
