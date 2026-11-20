@@ -219,8 +219,14 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   // Categories start collapsed; the ones you OPEN are remembered (Tahsin 2026-11-20: remembering the collapsed ones left
   // a category with no orders at the time of Collapse all — NOICE — opening expanded later). The sorted list is one block.
   const [opened, setOpened] = usePersisted<string[]>('dsp-open', [])
-  // With a Channel / PO / day filter on, every category is open, so what matched is never hidden in a closed one.
-  const isOpen = (id: string) => id === '_sorted' || filtered || opened.includes(id)
+  // With a Channel / PO / day filter on, categories start open so what matched is not hidden, but can still be collapsed
+  // (Collapse all, the arrows) — kept apart from the remembered ones, and reset when the filter changes.
+  const [filterClosed, setFilterClosed] = useState<string[]>([])
+  const isOpen = (id: string) => id === '_sorted' || (filtered ? !filterClosed.includes(id) : opened.includes(id))
+  const setOpen = (id: string, open: boolean) => filtered
+    ? setFilterClosed(c => (open ? c.filter(x => x !== id) : [...c, id]))
+    : setOpened(o => (open ? [...o, id] : o.filter(x => x !== id)))
+  const setAllOpen = (open: boolean, ids: string[]) => (filtered ? setFilterClosed(open ? [] : ids) : setOpened(open ? ids : []))
   const [pop, setPop] = useState<Pop | null>(null)
   const [copied, setCopied] = useState(false)
   const popTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -252,6 +258,8 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
     (!dayFilter || (hasChannel || poTicks.length > 0 ? dueChosenOn(r, dayFilter.date) : dayFilter.ids.includes(r.ourSku)))
   const visible = rows.filter(passes)
   const filtered = hasChannel || !!poTicks.length || !!dayFilter
+  const filterKey = JSON.stringify([channels, poTicks, dayFilter?.date ?? null])
+  useEffect(() => { setFilterClosed([]) }, [filterKey])   // a new filter starts all open again
 
   const uncovered = useMemo(() => (orders?.start === data.start ? uncoveredSkus(workSections(data, rows, [], 'plan')) : new Set<string>()), [data, orders, rows])
   const orderScoped = hasChannel || poTicks.length > 0
@@ -380,7 +388,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
             {!poDates.length && <p className="px-3 py-2 text-ink-soft">No POs match.</p>}
           </>)}
         </Menu>
-        <button type="button" className={btn} onClick={() => setOpened(allClosed ? sections.map(s => s.id) : [])}>{allClosed ? 'Expand all' : 'Collapse all'}</button>
+        <button type="button" className={btn} onClick={() => setAllOpen(allClosed, sections.map(s => s.id))}>{allClosed ? 'Expand all' : 'Collapse all'}</button>
       </div>
 
       <p className="text-xs font-bold text-ink-soft">
@@ -433,7 +441,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
               const toneClass = s.colour >= 0 ? `dsp-fam dsp-fam-${s.colour}` : 'dsp-head'
               return (
                 <FamilyRows key={s.id} toneClass={toneClass} name={s.name} isClosed={isClosed} sum={sum} dates={data.dates} rows={s.rows}
-                  onToggle={() => setOpened(isClosed ? [...opened, s.id] : opened.filter(x => x !== s.id))}>
+                  onToggle={() => setOpen(s.id, isClosed)}>
                   {!isClosed && s.rows.map(r => { const t = tot(r); return (
                     <tr key={r.ourSku}>
                       <th scope="row" style={frozen(-1)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left font-semibold">
