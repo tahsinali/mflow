@@ -124,3 +124,18 @@ test('a day sheet lists each section with work that day, its crew, total and hou
     lines: [{ key: 'ffs|A', name: 'Ragi Flour', units: 40, note: '' }] }])
   expect(printDay(secs, '2026-11-08', dates, { crewOf: new Map(), hoursOf: new Map(), dispatchOf: () => undefined, nameOf: x => x, fmt: x => x, label: x => x.name })).toEqual([])
 })
+
+test('channel filter: Needed, Dispatched and Remaining count only the ticked clients; Completed is shared earliest-due first', async () => {
+  const { scopeToChannels } = await import('./workView')
+  const row = { ordered: 300, dispatched: 120, completed: 150, remaining: 150, planned: 400 } as any
+  const orders = [
+    { channelKey: 'Zomato — Bangalore', target: '2026-11-20', ordered: 100, shipped: 60, open: true },
+    { channelKey: 'Zomato — Hyderabad', target: '2026-11-21', ordered: 120, shipped: 40, open: true },
+    { channelKey: 'FirstClub — Bangalore', target: '2026-11-22', ordered: 80, shipped: 20, open: true },
+    { channelKey: 'Zomato — Hyderabad', target: '2026-11-19', ordered: 999, shipped: 0, open: false },   // closed: not counted
+  ]
+  expect(scopeToChannels(row, orders, [])).toBe(row)
+  // Completed 150: Bangalore (due 20th) takes 100, Hyderabad (21st) takes 50 → 70 left on it.
+  expect(scopeToChannels(row, orders, ['Zomato — Hyderabad'])).toMatchObject({ ordered: 120, dispatched: 40, remaining: 70, completed: 150, planned: 400 })
+  expect(scopeToChannels(row, orders, ['Zomato — Bangalore', 'Zomato — Hyderabad'])).toMatchObject({ ordered: 220, dispatched: 100, remaining: 70 })
+})
