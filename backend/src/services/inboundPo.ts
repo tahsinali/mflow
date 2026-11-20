@@ -263,7 +263,7 @@ export async function processInboundPo(
     })
     await notify(org.settings, `PO needs attention — no delivery date (${parsed.clientName || 'client'})`, [
       `A PO from ${extractEmail(evt.from)} (${parsed.clientName || 'client'}, ${parsed.poNumber}) was received, but no delivery/dispatch date could be read from it.`,
-      'Open the PO in MFlow and set the delivery date.',
+      'Open the Sales Order in MFlow and set the delivery date.',
     ], `/po/review/${draft._id}`)
     return { status: 'review', reason: 'no_date', poNumber: parsed.poNumber, draftId: String(draft._id) }
   } catch (err) {

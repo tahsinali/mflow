@@ -65,20 +65,20 @@ export async function promoteBufferedPos(orgId: string, now: Date = new Date(), 
           received,
           'These SKUs are new and need confirming (product, material, pack size) before they can be planned:',
           list,
-          'To fix: open the PO and confirm each SKU in the SKU Catalog.',
+          'To fix: open the Sales Order and confirm each SKU in the SKU Catalog.',
         ], draftId)
         outcomes.push({ draftId, poNumber, result: 'held_unconfirmed' })
       } else if (!target) {
         await notify(settings, `PO needs attention — no delivery date (${clientName})`, [
           received,
           'No delivery/dispatch date could be read from the PO, so it has no dispatch target.',
-          'To fix: open the PO and set the delivery date.',
+          'To fix: open the Sales Order and set the delivery date.',
         ], draftId)
         outcomes.push({ draftId, poNumber, result: 'held_no_date' })
       } else {
         await notify(settings, `PO received — ${clientName} (due ${fmtDate(target)})`, [
           received,
-          `Please verify the delivery date (${fmtDate(target)}) is correct — it was read automatically from the PDF and is the dispatch target everywhere. If it is wrong, open the PO and edit the date.`,
+          `Please verify the delivery date (${fmtDate(target)}) is correct — it was read automatically from the PDF and is the dispatch target everywhere. If it is wrong, open the Sales Order and edit the date.`,
         ], draftId)
         outcomes.push({ draftId, poNumber, result: 'received' })
       }
@@ -89,7 +89,7 @@ export async function promoteBufferedPos(orgId: string, now: Date = new Date(), 
       await notify(settings, `PO needs attention — could not be processed (${clientName})`, [
         received,
         'This PO could not be settled automatically because of an unexpected error.',
-        'To fix: open the PO and check its lines and dates — or contact support if it keeps failing.',
+        'To fix: open the Sales Order and check its lines and dates — or contact support if it keeps failing.',
       ], draftId).catch(e => console.error('[inbound-po promote] notify failed', e))
       outcomes.push({ draftId, poNumber, result: 'error' })
     }

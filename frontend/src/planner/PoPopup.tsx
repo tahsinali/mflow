@@ -58,7 +58,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
   const pastExpiry = !!po.expiry && po.expiry < today
   const blocked: string | null =
     po.voided ? 'Cancelled: this PO was never an order, so there is nothing to dispatch.'
-    : po.runStatus === 'buffering' ? 'Still arriving: it becomes a Sales Order within 15 minutes.'
+    : po.runStatus === 'buffering' ? 'Still arriving: it becomes a Sales Order within a minute.'
     : po.closed || d?.closed ? `Closed${po.runStatus === 'expired' ? ' (expired)' : ''}: reopen it ${po.canClose ? 'below' : 'in the Dispatcher'} to ship more.`
     : allSkipped ? 'Every product on it is marked Will not ship.'
     : remainingLive === 0 ? (po.shipped > 0 ? 'Everything on it has shipped.' : 'Nothing left to ship on it.')
