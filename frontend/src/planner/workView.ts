@@ -23,6 +23,7 @@ export interface WorkRow {
   left: number; late: boolean; days: WorkDay[]; channels: string[]
   // Totals across the days shown (Tahsin 2026-11-20): plan, done, and what went out on challans on those days.
   planned: number; completed: number; dispatched: number
+  remaining: number   // still to make: Needed less Completed (Tahsin 2026-11-20). `left` stays what is still to plan.
 }
 
 // Stickering and batch-coding don't apply to rolls, or to Sharbati 5 kg (backend plannerMath.needsPouchPrep).
@@ -62,7 +63,7 @@ export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefin
     key: `${sec.key}|${r.ourSku}`, section: sec.key, ourSku: r.ourSku, name: r.displayName, packSizeGrams: r.packSizeGrams, step: sec.step,
     needed, poQty, targetEdited: target != null, canEditTarget: prep,
     left: Math.max(0, needed - Math.max(covered, shipped)), late: late && mode === 'plan', days,
-    channels: d?.orders.map(o => o.channelKey) ?? [], planned, completed, dispatched,
+    channels: d?.orders.map(o => o.channelKey) ?? [], planned, completed, dispatched, remaining: Math.max(0, needed - completed),
   }
 }
 

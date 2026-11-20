@@ -316,7 +316,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
               <th scope="col" className="sticky top-0 z-20 w-20 border-b border-r border-line dsp-head px-2 py-2 text-right">Needed</th>
               <th scope="col" className="sticky top-0 z-20 w-20 border-b border-r border-line dsp-head px-2 py-2 text-right" title="Sum of the plan boxes in these 7 days">Planned</th>
               <th scope="col" className="sticky top-0 z-20 w-24 border-b border-r border-line dsp-head px-2 py-2 text-right" title="Sum of the done boxes in these 7 days">Completed</th>
-              <th scope="col" className="sticky top-0 z-20 w-24 border-b border-r border-line dsp-head px-2 py-2 text-right" title="Still to plan: Needed less what is planned (or already shipped)">Remaining</th>
+              <th scope="col" className="sticky top-0 z-20 w-24 border-b border-r border-line dsp-head px-2 py-2 text-right" title="Still to make: Needed less Completed">Remaining</th>
               <th scope="col" className="sticky top-0 z-20 w-24 border-b border-r border-line dsp-head px-2 py-2 text-right" title="Packs that went out on challans on these 7 days">Dispatched</th>
               {data.dates.map(d => (
                 <th key={d} scope="col" className={`sticky top-0 z-20 w-[140px] border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>{fmtDay(d)}{d === data.today ? ' · today' : ''}</th>
@@ -338,7 +338,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
                   <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{num(s.rows.reduce((a, r) => a + r.needed, 0))}</td>
                   <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{num(s.rows.reduce((a, r) => a + r.planned, 0))}</td>
                   <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{num(s.rows.reduce((a, r) => a + r.completed, 0))}</td>
-                  <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{left ? num(left) : '✓'}</td>
+                  <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{(() => { const rem = s.rows.reduce((a, r) => a + r.remaining, 0); return rem ? num(rem) : '✓' })()}</td>
                   <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{num(s.rows.reduce((a, r) => a + r.dispatched, 0))}</td>
                   {data.dates.map((d, i) => {
                     const total = s.rows.reduce((a, r) => a + r.days[i].planned, 0), done = s.rows.reduce((a, r) => a + (r.days[i].done ?? 0), 0)
@@ -398,7 +398,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
                     <td className="border-b border-r border-line-soft px-2 text-right font-mono">{r.planned ? num(r.planned) : <span className="text-ink-faint">–</span>}</td>
                     <td className={`border-b border-r border-line-soft px-2 text-right font-mono ${r.dispatched > r.completed ? 'bg-warn-soft font-bold text-warn' : ''}`}
                       title={r.dispatched > r.completed ? `${num(r.dispatched)} went out but only ${num(r.completed)} is counted done: done counts are missing` : undefined}>{r.completed ? num(r.completed) : <span className="text-ink-faint">–</span>}</td>
-                    <td className="border-b border-r border-line-soft px-2 text-right">{r.left ? <b className="text-warn">{num(r.left)}</b> : <span className="text-ink-faint">✓</span>}</td>
+                    <td className="border-b border-r border-line-soft px-2 text-right">{r.remaining ? <b className="text-warn">{num(r.remaining)}</b> : <span className="text-ink-faint">✓</span>}</td>
                     <td className={`border-b border-r border-line-soft px-2 text-right font-mono ${r.dispatched > r.completed ? 'bg-warn-soft font-bold text-warn' : ''}`}
                       title={r.dispatched > r.completed ? `More went out than is counted done (${num(r.completed)}): done counts are missing` : undefined}>{r.dispatched ? num(r.dispatched) : <span className="text-ink-faint">–</span>}</td>
                     {r.days.map((d, i) => <DayCell key={d.date} row={r} day={d} col={i} today={data.today} rowsRef={rowsRef} onSave={onSave} onPaste={onPaste} />)}
