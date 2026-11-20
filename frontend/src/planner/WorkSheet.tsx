@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { apiGet, apiPut } from '../api/client'
-import { fmtDay, fmtDayMonth } from './dates'
+import { addDays, fmtDay, fmtDayMonth } from './dates'
 import { Menu } from './DispatchSheet'
 import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, cellInput, field, withPack } from './ui'
 import { dispatchRows, type DispatchOrderRow } from './dispatchView'
-import { crewGrid, parsePaste, putAllPatches, sectionHours, workSections, type CrewRow, type WorkDay, type WorkRow, type WorkTarget } from './workView'
+import { crewGrid, parsePaste, putAllPatches, sectionHours, workSections, type CrewRow, type SinceOpen, type WorkDay, type WorkRow } from './workView'
 import { nameOptions, overLimit } from './crew'
 import WhoCell from './WhoCell'
 import { PrintMenu, WorkPrintSheet, type PrintChoice } from './WorkPrint'
@@ -23,40 +23,37 @@ const COL_W = [240, 84, 84, 96, 96, 96], DAY_W = 150
 const COL_LEFT = COL_W.map((_, i) => COL_W.slice(0, i).reduce((a, w) => a + w, 0))
 const FROZEN_W = COL_W.reduce((a, w) => a + w, 0)
 const HEADS: [string, string][] = [
-  ['Task', ''], ['Needed', 'What this week needs'], ['Planned', 'Sum of the plan boxes in these 7 days'], ['Completed', 'Sum of the done boxes in these 7 days'],
-  ['Remaining', 'Still to make: Needed less Completed'], ['Dispatched', 'Packs that went out on challans on these 7 days'],
+  ['Task', ''], ['Needed', 'Ordered on open POs: shipped and still owed'], ['Planned', 'Every plan box since the oldest open PO came in'], ['Completed', 'Every done box since the oldest open PO came in'],
+  ['Remaining', 'Still to make: Needed less Completed'], ['Dispatched', 'Shipped against open POs'],
 ]
 const totalsOf = (rows: WorkRow[]) => {
   const t = (f: (r: WorkRow) => number) => rows.reduce((a, r) => a + f(r), 0)
   const rem = t(r => r.remaining)
-  return [num(t(r => r.needed)), num(t(r => r.planned)), num(t(r => r.completed)), rem ? num(rem) : '✓', num(t(r => r.dispatched))]
+  return [num(t(r => r.ordered)), num(t(r => r.planned)), num(t(r => r.completed)), rem ? num(rem) : '✓', num(t(r => r.dispatched))]
 }
 const frozen = (i: number) => ({ left: COL_LEFT[i], width: COL_W[i], minWidth: COL_W[i], maxWidth: COL_W[i] })
 type Field = 'done' | 'plan'
 export type CellSave = { ourSku: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null }
 export type PlanPatch = { ourSku: string; step: Step; date: string; plannedUnits: number }
 
-/** Orders and edited targets for a window: the Work tab, and Dispatch's "work not covered" tag. */
-export function useWorkData(start: string) {
+/** The Work tab's orders and crews for the loaded days. Orders come with every open PO outside them too (outside=1),
+ *  so the totals are on open POs, like Dispatch's, and never change with the scroll (Tahsin 2026-11-20). */
+export function useWorkData(start: string, days: number) {
   const [orders, setOrders] = useState<{ start: string; rows: DispatchOrderRow[] } | null>(null)
-  const [targets, setTargets] = useState<{ start: string; rows: WorkTarget[] } | null>(null)
   const [crews, setCrews] = useState<{ start: string; rows: CrewRow[] } | null>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     let live = true
     setFailed(false)
-    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${start}`).then(r => { if (live) setOrders({ start, rows: r }) }, () => { if (live) setFailed(true) })
-    apiGet<WorkTarget[]>(`/planner/targets?start=${start}`).then(r => { if (live) setTargets({ start, rows: r }) }, () => { if (live) setFailed(true) })
+    apiGet<DispatchOrderRow[]>(`/planner/dispatch-orders?start=${start}&days=${days}&outside=1`).then(r => { if (live) setOrders({ start, rows: r }) }, () => { if (live) setFailed(true) })
     // The Who row is extra: an older backend without crews still shows the counts.
-    apiGet<CrewRow[]>(`/planner/crews?start=${start}`).then(r => { if (live) setCrews({ start, rows: r }) }, () => { if (live) setCrews({ start, rows: [] }) })
+    apiGet<CrewRow[]>(`/planner/crews?start=${start}&days=${days}`).then(r => { if (live) setCrews({ start, rows: r }) }, () => { if (live) setCrews({ start, rows: [] }) })
     return () => { live = false }
-  }, [start])
+  }, [start, days])
   return {
     failed,
-    orderRows: orders?.start === start ? orders.rows : null,
-    targets: targets?.start === start ? targets.rows : null,
-    setTargetsLocal: (f: (t: WorkTarget[]) => WorkTarget[]) => setTargets(t => (t ? { ...t, rows: f(t.rows) } : t)),
-    crews: crews?.start === start ? crews.rows : null,
+    ordersFor: orders,
+    crewsFor: crews,
     setCrewsLocal: (f: (c: CrewRow[]) => CrewRow[]) => setCrews(c => (c ? { ...c, rows: f(c.rows) } : c)),
   }
 }
@@ -139,35 +136,22 @@ function DayCell(p: BoxProps) {
   )
 }
 
-function NeedCell({ row, inRange, rowsRef, anchor, onRange, onCopy, onTarget }: {
+function NeedCell({ row, inRange, rowsRef, anchor, onRange, onCopy }: {
   row: WorkRow; inRange: boolean; rowsRef: { current: string[] }; anchor: { current: string | null }
-  onRange: (to: string | null, from?: string) => void; onCopy: (e: ClipboardEvent<HTMLInputElement>) => void; onTarget: (row: WorkRow, units: number | null) => void
+  onRange: (to: string | null, from?: string) => void; onCopy: (e: ClipboardEvent<HTMLInputElement>) => void
 }) {
-  const value = String(row.needed)
-  const [text, setText] = useState(value)
-  const focused = useRef(false)
   const shift = useRef(false)
-  useEffect(() => { if (!focused.current) setText(value) }, [value])
-  const commit = () => {
-    if (!row.canEditTarget) return
-    const t = text.trim()
-    if (t === '') { setText(String(row.poQty)); if (row.targetEdited) onTarget(row, null); return }
-    const n = sumOf(t)
-    if (n == null || n < 0) { setText(value); return }
-    const units = Math.round(n)
-    setText(String(units))
-    if (units !== row.needed) onTarget(row, units)
-  }
+  // Read-only (Tahsin 2026-11-20): what the open POs ordered. Focusable so rows can be selected and copied into a day.
   return (
     <td style={frozen(1)} className={`sticky z-10 border-b border-r border-line-soft px-1 text-right ${inRange ? 'bg-accent-soft' : 'bg-surface-solid dsp-tot'}`}>
-      <input id={cellId(row.key, 0)} readOnly={!row.canEditTarget} inputMode="numeric" value={text}
+      <input id={cellId(row.key, 0)} readOnly inputMode="numeric" value={row.ordered ? num(row.ordered) : '–'}
         aria-label={`${withPack(row.name, row.packSizeGrams)}, needed`}
-        title={row.canEditTarget ? `From POs in these 7 days: ${num(row.poQty)}. Type to change; clear to go back. Shift+arrows selects rows to copy.` : 'What the Dispatch tab plans. Copy it into a day; Shift+arrows selects several rows.'}
-        className={`w-full rounded py-0.5 text-right font-mono text-[13px] outline-none focus:ring-2 focus:ring-accent ${row.canEditTarget ? 'border border-ink/30 bg-surface-solid px-1 hover:border-ink/60 focus:border-accent' : 'border-0 bg-transparent'} ${row.targetEdited ? 'font-bold text-accent-ink' : 'font-semibold text-ink'}`}
+        title="Ordered on open POs (shipped and still owed). Copy it into a day; Shift+arrows selects several rows."
+        className="w-full rounded border-0 bg-transparent py-0.5 text-right font-mono text-[13px] font-semibold text-ink outline-none focus:ring-2 focus:ring-accent"
         onMouseDown={(e: MouseEvent) => { shift.current = e.shiftKey }}
-        onFocus={e => { focused.current = true; e.target.select(); if (!shift.current) { anchor.current = row.key; onRange(null) } }}
+        onFocus={e => { e.target.select(); if (!shift.current) { anchor.current = row.key; onRange(null) } }}
         onClick={() => { if (shift.current && anchor.current) onRange(row.key); shift.current = false }}
-        onChange={e => setText(sumTyping(e.target.value))} onBlur={() => { focused.current = false; commit() }} onCopy={onCopy}
+        onCopy={onCopy}
         onKeyDown={e => {
           const m = ARROW[e.key]
           if (!m) return
@@ -179,12 +163,47 @@ function NeedCell({ row, inRange, rowsRef, anchor, onRange, onCopy, onTarget }: 
   )
 }
 
-export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowControls }: {
-  data: PlannerResponse; windowControls: React.ReactNode
+const EDGE_PX = 360, STEP = 7
+const daysApart = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5)
+
+export default function WorkSheet({ data: liveData, onSave, onBatch, onCrewSaved, onShift }: {
+  data: PlannerResponse; onShift: (days: number) => Promise<unknown>
   onSave: (v: CellSave) => void; onBatch: (patches: PlanPatch[], done: string, label: string) => void
   onCrewSaved: () => void   // a crew is copied onto the cells (and changes their hours): reload the plan
 }) {
-  const { orderRows, targets, failed, setTargetsLocal, crews, setCrewsLocal } = useWorkData(data.start)
+  const { ordersFor, crewsFor, failed, setCrewsLocal } = useWorkData(liveData.start, liveData.dates.length)
+  // While a slid window's orders are on their way, keep showing the last window that had them (as Dispatch does).
+  const shown = useRef<{ data: PlannerResponse; orders: DispatchOrderRow[] } | null>(null)
+  if (ordersFor?.start === liveData.start) shown.current = { data: liveData, orders: ordersFor.rows }
+  const data = shown.current?.data ?? liveData
+  const orderRows = shown.current?.orders ?? null
+  const crews = crewsFor?.start === data.start ? crewsFor.rows : null
+
+  // Endless days, like Dispatch: near either edge the window slides by a week, and the view keeps the same dates.
+  const scroller = useRef<HTMLDivElement>(null)
+  const shifting = useRef(false)
+  const prevStart = useRef<string | null>(null)
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el || shifting.current) return
+    const n = el.scrollLeft < EDGE_PX ? -STEP : el.scrollWidth - el.clientWidth - el.scrollLeft < EDGE_PX ? STEP : 0
+    if (!n) return
+    shifting.current = true
+    void onShift(n).then(r => { if (!r) shifting.current = false })
+  }
+  const tableShown = !!orderRows
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || !tableShown) return
+    const prev = prevStart.current
+    prevStart.current = data.start
+    if (prev && shifting.current) el.scrollLeft -= daysApart(prev, data.start) * DAY_W
+    else if (!prev) {
+      const th = el.querySelector<HTMLElement>(`th[data-date="${addDays(data.today, -1)}"]`)   // opens on yesterday
+      if (th) el.scrollLeft = th.offsetLeft - FROZEN_W
+    }
+    shifting.current = false
+  }, [data.start, tableShown]) // eslint-disable-line react-hooks/exhaustive-deps
   const [channels, setChannels] = usePersisted<string[]>('dsp-chan-groups', [])   // new key 2026-11-19: channel group × city (old PAN keys dropped)
   const [search, setSearch] = usePersisted('wrk-search', '')
   const [closed, setClosed] = usePersisted<string[]>('wrk-closed', [])
@@ -196,7 +215,8 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
   const anchor = useRef<string | null>(null)
 
   const dispatch = useMemo(() => (orderRows ? dispatchRows(data, orderRows) : []), [data, orderRows])
-  const allSections = useMemo(() => (orderRows && targets ? workSections(data, dispatch, targets, 'plan') : []), [data, dispatch, orderRows, targets])
+  const sinceOpen: SinceOpen = useMemo(() => new Map((orderRows ?? []).filter(r => r.work).map(r => [r.ourSku, r.work!])), [orderRows])
+  const allSections = useMemo(() => (orderRows ? workSections(data, dispatch, [], 'plan', sinceOpen) : []), [data, dispatch, orderRows, sinceOpen])
   const channelList = useMemo(() => {
     const m = new Map<string, { key: string; label: string; skus: Set<string> }>()
     for (const r of dispatch) for (const o of r.orders) {
@@ -266,7 +286,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
     const keys = rangeKeys()
     if (keys.length < 2) return
     e.preventDefault()
-    e.clipboardData.setData('text/plain', keys.map(k => rowOf.get(k)?.needed ?? 0).join('\n'))
+    e.clipboardData.setData('text/plain', keys.map(k => rowOf.get(k)?.ordered ?? 0).join('\n'))
   }
   const onPaste = (e: ClipboardEvent<HTMLInputElement>, row: WorkRow, col: number, field: Field) => {
     const isDone = field === 'done'
@@ -287,24 +307,18 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
     })
     if (planPatches.length) onBatch(planPatches, `Pasted ${planPatches.length} count${planPatches.length === 1 ? '' : 's'}`, 'the paste')
   }
-  const onTarget = async (row: WorkRow, units: number | null) => {
-    setSaveErr(null)
-    try {
-      await apiPut('/planner/targets', { ourSku: row.ourSku, step: row.step, start: data.start, units })
-      setTargetsLocal(list => {
-        const rest = list.filter(t => !(t.ourSku === row.ourSku && t.step === row.step))
-        return units == null ? rest : [...rest, { ourSku: row.ourSku, step: row.step, units }]
-      })
-    } catch { setSaveErr(`Could not save the target for ${row.name}.`) }
-  }
+
 
   const dispatchOf = (sku: string) => dispatch.find(x => x.ourSku === sku)
-  const printCtx = { sections: allSections, dates: data.dates, today: data.today, crewOf, hoursOf, dispatchOf,
+  // Printing is for one week from today (the loaded days run 4 weeks): every per-day list is cut to the same 7 days.
+  const p0 = Math.max(0, data.dates.indexOf(data.today)), cut = <T,>(a: T[]) => a.slice(p0, p0 + 7)
+  const printCtx = { sections: allSections.map(s => ({ ...s, rows: s.rows.map(r => ({ ...r, days: cut(r.days) })) })), dates: cut(data.dates), today: data.today,
+    crewOf: new Map([...crewOf].map(([k, v]) => [k, cut(v)])), hoursOf: new Map([...hoursOf].map(([k, v]) => [k, cut(v)])), dispatchOf,
     nameOf: (id: string) => personName(id, names), label: (r: WorkRow) => withPack(r.name, r.packSizeGrams) }
   const hideOnPrint = printing ? 'print:hidden' : ''
 
   if (failed) return <p className="text-sm text-bad">Could not load this week's orders.</p>
-  if (!orderRows || !targets) return <p className="text-sm text-ink-faint">Loading work…</p>
+  if (!orderRows) return <p className="text-sm text-ink-faint">Loading work…</p>
 
   return (
     <section className="flex flex-col gap-2">
@@ -323,14 +337,13 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
         <input type="search" className={`${field} !py-1.5 w-52`} placeholder="Product: all" aria-label="Find a product" value={search} onChange={e => setSearch(e.target.value)} />
         <button type="button" className={btn} onClick={() => setClosed(allClosed ? [] : sections.map(s => s.def.key))}>{allClosed ? 'Expand all' : 'Collapse all'}</button>
         <PrintMenu ctx={printCtx} onPrint={setPrinting} />
-        <span className="ml-auto flex flex-wrap items-center gap-2">{windowControls}</span>
       </div>
 
       {printing && <WorkPrintSheet ctx={printCtx} choice={printing} />}
       <p className={`text-xs font-bold text-ink-soft ${hideOnPrint}`}>{totalLeft ? `${num(totalLeft)} units of work still to place` : 'All work is placed'}<span className="font-normal"> · each day reads <b>done / plan</b>; days to come have only a plan box</span></p>
       {saveErr && <p role="alert" className="text-xs text-bad">{saveErr}</p>}
 
-      <div className={`max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid ${hideOnPrint}`}>
+      <div ref={scroller} onScroll={onScroll} className={`max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid ${hideOnPrint}`}>
         <table className="table-fixed border-separate border-spacing-0 text-[13px] tabular-nums" style={{ width: FROZEN_W + data.dates.length * DAY_W }}>
           <thead>
             <tr className="text-[11px] font-bold text-ink-soft">
@@ -338,7 +351,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
                 <th key={label} scope="col" style={frozen(i)} title={help} className={`sticky top-0 z-30 border-b border-r border-line px-2 py-2 ${i ? 'text-right' : 'px-3 text-left'} dsp-head-tot ${i === 5 ? 'dsp-tot-end' : ''}`}>{label}</th>
               ))}
               {data.dates.map(d => (
-                <th key={d} scope="col" style={{ width: DAY_W }} className={`sticky top-0 z-20 border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>{fmtDay(d)}{d === data.today ? ' · today' : ''}</th>
+                <th key={d} scope="col" data-date={d} style={{ width: DAY_W }} className={`sticky top-0 z-20 border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>{fmtDay(d)}{d === data.today ? ' · today' : ''}</th>
               ))}
             </tr>
           </thead>
@@ -377,7 +390,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
                       title="Who works this section each day. The crew goes on every product's line in it.">Who</th>
                     {data.dates.map((d, i) => {
                       const crew = crewOf.get(s.def.key)?.[i] ?? []
-                      const later = data.dates.filter(x => x >= data.today && x >= d)
+                      const later = data.dates.filter(x => x >= data.today && x >= d).slice(0, 7)
                       // Offered only while a later day has a different crew, so it isn't repeated on every day.
                       const same = (x: string[]) => x.length === crew.length && x.every(a => crew.includes(a))
                       const differs = later.some(x => !same(crewOf.get(s.def.key)?.[data.dates.indexOf(x)] ?? []))
@@ -426,7 +439,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
                               {r.late && <span className="whitespace-nowrap rounded bg-warn-soft px-1 text-[10px] font-bold text-warn" title={r.step === 'filling_casing' ? 'Filling is behind the dispatch plan' : 'This is behind the filling that depends on it'}>too late</span>}
                             </span>
                           </th>
-                          <NeedCell row={r} inRange={rangeKeys().includes(r.key)} rowsRef={rowsRef} anchor={anchor} onRange={onRange} onCopy={copyNeeded} onTarget={(x, u) => void onTarget(x, u)} />
+                          <NeedCell row={r} inRange={rangeKeys().includes(r.key)} rowsRef={rowsRef} anchor={anchor} onRange={onRange} onCopy={copyNeeded} />
                           <td style={frozen(2)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right font-mono">{r.planned ? num(r.planned) : <span className="text-ink-faint">–</span>}</td>
                           <td style={frozen(3)} className={`sticky z-10 border-b border-r border-line-soft px-2 text-right font-mono ${r.dispatched > r.completed ? 'bg-warn-soft font-bold text-warn' : 'bg-surface-solid dsp-tot'}`}
                             title={r.dispatched > r.completed ? `${num(r.dispatched)} went out but only ${num(r.completed)} is counted done: done counts are missing` : undefined}>{r.completed ? num(r.completed) : <span className="text-ink-faint">–</span>}</td>
@@ -445,7 +458,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
           </tbody>
         </table>
       </div>
-      <p className="text-[11px] text-ink-soft print:hidden">Each day has two boxes, <b>done / plan</b>: plan what to make in the right box, and type what was made in the left one (today and earlier). Bordered boxes can be typed in. = takes what is left. <b>Put all here</b> puts everything left in that section on that day. Copy from Needed and paste into a day; Shift+arrows selects several rows. Stickering and Batch-coding targets start from POs in these 7 days and can be edited; other steps need what Dispatch plans. Filling is placed by itself (<b>auto</b>) on the working day before each dispatch and follows the dispatch; type it on another day to move it, and it stays where you put it. <b>Print…</b> makes the sheets for the floor.</p>
+      <p className="text-[11px] text-ink-soft print:hidden">Each day has two boxes, <b>done / plan</b>: plan what to make in the right box, and type what was made in the left one (today and earlier). Bordered boxes can be typed in. = takes what is left. <b>Put all here</b> puts everything left in that section on that day. Copy from Needed and paste into a day; Shift+arrows selects several rows. Needed, Planned, Completed, Remaining and Dispatched are for open POs, whatever days are showing: Planned and Completed count from the day the oldest open PO came in. Scroll sideways for more days. Filling is placed by itself (<b>auto</b>) on the working day before each dispatch and follows the dispatch; type it on another day to move it, and it stays where you put it. <b>Print…</b> makes the sheets for the floor.</p>
     </section>
   )
 }

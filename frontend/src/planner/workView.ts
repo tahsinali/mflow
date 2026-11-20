@@ -21,9 +21,11 @@ export interface WorkRow {
   key: string; section: string; ourSku: string; familyId: string | null; name: string; packSizeGrams: number | null; step: Step
   needed: number; poQty: number; targetEdited: boolean; canEditTarget: boolean
   left: number; late: boolean; days: WorkDay[]; channels: string[]
-  // Totals across the days shown (Tahsin 2026-11-20): plan, done, and what went out on challans on those days.
-  planned: number; completed: number; dispatched: number
-  remaining: number   // still to make: Needed less Completed (Tahsin 2026-11-20). `left` stays what is still to plan.
+  // The totals columns (Tahsin 2026-11-20), on open POs so they never change with the scroll, like Dispatch's:
+  // ordered = Needed (shipped + still owed on open POs), dispatched = shipped on them, planned / completed = every plan
+  // and done count since the oldest open PO came in (the server's; the loaded days' when it sent none).
+  // remaining = still to make: ordered less completed. `needed` / `left` stay what is still to plan (Put all here, =).
+  ordered: number; planned: number; completed: number; dispatched: number; remaining: number
 }
 
 // Stickering and batch-coding don't apply to rolls, or to Sharbati 5 kg (backend plannerMath.needsPouchPrep).
@@ -33,7 +35,7 @@ const needsPouchPrep = (r: PlannerRow) => !r.onRolls && !r.ourSku.endsWith('~rol
 const planOf = (r: PlannerRow | undefined, step: Step, date: string) => r?.steps.find(s => s.step === step)?.cells.find(c => c.date === date)
 
 /** One product's line for a step. Anything already shipped must have been done, so it counts towards the step. */
-export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefined, dates: string[], target: number | undefined, mode: 'plan' | 'actual', today: string): WorkRow {
+export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefined, dates: string[], target: number | undefined, mode: 'plan' | 'actual', today: string, sinceOpen?: { planned: number; done: number }): WorkRow {
   const days: WorkDay[] = dates.map(date => {
     const c = planOf(r, sec.step, date)
     return { date, planned: c?.plannedUnits ?? 0, done: c?.doneUnits ?? null, split: !!c?.shares?.length, hours: c?.hours ?? 0, auto: !!c?.bySystem && !c.fromRhythm && sec.step === 'filling_casing' }
@@ -45,8 +47,8 @@ export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefin
   // are counted against this week's dispatch plan, which already leaves out what shipped earlier: only what left on a day
   // in the window counts, or an earlier shipment is taken off twice (Sprouted Ragi 2026-11-09: 80 to go, Left said 60).
   const shipped = prep ? d?.shipped ?? 0 : dates.reduce((a, x) => { const c = planOf(r, 'dispatch', x); return a + (c?.shipped ? c.doneUnits ?? 0 : 0) }, 0)
-  const dispatched = dates.reduce((a, x) => { const c = planOf(r, 'dispatch', x); return a + (c?.shipped ? c.doneUnits ?? 0 : 0) }, 0)
-  const planned = days.reduce((a, x) => a + x.planned, 0), completed = days.reduce((a, x) => a + (x.done ?? 0), 0)
+  const ordered = d?.ordered ?? 0, dispatched = d?.shipped ?? 0
+  const planned = sinceOpen?.planned ?? days.reduce((a, x) => a + x.planned, 0), completed = sinceOpen?.done ?? days.reduce((a, x) => a + (x.done ?? 0), 0)
   const covered = days.reduce((a, x) => a + (mode === 'actual' ? x.done ?? 0 : x.planned), 0)
   // Too late: enough is placed overall, but by today or a later day it is behind the work that depends on it. Filling
   // answers to dispatch, every other step to filling. Days gone by are locked, so a miss there can't be fixed and isn't
@@ -63,12 +65,13 @@ export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefin
     key: `${sec.key}|${r.ourSku}`, section: sec.key, ourSku: r.ourSku, familyId: r.familyId, name: r.displayName, packSizeGrams: r.packSizeGrams, step: sec.step,
     needed, poQty, targetEdited: target != null, canEditTarget: prep,
     left: Math.max(0, needed - Math.max(covered, shipped)), late: late && mode === 'plan', days,
-    channels: d?.orders.map(o => o.channelKey) ?? [], planned, completed, dispatched, remaining: Math.max(0, needed - completed),
+    channels: d?.orders.map(o => o.channelKey) ?? [], ordered, planned, completed, dispatched, remaining: Math.max(0, ordered - completed),
   }
 }
 
 export interface WorkSection { def: SectionDef; rows: WorkRow[] }
-export function workSections(data: PlannerResponse, dispatch: DispatchRow[], targets: WorkTarget[], mode: 'plan' | 'actual'): WorkSection[] {
+export type SinceOpen = Map<string, Partial<Record<string, { planned: number; done: number }>>>
+export function workSections(data: PlannerResponse, dispatch: DispatchRow[], targets: WorkTarget[], mode: 'plan' | 'actual', sinceOpen?: SinceOpen): WorkSection[] {
   const fam = new Map(data.families.map(f => [f.id, f]))
   const dOf = new Map(dispatch.map(x => [x.ourSku, x]))
   const tOf = new Map(targets.map(t => [`${t.ourSku}|${t.step}`, t.units]))
@@ -77,8 +80,8 @@ export function workSections(data: PlannerResponse, dispatch: DispatchRow[], tar
       .filter(r => r.inCatalog && r.steps.some(s => s.step === def.step && s.on))
       .filter(r => !pouchPrep(def.step) || needsPouchPrep(r))
       .filter(r => !def.filling || (r.familyId ? fam.get(r.familyId)?.filling ?? 'hand' : 'hand') === def.filling)
-      .map(r => workRow(def, r, dOf.get(r.ourSku), data.dates, tOf.get(`${r.ourSku}|${def.step}`), mode, data.today))
-      .filter(w => w.needed > 0 || w.days.some(x => x.planned > 0 || x.done != null))
+      .map(r => workRow(def, r, dOf.get(r.ourSku), data.dates, tOf.get(`${r.ourSku}|${def.step}`), mode, data.today, sinceOpen ? sinceOpen.get(r.ourSku)?.[def.step] ?? { planned: 0, done: 0 } : undefined))
+      .filter(w => w.needed > 0 || w.ordered > 0 || w.days.some(x => x.planned > 0 || x.done != null))
       .sort((a, b) => a.name.localeCompare(b.name) || (a.packSizeGrams ?? 0) - (b.packSizeGrams ?? 0))
     return { def, rows }
   }).filter(s => s.rows.length > 0)

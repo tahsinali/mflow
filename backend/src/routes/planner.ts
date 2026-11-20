@@ -325,7 +325,9 @@ router.get('/crews', requireAuth, async (req, res) => {
   if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
   const start = req.query.start
   if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
-  try { res.json(await crewsFor(res.locals.orgId, windowDates(start))) }
+  const days = windowDays(req.query.days)
+  if (days === null) return res.status(400).json({ error: 'invalid_value' })
+  try { res.json(await crewsFor(res.locals.orgId, windowDates(start, days))) }
   catch (err) { console.error('[planner] crews failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 

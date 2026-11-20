@@ -149,3 +149,24 @@ test('channel groups: Blinkit/Hyperpure/Zomato one group per city; FirstClub spl
   expect(channelGroupOf('FirstClub Bangalore', '29AAGCF0834Q1Z1')).toBe('FirstClub — Bangalore')
   expect(channelGroupOf('FirstClub Hyderabad', '36AAGCF0834Q1Z1')).toBe('FirstClub — Hyderabad')
 })
+
+test('dispatch orders with outside: work totals per step since the oldest open PO came in', async () => {
+  await connectDB()
+  const ORG = 'planner-dispatch-work'
+  const PlanCell = (await import('./models/PlanCell')).default
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'W', ourSku: 'MS-W', productLabel: 'W 500g', packSizeGrams: 500, status: 'confirmed' })
+  await PoDraft.create({ orgId: ORG, clientName: 'FirstClub Bangalore', clientGstin: GSTIN, status: 'review', createdBy: 's', poNumber: 'W1',
+    createdAt: new Date('2026-10-12T06:00:00Z'), dispatchTargetDate: new Date('2026-10-20T07:30:00Z'), lines: [{ clientSku: 'W', qty: 300, packSizeGrams: 500 }] })
+  const cell = (step: string, date: string, plannedUnits: number, doneUnits: number | null) => PlanCell.create({ orgId: ORG, ourSku: 'MS-W', step, date, plannedUnits, doneUnits, updatedBy: 's' })
+  await cell('filling_casing', '2026-10-10', 500, 500)   // before the PO came in: not counted
+  await cell('filling_casing', '2026-10-13', 200, 150)
+  await cell('filling_casing', '2026-10-30', 100, null)  // far outside the loaded days: still counted
+  await cell('stickering', '2026-10-14', 300, 300)
+  await cell('dispatch', '2026-10-20', 300, null)        // dispatch is not work
+
+  const [row] = await dispatchOrders(ORG, '2026-10-14', NOW, 7, true)
+  expect(row.workSince).toBe('2026-10-12')
+  expect(row.work).toEqual({ filling_casing: { planned: 300, done: 150 }, stickering: { planned: 300, done: 300 } })
+  const [plain] = await dispatchOrders(ORG, '2026-10-14', NOW)
+  expect(plain.work).toBeUndefined()
+})

@@ -137,7 +137,7 @@ export default function TaskPlannerPage() {
   // when the window has to change. Opening on Incoming demand or Progress, their week (and the one before) is asked
   // for at the same time as the plan, not after it.
   useEffect(() => {
-    if (tab === 'dispatch') {
+    if (tab === 'dispatch' || tab === 'work') {   // Work scrolls endlessly too (Tahsin 2026-11-20)
       // Coming to the tab opens a fresh window. Once there, scrolling slides it (onShift), so only the width is checked.
       // The first load guesses today from this device's clock; if the server's today differs, it opens again on that.
       if (!data || data.dates.length !== DISPATCH_DAYS) { guessed.current = addDays(localToday(), -DISPATCH_LEAD); void load(guessed.current, DISPATCH_DAYS); return }
@@ -733,12 +733,6 @@ export default function TaskPlannerPage() {
       )}
 
       {(tab === 'dispatch' || tab === 'work') && (() => {
-        const windowControls = (<>
-          <button type="button" className={btn} aria-label="Previous 7 days" title="The 7 days before" onClick={() => void load(addDays(data.start, -7))}>‹</button>
-          <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>Start <input type="date" className={field} value={data.start} onChange={e => e.target.value && void load(e.target.value)} /></label>
-          <span className="font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
-          <button type="button" className={btn} aria-label="Next 7 days" title="The next 7 days" onClick={() => void load(addDays(data.start, 7))}>›</button>
-        </>)
         // These saves bring no prep or dispatch from the page; the server places filling behind a dispatch (plannerAutoFill).
         const assigneesOf = (sku: string, step: Step, date: string) => { const r = data.products.find(x => x.ourSku === sku); return (r && cellOf(r, step, date)?.assignees) ?? [] }
         return tab === 'dispatch' ? (
@@ -750,7 +744,7 @@ export default function TaskPlannerPage() {
               saveCell({ plannedUnits: units, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] }, cellKey(sku, 'dispatch', date), true)
             }} />
         ) : (
-          <WorkSheet data={data} windowControls={windowControls}
+          <WorkSheet data={data} onShift={n => load(addDays(data.start, n), DISPATCH_DAYS)}
             onSave={v => saveCell({ plannedUnits: v.plannedUnits, doneUnits: v.doneUnits, assignees: assigneesOf(v.ourSku, v.step, v.date) }, cellKey(v.ourSku, v.step, v.date), true)}
             onBatch={(patches, done, label) => void runBatch(patches, done, label)} onCrewSaved={() => void reload()} />
         )

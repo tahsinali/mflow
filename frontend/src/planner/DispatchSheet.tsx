@@ -6,7 +6,7 @@ import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, field, withPack, cellInput } from './ui'
 import { dispatchRows, dispatchSummary, tagTone, type TagTone, scopedTotals, type Totals, nextSort, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
-import { uncoveredSkus, workSections, type WorkTarget } from './workView'
+import { uncoveredSkus, workSections } from './workView'
 import type { PlannerResponse } from './types'
 
 // Dispatch (Tahsin 2026-11-06): one row per product, one number per day, and everything about what is planned and what
@@ -176,12 +176,6 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   if (ready) shown.current = liveData
   const data = ready ? liveData : shown.current ?? liveData
 
-  const [workTargets, setWorkTargets] = useState<{ start: string; list: WorkTarget[] } | null>(null)
-  useEffect(() => {
-    let live = true
-    apiGet<WorkTarget[]>(`/planner/targets?start=${liveData.start}`).then(r => { if (live) setWorkTargets({ start: liveData.start, list: r }) }, () => {})
-    return () => { live = false }
-  }, [liveData.start, tick])
 
   // Endless dates: slide the window, and when the new days land move the view by exactly the days added, from wherever
   // it is THEN — scrolling done while they loaded is kept (Tahsin 2026-11-18: remembering the spot at the start of the
@@ -254,7 +248,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   const visible = rows.filter(passes)
   const filtered = hasChannel || !!poTicks.length || !!dayFilter
 
-  const uncovered = useMemo(() => (orders?.start === data.start && workTargets?.start === data.start ? uncoveredSkus(workSections(data, rows, workTargets.list, 'plan')) : new Set<string>()), [data, orders, rows, workTargets])
+  const uncovered = useMemo(() => (orders?.start === data.start ? uncoveredSkus(workSections(data, rows, [], 'plan')) : new Set<string>()), [data, orders, rows])
   const orderScoped = hasChannel || poTicks.length > 0
   const summary = dispatchSummary(visible, o => !tagDim(o), orderScoped, data.today)
   // A channel or PO filter: every total column shows only the chosen orders' numbers.
