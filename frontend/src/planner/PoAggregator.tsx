@@ -311,7 +311,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
           </tbody>
           <tfoot>
             <tr className="font-bold">
-              <th scope="row" className="sticky left-0 z-10 border-r border-t-2 border-line bg-surface-alt px-2 py-1.5 text-left text-ink" title="Everything ordered for each day, shipped or not — except POs closed as Client cancelled or Duplicate">Total ordered</th>
+              <th scope="row" className="sticky left-0 z-20 border-r border-t-2 border-line dsp-head-tot px-2 py-1.5 text-left text-ink" title="Everything ordered for each day, shipped or not — except POs closed as Client cancelled or Duplicate">Total ordered</th>
               {days.map(d => {
                 const cs = dayChips(d)
                 const units = cs.reduce((a, c) => a + countedOf(c), 0)
