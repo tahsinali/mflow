@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { fmtDayMonth } from './dates'
 import { errorText } from './view'
-import { btn, btnPrimary, withPack } from './ui'
+import { btn, btnGo, withPack } from './ui'
 import ClosePo from './ClosePo'
 import CopyPos from './CopyPos'
 
@@ -148,11 +148,11 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
                 {/* A closed PO with something shipped: its last invoice can still be corrected (the Dispatcher's link). */}
                 {(po.closed || d.closed) && !po.voided && po.shipped > 0 && d.canEdit &&
                   <Link to={`${shipUrl}&correct=1`} className="text-xs font-bold text-accent-ink underline">Correct last invoice</Link>}
-                <button type="button" className={btnPrimary} disabled title={blocked}>Dispatch</button>
+                <button type="button" className={`${btnGo} !text-sm !px-4 !py-2`} disabled title={blocked}>Dispatch</button>
               </span>
             : <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 {pastExpiry && <span className="text-xs font-bold text-warn">Past its expiry date: check the client still takes it.</span>}
-                <Link to={shipUrl} className={btnPrimary} title="Opens the ship screen for this PO; you enter what is going (Remaining above shows what is left)">Dispatch →</Link>
+                <Link to={shipUrl} className={`${btnGo} !text-sm !px-4 !py-2`} title="Opens the ship screen for this PO; you enter what is going (Remaining above shows what is left)">Dispatch →</Link>
               </span>)}
         </div>
       </div>

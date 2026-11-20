@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { addDays, fmtDayMonth } from './dates'
 import { errorText } from './view'
-import { btn, btnPrimary, field } from './ui'
+import { btn, btnGo, btnPrimary, field } from './ui'
 import PoPopup from './PoPopup'
 import PastExpiryPos from './PastExpiryPos'
 import { CITY_WORDS, channelGroupOf } from './channelGroup'
@@ -53,7 +53,7 @@ const countedOf = (c: Chip) => c.m.counted ?? (c.m.voided ? 0 : c.m.ordered)
 const rowOf = channelGroupOf
 
 const CHAN_W = 170       // the pinned channel column
-const COL_W = 168        // px per day: fixed, so adding days keeps the view put
+const COL_W = 220        // px per day: fixed, so adding days keeps the view put (wider 2026-11-20: room for the PO number)
 const LEAD = 8           // days loaded before yesterday, so there is room to scroll back at once
 const STEP = 7           // days added at an edge
 const EDGE = COL_W * 2   // within this of an edge, add more
@@ -183,7 +183,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
         <span className="ml-2 text-ink-soft">{canMove ? 'drag a PO to another day to move its ship day' : 'POs by ship day'}</span></summary>
       <p className="mt-2 text-xs leading-relaxed text-ink-faint">
         One row per channel and city (Blinkit, Hyperpure and Zomato together), one column per ship day, every PO its own chip showing what is left to ship; the Total row is everything ordered for that day.
-        Scroll sideways for earlier or later days. POs that came in as one batch (before 20 Nov) sit together under a bracket; each moves on its own.
+        Scroll sideways for earlier or later days. Each PO moves on its own.
         <span className="ml-1">✋ = ship day moved by hand · ⏳ = past its expiry date. Click a PO for its details; tick POs of one client to dispatch them together.</span>
       </p>
       <PastExpiryPos today={today} canClose={canClose} onClosed={closedDone} />
@@ -259,12 +259,12 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                   const cellKey = `${ch}|${d}`
                   const chips = chipsAt(ch, d)
                   return (
-                    <td key={d} {...dropOn(cellKey, d)} className={`border-b border-r border-line-soft p-1 align-top ${over === cellKey ? 'bg-accent-soft' : dayTone(d)}`}>
-                      <div className="flex flex-col gap-1">
+                    <td key={d} {...dropOn(cellKey, d)} className={`border-b border-r border-line-soft p-1.5 align-top ${over === cellKey ? 'bg-accent-soft' : dayTone(d)}`}>
+                      <div className="flex flex-col gap-1.5">
                         {/* Dispatch, at the top of every cell holding a ticked PO: all the ticked POs go to one ship screen. */}
                         {chips.some(c => picked.includes(keyOf(c)) && shippable(c)) && (
-                          <span className="flex items-center gap-1">
-                            <Link to={shipUrl} className={`${btnPrimary} !px-2 !py-1 text-xs`} title={`Open the ship screen for ${pickedChips.map(c => c.m.poNumber).join(', ')}`}>
+                          <span className="mb-1 flex items-center gap-2 border-b border-line-soft pb-2">
+                            <Link to={shipUrl} className={btnGo} title={`Open the ship screen for ${pickedChips.map(c => c.m.poNumber).join(', ')}`}>
                               Dispatch{pickedChips.length > 1 ? ` ${pickedChips.length} POs` : ''} →
                             </Link>
                             <button type="button" className="text-[11px] text-ink-soft underline" onClick={() => setPicked([])}>Clear</button>
@@ -274,9 +274,8 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                           const k = `${c.run.draftId}|${c.m.poNumber}`
                           const canDrag = canMove && movable(c.run)
                           const tone = c.run.status === 'expired' ? 'po-expired' : c.dead ? 'po-closed' : fillClass(c.m.shipped, c.m.ordered)
-                          const batch = c.inBatch > 1
                           return (
-                            <div key={k} className={`${searching && !hit(c.m.poNumber) ? 'opacity-25' : ''} ${batch ? `border-l-2 border-ink-soft pl-1 ${c.first ? '' : '-mt-0.5'}` : ''}`}>
+                            <div key={k} className={searching && !hit(c.m.poNumber) ? 'opacity-25' : ''}>
                               {/* The tick sits inside the pill's bottom-right corner, beside the short "to ship" line (Tahsin 2026-11-20: beside it, it squeezed the pill
                                   and broke the PO number), so every pill keeps its full width and lines up. */}
                               <span className="relative block">
