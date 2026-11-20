@@ -43,6 +43,10 @@ export interface DispatchOrderRow { ourSku: string; label: string | null; name: 
   // With `outside`: the product's whole dispatch plan from today on, whatever days are loaded — today's less what already
   // left today — so Planned and Still to plan never depend on the scroll.
   ahead?: { date: string; units: number }[]
+  // With `outside` (Tahsin 2026-11-20, the Work tab's totals, which must not change with the scroll): every plan and
+  // done count per step since the oldest open PO for the product came in (`workSince`). Dispatch is left out.
+  workSince?: string | null
+  work?: Partial<Record<string, { planned: number; done: number }>>
 }
 
 // outside: also every open order due before or after the window that still owes something (the Dispatch tab's totals).
@@ -84,6 +88,26 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
     }
     for (const list of aheadOf.values()) list.sort((a, b) => a.date.localeCompare(b.date))
   }
+  // Work totals since the oldest open order came in, per product and step.
+  const sinceOf = new Map<string, string>()
+  if (outside) for (const r of rows) for (const s of r.sos) {
+    if (!r.inCatalog || !owedOf.has(`${r.ourSku}|${s.key}`) || !s.receivedOn) continue
+    const cur = sinceOf.get(r.ourSku)
+    if (!cur || s.receivedOn < cur) sinceOf.set(r.ourSku, s.receivedOn)
+  }
+  const workOf = new Map<string, Record<string, { planned: number; done: number }>>()
+  if (sinceOf.size) {
+    const earliest = [...sinceOf.values()].sort()[0]
+    const cells = await PlanCell.find({ orgId, ourSku: { $in: [...sinceOf.keys()] }, step: { $ne: 'dispatch' }, date: { $gte: earliest } })
+      .select('ourSku step date plannedUnits doneUnits').lean() as any[]
+    for (const c of cells) {
+      if (c.date < sinceOf.get(c.ourSku)!) continue
+      const w = workOf.get(c.ourSku) ?? {}
+      const t = w[c.step] ?? { planned: 0, done: 0 }
+      t.planned += c.plannedUnits ?? 0; t.done += c.doneUnits ?? 0
+      w[c.step] = t; workOf.set(c.ourSku, w)
+    }
+  }
   const productOf = new Map((products as any[]).map(p => [p.ourSku as string, p]))
   return rows.map(r => {
     const p = productOf.get(r.ourSku)
@@ -91,7 +115,7 @@ export async function dispatchOrders(orgId: string, start: string, now: Date = n
     return {
     ourSku: r.ourSku, label: r.labels[0] ?? null, name: p?.displayName ?? null, familyId: fam && famIds.has(fam) ? fam : null,
     packSizeGrams: r.packSizeGrams, inCatalog: r.inCatalog,
-    ...(outside ? { ahead: aheadOf.get(r.ourSku) ?? [] } : {}),
+    ...(outside ? { ahead: aheadOf.get(r.ourSku) ?? [], workSince: sinceOf.get(r.ourSku) ?? null, work: workOf.get(r.ourSku) ?? {} } : {}),
     // A closed PO counts only what shipped against it (Tahsin 2026-11-18, replacing "demand is demand" of 11-06 for this
     // tab): Ordered = shipped + still owed. An open order is unchanged (ordered = shipped + owed); a closed one is just
     // what went; a batch with some POs closed loses only their unshipped part. One that comes to nothing is left out.

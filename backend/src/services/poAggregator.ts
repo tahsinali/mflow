@@ -10,6 +10,7 @@ import PoCloseout from '../models/PoCloseout'
 import { dispatchedByPo, poKey } from './dispatchOps'
 import { memberPosFromDraft } from './poCloseout'
 import { orderedLinesForPo } from './poDispatchDetail'
+import { loadSkips, skipKey } from './poLineSkip'
 
 // PO aggregator (Tahsin 2026-10-21): an ETL step on incoming demand. Blinkit-style clients send many small POs, each
 // wanting its own day; moving them onto one or two ship days makes them manageable. A move is a hand-set target date:
@@ -54,8 +55,9 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
   const drafts = all.filter(d => { const t = day(d.get('dispatchTargetDate') as Date); return !!t && t >= from && t <= to })
   const memberOf = new Map(drafts.map(d => [String(d._id), memberPosFromDraft(d)]))
   const keys = [...memberOf.values()].flat().map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin }))
-  const [sent, closed] = await Promise.all([
+  const [sent, skips, closed] = await Promise.all([
     dispatchedByPo(orgId, keys),
+    loadSkips(orgId, keys),
     keys.length ? PoCloseout.find({ orgId, poNumber: { $in: [...new Set(keys.map(k => k.poNumber))] } }).select('poNumber clientGstin closeNote').lean() : Promise.resolve([] as any[]),
   ])
   const noteOf = new Map((closed as any[]).map(c => [poKey(c.poNumber, c.clientGstin), (c.closeNote as string | null) ?? null]))
@@ -76,7 +78,7 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
       for (const [sku, o] of orderedLinesForPo(d, m.poNumber)) {
         const went = Math.min(out?.get(sku) ?? 0, o.qty)
         ordered += o.qty; shipped += went
-        const left = isClosed ? 0 : o.qty - went
+        const left = isClosed || skips.has(skipKey(m.poNumber, m.clientGstin, sku)) ? 0 : o.qty - went
         owed += left
         if (o.packSizeGrams) owedKg += (left * o.packSizeGrams) / 1000; else owedUnsized += left
         const count = voided ? 0 : kept ? Math.min(o.qty, kept.get(sku) ?? 0) : o.qty

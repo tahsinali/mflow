@@ -15,7 +15,9 @@ export interface DispatchOrder {
 // name and familyId are the product's own setup (Setup → Families), sent with its orders — not borrowed from the grid.
 export interface DispatchOrderRow { ourSku: string; label: string | null; name?: string | null; familyId?: string | null; packSizeGrams: number | null; inCatalog: boolean; orders: DispatchOrder[]
   // The product's whole dispatch plan from today on (today's less what already left today), whatever days are loaded.
-  ahead?: { date: string; units: number }[] }
+  ahead?: { date: string; units: number }[]
+  // The Work tab's totals: plan and done per step since the oldest open PO came in (with outside=1).
+  workSince?: string | null; work?: Partial<Record<string, { planned: number; done: number }>> }
 
 export type PlanState = 'none' | 'part' | 'full'
 export type ShipState = 'noship' | 'partship' | 'allship'

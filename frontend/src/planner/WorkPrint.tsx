@@ -52,7 +52,7 @@ export function PrintMenu({ ctx, onPrint }: { ctx: Ctx; onPrint: (c: PrintChoice
         <div className="absolute left-0 top-full z-50 mt-1 flex w-80 flex-col gap-2 rounded-xl border border-line bg-surface-solid p-3 text-xs shadow-xl" role="dialog" aria-label="Print work">
           {radio('day', 'One day, all work', 'Every section on one sheet, for the supervisor')}
           {radio('each', 'One day, a sheet per work type', 'One page per section, for each crew lead')}
-          {radio('one', 'One work type', 'A single section, for a day or the week')}
+          {radio('one', 'One work type', 'A single section, for one day or the next 7 days')}
           {choice.what === 'one' && (
             <div className="flex flex-col gap-1.5 pl-6">
               <select className={field} aria-label="Work type" value={choice.section} onChange={e => setC({ ...choice, section: e.target.value })}>
@@ -60,7 +60,7 @@ export function PrintMenu({ ctx, onPrint }: { ctx: Ctx; onPrint: (c: PrintChoice
               </select>
               <span className="flex gap-3">
                 <label className="inline-flex items-center gap-1"><input type="radio" name="wp-span" checked={!choice.week} onChange={() => setC({ ...choice, week: false })} /> One day</label>
-                <label className="inline-flex items-center gap-1"><input type="radio" name="wp-span" checked={choice.week} onChange={() => setC({ ...choice, week: true })} /> These 7 days</label>
+                <label className="inline-flex items-center gap-1"><input type="radio" name="wp-span" checked={choice.week} onChange={() => setC({ ...choice, week: true })} /> Next 7 days, {fmtDayMonth(ctx.dates[0])} – {fmtDayMonth(ctx.dates[ctx.dates.length - 1])}</label>
               </span>
             </div>
           )}

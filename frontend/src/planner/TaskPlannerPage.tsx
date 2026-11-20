@@ -137,7 +137,7 @@ export default function TaskPlannerPage() {
   // when the window has to change. Opening on Incoming demand or Progress, their week (and the one before) is asked
   // for at the same time as the plan, not after it.
   useEffect(() => {
-    if (tab === 'dispatch') {
+    if (tab === 'dispatch' || tab === 'work') {   // Work scrolls endlessly too (Tahsin 2026-11-20)
       // Coming to the tab opens a fresh window. Once there, scrolling slides it (onShift), so only the width is checked.
       // The first load guesses today from this device's clock; if the server's today differs, it opens again on that.
       if (!data || data.dates.length !== DISPATCH_DAYS) { guessed.current = addDays(localToday(), -DISPATCH_LEAD); void load(guessed.current, DISPATCH_DAYS); return }
@@ -733,12 +733,6 @@ export default function TaskPlannerPage() {
       )}
 
       {(tab === 'dispatch' || tab === 'work') && (() => {
-        const windowControls = (<>
-          <button type="button" className={btn} aria-label="Previous 7 days" title="The 7 days before" onClick={() => void load(addDays(data.start, -7))}>‹</button>
-          <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>Start <input type="date" className={field} value={data.start} onChange={e => e.target.value && void load(e.target.value)} /></label>
-          <span className="font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
-          <button type="button" className={btn} aria-label="Next 7 days" title="The next 7 days" onClick={() => void load(addDays(data.start, 7))}>›</button>
-        </>)
         // These saves bring no prep or dispatch from the page; the server places filling behind a dispatch (plannerAutoFill).
         const assigneesOf = (sku: string, step: Step, date: string) => { const r = data.products.find(x => x.ourSku === sku); return (r && cellOf(r, step, date)?.assignees) ?? [] }
         return tab === 'dispatch' ? (
@@ -750,7 +744,7 @@ export default function TaskPlannerPage() {
               saveCell({ plannedUnits: units, doneUnits: c?.doneUnits ?? null, assignees: c?.assignees ?? [] }, cellKey(sku, 'dispatch', date), true)
             }} />
         ) : (
-          <WorkSheet data={data} windowControls={windowControls}
+          <WorkSheet data={data} onShift={n => load(addDays(data.start, n), DISPATCH_DAYS)}
             onSave={v => saveCell({ plannedUnits: v.plannedUnits, doneUnits: v.doneUnits, assignees: assigneesOf(v.ourSku, v.step, v.date) }, cellKey(v.ourSku, v.step, v.date), true)}
             onBatch={(patches, done, label) => void runBatch(patches, done, label)} onCrewSaved={() => void reload()} />
         )
@@ -760,20 +754,16 @@ export default function TaskPlannerPage() {
         onOpenCell={(key, rect) => openEditor(key, rect)} onOpenTask={onTaskOpen} onGiveTo={(l, p) => void giveTo(l, p)} onPaste={(l, p, d, cut) => void pasteLine(l, p, d, cut)} onStart={s => void load(s)} onLikeLastWeek={() => setLikeOpen(true)} />}
       {/* Same window as the grid: moving it here moves the grid too. */}
       {/* Incoming demand (Tahsin 2026-10-18): only what was ordered, by category, against last week — no progress around it. */}
-      {tab === 'demand' && (
+      {/* No date range (Tahsin 2026-11-20): the aggregator scrolls endlessly, like Dispatch and Work; the PO list and the
+          category comparison are always this week against last. */}
+      {tab === 'demand' && (() => { const wk = defaultWeekStart(); return (
         <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className={btn} aria-label="Previous 7 days" title="The 7 days before" onClick={() => void load(addDays(data.start, -7))}>‹</button>
-            <label className={`inline-flex items-center gap-1.5 ${eyebrow}`}>Start <input type="date" className={field} value={data.start} onChange={e => e.target.value && void load(e.target.value)} /></label>
-            <span className="font-display text-sm font-bold">→ {fmtDayMonth(data.dates[6])}</span>
-            <button type="button" className={btn} aria-label="Next 7 days" title="The next 7 days" onClick={() => void load(addDays(data.start, 7))}>›</button>
-          </div>
           <PoAggregator today={data.today} onChanged={() => { clearProgressCache(); setDemandVer(v => v + 1); void reload() }} />
-          <DemandPos key={`pos|${data.start}|${demandVer}`} start={data.start} sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />
-          <WeekCompare key={`${data.start}|${demandVer}`} start={data.start} measures={['ordered']} trend families={data.families}
+          <DemandPos key={`pos|${wk}|${demandVer}`} start={wk} sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />
+          <WeekCompare key={`${wk}|${demandVer}`} start={wk} measures={['ordered']} trend families={data.families}
             sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} familyOf={sku => data.products.find(r => r.ourSku === sku)?.familyId ?? null} />
         </section>
-      )}
+      ) })()}
       {tab === 'progress' && <ProgressView today={data.today} onChanged={() => { setDemandVer(v => v + 1); void reload() }} families={data.families}
         sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />}
 

@@ -6,7 +6,7 @@ import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, field, withPack, cellInput } from './ui'
 import { dispatchRows, dispatchSummary, tagTone, type TagTone, scopedTotals, type Totals, nextSort, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
-import { uncoveredSkus, workSections, type WorkTarget } from './workView'
+import { uncoveredSkus, workSections } from './workView'
 import type { PlannerResponse } from './types'
 
 // Dispatch (Tahsin 2026-11-06): one row per product, one number per day, and everything about what is planned and what
@@ -85,11 +85,12 @@ function DayCell({ row, day, index, dayCount, today, rowsRef, dimmed, onSave, on
         ))}
         <span className="flex items-center font-mono text-[13px] tabular-nums">
           {(shipped != null || underPast) && <span className={`font-bold ${tone}`}>{shipped != null ? num(shipped) : '–'}/</span>}
-          <input id={`dsp-${row.ourSku}-${index}`} inputMode="numeric" disabled={locked} value={shownText}
+          {shipped == null && !underPast && day.date === today && <span className="text-ink-faint" title="Shipped today / dispatch plan">0/</span>}
+          <input id={`dsp-${row.ourSku}-${index}`} inputMode="numeric" disabled={locked} value={shownText} placeholder={locked ? '' : 'plan'}
             aria-label={`${withPack(row.name, row.packSizeGrams)}, ${fmtDayMonth(day.date)}, packs to dispatch`}
-            title={locked ? (day.locked ? 'A past day: what shipped comes from challans' : 'This product has no SKU mapping yet') : 'Type packs. = takes the balance. 24+24= adds up.'}
-            style={{ width: `${Math.max(shownText.length, 3) + 1.5}ch` }}
-            className={cellInput}
+            title={locked ? (day.locked ? 'A past day: what shipped comes from challans' : 'This product has no SKU mapping yet') : 'Dispatch plan: packs to ship this day. = takes the balance. 24+24= adds up.'}
+            style={{ width: `${Math.max(shownText.length, 4) + 1.5}ch` }}
+            className={`${cellInput} placeholder:font-normal placeholder:text-ink-faint`}
             onFocus={e => { focused.current = true; e.target.select() }}
             onChange={e => {
               const raw = e.target.value
@@ -176,12 +177,6 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   if (ready) shown.current = liveData
   const data = ready ? liveData : shown.current ?? liveData
 
-  const [workTargets, setWorkTargets] = useState<{ start: string; list: WorkTarget[] } | null>(null)
-  useEffect(() => {
-    let live = true
-    apiGet<WorkTarget[]>(`/planner/targets?start=${liveData.start}`).then(r => { if (live) setWorkTargets({ start: liveData.start, list: r }) }, () => {})
-    return () => { live = false }
-  }, [liveData.start, tick])
 
   // Endless dates: slide the window, and when the new days land move the view by exactly the days added, from wherever
   // it is THEN — scrolling done while they loaded is kept (Tahsin 2026-11-18: remembering the spot at the start of the
@@ -254,7 +249,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   const visible = rows.filter(passes)
   const filtered = hasChannel || !!poTicks.length || !!dayFilter
 
-  const uncovered = useMemo(() => (orders?.start === data.start && workTargets?.start === data.start ? uncoveredSkus(workSections(data, rows, workTargets.list, 'plan')) : new Set<string>()), [data, orders, rows, workTargets])
+  const uncovered = useMemo(() => (orders?.start === data.start ? uncoveredSkus(workSections(data, rows, [], 'plan')) : new Set<string>()), [data, orders, rows])
   const orderScoped = hasChannel || poTicks.length > 0
   const summary = dispatchSummary(visible, o => !tagDim(o), orderScoped, data.today)
   // A channel or PO filter: every total column shows only the chosen orders' numbers.
@@ -421,6 +416,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
                   <th key={d} scope="col" data-date={d} style={{ width: DAY_W }} className={`sticky top-0 z-20 border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>
                     {fmtDayMonth(d)}{d === data.today ? ' · today' : ''}
                     <span className="block text-[10px] font-semibold">{due ? `${num(due)} due` : 'nothing due'}</span>
+                    {d >= data.today && <span className="block text-[10px] font-normal text-ink-faint">type packs to ship</span>}
                   </th>
                 )
               })}

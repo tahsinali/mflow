@@ -1,4 +1,5 @@
 import { isVoidReason, shippedCheck } from '../services/cancelShipped'
+import { skipDates } from '../services/poLineSkip'
 import { Router } from 'express'
 import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
@@ -577,8 +578,9 @@ router.get('/po-dispatch-lines', requireAuth, async (req, res) => {
   const clientGstin = String(req.query.clientGstin ?? '').trim()
   if (!poNumber || !clientGstin) return res.status(400).json({ error: 'missing_params' })
   try {
-    const detail = await getPoDispatchLines(res.locals.orgId, poNumber, clientGstin)
-    res.json(detail)
+    const [detail, skipped] = await Promise.all([getPoDispatchLines(res.locals.orgId, poNumber, clientGstin), skipDates(res.locals.orgId, poNumber, clientGstin)])
+    // Lines marked Will not ship on the Incoming demand tab: greyed with a warning, never blocked (Tahsin 2026-11-20).
+    res.json({ ...detail, lines: detail.lines.map(l => ({ ...l, wontShipOn: skipped.get(l.clientSku)?.toISOString() ?? null })) })
   } catch (err) {
     const code = err instanceof Error ? err.message : ''
     if (code === 'po_not_found') return res.status(404).json({ error: 'po_not_found' })

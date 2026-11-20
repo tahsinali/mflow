@@ -3,8 +3,7 @@ import { apiGet, apiPost } from '../api/client'
 import { addDays, fmtDayMonth } from './dates'
 import { errorText } from './view'
 import { btn, btnPrimary, field } from './ui'
-import ClosePo from './ClosePo'
-import CopyPos from './CopyPos'
+import PoPopup from './PoPopup'
 import PastExpiryPos from './PastExpiryPos'
 import { CITY_WORDS, channelGroupOf } from './channelGroup'
 
@@ -28,7 +27,6 @@ const kg = (x: number) => `${x.toLocaleString('en-IN', { maximumFractionDigits: 
 const poList = (p: AggPo) => p.poNumbers.join(', ') || '(no PO number)'
 const STATUS: Record<string, string> = { buffering: 'Arriving', review: 'Open (in review)', created: 'Open (jobs created)', completed: 'Completed', expired: 'Expired' }
 const movable = (p: AggPo) => p.movable ?? true
-const pct = (shipped: number, ordered: number) => (ordered > 0 ? Math.round((shipped / ordered) * 100) : 0)
 const dayIndex = (from: string, d: string) => Math.round((Date.parse(`${d}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5)
 /** The colour class for the share shipped: full · part (3 shades of orange, deeper = less shipped) · none (red, the default). */
 export function fillClass(shipped: number, ordered: number): string {
@@ -251,7 +249,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                           return (
                             <div key={k} className={`${searching && !hit(c.m.poNumber) ? 'opacity-25' : ''} ${batch ? `border-l-2 border-ink-soft pl-1 ${c.first ? '' : '-mt-0.5'}` : ''}`}>
                               <button type="button" draggable={canDrag} onDragStart={drag([c.run.draftId])} onClick={() => setOpen(o => (o === k ? null : k))}
-                                title={`${c.m.poNumber} · ${c.run.brand} · ${n(c.m.shipped)} of ${n(c.m.ordered)} shipped (${pct(c.m.shipped, c.m.ordered)}%) · ${c.m.closed ? `Closed${c.m.closeNote ? ` — ${c.m.closeNote}` : ''}` : STATUS[c.run.status] ?? c.run.status}${batch ? `\nIn a batch of ${c.inBatch} POs: they move together.` : ''}${canDrag ? '\nDrag to another day to move its ship day.' : ''}`}
+                                title={`${c.m.poNumber}: click for details${canDrag ? ', drag to move its ship day' : ''}`}
                                 className={`planner-flag !m-0 !block w-full !rounded-md !px-1.5 !py-1 text-left !normal-case !tracking-normal ${tone} ${hit(c.m.poNumber) ? 'ring-2 ring-warn ring-offset-1' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}>
                                 {mixed.has(ch) && <span className="block text-[10px] font-bold uppercase opacity-80">{c.run.brand.replace(CITY_WORDS, '')}</span>}
                                 <span className="flex items-center gap-1">
@@ -263,20 +261,6 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                                   {c.m.voided ? `Cancelled · ${n(c.m.ordered)} not counted` : c.dead ? `${n(c.m.shipped)} of ${n(c.m.ordered)} shipped` : `${n(owedOf(c))} to ship${c.m.owedKg ? ` · ${kg(c.m.owedKg)}` : ''}`}
                                 </span>
                               </button>
-                              {open === k && (
-                                <div className="mt-0.5 flex flex-col gap-1 rounded-md border border-line bg-surface px-2 py-1.5 leading-relaxed text-ink">
-                                  <span>{pct(c.m.shipped, c.m.ordered)}% shipped · {n(c.m.shipped)} of {n(c.m.ordered)} · {c.m.closed ? `Closed${c.m.closeNote ? ` — ${c.m.closeNote}` : ''}` : STATUS[c.run.status] ?? c.run.status}</span>
-                                  {c.run.movedFrom && <span className="text-ink-faint">✋ was {fmtDayMonth(c.run.movedFrom)}</span>}
-                                  {c.run.expiry && <span className={c.run.expiry < d ? 'text-warn' : 'text-ink-faint'}>expires {fmtDayMonth(c.run.expiry)}</span>}
-                                  {batch && <span className="text-ink-faint">Batch: {poList(c.run)}</span>}
-                                  <span className="flex flex-wrap items-center gap-2">
-                                    <CopyPos poNumbers={[c.m.poNumber]} />
-                                    {canClose && c.run.clientGstin && (movable(c.run) || c.m.closed) && (
-                                      <ClosePo closed={!!c.m.closed} onDone={closedDone} pos={[{ poNumber: c.m.poNumber, clientGstin: c.m.clientGstin ?? c.run.clientGstin! }]} />
-                                    )}
-                                  </span>
-                                </div>
-                              )}
                             </div>
                           )
                         })}
@@ -310,6 +294,18 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
         </table>
       </div>
       <p className="mt-1 text-[11px] text-ink-faint">{fmtDayMonth(shown.from)} – {fmtDayMonth(shownTo)} loaded · scroll to either end for more</p>
+      {(() => {
+        const c = open ? pos.flatMap(chipsOf).find(x => `${x.run.draftId}|${x.m.poNumber}` === open) : null
+        if (!c) return null
+        return (
+          <PoPopup today={today} onClose={() => setOpen(null)} onChanged={() => { load(); onChanged() }} onClosedDone={closedDone}
+            po={{ poNumber: c.m.poNumber, clientGstin: c.m.clientGstin ?? c.run.clientGstin ?? '', brand: c.run.brand, due: c.run.target,
+              statusText: c.m.closed ? `Closed${c.m.closeNote ? `: ${c.m.closeNote}` : ''}` : STATUS[c.run.status] ?? c.run.status,
+              movedFrom: c.run.movedFrom, expiry: c.run.expiry, ordered: c.m.ordered, shipped: c.m.shipped,
+              batch: c.inBatch > 1 ? c.run.poNumbers.filter(x => x !== c.m.poNumber) : [],
+              canClose: canClose && !!(c.m.clientGstin ?? c.run.clientGstin) && (movable(c.run) || !!c.m.closed), closed: !!c.m.closed }} />
+        )
+      })()}
     </details>
   )
 }

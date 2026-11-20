@@ -1,0 +1,95 @@
+import PoDraft from '../models/PoDraft'
+import PoCloseout from '../models/PoCloseout'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import PlannerProduct from '../models/PlannerProduct'
+import PlanCell from '../models/PlanCell'
+import { dispatchedByPo, poKey } from './dispatchOps'
+import { memberPosFromDraft } from './poCloseout'
+import { orderedLinesForPo } from './poDispatchDetail'
+import { loadSkips, skipKey } from './poLineSkip'
+import { openDemand } from './plannerDemand'
+import { ROLL_SUFFIX } from './plannerMath'
+import { localDateKey } from './attendance'
+
+// One PO's lines for the aggregator's pop-up (Tahsin 2026-11-20): per product, needed (ordered), planned (the product's
+// dispatch plan from today on, shared out to its open orders earliest-due first — a plan is per product, not per PO),
+// dispatched, remaining, and whether it is marked Will not ship.
+export interface PoLine {
+  clientSku: string; ourSku: string | null; name: string; packSizeGrams: number | null
+  ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean
+}
+
+export async function poLines(orgId: string, tz: string, now: Date, poNumber: string, clientGstin: string): Promise<{ lines: PoLine[]; closed: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean } | null> {
+  const today = localDateKey(now, tz)
+  const drafts = await PoDraft.find({ orgId, status: { $ne: 'discarded' }, $or: [{ poNumber }, { 'sourcePos.poNumber': poNumber }] })
+  const draft = drafts.find(d => memberPosFromDraft(d).some(m => m.poNumber === poNumber && m.clientGstin === clientGstin))
+  if (!draft) return null
+  const members = memberPosFromDraft(draft)
+  const draftId = String(draft._id)
+  const runGstin = String(draft.get('clientGstin') ?? clientGstin)
+  const linesOf = new Map(members.map(m => [poKey(m.poNumber, m.clientGstin), orderedLinesForPo(draft, m.poNumber)]))
+  const mine = linesOf.get(poKey(poNumber, clientGstin)) ?? new Map()
+  const skus = [...new Set([...linesOf.values()].flatMap(l => [...l.keys()]))]
+  const [sent, skips, closeouts, maps] = await Promise.all([
+    dispatchedByPo(orgId, members),
+    loadSkips(orgId, members),
+    PoCloseout.find({ orgId, poNumber: { $in: members.map(m => m.poNumber) } }).select('poNumber clientGstin').lean() as Promise<any[]>,
+    ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientGstin clientSku ourSku onRolls').lean() as Promise<any[]>,
+  ])
+  const closedPo = new Set(closeouts.map(c => poKey(c.poNumber, c.clientGstin)))
+  const runDead = ['completed', 'expired'].includes(String(draft.get('status')))
+  const ourOf = new Map(maps.filter(m => m.ourSku).map(m => [`${m.clientGstin}|${m.clientSku}`, `${m.ourSku}${m.onRolls ? ROLL_SUFFIX : ''}`]))
+  const ourSkuOf = (gstin: string, sku: string) => ourOf.get(`${gstin}|${sku}`) ?? ourOf.get(`${runGstin}|${sku}`) ?? null
+  // What each member PO still owes per product (0 when closed, or the line is Will not ship).
+  const owed = (m: { poNumber: string; clientGstin: string }, sku: string) => {
+    const k = poKey(m.poNumber, m.clientGstin), o = linesOf.get(k)?.get(sku)
+    if (!o || runDead || closedPo.has(k) || skips.has(skipKey(m.poNumber, m.clientGstin, sku))) return 0
+    return Math.max(0, o.qty - Math.min(sent.get(k)?.get(sku) ?? 0, o.qty))
+  }
+
+  // The plan shared out: each product's plan from today on covers its open orders earliest-due first; this run's share
+  // then goes to its POs in order.
+  const ours = [...new Set([...mine.keys()].map(sku => ourSkuOf(clientGstin, sku)).filter((x): x is string => !!x))]
+  const runShare = new Map<string, number>()
+  if (ours.length) {
+    const [demand, cells] = await Promise.all([
+      openDemand(orgId, tz, now),
+      PlanCell.find({ orgId, step: 'dispatch', ourSku: { $in: ours }, date: { $gte: today } }).select('ourSku plannedUnits').lean() as Promise<any[]>,
+    ])
+    for (const our of ours) {
+      let left = cells.filter(c => c.ourSku === our).reduce((a, c) => a + (c.plannedUnits ?? 0), 0)
+      const sos = (demand.find(r => r.ourSku === our)?.sos ?? []).sort((a, b) => (a.target ?? '').localeCompare(b.target ?? '') || a.key.localeCompare(b.key))
+      for (const so of sos) {
+        const take = Math.min(left, so.remainingUnits)
+        left -= take
+        if (so.key === draftId) { runShare.set(our, take); break }
+      }
+    }
+  }
+  const plannedFor = (sku: string, our: string | null) => {
+    if (!our) return 0
+    let left = runShare.get(our) ?? 0
+    for (const m of members) {
+      if (m.poNumber === poNumber && m.clientGstin === clientGstin) return Math.min(left, owed(m, sku))
+      const owes = [...(linesOf.get(poKey(m.poNumber, m.clientGstin))?.keys() ?? [])].filter(s => ourSkuOf(m.clientGstin, s) === our).reduce((a, s) => a + owed(m, s), 0)
+      left = Math.max(0, left - owes)
+    }
+    return 0
+  }
+
+
+  const names = new Map((await PlannerProduct.find({ orgId, ourSku: { $in: ours } }).select('ourSku displayName').lean() as any[]).map(p => [p.ourSku as string, p.displayName as string]))
+  const me = { poNumber, clientGstin }
+  const lines = [...mine.entries()].map(([sku, o]) => {
+    const our = ourSkuOf(clientGstin, sku)
+    const shipped = Math.min(sent.get(poKey(poNumber, clientGstin))?.get(sku) ?? 0, o.qty)
+    const remaining = owed(me, sku)
+    return {
+      clientSku: sku, ourSku: our, name: (our && names.get(our)) || o.productLabel || sku, packSizeGrams: o.packSizeGrams ?? null,
+      ordered: o.qty, planned: plannedFor(sku, our), shipped, remaining, wontShip: skips.has(skipKey(poNumber, clientGstin, sku)),
+    }
+  }).sort((a, b) => a.name.localeCompare(b.name))
+  // The client's PO PDF (kept 30 days), as the Open POs list links it; else the PO's details page.
+  const member = ((draft.get('sourcePos') as any[]) ?? []).find(m => m.poNumber === poNumber)
+  return { lines, closed: runDead || closedPo.has(poKey(poNumber, clientGstin)), draftId, fileUrl: member?.fileUrl ?? null, fileRemoved: !!member?.fileRemovedAt }
+}

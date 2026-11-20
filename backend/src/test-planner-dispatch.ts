@@ -149,3 +149,53 @@ test('channel groups: Blinkit/Hyperpure/Zomato one group per city; FirstClub spl
   expect(channelGroupOf('FirstClub Bangalore', '29AAGCF0834Q1Z1')).toBe('FirstClub — Bangalore')
   expect(channelGroupOf('FirstClub Hyderabad', '36AAGCF0834Q1Z1')).toBe('FirstClub — Hyderabad')
 })
+
+test('dispatch orders with outside: work totals per step since the oldest open PO came in', async () => {
+  await connectDB()
+  const ORG = 'planner-dispatch-work'
+  const PlanCell = (await import('./models/PlanCell')).default
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'W', ourSku: 'MS-W', productLabel: 'W 500g', packSizeGrams: 500, status: 'confirmed' })
+  await PoDraft.create({ orgId: ORG, clientName: 'FirstClub Bangalore', clientGstin: GSTIN, status: 'review', createdBy: 's', poNumber: 'W1',
+    createdAt: new Date('2026-10-12T06:00:00Z'), dispatchTargetDate: new Date('2026-10-20T07:30:00Z'), lines: [{ clientSku: 'W', qty: 300, packSizeGrams: 500 }] })
+  const cell = (step: any, date: string, plannedUnits: number, doneUnits: number | null) => PlanCell.create({ orgId: ORG, ourSku: 'MS-W', step, date, plannedUnits, doneUnits, updatedBy: 's' })
+  await cell('filling_casing', '2026-10-10', 500, 500)   // before the PO came in: not counted
+  await cell('filling_casing', '2026-10-13', 200, 150)
+  await cell('filling_casing', '2026-10-30', 100, null)  // far outside the loaded days: still counted
+  await cell('stickering', '2026-10-14', 300, 300)
+  await cell('dispatch', '2026-10-20', 300, null)        // dispatch is not work
+
+  const [row] = await dispatchOrders(ORG, '2026-10-14', NOW, 7, true)
+  expect(row.workSince).toBe('2026-10-12')
+  expect(row.work).toEqual({ filling_casing: { planned: 300, done: 150 }, stickering: { planned: 300, done: 300 } })
+  const [plain] = await dispatchOrders(ORG, '2026-10-14', NOW)
+  expect(plain.work).toBeUndefined()
+})
+
+test('will not ship: a PO line drops out of open demand and the aggregator, and its pop-up line says so', async () => {
+  await connectDB()
+  const ORG = 'planner-wont-ship'
+  const PlanCell = (await import('./models/PlanCell')).default
+  const { setSkip } = await import('./services/poLineSkip')
+  const { poLines } = await import('./services/poLines')
+  const { aggregatorPos } = await import('./services/poAggregator')
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'S1', ourSku: 'MS-S1', productLabel: 'Sharbati 1kg', packSizeGrams: 1000, status: 'confirmed' })
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'R5', ourSku: 'MS-R5', productLabel: 'Ragi 500g', packSizeGrams: 500, status: 'confirmed' })
+  await PoDraft.create({ orgId: ORG, clientName: 'Blinkit Bangalore', clientGstin: GSTIN, status: 'review', createdBy: 's', poNumber: 'BK1',
+    dispatchTargetDate: new Date('2026-10-20T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 40, packSizeGrams: 1000 }, { clientSku: 'R5', qty: 60, packSizeGrams: 500 }] })
+  await PlanCell.create({ orgId: ORG, ourSku: 'MS-S1', step: 'dispatch', date: '2026-10-19', plannedUnits: 25, updatedBy: 's' })
+
+  let lines = (await poLines(ORG, 'Asia/Kolkata', NOW, 'BK1', GSTIN))!.lines
+  expect(lines.find(l => l.clientSku === 'S1')).toMatchObject({ ordered: 40, planned: 25, shipped: 0, remaining: 40, wontShip: false })
+
+  await setSkip(ORG, 'u', 'BK1', GSTIN, 'S1', true)
+  lines = (await poLines(ORG, 'Asia/Kolkata', NOW, 'BK1', GSTIN))!.lines
+  expect(lines.find(l => l.clientSku === 'S1')).toMatchObject({ remaining: 0, planned: 0, wontShip: true })
+  const rows = await dispatchOrders(ORG, '2026-10-14', NOW, 7, true)
+  expect(rows.find(r => r.ourSku === 'MS-S1')).toBeUndefined()   // nothing shipped, nothing owed: no order left
+  expect(rows.find(r => r.ourSku === 'MS-R5')!.orders[0]).toMatchObject({ ordered: 60, owed: 60 })
+  const [agg] = await aggregatorPos(ORG, 'Asia/Kolkata', '2026-10-14', '2026-10-25')
+  expect(agg.members[0].owed).toBe(60)
+
+  await setSkip(ORG, 'u', 'BK1', GSTIN, 'S1', false)
+  expect((await poLines(ORG, 'Asia/Kolkata', NOW, 'BK1', GSTIN))!.lines.find(l => l.clientSku === 'S1')!.wontShip).toBe(false)
+})
