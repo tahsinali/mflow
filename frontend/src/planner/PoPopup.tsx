@@ -144,7 +144,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
                   <Link to={`${shipUrl}&correct=1`} className="text-xs font-bold text-accent-ink underline">Correct last invoice</Link>}
               </span>
             : <span className="flex items-center gap-2">
-                <Link to={shipUrl} className={btnPrimary} title="Open the Dispatcher's ship screen for this PO">Dispatch {remainingLive ? `${n(remainingLive)} left` : ''} →</Link>
+                <Link to={shipUrl} className={btnPrimary} title="Opens the ship screen for this PO; you enter what is going (Remaining above shows what is left)">Dispatch →</Link>
                 {pastExpiry && <span className="text-xs font-bold text-warn">Past its expiry date: check the client still takes it.</span>}
               </span>)}
           {d?.fileUrl
