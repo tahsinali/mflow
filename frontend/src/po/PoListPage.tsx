@@ -72,7 +72,7 @@ export default function PoListPage() {
     setLoading(true); setErr(null)
     return apiGet<ListPo[]>(`/po/list?${qs.toString()}`)
       .then(setPos)
-      .catch(() => setErr("Couldn't load POs — check the backend connection."))
+      .catch(() => setErr("Couldn't load Sales Orders — check the backend connection."))
       .finally(() => setLoading(false))
   }, [client, from, to, status])
   useEffect(() => { load() }, [load])
@@ -106,7 +106,7 @@ export default function PoListPage() {
   return (
     <div className="min-h-screen bg-surface-alt p-4 max-w-3xl mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-ink">POs</h1>
+        <h1 className="font-semibold text-ink">Sales Orders</h1>
       </div>
 
       {/* Filters */}
@@ -134,7 +134,7 @@ export default function PoListPage() {
 
       {/* Summary */}
       <div className="bg-surface rounded-lg p-3 shadow-sm flex justify-around text-center">
-        <div><p className="text-lg font-semibold text-ink">{pos.length}</p><p className="text-[11px] text-ink-faint">POs</p></div>
+        <div><p className="text-lg font-semibold text-ink">{pos.length}</p><p className="text-[11px] text-ink-faint">Sales Orders</p></div>
         <div><p className="text-lg font-semibold text-ink">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-ink-faint">units</p></div>
         <div><p className="text-lg font-semibold text-ink">{Math.round(totalWeightKg).toLocaleString('en-IN')}</p><p className="text-[11px] text-ink-faint">kg</p></div>
         {showMoney && <div><p className="text-lg font-semibold text-ink">{inr(totalRevenue)}</p><p className="text-[11px] text-ink-faint">value</p></div>}
@@ -152,8 +152,8 @@ export default function PoListPage() {
       )}
 
       {/* PO list */}
-      {loading && pos.length === 0 && <p className="text-sm text-ink-faint">Loading POs…</p>}
-      {!loading && pos.length === 0 && <p className="text-sm text-ink-faint">No POs match these filters.</p>}
+      {loading && pos.length === 0 && <p className="text-sm text-ink-faint">Loading Sales Orders…</p>}
+      {!loading && pos.length === 0 && <p className="text-sm text-ink-faint">No Sales Orders match these filters.</p>}
       <div className="space-y-2">
         {pos.map(po => (
           <div key={po._id} className="bg-surface rounded-lg shadow-sm overflow-hidden">

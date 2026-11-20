@@ -14,7 +14,7 @@ interface PoLine { clientSku: string; ourSku: string | null; name: string; packS
   ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean }
 interface Lines { lines: PoLine[]; closed: boolean; canEdit: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean }
 export interface PopupPo {
-  draftId: string      // the PO the pill belongs to: the lines are read from that one
+  draftId: string      // the Sales Order the pill belongs to: the lines are read from that one
   poNumber: string; clientGstin: string; brand: string; statusText: string; due: string
   movedFrom: string | null; expiry: string | null; ordered: number; shipped: number
   batch: string[]   // the other POs in its batch (empty when alone)
@@ -58,7 +58,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
   const pastExpiry = !!po.expiry && po.expiry < today
   const blocked: string | null =
     po.voided ? 'Cancelled: this PO was never an order, so there is nothing to dispatch.'
-    : po.runStatus === 'buffering' ? 'Still arriving: it opens within a minute.'
+    : po.runStatus === 'buffering' ? 'Still arriving: it becomes a Sales Order within 15 minutes.'
     : po.closed || d?.closed ? `Closed${po.runStatus === 'expired' ? ' (expired)' : ''}: reopen it ${po.canClose ? 'below' : 'in the Dispatcher'} to ship more.`
     : allSkipped ? 'Every product on it is marked Will not ship.'
     : remainingLive === 0 ? (po.shipped > 0 ? 'Everything on it has shipped.' : 'Nothing left to ship on it.')

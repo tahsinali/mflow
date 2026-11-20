@@ -401,8 +401,8 @@ export default function SalesOrderDispatcherPage() {
         <h1 className="font-display text-xl font-bold tracking-tight">Dispatcher</h1>
         <div className="flex items-center gap-2 text-sm">
           <ThemeToggle />
-          <a href="/po" className={buttonClasses('ghost')}>+ Upload a new PO</a>
-          <a href="/upload-grn" className={buttonClasses('ghost')}>+ Upload a GRN for an existing PO</a>
+          <a href="/po" className={buttonClasses('ghost')}>+ Upload a new Sales Order</a>
+          <a href="/upload-grn" className={buttonClasses('ghost')}>+ Upload a GRN for an existing Sales Order</a>
         </div>
       </div>
       <SegmentedControl className="mb-3" value={view} onChange={setView}

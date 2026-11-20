@@ -150,7 +150,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'Dispatcher', path: '/sales-order-dispatcher', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       // The order book: units / weight / SKU mix across Sales Orders, defaulting to active orders due
       // this week. ₹ (selling value) is plant_manager-only — redacted server-side in GET /po/list.
-      { label: 'POs', path: '/po/list', icon: ClipboardList, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       // The worker's own Task Planner assignments for a day (read-only).
       { label: 'My Day Plan', path: '/my-day', icon: ClipboardCheck, roles: ALL_ROLES },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
@@ -335,7 +335,7 @@ export const NAV: NavSectionDef[] = [
     section: 'Utilities',
     entries: [
       // Manual Sales Order (customer PO) upload (PDF → draft → review → jobs). Matches the server gate in routes/po.ts MANAGER_ROLES.
-      { label: 'Upload PO', path: '/po', icon: ClipboardList, roles: MGRS },
+      { label: 'Upload Sales Order', path: '/po', icon: ClipboardList, roles: MGRS },
     ],
   },
   {
