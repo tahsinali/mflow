@@ -10,6 +10,7 @@ import { orderedLinesForPo } from './poDispatchDetail'
 import { localDateKey } from './attendance'
 import { soCode } from './productionProgress'
 import { shortNameMap } from './clientShortNames'
+import { loadSkips, skipKey } from './poLineSkip'
 
 // What the Task Planner has to plan for: every open Sales Order line, grouped by our catalog code.
 // Open = review|created (same as the Demand Dashboard). NOT only 'created' — "Create" just builds
@@ -146,10 +147,12 @@ async function demandOf(orgId: string, tz: string, all: any[], skipClosed = fals
     return { ...m, ordered }
   })
   const lastAt = new Map<string, Map<string, Date>>()
-  const [dispatched, mappings, shortNames] = await Promise.all([
+  // Open demand leaves out lines marked Will not ship (Tahsin 2026-11-20): they owe nothing, like a closed PO's.
+  const [dispatched, mappings, shortNames, skips] = await Promise.all([
     dispatchedByPo(orgId, members.map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin })), lastAt),
     ClientSkuMapping.find({ orgId, clientSku: { $in: [...skus] } }).select('clientGstin clientSku ourSku onRolls').lean(),
     shortNameMap(orgId),
+    skipClosed ? loadSkips(orgId, members) : Promise.resolve(new Set<string>()),
   ])
   // A mapping packed from rolls plans under '<ourSku>~roll', its own row (decision 2 of the rhythm plan).
   const ourSkuOf = new Map(mappings.map(m => [`${m.clientGstin}|${m.clientSku}`, m.ourSku ? `${m.ourSku}${(m as any).onRolls ? ROLL_SUFFIX : ''}` : null]))
@@ -191,7 +194,7 @@ async function demandOf(orgId: string, tz: string, all: any[], skipClosed = fals
       const out = Math.min(sent?.get(sku) ?? 0, o.qty)   // an over-shipment must not inflate the credit
       so.orderedUnits += o.qty
       so.dispatchedUnits += out
-      so.remainingUnits += o.qty - out
+      if (!skips.has(skipKey(m.poNumber, m.clientGstin, sku))) so.remainingUnits += o.qty - out
       const at = out > 0 ? lastAt.get(poKey(m.poNumber, m.clientGstin))?.get(sku) : undefined
       if (at) { const day = localDateKey(at, tz); if (!so.shippedOn || day > so.shippedOn) so.shippedOn = day }
     }

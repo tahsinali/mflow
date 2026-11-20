@@ -27,6 +27,8 @@ import { memberPosFromDraft } from '../services/poCloseout'
 import { savePoFile } from '../services/grnFileStore'
 import mongoose from 'mongoose'
 import { aggregatorPos, movePoTargets, findPos } from '../services/poAggregator'
+import { poLines } from '../services/poLines'
+import { setSkip } from '../services/poLineSkip'
 import { plannerToday, forgetPlannerOrders } from '../services/plannerBoard'
 
 const router = Router()
@@ -310,6 +312,35 @@ router.get('/aggregator/find', requireAuth, async (req, res) => {
     const { tz } = await plannerToday(res.locals.orgId)
     res.json(await findPos(res.locals.orgId, tz, q))
   } catch (err) { console.error('[po aggregator] find failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
+})
+
+// One PO's lines for the aggregator's pop-up: needed, planned, dispatched, remaining, Will not ship (Tahsin 2026-11-20).
+const PO_TEXT = (v: unknown) => typeof v === 'string' && v.trim().length > 0 && v.length <= 200
+router.get('/aggregator/lines', requireAuth, async (req, res) => {
+  if (![...VIEW_ROLES, 'hr'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const { poNumber, clientGstin } = req.query
+  if (!PO_TEXT(poNumber) || !PO_TEXT(clientGstin)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const { tz } = await plannerToday(res.locals.orgId)
+    const out = await poLines(res.locals.orgId, tz, new Date(), String(poNumber), String(clientGstin))
+    if (!out) return res.status(404).json({ error: 'not_found' })
+    res.json({ ...out, canEdit: VIEW_ROLES.some(r => hasRole(res, r)) })
+  } catch (err) { console.error('[po aggregator] lines failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
+})
+
+// Will not ship one line of a PO, or undo it. Same people as closing a PO.
+router.post('/aggregator/wont-ship', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const { poNumber, clientGstin, clientSku, on } = req.body ?? {}
+  if (!PO_TEXT(poNumber) || !PO_TEXT(clientGstin) || !PO_TEXT(clientSku) || typeof on !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const { tz } = await plannerToday(res.locals.orgId)
+    const out = await poLines(res.locals.orgId, tz, new Date(), poNumber, clientGstin)
+    if (!out || !out.lines.some(l => l.clientSku === clientSku)) return res.status(404).json({ error: 'not_found' })
+    await setSkip(res.locals.orgId, res.locals.uid, poNumber, clientGstin, clientSku, on)
+    forgetPlannerOrders(res.locals.orgId)
+    res.json({ ok: true })
+  } catch (err) { console.error('[po aggregator] wont-ship failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
 })
 
 router.post('/aggregator/move', requireAuth, async (req, res) => {

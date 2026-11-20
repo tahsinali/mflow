@@ -26,6 +26,9 @@ interface Line {
   receivedUnits: number | null
   unitSellPrice: number | null; hsn: string | null; gstRate: number | null
   packSizeGrams: number | null
+  // Marked Will not ship on the planner's Incoming demand tab (ISO time), else null. Greyed with a warning; a quantity can
+  // still be entered (Tahsin 2026-11-20).
+  wontShipOn?: string | null
 }
 // The most recent dispatch on this PO. `blockedBy` is null while it can still be corrected in
 // place; otherwise it names the guard that stops it, resolved server-side so the page can't disagree
@@ -496,10 +499,13 @@ export default function PoDispatchDetailPage() {
                   // A gap between what left and what was acknowledged. Flagged, never fed into Ship now:
                   // the fix for a short GRN is a credit note or a conversation, not another lorry.
                   const shortByGrn = l.receivedUnits != null && l.receivedUnits < l.dispatchedUnits
+                  const wont = !!l.wontShipOn
+                  const wontDate = l.wontShipOn ? new Date(l.wontShipOn).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : ''
                   return (
-                    <tr key={l.clientSku} className="border-t border-line-soft align-top">
+                    <tr key={l.clientSku} className={`border-t border-line-soft align-top ${wont ? 'bg-surface-alt text-ink-faint' : ''}`}
+                      title={wont ? `Marked Will not ship on ${wontDate} (Incoming demand)` : undefined}>
                       <td className={td}>
-                        <div className="font-medium">{l.productLabel}</div>
+                        <div className="font-medium">{l.productLabel}{wont && <span className="ml-1.5 rounded bg-line px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">Will not ship · {wontDate}</span>}</div>
                         <div className="text-[11px] text-ink-faint">{l.clientSku}</div>
                       </td>
                       <td className={`${td} text-right text-ink-soft`}>{l.orderedUnits}</td>
@@ -520,6 +526,7 @@ export default function PoDispatchDetailPage() {
                           onChange={e => setShipNow(prev => ({ ...prev, [k]: e.target.value }))}
                           className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${over ? 'border-bad bg-bad-soft' : 'border-line'}`} />
                         {over && <div className="text-[10px] mt-0.5 text-bad">{entered - cap} over the order</div>}
+                        {wont && entered > 0 && <div className="mt-0.5 max-w-[9rem] text-[10px] font-semibold text-warn">Marked Will not ship on {wontDate}. It will still go on the invoice.</div>}
                       </td>
                       <td className={td}>
                         <input value={batch[k] ?? ''} placeholder="—"
