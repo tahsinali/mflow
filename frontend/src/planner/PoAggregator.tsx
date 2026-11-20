@@ -307,7 +307,8 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
               statusText: c.m.closed ? `Closed${c.m.closeNote ? `: ${c.m.closeNote}` : ''}` : STATUS[c.run.status] ?? c.run.status,
               movedFrom: c.run.movedFrom, expiry: c.run.expiry, ordered: c.m.ordered, shipped: c.m.shipped,
               batch: c.inBatch > 1 ? c.run.poNumbers.filter(x => x !== c.m.poNumber) : [],
-              canClose: canClose && !!(c.m.clientGstin ?? c.run.clientGstin) && (movable(c.run) || !!c.m.closed), closed: !!c.m.closed }} />
+              canClose: canClose && !!(c.m.clientGstin ?? c.run.clientGstin) && (movable(c.run) || !!c.m.closed), closed: !!c.m.closed || c.dead,
+              voided: !!c.m.voided, runStatus: c.run.status }} />
         )
       })()}
     </details>
