@@ -237,7 +237,7 @@ export default function SkuCatalogPage() {
   // Delete a SKU mapping. Server returns 409 in_use if jobs/POs reference the clientSku; we surface
   // the counts and offer to force. Uses window.confirm because `confirm` is the confirm-mapping action.
   const del = async (m: Mapping) => {
-    if (!window.confirm(`Delete the mapping for ${m.clientSku}? Future Sales Orders will simply re-propose it.`)) return
+    if (!window.confirm(`Delete the mapping for ${m.clientSku}? Future POs will simply re-propose it.`)) return
     setErr(null)
     try {
       await apiDelete(`/sku-catalog/${m._id}`); await load()
@@ -246,7 +246,7 @@ export default function SkuCatalogPage() {
       try { body = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
       if (body.error === 'in_use') {
         const r = body.refs ?? {}
-        if (window.confirm(`${m.clientSku} is referenced by ${r.jobs ?? 0} job(s) and ${r.pos ?? 0} Sales Order(s). Delete the mapping anyway?`)) {
+        if (window.confirm(`${m.clientSku} is referenced by ${r.jobs ?? 0} job(s) and ${r.pos ?? 0} PO(s). Delete the mapping anyway?`)) {
           try { await apiDelete(`/sku-catalog/${m._id}?force=true`); await load() } catch { setErr(`Couldn't delete ${m.clientSku}.`) }
         }
       } else { setErr(`Couldn't delete ${m.clientSku}.`) }
@@ -551,7 +551,7 @@ export default function SkuCatalogPage() {
           ⚠ <b>{missingBom}</b> SKU{missingBom === 1 ? '' : 's'} need a packing BOM — without one, packing materials won't deduct from stock. {view === 'table' ? 'Sort the Packing BOM column to find them, then use Add BOM on the row.' : 'Look for the highlighted cards below.'}
         </div>
       )}
-      {items.length === 0 && <p className="text-sm text-ink-faint">No SKU mappings yet — add one above, or they appear as Sales Orders are ingested.</p>}
+      {items.length === 0 && <p className="text-sm text-ink-faint">No SKU mappings yet — add one above, or they appear as POs are ingested.</p>}
       {view === 'table' && items.length > 0 && <BomCsv skus={items} materials={materials} onDone={load} />}
       {view === 'table' && items.length > 0 && (
         <RecordGrid<Mapping> rows={items} cols={cols} nameOf={m => `${m.productLabel}${m.clientSku ? ` (${m.clientSku})` : ''}`} noun="SKU" csvName="sku-catalog"

@@ -35,13 +35,13 @@ export default function PoUploadPage() {
       try {
         const body = JSON.parse(e?.message ?? '{}')
         if (body.error === 'po_already_created') { setBlocked({ poNumber: body.poNumber, jobCount: body.jobCount }); return }
-        if (body.error === 'in_multi_po_run') { setErr(`PO ${body.poNumber} is already in MFlow, inside Sales Order ${body.runLabel ?? ''} with other POs. Replacing it would wipe those too — open that Sales Order instead.`); return }
+        if (body.error === 'in_multi_po_run') { setErr(`PO ${body.poNumber} is already in MFlow, inside ${body.runLabel ?? ''} with other POs. Replacing it would wipe those too — open that one instead.`); return }
         if (body.error === 'po_already_completed') { setErr(`PO ${body.poNumber} was already produced and dispatched (run ${body.runLabel ?? ''}). Re-uploading it would duplicate that work, so it was blocked.`); return }
       } catch { /* not JSON */ }
       // A big PO from a NEW client can outlive the 60s Firebase Hosting rewrite timeout even though the
       // backend goes on to save the draft — so a failure here is NOT proof that nothing happened. Say so,
       // and point at the PO list, rather than asserting a parse failure we can't actually confirm.
-      setErr("Upload failed — but check Sales Orders before retrying: a slow PO can still have been saved. If it isn't there, confirm it's a text PDF and try again.")
+      setErr("Upload failed — but check POs before retrying: a slow PO can still have been saved. If it isn't there, confirm it's a text PDF and try again.")
     } finally { setBusy(false) }
   }
 
@@ -52,7 +52,7 @@ export default function PoUploadPage() {
   return (
     <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-4">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-ink">Ingest Sales Order</h1>
+        <h1 className="font-semibold text-ink">Upload PO</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
       </div>
 
@@ -73,7 +73,7 @@ export default function PoUploadPage() {
           <p className="text-warn font-semibold">Already ingested</p>
           <p className="text-xs text-warn mt-1">
             <b>{blocked.poNumber}</b> was already ingested and {blocked.jobCount} job{blocked.jobCount === 1 ? '' : 's'} created.
-            Re-ingesting will <b>erase {blocked.jobCount === 1 ? 'that job' : `those ${blocked.jobCount} jobs`} and their progress</b>, then replace this Sales Order with the new upload.
+            Re-ingesting will <b>erase {blocked.jobCount === 1 ? 'that job' : `those ${blocked.jobCount} jobs`} and their progress</b>, then replace this PO with the new upload.
           </p>
           <button onClick={() => pending && upload(pending, true)} disabled={busy}
             className="mt-2 text-xs font-semibold text-white bg-warn rounded px-3 py-1.5 disabled:opacity-50">

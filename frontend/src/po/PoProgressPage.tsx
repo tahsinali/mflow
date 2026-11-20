@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { apiGet } from '../api/client'
 import { TASK_DISPLAY } from '../tasks/TaskCard'
 
-// Tracer (formerly "Sales Order Progress"). Drill down Sales Order → PO → Job → Task via cascading
+// Tracer (formerly "Sales Order Progress"). Drill down PO → Job → Task via cascading
 // dropdowns — each downstream dropdown scopes to the upstream selection — and read the task board for a
 // job: what's done, what's in progress (with live "241 / 510 units batch-coded"-style progress), what's
 // remaining, and anything held/failed. Fed by GET /po/tracer (services/poTracer.ts). Sales Orders use
@@ -160,7 +160,7 @@ export default function TracerPage() {
         <h1 className="font-semibold text-ink">Tracer</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
       </div>
-      <p className="text-xs text-ink-faint">Drill down Sales Order → PO → Job → Task to see progress at every stage.</p>
+      <p className="text-xs text-ink-faint">Drill down PO → Job → Task to see progress at every stage.</p>
 
       {/* Keyword search over the SO card list (SO code, client, PO#, product / variety / SKU).
           Stays mounted at every level; typing while drilled into an SO/job drops back to the
@@ -180,8 +180,8 @@ export default function TracerPage() {
 
       {/* Cascading dropdowns — each scopes to the one above it. */}
       <div className="flex gap-2 items-end">
-        <Dropdown label="Sales Order" value={soId} onChange={pickSo}>
-          <option value="">Choose a Sales Order…</option>
+        <Dropdown label="PO" value={soId} onChange={pickSo}>
+          <option value="">Choose a PO…</option>
           {/* Dropdown lists SOs in reverse of the card order (backend sorts soonest-dispatch first,
               so the dropdown shows latest-dispatch first). The card list below keeps the original order. */}
           {[...sos].reverse().map(s => (
@@ -201,9 +201,9 @@ export default function TracerPage() {
       </div>
 
       {!loaded && <p className="text-sm text-ink-faint">Loading…</p>}
-      {loaded && !sos.length && <p className="text-sm text-ink-faint">No Sales Orders to trace.</p>}
+      {loaded && !sos.length && <p className="text-sm text-ink-faint">No POs to trace.</p>}
       {loaded && !so && !!sos.length && !filteredSos.length && (
-        <p className="text-sm text-ink-faint">No Sales Orders match “{q}”.</p>
+        <p className="text-sm text-ink-faint">No POs match “{q}”.</p>
       )}
 
       {/* Level 0 — no SO chosen: list every SO as a card (click to drill in). */}

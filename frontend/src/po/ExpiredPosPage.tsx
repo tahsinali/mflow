@@ -37,11 +37,11 @@ export default function ExpiredPosPage() {
   return (
     <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-ink">Expired Sales Orders</h1>
+        <h1 className="font-semibold text-ink">Expired POs</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
       </div>
       {err && <p className="text-xs text-bad">{err}</p>}
-      {items.length === 0 && <p className="text-sm text-ink-faint">No expired Sales Orders.</p>}
+      {items.length === 0 && <p className="text-sm text-ink-faint">No expired POs.</p>}
       {items.map(po => (
         <div key={po._id} className="bg-surface rounded-lg p-3 shadow-sm border-l-4 border-l-bad space-y-1">
           <div className="flex justify-between items-baseline">

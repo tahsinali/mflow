@@ -156,7 +156,7 @@ export default function PoReviewPage() {
 
 
 
-  if (!d) return <div className="p-4 text-sm text-ink-soft">Loading Sales Order…</div>
+  if (!d) return <div className="p-4 text-sm text-ink-soft">Loading PO…</div>
   const inp = 'border border-line rounded px-2 py-1 text-sm'
   const created = d.status === 'created'
   const buffering = d.status === 'buffering'
@@ -167,7 +167,7 @@ export default function PoReviewPage() {
   return (
     <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-ink">Sales Order {d.poNumber || '(no PO number)'}</h1>
+        <h1 className="font-semibold text-ink">PO {d.poNumber || '(no PO number)'}</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
       </div>
       <p className="text-xs text-ink-faint" title={d.clientShortName ? (d.clientName ?? undefined) : undefined}>
@@ -224,12 +224,12 @@ export default function PoReviewPage() {
           <label className="text-xs font-medium text-ink-soft">Dispatch target
             <input type="date" className={`${inp} w-full`} value={dateVal(d.dispatchTargetDate)}
               onChange={e => saveDates({ dispatchTargetDate: e.target.value })} /></label>
-          <label className="text-xs font-medium text-ink-soft">Sales Order expiry
+          <label className="text-xs font-medium text-ink-soft">PO expiry
             <input type="date" className={`${inp} w-full`} value={dateVal(d.poExpiryDate)}
               onChange={e => saveDates({ poExpiryDate: e.target.value })} /></label>
         </div>
         <p className="text-[10px] text-ink-faint">
-          Scheduling works backward from the dispatch target date; Sales Order expiry drives the auto-expiry sweep.
+          Scheduling works backward from the dispatch target date; PO expiry drives the auto-expiry sweep.
           {created && ' Editable after creation to fix mistakes — changing the dispatch date reschedules the created jobs.'}
         </p>
       </div>
@@ -361,7 +361,7 @@ export default function PoReviewPage() {
           // No Create step (Tahsin 2026-10-18): production jobs are no longer made. The order is live as it stands —
           // demand, the Task Planner, the Dispatcher and invoicing all read it from here.
           <div className="text-[11px] text-ink-soft text-center space-y-0.5">
-            <p>This Sales Order is live — it counts in demand, the Task Planner and the Dispatcher. Nothing to create.</p>
+            <p>This PO is live — it counts in demand, the Task Planner and the Dispatcher. Nothing to create.</p>
             {unconfirmed.length > 0 && <p className="text-warn">{unconfirmed.length} new SKU(s) need confirming — review the amber lines above so they plan under the right product.</p>}
             {!d.dispatchTargetDate && <p className="text-warn">Set the dispatch target date above — an undated order is left out of the plan.</p>}
           </div>

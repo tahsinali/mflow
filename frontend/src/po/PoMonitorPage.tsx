@@ -38,11 +38,11 @@ export default function PoMonitorPage() {
   return (
     <div className="min-h-screen bg-surface-alt p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-ink">Sales Order Monitor</h1>
+        <h1 className="font-semibold text-ink">PO Monitor</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-ink-soft">← Admin</button>
       </div>
       {err && <p className="text-xs text-bad">{err}</p>}
-      {rows.length === 0 && <p className="text-sm text-ink-faint">No active Sales Orders.</p>}
+      {rows.length === 0 && <p className="text-sm text-ink-faint">No active POs.</p>}
       {rows.map(po => {
         const risk = RISK[po.riskLevel] ?? RISK.on_track
         return (
