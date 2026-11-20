@@ -343,7 +343,7 @@ export default function WorkSheet({ data: liveData, onSave, onBatch, onCrewSaved
       <p className={`text-xs font-bold text-ink-soft ${hideOnPrint}`}>{totalLeft ? `${num(totalLeft)} units of work still to place` : 'All work is placed'}<span className="font-normal"> · each day reads <b>done / plan</b>; days to come have only a plan box</span></p>
       {saveErr && <p role="alert" className="text-xs text-bad">{saveErr}</p>}
 
-      <div ref={scroller} onScroll={onScroll} className={`max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid ${hideOnPrint}`}>
+      <div ref={scroller} onScroll={onScroll} className={`grid-scroll max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid ${hideOnPrint}`}>
         <table className="table-fixed border-separate border-spacing-0 text-[13px] tabular-nums" style={{ width: FROZEN_W + data.dates.length * DAY_W }}>
           <thead>
             <tr className="text-[11px] font-bold text-ink-soft">

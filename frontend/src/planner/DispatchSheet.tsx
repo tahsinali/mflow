@@ -403,7 +403,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
         </div>
       )}
 
-      <div ref={scroller} onScroll={onScroll} className="max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid">
+      <div ref={scroller} onScroll={onScroll} className="grid-scroll max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid">
         <table className="table-fixed border-separate border-spacing-0 text-[13px] tabular-nums" style={{ width: FROZEN_W + data.dates.length * DAY_W }}>
           <thead>
             <tr className="text-[11px] font-bold text-ink-soft">
