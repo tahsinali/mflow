@@ -277,16 +277,18 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                           const batch = c.inBatch > 1
                           return (
                             <div key={k} className={`${searching && !hit(c.m.poNumber) ? 'opacity-25' : ''} ${batch ? `border-l-2 border-ink-soft pl-1 ${c.first ? '' : '-mt-0.5'}` : ''}`}>
-                              <span className="flex items-start gap-1">
+                              {/* The tick sits inside the pill's bottom-right corner, beside the short "to ship" line (Tahsin 2026-11-20: beside it, it squeezed the pill
+                                  and broke the PO number), so every pill keeps its full width and lines up. */}
+                              <span className="relative block">
                               {shippable(c) && (() => {
                                 const other = !!pickedGst && gstOf(c) !== pickedGst
-                                return <input type="checkbox" className="mt-1.5 size-3.5 shrink-0 accent-accent" checked={picked.includes(k)} disabled={other}
+                                return <input type="checkbox" className={`absolute bottom-1.5 right-1.5 z-[1] size-3.5 cursor-pointer accent-accent ${other ? 'opacity-40' : ''}`} checked={picked.includes(k)} disabled={other}
                                   aria-label={`Tick ${c.m.poNumber} to dispatch`} title={other ? 'Dispatch is one client at a time: clear the other ticks first' : 'Tick to dispatch, with any others ticked'}
-                                  onChange={() => togglePick(c)} onClick={e => e.stopPropagation()} />
+                                  onChange={() => togglePick(c)} onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()} />
                               })()}
                               <button type="button" draggable={canDrag} onDragStart={drag([k])} onClick={() => setOpen(o => (o === k ? null : k))}
                                 title={`${c.m.poNumber}: click for details${canDrag ? ', drag to move its ship day' : ''}`}
-                                className={`planner-flag !m-0 !block w-full !rounded-md !px-1.5 !py-1 text-left !normal-case !tracking-normal ${tone} ${hit(c.m.poNumber) ? 'ring-2 ring-warn ring-offset-1' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}>
+                                className={`planner-flag !m-0 !block w-full !rounded-md !px-1.5 !py-1 text-left !normal-case !tracking-normal ${tone} ${picked.includes(k) && shippable(c) ? 'ring-2 ring-accent ring-offset-1' : hit(c.m.poNumber) ? 'ring-2 ring-warn ring-offset-1' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}>
                                 {mixed.has(ch) && <span className="block text-[10px] font-bold uppercase opacity-80">{c.run.brand.replace(CITY_WORDS, '')}</span>}
                                 <span className="flex items-center gap-1">
                                   <span className={`break-all font-mono ${c.m.voided ? 'line-through' : ''}`}>{c.m.poNumber}</span>

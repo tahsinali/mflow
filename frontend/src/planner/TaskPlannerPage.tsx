@@ -146,7 +146,9 @@ export default function TaskPlannerPage() {
     }
     if (data && data.dates.length === WEEK_DAYS) return
     const start = readPersisted<string | undefined>('windowStart', undefined)
-    if (!data && (tab === 'demand' || tab === 'progress')) { const s = start ?? defaultWeekStart(); void getProgress(s).catch(() => {}); if (tab === 'demand') void getProgress(addDays(s, -7)).catch(() => {}) }
+    if (!data && tab === 'progress') void getProgress(start ?? defaultWeekStart()).catch(() => {})
+    // Incoming demand: the last 7 days and the 7 before, asked for with the plan.
+    if (!data && tab === 'demand') { const s = addDays(localToday(), -6); void getProgress(s).catch(() => {}); void getProgress(addDays(s, -7)).catch(() => {}) }
     void load(start)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load, tab, data?.today])
@@ -755,8 +757,9 @@ export default function TaskPlannerPage() {
       {/* Same window as the grid: moving it here moves the grid too. */}
       {/* Incoming demand (Tahsin 2026-10-18): only what was ordered, by category, against last week — no progress around it. */}
       {/* No date range (Tahsin 2026-11-20): the aggregator scrolls endlessly, like Dispatch and Work; the PO list and the
-          category comparison are always this week against last. */}
-      {tab === 'demand' && (() => { const wk = defaultWeekStart(); return (
+          category comparison are the last 7 days (to today, by due date) against the 7 before. A calendar week still
+          running compared a part week with a whole one; any 7 days in a row hold one of each weekday, so weekends cancel. */}
+      {tab === 'demand' && (() => { const wk = addDays(data.today, -6); return (
         <section className="flex flex-col gap-3">
           <PoAggregator today={data.today} onChanged={() => { clearProgressCache(); setDemandVer(v => v + 1); void reload() }} />
           <DemandPos key={`pos|${wk}|${demandVer}`} start={wk} sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />
