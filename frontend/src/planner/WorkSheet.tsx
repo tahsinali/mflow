@@ -18,6 +18,20 @@ import type { PlannerResponse, Step } from './types'
 // filled on the working day before it (2026-11-19, plannerAutoFill), until someone changes it. Each day has two boxes, done / plan
 // (one view since 2026-11-20, was a Plan/Actual toggle): done locks the days to come, plan the days gone by. Filters use the list taken when clicked, so a row never vanishes while typing.
 const num = (n: number) => n.toLocaleString('en-IN')
+// Frozen columns (Tahsin 2026-11-20, like Dispatch): Task and the five totals stay put; the days scroll under them.
+const COL_W = [240, 84, 84, 96, 96, 96], DAY_W = 150
+const COL_LEFT = COL_W.map((_, i) => COL_W.slice(0, i).reduce((a, w) => a + w, 0))
+const FROZEN_W = COL_W.reduce((a, w) => a + w, 0)
+const HEADS: [string, string][] = [
+  ['Task', ''], ['Needed', 'What this week needs'], ['Planned', 'Sum of the plan boxes in these 7 days'], ['Completed', 'Sum of the done boxes in these 7 days'],
+  ['Remaining', 'Still to make: Needed less Completed'], ['Dispatched', 'Packs that went out on challans on these 7 days'],
+]
+const totalsOf = (rows: WorkRow[]) => {
+  const t = (f: (r: WorkRow) => number) => rows.reduce((a, r) => a + f(r), 0)
+  const rem = t(r => r.remaining)
+  return [num(t(r => r.needed)), num(t(r => r.planned)), num(t(r => r.completed)), rem ? num(rem) : '✓', num(t(r => r.dispatched))]
+}
+const frozen = (i: number) => ({ left: COL_LEFT[i], width: COL_W[i], minWidth: COL_W[i], maxWidth: COL_W[i] })
 type Field = 'done' | 'plan'
 export type CellSave = { ourSku: string; step: Step; date: string; plannedUnits: number; doneUnits: number | null }
 export type PlanPatch = { ourSku: string; step: Step; date: string; plannedUnits: number }
@@ -145,7 +159,7 @@ function NeedCell({ row, inRange, rowsRef, anchor, onRange, onCopy, onTarget }: 
     if (units !== row.needed) onTarget(row, units)
   }
   return (
-    <td className={`border-b border-r border-line-soft px-1 text-right ${inRange ? 'bg-accent-soft' : ''}`}>
+    <td style={frozen(1)} className={`sticky z-10 border-b border-r border-line-soft px-1 text-right ${inRange ? 'bg-accent-soft' : 'bg-surface-solid dsp-tot'}`}>
       <input id={cellId(row.key, 0)} readOnly={!row.canEditTarget} inputMode="numeric" value={text}
         aria-label={`${withPack(row.name, row.packSizeGrams)}, needed`}
         title={row.canEditTarget ? `From POs in these 7 days: ${num(row.poQty)}. Type to change; clear to go back. Shift+arrows selects rows to copy.` : 'What the Dispatch tab plans. Copy it into a day; Shift+arrows selects several rows.'}
@@ -174,6 +188,8 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
   const [channels, setChannels] = usePersisted<string[]>('dsp-chan-groups', [])   // new key 2026-11-19: channel group × city (old PAN keys dropped)
   const [search, setSearch] = usePersisted('wrk-search', '')
   const [closed, setClosed] = usePersisted<string[]>('wrk-closed', [])
+  // Products grouped by family inside each task (Tahsin 2026-11-20: too much at once). Families start closed; open ones are kept.
+  const [famOpen, setFamOpen] = usePersisted<string[]>('wrk-fam-open', [])
   const [range, setRange] = useState<{ from: string; to: string } | null>(null)
   const [saveErr, setSaveErr] = useState<string | null>(null)
   const [printing, setPrinting] = useState<PrintChoice | null>(null)
@@ -194,7 +210,13 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
     && (!channels.length || r.channels.some(c => channels.includes(c)))
   const sections = allSections.map(s => ({ ...s, rows: s.rows.filter(passes) })).filter(s => s.rows.length)
   const rowsRef = useRef<string[]>([])
-  rowsRef.current = sections.flatMap(s => (closed.includes(s.def.key) ? [] : s.rows.map(r => r.key)))
+  const famName = new Map(data.families.map(f => [f.id, f.name]))
+  const famIndex = new Map(data.families.map((f, i) => [f.id, i]))
+  const groupsOf = (rows: WorkRow[], section: string) => [...data.families.map(f => f.id), null]
+    .map(id => ({ id: `${section}|${id ?? '_none'}`, name: id ? famName.get(id) ?? '' : 'No family', colour: id ? (famIndex.get(id) ?? 0) % 8 : -1, rows: rows.filter(r => r.familyId === id) }))
+    .filter(g => g.rows.length)
+  const famIsOpen = (id: string) => famOpen.includes(id) || tokens.length > 0   // a search opens every family it finds
+  rowsRef.current = sections.flatMap(s => (closed.includes(s.def.key) ? [] : groupsOf(s.rows, s.def.key).flatMap(g => (famIsOpen(g.id) ? g.rows.map(r => r.key) : []))))
   const rowOf = useMemo(() => new Map(allSections.flatMap(s => s.rows).map(r => [r.key, r])), [allSections])
   const totalLeft = sections.reduce((a, s) => a + s.rows.reduce((b, r) => b + r.left, 0), 0)
   const allClosed = sections.length > 0 && sections.every(s => closed.includes(s.def.key))
@@ -309,17 +331,14 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
       {saveErr && <p role="alert" className="text-xs text-bad">{saveErr}</p>}
 
       <div className={`max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid ${hideOnPrint}`}>
-        <table className="w-full min-w-[1400px] table-fixed border-separate border-spacing-0 text-[13px] tabular-nums">
+        <table className="table-fixed border-separate border-spacing-0 text-[13px] tabular-nums" style={{ width: FROZEN_W + data.dates.length * DAY_W }}>
           <thead>
             <tr className="text-[11px] font-bold text-ink-soft">
-              <th scope="col" className="sticky left-0 top-0 z-30 w-[240px] border-b border-r border-line dsp-head px-3 py-2 text-left">Task</th>
-              <th scope="col" className="sticky top-0 z-20 w-20 border-b border-r border-line dsp-head px-2 py-2 text-right">Needed</th>
-              <th scope="col" className="sticky top-0 z-20 w-20 border-b border-r border-line dsp-head px-2 py-2 text-right" title="Sum of the plan boxes in these 7 days">Planned</th>
-              <th scope="col" className="sticky top-0 z-20 w-24 border-b border-r border-line dsp-head px-2 py-2 text-right" title="Sum of the done boxes in these 7 days">Completed</th>
-              <th scope="col" className="sticky top-0 z-20 w-24 border-b border-r border-line dsp-head px-2 py-2 text-right" title="Still to make: Needed less Completed">Remaining</th>
-              <th scope="col" className="sticky top-0 z-20 w-24 border-b border-r border-line dsp-head px-2 py-2 text-right" title="Packs that went out on challans on these 7 days">Dispatched</th>
+              {HEADS.map(([label, help], i) => (
+                <th key={label} scope="col" style={frozen(i)} title={help} className={`sticky top-0 z-30 border-b border-r border-line px-2 py-2 ${i ? 'text-right' : 'px-3 text-left'} dsp-head-tot ${i === 5 ? 'dsp-tot-end' : ''}`}>{label}</th>
+              ))}
               {data.dates.map(d => (
-                <th key={d} scope="col" className={`sticky top-0 z-20 w-[140px] border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>{fmtDay(d)}{d === data.today ? ' · today' : ''}</th>
+                <th key={d} scope="col" style={{ width: DAY_W }} className={`sticky top-0 z-20 border-b border-r border-line px-2 py-2 text-left ${d === data.today ? 'dsp-head-today text-accent-ink' : 'dsp-head'}`}>{fmtDay(d)}{d === data.today ? ' · today' : ''}</th>
               ))}
             </tr>
           </thead>
@@ -328,18 +347,15 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
               const open = !closed.includes(s.def.key)
               const tone = `dsp-fam dsp-fam-${si % 8}`
               const left = s.rows.reduce((a, r) => a + r.left, 0)
+              const tot = totalsOf(s.rows)
               return [
                 <tr key={s.def.key} className={`font-bold ${tone}`}>
-                  <th scope="rowgroup" className={`sticky left-0 top-[33px] z-[16] border-b border-r border-line px-2 py-1 text-left ${tone}`}>
+                  <th scope="rowgroup" style={frozen(0)} className={`sticky top-[33px] z-[17] border-b border-r border-line px-2 py-1 text-left ${tone}`}>
                     <button type="button" className="inline-flex items-center gap-1.5 font-bold" aria-expanded={open} onClick={() => setClosed(open ? [...closed, s.def.key] : closed.filter(k => k !== s.def.key))}>
                       <span aria-hidden className="w-4 text-sm">{open ? '▾' : '▸'}</span>{s.def.name}
                     </button>
                   </th>
-                  <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{num(s.rows.reduce((a, r) => a + r.needed, 0))}</td>
-                  <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{num(s.rows.reduce((a, r) => a + r.planned, 0))}</td>
-                  <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{num(s.rows.reduce((a, r) => a + r.completed, 0))}</td>
-                  <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{(() => { const rem = s.rows.reduce((a, r) => a + r.remaining, 0); return rem ? num(rem) : '✓' })()}</td>
-                  <td className={`sticky top-[33px] z-[15] border-b border-r border-line px-2 text-right ${tone}`}>{num(s.rows.reduce((a, r) => a + r.dispatched, 0))}</td>
+                  {tot.map((v, i) => <td key={i} style={frozen(i + 1)} className={`sticky top-[33px] z-[17] border-b border-r border-line px-2 text-right ${tone} ${i === 4 ? 'dsp-tot-end' : ''}`}>{v}</td>)}
                   {data.dates.map((d, i) => {
                     const total = s.rows.reduce((a, r) => a + r.days[i].planned, 0), done = s.rows.reduce((a, r) => a + (r.days[i].done ?? 0), 0)
                     return (
@@ -357,7 +373,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
                 </tr>,
                 ...(open ? [
                   <tr key={`${s.def.key}-who`}>
-                    <th scope="row" colSpan={6} className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left text-[11px] font-bold text-ink-soft"
+                    <th scope="row" style={{ left: 0, width: FROZEN_W }} colSpan={6} className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left text-[11px] font-bold text-ink-soft"
                       title="Who works this section each day. The crew goes on every product's line in it.">Who</th>
                     {data.dates.map((d, i) => {
                       const crew = crewOf.get(s.def.key)?.[i] ?? []
@@ -375,7 +391,7 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
                     })}
                   </tr>,
                   <tr key={`${s.def.key}-hours`}>
-                    <th scope="row" colSpan={6} className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left text-[11px] font-bold text-ink-soft"
+                    <th scope="row" style={{ left: 0, width: FROZEN_W }} colSpan={6} className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left text-[11px] font-bold text-ink-soft"
                       title={`How long the planned work takes. ${s.def.key === 'ffs' ? 'FFS machine hours, changeovers included.' : s.def.key === 'small' ? 'Small machine hours.' : 'Hand work for the people on it, working together (as if one person when nobody is named).'} Orange above ${limit} h (set in Setup → Machines).`}>Hours</th>
                     {data.dates.map((d, i) => {
                       const h = hoursOf.get(s.def.key)?.[i] ?? 0
@@ -386,27 +402,46 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
                       )
                     })}
                   </tr>,
-                  ...s.rows.map(r => (
-                  <tr key={r.key}>
-                    <th scope="row" className="sticky left-0 z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left font-semibold">
-                      <span className="flex items-center gap-1.5">
-                        <span className="max-w-[260px] truncate" title={withPack(r.name, r.packSizeGrams)}>{withPack(r.name, r.packSizeGrams)}</span>
-                        {r.late && <span className="whitespace-nowrap rounded bg-warn-soft px-1 text-[10px] font-bold text-warn" title={r.step === 'filling_casing' ? 'Filling is behind the dispatch plan' : 'This is behind the filling that depends on it'}>too late</span>}
-                      </span>
-                    </th>
-                    <NeedCell row={r} inRange={rangeKeys().includes(r.key)} rowsRef={rowsRef} anchor={anchor} onRange={onRange} onCopy={copyNeeded} onTarget={(x, u) => void onTarget(x, u)} />
-                    <td className="border-b border-r border-line-soft px-2 text-right font-mono">{r.planned ? num(r.planned) : <span className="text-ink-faint">–</span>}</td>
-                    <td className={`border-b border-r border-line-soft px-2 text-right font-mono ${r.dispatched > r.completed ? 'bg-warn-soft font-bold text-warn' : ''}`}
-                      title={r.dispatched > r.completed ? `${num(r.dispatched)} went out but only ${num(r.completed)} is counted done: done counts are missing` : undefined}>{r.completed ? num(r.completed) : <span className="text-ink-faint">–</span>}</td>
-                    <td className="border-b border-r border-line-soft px-2 text-right">{r.remaining ? <b className="text-warn">{num(r.remaining)}</b> : <span className="text-ink-faint">✓</span>}</td>
-                    <td className={`border-b border-r border-line-soft px-2 text-right font-mono ${r.dispatched > r.completed ? 'bg-warn-soft font-bold text-warn' : ''}`}
-                      title={r.dispatched > r.completed ? `More went out than is counted done (${num(r.completed)}): done counts are missing` : undefined}>{r.dispatched ? num(r.dispatched) : <span className="text-ink-faint">–</span>}</td>
-                    {r.days.map((d, i) => <DayCell key={d.date} row={r} day={d} col={i} today={data.today} rowsRef={rowsRef} onSave={onSave} onPaste={onPaste} />)}
-                  </tr>
-                ))] : []),
+                  ...groupsOf(s.rows, s.def.key).flatMap(g => {
+                    const gOpen = famIsOpen(g.id)
+                    const gTone = g.colour >= 0 ? `dsp-fam dsp-fam-${g.colour}` : 'dsp-head'
+                    return [
+                      <tr key={g.id} className="text-[12px] font-semibold">
+                        <th scope="rowgroup" style={frozen(0)} className={`sticky z-10 border-b border-r border-line-soft py-1 pl-6 pr-2 text-left ${gTone}`}>
+                          <button type="button" className="inline-flex items-center gap-1.5 font-semibold" aria-expanded={gOpen} onClick={() => setFamOpen(gOpen ? famOpen.filter(k => k !== g.id) : [...famOpen, g.id])}>
+                            <span aria-hidden className="w-4 text-sm">{gOpen ? '▾' : '▸'}</span>{g.name}<span className="font-normal text-ink-soft">· {g.rows.length}</span>
+                          </button>
+                        </th>
+                        {totalsOf(g.rows).map((v, i) => <td key={i} style={frozen(i + 1)} className={`sticky z-10 border-b border-r border-line-soft px-2 text-right font-mono ${gTone} ${i === 4 ? 'dsp-tot-end' : ''}`}>{v}</td>)}
+                        {data.dates.map((d, i) => {
+                          const total = g.rows.reduce((a, r) => a + r.days[i].planned, 0), done = g.rows.reduce((a, r) => a + (r.days[i].done ?? 0), 0)
+                          return <td key={d} className="border-b border-r border-line-soft px-2 text-right font-mono text-xs text-ink-soft">{total ? (d <= data.today ? `${num(done)}/${num(total)}` : num(total)) : ''}</td>
+                        })}
+                      </tr>,
+                      ...(gOpen ? g.rows.map(r => (
+                        <tr key={r.key}>
+                          <th scope="row" style={frozen(0)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid py-1 pl-10 pr-2 text-left font-semibold">
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate" title={withPack(r.name, r.packSizeGrams)}>{withPack(r.name, r.packSizeGrams)}</span>
+                              {r.late && <span className="whitespace-nowrap rounded bg-warn-soft px-1 text-[10px] font-bold text-warn" title={r.step === 'filling_casing' ? 'Filling is behind the dispatch plan' : 'This is behind the filling that depends on it'}>too late</span>}
+                            </span>
+                          </th>
+                          <NeedCell row={r} inRange={rangeKeys().includes(r.key)} rowsRef={rowsRef} anchor={anchor} onRange={onRange} onCopy={copyNeeded} onTarget={(x, u) => void onTarget(x, u)} />
+                          <td style={frozen(2)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right font-mono">{r.planned ? num(r.planned) : <span className="text-ink-faint">–</span>}</td>
+                          <td style={frozen(3)} className={`sticky z-10 border-b border-r border-line-soft px-2 text-right font-mono ${r.dispatched > r.completed ? 'bg-warn-soft font-bold text-warn' : 'bg-surface-solid dsp-tot'}`}
+                            title={r.dispatched > r.completed ? `${num(r.dispatched)} went out but only ${num(r.completed)} is counted done: done counts are missing` : undefined}>{r.completed ? num(r.completed) : <span className="text-ink-faint">–</span>}</td>
+                          <td style={frozen(4)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid dsp-tot px-2 text-right">{r.remaining ? <b className="text-warn">{num(r.remaining)}</b> : <span className="text-ink-faint">✓</span>}</td>
+                          <td style={frozen(5)} className={`sticky z-10 border-b border-r border-line-soft dsp-tot-end px-2 text-right font-mono ${r.dispatched > r.completed ? 'bg-warn-soft font-bold text-warn' : 'bg-surface-solid dsp-tot'}`}
+                            title={r.dispatched > r.completed ? `More went out than is counted done (${num(r.completed)}): done counts are missing` : undefined}>{r.dispatched ? num(r.dispatched) : <span className="text-ink-faint">–</span>}</td>
+                          {r.days.map((d, i) => <DayCell key={d.date} row={r} day={d} col={i} today={data.today} rowsRef={rowsRef} onSave={onSave} onPaste={onPaste} />)}
+                        </tr>
+                      )) : []),
+                    ]
+                  }),
+                ] : []),
               ]
             })}
-            {!sections.length && <tr><td colSpan={13} className="px-3 py-6 text-center text-ink-soft">{allSections.length ? 'No work matches these filters.' : 'No work needed in these days yet. Plan dispatches first.'}</td></tr>}
+            {!sections.length && <tr><td colSpan={6 + data.dates.length} className="px-3 py-6 text-center text-ink-soft">{allSections.length ? 'No work matches these filters.' : 'No work needed in these days yet. Plan dispatches first.'}</td></tr>}
           </tbody>
         </table>
       </div>

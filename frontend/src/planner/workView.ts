@@ -18,7 +18,7 @@ export const SECTIONS: SectionDef[] = [
 // auto: filling the app placed behind a dispatch, not changed by hand since (it moves with the dispatch).
 export interface WorkDay { date: string; planned: number; done: number | null; split: boolean; hours: number; auto: boolean }
 export interface WorkRow {
-  key: string; section: string; ourSku: string; name: string; packSizeGrams: number | null; step: Step
+  key: string; section: string; ourSku: string; familyId: string | null; name: string; packSizeGrams: number | null; step: Step
   needed: number; poQty: number; targetEdited: boolean; canEditTarget: boolean
   left: number; late: boolean; days: WorkDay[]; channels: string[]
   // Totals across the days shown (Tahsin 2026-11-20): plan, done, and what went out on challans on those days.
@@ -60,7 +60,7 @@ export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefin
   }
   if (mine < Math.min(later, needed)) late = false
   return {
-    key: `${sec.key}|${r.ourSku}`, section: sec.key, ourSku: r.ourSku, name: r.displayName, packSizeGrams: r.packSizeGrams, step: sec.step,
+    key: `${sec.key}|${r.ourSku}`, section: sec.key, ourSku: r.ourSku, familyId: r.familyId, name: r.displayName, packSizeGrams: r.packSizeGrams, step: sec.step,
     needed, poQty, targetEdited: target != null, canEditTarget: prep,
     left: Math.max(0, needed - Math.max(covered, shipped)), late: late && mode === 'plan', days,
     channels: d?.orders.map(o => o.channelKey) ?? [], planned, completed, dispatched, remaining: Math.max(0, needed - completed),
