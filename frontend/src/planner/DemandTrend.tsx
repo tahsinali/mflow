@@ -71,6 +71,12 @@ export default function DemandTrend({ start }: { start: string }) {
 }
 
 const W = 480, H = 200, L = 46, R = 16, T = 14, B = 30
+// Each point is a 7-day window: the axis names the whole window ("14–20 Nov"), not its first day (Tahsin 2026-11-20 —
+// "14 Nov" read as if the data stopped on the 14th).
+function span(start: string, end: string) {
+  const [d1, m1] = fmtDateMonth(start).split(' '), [d2, m2] = fmtDateMonth(end).split(' ')
+  return m1 === m2 ? `${d1}–${d2} ${m2}` : `${d1} ${m1}–${d2} ${m2}`
+}
 
 // Round gridlines: a 1 / 2 / 5 step with up to 4 steps above 0 (10k, 20k, 30k — not 12.5k, 25k, 37.5k).
 function ticks(v: number) {
@@ -122,7 +128,7 @@ function Line({ title, weeks, series, fmt, unit, top, hover, setHover }: {
           </g>
         ))}
         {weeks.map((w, i) => (
-          <text key={w.start} x={x(i)} y={H - 10} textAnchor="middle" fontSize={10} fill={i === h ? 'var(--color-ink)' : 'var(--color-ink-faint)'}>{fmtDateMonth(w.start)}</text>
+          <text key={w.start} x={x(i)} y={H - 10} textAnchor="middle" fontSize={9} fill={i === h ? 'var(--color-ink)' : 'var(--color-ink-faint)'}>{span(w.start, w.end)}</text>
         ))}
         <line x1={x(h)} x2={x(h)} y1={T} y2={H - B} stroke="var(--color-ink-faint)" strokeWidth={1} strokeDasharray="3 3" opacity={hover == null ? 0 : 0.7} />
         {/* Dispatched first, Ordered last (on top) */}
