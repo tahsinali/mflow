@@ -126,7 +126,9 @@ const FLOOR_ROLES: Role[] = ['miller', 'siever', 'packer', 'housekeeping']
 export const MY_WAGE_ENABLED = false
 // Mirrors PLANNER_ROLES in backend/src/routes/plan.ts — who can set the daily milling targets.
 const PLANNER_ROLES: Role[] = ['plant_manager', 'ops_manager', 'supervisor']
-const TASK_PLANNER_ROLES: Role[] = [...PLANNER_ROLES, 'hr']
+// Every white-collar role sees the Task Planner and lands on its Incoming demand tab (Tahsin 2026-11-20); the floor
+// (miller, siever, packer, housekeeping) does not. Only PLANNER_ROLES + hr can change it (server-side).
+const TASK_PLANNER_ROLES: Role[] = [...ALL_ROLES.filter(r => !FLOOR_ROLES.includes(r)), 'npd_manager']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.

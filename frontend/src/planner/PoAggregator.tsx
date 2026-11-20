@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { addDays, fmtDayMonth } from './dates'
 import { errorText } from './view'
@@ -65,6 +66,9 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
   const [canClose, setCanClose] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [open, setOpen] = useState<string | null>(null)          // `${draftId}|${poNumber}` of the opened chip
+  // Ticked POs to dispatch together (Tahsin 2026-11-20): `${draftId}|${poNumber}` keys. One client at a time — the ship
+  // screen takes one client's POs.
+  const [picked, setPicked] = useState<string[]>([])
   const [over, setOver] = useState<string | null>(null)          // `${channel}|${date}` being dragged over
   const [pending, setPending] = useState<Pending | null>(null)   // a move waiting on the expiry warning
   const [done, setDone] = useState<{ text: string; undo: Move[] } | null>(null)
@@ -160,6 +164,18 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
     onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(null); const ids = e.dataTransfer.getData('text/plain').split(',').filter(Boolean); if (ids.length) move(ids, d) },
   } : {}
   const dayTone = (d: string) => (d === today ? 'bg-warn-soft/40' : '')
+  // A PO can be ticked for dispatch when someone who may dispatch is looking and it has something left to ship:
+  // not cancelled, closed, expired, still arriving, fully shipped, or every line Will not ship (owed counts none of those).
+  const gstOf = (c: Chip) => c.m.clientGstin ?? c.run.clientGstin ?? ''
+  const keyOf = (c: Chip) => `${c.run.draftId}|${c.m.poNumber}`
+  const shippable = (c: Chip) => canClose && !c.m.voided && !c.dead && c.run.status !== 'buffering' && owedOf(c) > 0 && !!gstOf(c)
+  const allChips = pos.flatMap(chipsOf)
+  const pickedChips = allChips.filter(c => picked.includes(keyOf(c)) && shippable(c))   // a reload can drop one
+  const pickedGst = pickedChips[0] ? gstOf(pickedChips[0]) : null
+  const togglePick = (c: Chip) => setPicked(p => (p.includes(keyOf(c)) ? p.filter(x => x !== keyOf(c)) : [...p, keyOf(c)]))
+  const shipUrl = pickedChips.length
+    ? `/sales-order-dispatcher/dispatch?po=${encodeURIComponent([...pickedChips].sort((a, b) => a.run.target.localeCompare(b.run.target) || a.m.poNumber.localeCompare(b.m.poNumber)).map(c => c.m.poNumber).join(','))}&gstin=${encodeURIComponent(pickedGst ?? '')}`
+    : ''
 
   return (
     <details open className="rounded-2xl border border-line bg-surface px-4 py-4 text-sm">
@@ -168,7 +184,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
       <p className="mt-2 text-xs leading-relaxed text-ink-faint">
         One row per channel and city (Blinkit, Hyperpure and Zomato together), one column per ship day, every PO its own chip showing what is left to ship; the Total row is everything ordered for that day.
         Scroll sideways for earlier or later days. POs that came in as one batch (before 20 Nov) sit together under a bracket; each moves on its own.
-        <span className="ml-1">✋ = ship day moved by hand · ⏳ = past its expiry date. Click a PO for its details.</span>
+        <span className="ml-1">✋ = ship day moved by hand · ⏳ = past its expiry date. Click a PO for its details; tick POs of one client to dispatch them together.</span>
       </p>
       <PastExpiryPos today={today} canClose={canClose} onClosed={closedDone} />
       <p className="mt-4 flex flex-wrap items-center gap-x-1.5 gap-y-1.5 text-xs leading-relaxed text-ink-faint">Shipped:
@@ -245,6 +261,15 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                   return (
                     <td key={d} {...dropOn(cellKey, d)} className={`border-b border-r border-line-soft p-1 align-top ${over === cellKey ? 'bg-accent-soft' : dayTone(d)}`}>
                       <div className="flex flex-col gap-1">
+                        {/* Dispatch, at the top of every cell holding a ticked PO: all the ticked POs go to one ship screen. */}
+                        {chips.some(c => picked.includes(keyOf(c)) && shippable(c)) && (
+                          <span className="flex items-center gap-1">
+                            <Link to={shipUrl} className={`${btnPrimary} !px-2 !py-1 text-xs`} title={`Open the ship screen for ${pickedChips.map(c => c.m.poNumber).join(', ')}`}>
+                              Dispatch{pickedChips.length > 1 ? ` ${pickedChips.length} POs` : ''} →
+                            </Link>
+                            <button type="button" className="text-[11px] text-ink-soft underline" onClick={() => setPicked([])}>Clear</button>
+                          </span>
+                        )}
                         {chips.map(c => {
                           const k = `${c.run.draftId}|${c.m.poNumber}`
                           const canDrag = canMove && movable(c.run)
@@ -252,6 +277,13 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                           const batch = c.inBatch > 1
                           return (
                             <div key={k} className={`${searching && !hit(c.m.poNumber) ? 'opacity-25' : ''} ${batch ? `border-l-2 border-ink-soft pl-1 ${c.first ? '' : '-mt-0.5'}` : ''}`}>
+                              <span className="flex items-start gap-1">
+                              {shippable(c) && (() => {
+                                const other = !!pickedGst && gstOf(c) !== pickedGst
+                                return <input type="checkbox" className="mt-1.5 size-3.5 shrink-0 accent-accent" checked={picked.includes(k)} disabled={other}
+                                  aria-label={`Tick ${c.m.poNumber} to dispatch`} title={other ? 'Dispatch is one client at a time: clear the other ticks first' : 'Tick to dispatch, with any others ticked'}
+                                  onChange={() => togglePick(c)} onClick={e => e.stopPropagation()} />
+                              })()}
                               <button type="button" draggable={canDrag} onDragStart={drag([k])} onClick={() => setOpen(o => (o === k ? null : k))}
                                 title={`${c.m.poNumber}: click for details${canDrag ? ', drag to move its ship day' : ''}`}
                                 className={`planner-flag !m-0 !block w-full !rounded-md !px-1.5 !py-1 text-left !normal-case !tracking-normal ${tone} ${hit(c.m.poNumber) ? 'ring-2 ring-warn ring-offset-1' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}>
@@ -265,6 +297,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                                   {c.m.voided ? `Cancelled · ${n(c.m.ordered)} not counted` : c.dead ? `${n(c.m.shipped)} of ${n(c.m.ordered)} shipped` : `${n(owedOf(c))} to ship${c.m.owedKg ? ` · ${kg(c.m.owedKg)}` : ''}`}
                                 </span>
                               </button>
+                              </span>
                             </div>
                           )
                         })}
@@ -278,7 +311,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
           </tbody>
           <tfoot>
             <tr className="font-bold">
-              <th scope="row" className="sticky left-0 z-10 border-r border-t-2 border-line bg-surface-alt px-2 py-1.5 text-left text-ink" title="Everything ordered for each day, shipped or not — except POs closed as Client cancelled or Duplicate">Total ordered</th>
+              <th scope="row" className="sticky left-0 z-20 border-r border-t-2 border-line dsp-head-tot px-2 py-1.5 text-left text-ink" title="Everything ordered for each day, shipped or not — except POs closed as Client cancelled or Duplicate">Total ordered</th>
               {days.map(d => {
                 const cs = dayChips(d)
                 const units = cs.reduce((a, c) => a + countedOf(c), 0)

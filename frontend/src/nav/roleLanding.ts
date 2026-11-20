@@ -2,32 +2,26 @@ import type { Role } from '../auth/AuthContext'
 
 // Best existing landing page per role for the empty-role-landing redirects.
 // Sensible defaults, trivially changed later. See M1 spec.
+// White-collar roles open on the Task Planner's Incoming demand tab (Tahsin 2026-11-20); the floor keeps its own page.
+const DEMAND = '/task-planner?view=demand'
 export const ROLE_LANDING: Record<Role, string> = {
-  // The three roles that plan the floor open on the Task Planner: who does what today is the
-  // first decision of their day (Tahsin, 2026-10-15). Demand and the Dispatcher stay one tap away in
-  // the menu. Mirrors PLANNER_ROLES in nav/navItems.ts.
-  plant_manager: '/task-planner',
-  ops_manager: '/task-planner',
-  supervisor: '/task-planner',
-  // The books role lives in the money surface — land them on the cash-flow overview.
-  accountant: '/accounts',
-  auditor: '/accounts',
-  // Jobs are deprecated (Tahsin 2026-11-20), so nobody lands on the job task queue any more.
-  analyst: '/my-day',
-  quality_manager: '/quality',
-  inventory_manager: '/intermediate-materials/config',
-  // HR-Ops's employee master — the closest thing to "the whole job" for a pure HR seat.
-  hr: '/hr/employees',
+  plant_manager: DEMAND,
+  ops_manager: DEMAND,
+  supervisor: DEMAND,
+  accountant: DEMAND,
+  auditor: DEMAND,
+  analyst: DEMAND,
+  quality_manager: DEMAND,
+  inventory_manager: DEMAND,
+  hr: DEMAND,
   miller: '/production/run',
   siever: '/production/run',
   packer: '/my-day',
-  // Housekeeping does no production work — compliance IS the job, so land them there.
   housekeeping: '/compliance',
-  // A narrow seat: the launch tracker is the whole job, so it is also the landing page.
-  npd_manager: '/launches',
+  npd_manager: DEMAND,
 }
 
-export const FALLBACK_LANDING = '/my-day'
+export const FALLBACK_LANDING = DEMAND
 
 // Roles that can actually open the Daily Review dashboard. Keep in sync with the
 // NAV entry + /daily-review route access.

@@ -34,10 +34,14 @@ const windowDays = (v: unknown): number | null => {
   return Number.isInteger(n) && n >= 1 && n <= 35 ? n : null
 }
 const canEdit = (res: Response) => PLANNER_EDIT_ROLES.some(r => hasRole(res, r))
+// Every white-collar role can SEE the planner (Tahsin 2026-11-20: they land on Incoming demand); the floor (miller, siever,
+// packer, housekeeping) cannot. Changing it stays with PLANNER_EDIT_ROLES. Mirrors TASK_PLANNER_ROLES in navItems.ts.
+export const PLANNER_VIEW_ROLES = [...PLANNER_EDIT_ROLES, 'accountant', 'auditor', 'analyst', 'quality_manager', 'inventory_manager', 'npd_manager']
+const canView = (res: Response) => PLANNER_VIEW_ROLES.some(r => hasRole(res, r))
 const STATUS: Record<PatchError, number> = { unknown_product: 404, step_off: 409, done_in_future: 400, unknown_assignee: 400, duplicate_cell: 400, split_cell: 409 }
 
 router.get('/', requireAuth, async (req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   const start = req.query.start
   if (start !== undefined && !isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
   const days = windowDays(req.query.days)
@@ -295,7 +299,7 @@ router.post('/families/:id/material', requireAuth, async (req, res) => {
 
 // Edited Needed counts on the Work tab, for one window. Anything not listed still uses its PO quantity.
 router.get('/targets', requireAuth, async (req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   const start = req.query.start
   if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
   try {
@@ -322,7 +326,7 @@ router.put('/targets', requireAuth, async (req, res) => {
 
 // ---- the Work tab's Who row (crews, stage 3) ---------------------------------------------------------
 router.get('/crews', requireAuth, async (req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   const start = req.query.start
   if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
   const days = windowDays(req.query.days)
@@ -355,7 +359,7 @@ router.put('/crews', requireAuth, async (req, res) => {
 // managers (Tahsin 2026-11-06); anyone who plans can add a name from the Who row.
 const NAME_ROLES = ['plant_manager', 'ops_manager']
 router.get('/names', requireAuth, async (_req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId as string
   try {
     const { today } = await plannerToday(orgId)
@@ -388,7 +392,7 @@ router.post('/names/remove', requireAuth, async (req, res) => {
 
 // Every order due in a window, shipped or not: the Dispatch tab's Ordered and Shipped.
 router.get('/dispatch-orders', requireAuth, async (req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   const start = req.query.start
   if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
   const days = windowDays(req.query.days)
@@ -399,7 +403,7 @@ router.get('/dispatch-orders', requireAuth, async (req, res) => {
 
 // Progress: packed vs planned and dispatched over [from, to] (default yesterday), and open orders on track.
 router.get('/demand-trend', requireAuth, async (req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   const start = req.query.start
   if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
   try { res.json(await demandTrend(res.locals.orgId, start)) }
@@ -407,7 +411,7 @@ router.get('/demand-trend', requireAuth, async (req, res) => {
 })
 
 router.get('/progress', requireAuth, async (req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   // `start` = the planner's 7-day window (the grid's start date); from / to kept for a page loaded before it.
   const { from, to, start } = req.query
   if ((from !== undefined && !isDateKey(from)) || (to !== undefined && !isDateKey(to)) || (start !== undefined && !isDateKey(start))) return res.status(400).json({ error: 'invalid_date' })
@@ -422,7 +426,7 @@ router.get('/progress', requireAuth, async (req, res) => {
 })
 
 router.get('/day-sheet', requireAuth, async (req, res) => {
-  if (!canEdit(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
   if (!isDateKey(req.query.date)) return res.status(400).json({ error: 'invalid_date' })
   try { res.json(await buildDaySheet(res.locals.orgId, req.query.date)) }
   catch (err) { console.error('[planner] day sheet failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
