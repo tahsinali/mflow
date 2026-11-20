@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { PLANNER_VIEW_ROLES } from './planner'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductionJob from '../models/ProductionJob'
@@ -242,7 +243,8 @@ const STATUS_GROUPS: Record<string, string[]> = {
 // PO aggregator (Incoming demand): the open POs due in a window, and moving them to other ship days. Seeing them is for
 // the planner's roles; moving a target date is a manager's call, as on the PO screen. Past expiry = a warning only.
 router.get('/aggregator', requireAuth, async (req, res) => {
-  if (![...VIEW_ROLES, 'hr'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  // Seeing it is for every white-collar role (Incoming demand is their landing page); changes stay gated.
+  if (!PLANNER_VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const from = String(req.query.from ?? ''), to = String(req.query.to ?? '')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return res.status(400).json({ error: 'invalid_value' })
   try {
@@ -254,7 +256,8 @@ router.get('/aggregator', requireAuth, async (req, res) => {
 
 // Find a PO by (part of) its number: where it is, so the aggregator can go to its week.
 router.get('/aggregator/find', requireAuth, async (req, res) => {
-  if (![...VIEW_ROLES, 'hr'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  // Seeing it is for every white-collar role (Incoming demand is their landing page); changes stay gated.
+  if (!PLANNER_VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const q = String(req.query.q ?? '').slice(0, 60)
   try {
     const { tz } = await plannerToday(res.locals.orgId)
@@ -265,7 +268,8 @@ router.get('/aggregator/find', requireAuth, async (req, res) => {
 // One PO's lines for the aggregator's pop-up: needed, planned, dispatched, remaining, Will not ship (Tahsin 2026-11-20).
 const PO_TEXT = (v: unknown) => typeof v === 'string' && v.trim().length > 0 && v.length <= 200
 router.get('/aggregator/lines', requireAuth, async (req, res) => {
-  if (![...VIEW_ROLES, 'hr'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  // Seeing it is for every white-collar role (Incoming demand is their landing page); changes stay gated.
+  if (!PLANNER_VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const { poNumber, clientGstin } = req.query
   if (!PO_TEXT(poNumber) || !PO_TEXT(clientGstin)) return res.status(400).json({ error: 'invalid_value' })
   try {
