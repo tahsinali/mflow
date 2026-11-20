@@ -84,3 +84,12 @@
 
 /* Today's column across a coloured section row (Work tab): the accent tint laid over the section's own colour. */
 .wrk-today { background-image: linear-gradient(color-mix(in srgb, var(--color-accent-soft) 70%, transparent), color-mix(in srgb, var(--color-accent-soft) 70%, transparent)); }
+
+/* Planner grids (Dispatch, Work, PO aggregator): a scrollbar that takes its own strip instead of the Mac's overlay one,
+   which drew over the pinned Total row at the bottom (Tahsin 2026-11-20). Styling a WebKit scrollbar makes it a classic
+   (space-taking) one; Firefox gets the thin standard one. */
+.grid-scroll { scrollbar-width: thin; scrollbar-color: var(--color-ink-faint) transparent; }
+.grid-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+.grid-scroll::-webkit-scrollbar-track { background: transparent; }
+.grid-scroll::-webkit-scrollbar-thumb { background-color: var(--color-ink-faint); border-radius: 9999px; border: 2px solid var(--color-surface-solid); }
+.grid-scroll::-webkit-scrollbar-corner { background: transparent; }

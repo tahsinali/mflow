@@ -238,7 +238,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
       )}
       {err && <p className="mt-1 text-xs text-bad">{err}</p>}
 
-      <div ref={scroller} onScroll={onScroll} className="mt-4 overflow-x-auto rounded-xl border border-line bg-surface-solid">
+      <div ref={scroller} onScroll={onScroll} className="grid-scroll mt-4 overflow-x-auto rounded-xl border border-line bg-surface-solid">
         <table className="table-fixed border-separate border-spacing-0 text-[11px]" style={{ width: CHAN_W + shown.days * COL_W }}>
           <colgroup><col style={{ width: CHAN_W }} />{days.map(d => <col key={d} style={{ width: COL_W }} />)}</colgroup>
           <thead>
