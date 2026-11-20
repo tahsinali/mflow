@@ -135,24 +135,25 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
-          {d && (blocked
-            ? <span className="flex items-center gap-2">
-                <button type="button" className={btnPrimary} disabled title={blocked}>Dispatch</button>
-                <span className="text-xs text-ink-soft">{blocked}</span>
-                {/* A closed PO with something shipped: its last invoice can still be corrected (the Dispatcher's link). */}
-                {(po.closed || d.closed) && !po.voided && po.shipped > 0 && d.canEdit &&
-                  <Link to={`${shipUrl}&correct=1`} className="text-xs font-bold text-accent-ink underline">Correct last invoice</Link>}
-              </span>
-            : <span className="flex items-center gap-2">
-                <Link to={shipUrl} className={btnPrimary} title="Opens the ship screen for this PO; you enter what is going (Remaining above shows what is left)">Dispatch →</Link>
-                {pastExpiry && <span className="text-xs font-bold text-warn">Past its expiry date: check the client still takes it.</span>}
-              </span>)}
           {d?.fileUrl
             ? <a href={d.fileUrl} target="_blank" rel="noreferrer" className={btn} title="The PO as the client sent it, in a new tab">Open PO PDF ↗</a>
             : d && <Link to={`/po/review/${d.draftId}`} target="_blank" rel="noreferrer" className={btn}
                 title={d.fileRemoved ? 'PO files are kept 30 days: this one is gone, so this opens the PO details' : 'No PO file was kept for this PO: this opens the PO details'}>PO details ↗</Link>}
           <CopyPos poNumbers={[po.poNumber]} label="Copy PO number" className={btn} />
           {po.canClose && <ClosePo buttonClass={btn} closed={po.closed} onDone={t => { onClosedDone(t); onClose() }} pos={[{ poNumber: po.poNumber, clientGstin: po.clientGstin }]} />}
+          {/* Dispatch, the main action, on the right (Tahsin 2026-11-20). */}
+          {d && (blocked
+            ? <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                <span className="text-xs text-ink-soft">{blocked}</span>
+                {/* A closed PO with something shipped: its last invoice can still be corrected (the Dispatcher's link). */}
+                {(po.closed || d.closed) && !po.voided && po.shipped > 0 && d.canEdit &&
+                  <Link to={`${shipUrl}&correct=1`} className="text-xs font-bold text-accent-ink underline">Correct last invoice</Link>}
+                <button type="button" className={btnPrimary} disabled title={blocked}>Dispatch</button>
+              </span>
+            : <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                {pastExpiry && <span className="text-xs font-bold text-warn">Past its expiry date: check the client still takes it.</span>}
+                <Link to={shipUrl} className={btnPrimary} title="Opens the ship screen for this PO; you enter what is going (Remaining above shows what is left)">Dispatch →</Link>
+              </span>)}
         </div>
       </div>
     </div>
