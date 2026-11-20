@@ -25,10 +25,12 @@ import { btn, btnPrimary, eyebrow, field, popover } from './ui'
 import { readPersisted, usePersisted, usePersistedSet, writePersisted } from './persist'
 import './planner.css'
 
-// The views, grouped by what each is for. By product and By person are two views of the same plan.
+// The views, grouped by what each is for. By product (grid) and By person (board) are hidden (Tahsin 2026-11-20:
+// not used any more); their code stays, and an old link or remembered tab to either opens Dispatch instead.
+const HIDDEN_TABS: Tab[] = ['grid', 'board']
 const TAB_GROUPS: { label: string; tabs: { value: Tab; label: string }[] }[] = [
   { label: '', tabs: [{ value: 'demand', label: 'Incoming demand' }] },
-  { label: 'Plan', tabs: [{ value: 'dispatch', label: 'Dispatch' }, { value: 'work', label: 'Work' }, { value: 'grid', label: 'By product' }, { value: 'board', label: 'By person' }] },
+  { label: 'Plan', tabs: [{ value: 'dispatch', label: 'Dispatch' }, { value: 'work', label: 'Work' }] },
   { label: 'Act', tabs: [{ value: 'sheet', label: 'Task sheet' }] },
   { label: 'Track', tabs: [{ value: 'progress', label: 'Progress' }] },
 ]
@@ -46,7 +48,7 @@ const FILTERS: [Filter, string][] = [['all', 'All products'], ['short', 'Still s
 // back / forward step between tabs (Tahsin 2026-10-17). No view in the address = the tab you were last on.
 type Tab = 'demand' | 'dispatch' | 'work' | 'grid' | 'sheet' | 'board' | 'progress'
 const VIEW: Record<Tab, string> = { demand: 'demand', dispatch: 'dispatch', work: 'work', grid: 'grid', board: 'roster', sheet: 'sheet', progress: 'progress' }
-const tabOfView = (v: string | null): Tab | null => (Object.keys(VIEW) as Tab[]).find(t => VIEW[t] === v) ?? null
+const tabOfView = (v: string | null): Tab | null => (Object.keys(VIEW) as Tab[]).find(t => VIEW[t] === v && !HIDDEN_TABS.includes(t)) ?? null
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s)
 const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
 
@@ -79,7 +81,8 @@ export default function TaskPlannerPage() {
   const [toastUndo, setToastUndo] = useState(false)
   const [editing, setEditing] = useState<{ key: string; rect: DOMRect; seed?: string } | null>(null)
   const [params, setParams] = useSearchParams()
-  const tab: Tab = tabOfView(params.get('view')) ?? readPersisted<Tab>('tab', 'grid')
+  const remembered = readPersisted<Tab>('tab', 'dispatch')
+  const tab: Tab = tabOfView(params.get('view')) ?? (HIDDEN_TABS.includes(remembered) ? 'dispatch' : remembered)
   const [likeOpen, setLikeOpen] = useState(false)
   const [taskEdit, setTaskEdit] = useState<{ date: string; task: PlanTask | null } | null>(null)
   const [savedDate, setSavedDate] = usePersisted<string | null>('sheetDate', null)

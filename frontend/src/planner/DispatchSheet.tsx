@@ -4,7 +4,7 @@ import { addDays, fmtDayMonth } from './dates'
 import { clientCode } from './PlanGrid'
 import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
-import { btn, field, withPack } from './ui'
+import { btn, field, withPack, cellInput } from './ui'
 import { dispatchRows, dispatchSummary, tagTone, type TagTone, scopedTotals, type Totals, nextSort, type DispatchDay, type DispatchOrder, type DispatchOrderRow, type DispatchRow, type DueOrder, type SortDir, type SortKey } from './dispatchView'
 import { uncoveredSkus, workSections, type WorkTarget } from './workView'
 import type { PlannerResponse } from './types'
@@ -89,7 +89,7 @@ function DayCell({ row, day, index, dayCount, today, rowsRef, dimmed, onSave, on
             aria-label={`${withPack(row.name, row.packSizeGrams)}, ${fmtDayMonth(day.date)}, packs to dispatch`}
             title={locked ? (day.locked ? 'A past day: what shipped comes from challans' : 'This product has no SKU mapping yet') : 'Type packs. = takes the balance. 24+24= adds up.'}
             style={{ width: `${Math.max(shownText.length, 3) + 1.5}ch` }}
-            className="rounded border-0 bg-transparent px-0.5 py-0.5 text-right font-mono text-[13px] font-semibold text-ink outline-none focus:ring-2 focus:ring-accent disabled:cursor-not-allowed disabled:font-normal disabled:text-ink-soft"
+            className={cellInput}
             onFocus={e => { focused.current = true; e.target.select() }}
             onChange={e => {
               const raw = e.target.value

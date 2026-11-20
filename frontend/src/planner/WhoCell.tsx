@@ -49,7 +49,7 @@ export default function WhoCell({ value, options, nameOf, locked, label, onChang
       ))}
       {!locked && (
         <input ref={input} value={text} aria-label={`Who, ${label}`} placeholder={value.length ? '+' : 'Who?'}
-          className="w-14 min-w-0 flex-1 rounded border-0 bg-transparent px-0.5 py-0.5 text-[11px] text-ink outline-none placeholder:text-ink-faint focus:ring-2 focus:ring-accent"
+          className="w-14 min-w-0 flex-1 rounded border border-ink/30 bg-surface-solid px-1 py-0.5 hover:border-ink/60 focus:border-accent text-[11px] text-ink outline-none placeholder:text-ink-faint focus:ring-2 focus:ring-accent"
           onChange={e => { setText(e.target.value); setOpen(true) }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKey} />
       )}
       {locked && !value.length && <span className="text-[11px] text-ink-faint">–</span>}
