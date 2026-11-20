@@ -158,7 +158,6 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
   const [channels, setChannels] = usePersisted<string[]>('dsp-chan-groups', [])   // new key 2026-11-19: channel group × city (old PAN keys dropped)
   const [search, setSearch] = usePersisted('wrk-search', '')
   const [closed, setClosed] = usePersisted<string[]>('wrk-closed', [])
-  const [leftSnap, setLeftSnap] = useState<string[] | null>(null)
   const [range, setRange] = useState<{ from: string; to: string } | null>(null)
   const [saveErr, setSaveErr] = useState<string | null>(null)
   const [printing, setPrinting] = useState<PrintChoice | null>(null)
@@ -177,7 +176,6 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
   const tokens = search.toLowerCase().split(/\s+/).filter(Boolean)
   const passes = (r: WorkRow) => tokens.every(t => withPack(r.name, r.packSizeGrams).toLowerCase().includes(t))
     && (!channels.length || r.channels.some(c => channels.includes(c)))
-    && (!leftSnap || leftSnap.includes(r.key))
   const sections = allSections.map(s => ({ ...s, rows: s.rows.filter(passes) })).filter(s => s.rows.length)
   const rowsRef = useRef<string[]>([])
   rowsRef.current = sections.flatMap(s => (closed.includes(s.def.key) ? [] : s.rows.map(r => r.key)))
@@ -291,9 +289,6 @@ export default function WorkSheet({ data, onSave, onBatch, onCrewSaved, windowCo
           </>)}
         </Menu>
         <input type="search" className={`${field} !py-1.5 w-52`} placeholder="Product: all" aria-label="Find a product" value={search} onChange={e => setSearch(e.target.value)} />
-        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold">
-          <input type="checkbox" checked={!!leftSnap} onChange={e => setLeftSnap(e.target.checked ? allSections.flatMap(s => s.rows).filter(r => r.left > 0).map(r => r.key) : null)} /> Only what is left
-        </label>
         <button type="button" className={btn} onClick={() => setClosed(allClosed ? [] : sections.map(s => s.def.key))}>{allClosed ? 'Expand all' : 'Collapse all'}</button>
         <PrintMenu ctx={printCtx} onPrint={setPrinting} />
         <span className="ml-auto flex flex-wrap items-center gap-2">{windowControls}</span>
