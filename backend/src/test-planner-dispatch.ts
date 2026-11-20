@@ -199,3 +199,22 @@ test('will not ship: a PO line drops out of open demand and the aggregator, and 
   await setSkip(ORG, 'u', 'BK1', GSTIN, 'S1', false)
   expect((await poLines(ORG, 'Asia/Kolkata', NOW, 'BK1', GSTIN))!.lines.find(l => l.clientSku === 'S1')!.wontShip).toBe(false)
 })
+
+test('pop-up lines: an old completed Sales Order listing the same PO does not make the live one read as closed', async () => {
+  await connectDB()
+  const ORG = 'planner-popup-dup'
+  const { poLines } = await import('./services/poLines')
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'C', ourSku: 'MS-C', productLabel: 'Chaat 100g', packSizeGrams: 100, status: 'confirmed' })
+  const old = await PoDraft.create({ orgId: ORG, clientName: 'FirstClub', clientGstin: GSTIN, status: 'completed', createdBy: 's', poNumber: 'FC-1',
+    createdAt: new Date('2026-10-01T06:00:00Z'), dispatchTargetDate: new Date('2026-10-05T07:30:00Z'), lines: [{ clientSku: 'C', qty: 200 }] })
+  const live = await PoDraft.create({ orgId: ORG, clientName: 'FirstClub', clientGstin: GSTIN, status: 'review', createdBy: 's', poNumber: 'FC-1',
+    dispatchTargetDate: new Date('2026-10-20T07:30:00Z'), lines: [{ clientSku: 'C', qty: 200 }] })
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['FC-1'], status: 'dispatched', createdBy: 's', dispatchedAt: new Date('2026-10-15T09:00:00Z'), lines: [{ clientSku: 'C', dispatchedUnits: 67 }] } as any)
+
+  const byId = (await poLines(ORG, 'Asia/Kolkata', NOW, 'FC-1', GSTIN, String(live._id)))!
+  expect(byId.closed).toBe(false)
+  expect(byId.lines[0]).toMatchObject({ ordered: 200, shipped: 67, remaining: 133 })
+  const guessed = (await poLines(ORG, 'Asia/Kolkata', NOW, 'FC-1', GSTIN))!
+  expect(guessed.draftId).toBe(String(live._id))
+  expect((await poLines(ORG, 'Asia/Kolkata', NOW, 'FC-1', GSTIN, String(old._id)))!.closed).toBe(true)
+})

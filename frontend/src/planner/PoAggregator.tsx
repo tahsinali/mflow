@@ -337,7 +337,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
         if (!c) return null
         return (
           <PoPopup today={today} onClose={() => setOpen(null)} onChanged={() => { load(); onChanged() }} onClosedDone={closedDone}
-            po={{ poNumber: c.m.poNumber, clientGstin: c.m.clientGstin ?? c.run.clientGstin ?? '', brand: c.run.brand, due: c.run.target,
+            po={{ draftId: c.run.draftId, poNumber: c.m.poNumber, clientGstin: c.m.clientGstin ?? c.run.clientGstin ?? '', brand: c.run.brand, due: c.run.target,
               statusText: c.m.closed ? `Closed${c.m.closeNote ? `: ${c.m.closeNote}` : ''}` : STATUS[c.run.status] ?? c.run.status,
               movedFrom: c.run.movedFrom, expiry: c.run.expiry, ordered: c.m.ordered, shipped: c.m.shipped,
               batch: c.inBatch > 1 ? c.run.poNumbers.filter(x => x !== c.m.poNumber) : [],

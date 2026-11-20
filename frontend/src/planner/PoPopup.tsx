@@ -14,6 +14,7 @@ interface PoLine { clientSku: string; ourSku: string | null; name: string; packS
   ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean }
 interface Lines { lines: PoLine[]; closed: boolean; canEdit: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean }
 export interface PopupPo {
+  draftId: string      // the Sales Order the pill belongs to: the lines are read from that one
   poNumber: string; clientGstin: string; brand: string; statusText: string; due: string
   movedFrom: string | null; expiry: string | null; ordered: number; shipped: number
   batch: string[]   // the other POs in its batch (empty when alone)
@@ -32,7 +33,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
   const [d, setD] = useState<Lines | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const q = `poNumber=${encodeURIComponent(po.poNumber)}&clientGstin=${encodeURIComponent(po.clientGstin)}`
+  const q = `poNumber=${encodeURIComponent(po.poNumber)}&clientGstin=${encodeURIComponent(po.clientGstin)}&draftId=${encodeURIComponent(po.draftId)}`
   const load = () => apiGet<Lines>(`/po/aggregator/lines?${q}`).then(r => { setD(r); setErr(null) }, e => setErr(errorText(e)))
   useEffect(() => { void load() }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -110,7 +111,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
                     <td className="px-2 py-1.5 text-right font-mono">{n(l.ordered)}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{l.wontShip || !l.planned ? '–' : n(l.planned)}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{n(l.shipped)}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{l.wontShip ? '–' : l.remaining ? <b className="text-warn">{n(l.remaining)}</b> : <span className="text-good-ink">✓</span>}</td>
+                    <td className="px-2 py-1.5 text-right font-mono">{l.wontShip ? '–' : l.remaining ? <b className="text-warn">{n(l.remaining)}</b> : l.shipped >= l.ordered ? <span className="text-good-ink" title="Shipped in full">✓</span> : <span className="text-ink-faint" title="Nothing more will ship: the PO is closed">–</span>}</td>
                     <td className="px-2 py-1.5 text-center">
                       <input type="checkbox" className="size-4 accent-accent" checked={l.wontShip} disabled={!d.canEdit || busy != null || (d.closed && !l.wontShip)}
                         title={!d.canEdit ? 'Only plant, ops and supervisors can change this' : d.closed && !l.wontShip ? 'This PO is closed' : undefined}

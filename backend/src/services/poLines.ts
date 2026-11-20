@@ -19,13 +19,18 @@ export interface PoLine {
   ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean
 }
 
-export async function poLines(orgId: string, tz: string, now: Date, poNumber: string, clientGstin: string): Promise<{ lines: PoLine[]; closed: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean } | null> {
+// draftId: the Sales Order the pill belongs to. Without it, an open one wins over a completed / expired one that also
+// lists the PO (an old duplicate made a live PO read as closed, 2026-11-20).
+export async function poLines(orgId: string, tz: string, now: Date, poNumber: string, clientGstin: string, draftId?: string): Promise<{ lines: PoLine[]; closed: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean } | null> {
   const today = localDateKey(now, tz)
   const drafts = await PoDraft.find({ orgId, status: { $ne: 'discarded' }, $or: [{ poNumber }, { 'sourcePos.poNumber': poNumber }] })
-  const draft = drafts.find(d => memberPosFromDraft(d).some(m => m.poNumber === poNumber && m.clientGstin === clientGstin))
+  const holds = drafts.filter(d => memberPosFromDraft(d).some(m => m.poNumber === poNumber && m.clientGstin === clientGstin))
+  const rank = (d: any) => (['completed', 'expired'].includes(String(d.get('status'))) ? 1 : 0)
+  const draft = (draftId && holds.find(d => String(d._id) === draftId))
+    || holds.sort((a, b) => rank(a) - rank(b) || +new Date(b.get('createdAt')) - +new Date(a.get('createdAt')))[0]
   if (!draft) return null
   const members = memberPosFromDraft(draft)
-  const draftId = String(draft._id)
+  const runId = String(draft._id)
   const runGstin = String(draft.get('clientGstin') ?? clientGstin)
   const linesOf = new Map(members.map(m => [poKey(m.poNumber, m.clientGstin), orderedLinesForPo(draft, m.poNumber)]))
   const mine = linesOf.get(poKey(poNumber, clientGstin)) ?? new Map()
@@ -62,7 +67,7 @@ export async function poLines(orgId: string, tz: string, now: Date, poNumber: st
       for (const so of sos) {
         const take = Math.min(left, so.remainingUnits)
         left -= take
-        if (so.key === draftId) { runShare.set(our, take); break }
+        if (so.key === runId) { runShare.set(our, take); break }
       }
     }
   }
@@ -91,5 +96,5 @@ export async function poLines(orgId: string, tz: string, now: Date, poNumber: st
   }).sort((a, b) => a.name.localeCompare(b.name))
   // The client's PO PDF (kept 30 days), as the Open POs list links it; else the PO's details page.
   const member = ((draft.get('sourcePos') as any[]) ?? []).find(m => m.poNumber === poNumber)
-  return { lines, closed: runDead || closedPo.has(poKey(poNumber, clientGstin)), draftId, fileUrl: member?.fileUrl ?? null, fileRemoved: !!member?.fileRemovedAt }
+  return { lines, closed: runDead || closedPo.has(poKey(poNumber, clientGstin)), draftId: runId, fileUrl: member?.fileUrl ?? null, fileRemoved: !!member?.fileRemovedAt }
 }
