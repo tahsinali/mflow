@@ -122,7 +122,7 @@ export default function App() {
             <Route path="/quality/specs" element={<QualitySpecsPage />} />
             <Route path="/quality/lab-reports" element={<LabReportsPage />} />
             <Route path="/quality/lab-orders" element={<LabOrdersPage />} />
-            <Route path="/supervisor" element={<Navigate to="/tasks" replace />} />
+            <Route path="/supervisor" element={<Navigate to="/task-planner" replace />} />
             <Route path="/inventory" element={<Navigate to="/intermediate-materials/config" replace />} />
             <Route path="/dashboard" element={<Navigate to="/admin" replace />} />
             <Route path="/intermediate-goods/config" element={<ProductConfigPage />} />
