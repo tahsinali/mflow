@@ -39,22 +39,24 @@ function memberPoNumbers(draft: any): string[] {
 }
 
 // Promote every past-window buffering run for ONE org. `now` is injectable for deterministic tests.
-export async function promoteBufferedPos(orgId: string, now: Date = new Date()): Promise<{ promoted: number; outcomes: PromoteOutcome[] }> {
+// onlyDraftId: settle just that one (the intake settles each PO as it lands, 2026-11-20). Each draft is CLAIMED first
+// (buffering → review in one step), so two runs at once never settle — and email — the same PO twice.
+export async function promoteBufferedPos(orgId: string, now: Date = new Date(), onlyDraftId?: string): Promise<{ promoted: number; outcomes: PromoteOutcome[] }> {
   const org = await Organization.findOne({ slug: orgId }).select('settings').lean() as any
   const settings = org?.settings
-  const drafts = await PoDraft.find({ orgId, status: 'buffering', bufferUntil: { $lte: now } })
+  const candidates = await PoDraft.find({ orgId, status: 'buffering', bufferUntil: { $lte: now }, ...(onlyDraftId ? { _id: onlyDraftId } : {}) }).select('_id')
   const outcomes: PromoteOutcome[] = []
 
-  for (const draft of drafts) {
+  for (const c of candidates) {
+    const draft = await PoDraft.findOneAndUpdate({ _id: c._id, status: 'buffering' }, { $set: { status: 'review', bufferUntil: null } }, { new: true })
+    if (!draft) continue   // another run settled it
     const draftId = String(draft._id)
     const poNumber = draft.get('poNumber') as string | undefined
     const clientName = (draft.get('clientName') as string) || 'client'
     const pos = memberPoNumbers(draft)
-    const received = `Received ${pos.length} PO${pos.length === 1 ? '' : 's'} from ${clientName} for delivery ${fmtDate(draft.get('dispatchTargetDate') as Date)}${pos.length ? `: ${pos.join(', ')}` : ''}.`
+    const received = `Received PO ${pos.join(', ') || poNumber || ''} from ${clientName} for delivery ${fmtDate(draft.get('dispatchTargetDate') as Date)}.`
 
     try {
-      draft.set({ status: 'review', bufferUntil: null })
-      await draft.save()
       const unconfirmed = await unconfirmedSkusFor(orgId, draft.get('clientGstin') as string | undefined, (draft.get('lines') as any[]) ?? [])
       const target = draft.get('dispatchTargetDate') as Date | undefined
       if (unconfirmed.length) {
@@ -63,20 +65,20 @@ export async function promoteBufferedPos(orgId: string, now: Date = new Date()):
           received,
           'These SKUs are new and need confirming (product, material, pack size) before they can be planned:',
           list,
-          'To fix: open the Sales Order and confirm each SKU in the SKU Catalog.',
+          'To fix: open the PO and confirm each SKU in the SKU Catalog.',
         ], draftId)
         outcomes.push({ draftId, poNumber, result: 'held_unconfirmed' })
       } else if (!target) {
         await notify(settings, `PO needs attention — no delivery date (${clientName})`, [
           received,
           'No delivery/dispatch date could be read from the PO, so it has no dispatch target.',
-          'To fix: open the Sales Order and set the delivery date.',
+          'To fix: open the PO and set the delivery date.',
         ], draftId)
         outcomes.push({ draftId, poNumber, result: 'held_no_date' })
       } else {
         await notify(settings, `PO received — ${clientName} (due ${fmtDate(target)})`, [
           received,
-          `Please verify the delivery date (${fmtDate(target)}) is correct — it was read automatically from the PDF and is the dispatch target everywhere. If it is wrong, open the Sales Order and edit the date.`,
+          `Please verify the delivery date (${fmtDate(target)}) is correct — it was read automatically from the PDF and is the dispatch target everywhere. If it is wrong, open the PO and edit the date.`,
         ], draftId)
         outcomes.push({ draftId, poNumber, result: 'received' })
       }
@@ -87,7 +89,7 @@ export async function promoteBufferedPos(orgId: string, now: Date = new Date()):
       await notify(settings, `PO needs attention — could not be processed (${clientName})`, [
         received,
         'This PO could not be settled automatically because of an unexpected error.',
-        'To fix: open the Sales Order and check its lines and dates — or contact support if it keeps failing.',
+        'To fix: open the PO and check its lines and dates — or contact support if it keeps failing.',
       ], draftId).catch(e => console.error('[inbound-po promote] notify failed', e))
       outcomes.push({ draftId, poNumber, result: 'error' })
     }

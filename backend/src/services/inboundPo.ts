@@ -1,4 +1,5 @@
 import Organization from '../models/Organization'
+import { promoteBufferedPos } from './inboundPoPromote'
 import PoDraft from '../models/PoDraft'
 import { parsePoPdf, type ParsedPo } from './poParse'
 import { normalizeGstInclusivePrices } from './poPriceGst'
@@ -219,7 +220,7 @@ export async function processInboundPo(
       const savedFileUrl = await fileUrl()
       return await withLease(`inbound-po|${org.orgId}|${parsed.clientGstin ?? ''}|${dayKey}`, async () => {
         if (parsed.poNumber) {
-          const held = await PoDraft.findOne({ orgId: org.orgId, status: 'buffering', clientGstin: parsed.clientGstin, 'sourcePos.poNumber': parsed.poNumber }).select('_id')
+          const held = await PoDraft.findOne({ orgId: org.orgId, status: { $in: ['buffering', 'review', 'created'] }, clientGstin: parsed.clientGstin, 'sourcePos.poNumber': parsed.poNumber }).select('_id')
           if (held) return { status: 'skipped', reason: 'duplicate', poNumber: parsed.poNumber, draftId: String(held._id) }
         }
 
@@ -241,11 +242,10 @@ export async function processInboundPo(
           dispatchTargetDate: effectiveDate, poExpiryDate: expiryDate ?? undefined, rush: isRush(effectiveDate, now),
           sourcePos, lines, createdBy: 'inbound-email',
         })
-        await notify(org.settings, `PO received — ${parsed.clientName || 'client'} (${parsed.poNumber})`, [
-          `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} for delivery ${fmtDate(effectiveDate)}${fixed ? fixedNote : parsedExpiry ? ` (one day before its ${fmtDate(parsedExpiry)} expiry)` : ''}.`,
-          'It is now an open Sales Order. No action needed unless a SKU needs confirming.',
-        ], `/po/review/${draft._id}`)
-        return { status: 'buffered', reason: 'window_open', poNumber: parsed.poNumber, draftId: String(draft._id) }
+        // Settled at once (Tahsin 2026-11-20: no waiting / grouping step): open for planning and dispatch, with ONE email —
+        // received, or what needs fixing. promoteBufferedPos does that; it is also the start-up safety net.
+        await promoteBufferedPos(org.orgId, now, String(draft._id))
+        return { status: 'buffered', reason: 'settled', poNumber: parsed.poNumber, draftId: String(draft._id) }
       })
     }
 
@@ -261,9 +261,9 @@ export async function processInboundPo(
       poNumber: runPoNumber(sourcePos), clientName: parsed.clientName, clientGstin: parsed.clientGstin,
       sourcePos, lines, createdBy: 'inbound-email',
     })
-    await notify(org.settings, 'PO received — set a delivery date to create jobs', [
+    await notify(org.settings, `PO needs attention — no delivery date (${parsed.clientName || 'client'})`, [
       `A PO from ${extractEmail(evt.from)} (${parsed.clientName || 'client'}, ${parsed.poNumber}) was received, but no delivery/dispatch date could be read from it.`,
-      'Open the draft in MFlow, set the delivery date, and Create.',
+      'Open the PO in MFlow and set the delivery date.',
     ], `/po/review/${draft._id}`)
     return { status: 'review', reason: 'no_date', poNumber: parsed.poNumber, draftId: String(draft._id) }
   } catch (err) {
