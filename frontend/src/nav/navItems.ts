@@ -1,11 +1,8 @@
 import {
   ReceiptText,
   Banknote,
-  ListChecks,
-  Gauge,
   AlertTriangle,
   ClipboardList,
-  BarChart3,
   PauseCircle,
   PackageCheck,
   Wallet,
@@ -15,17 +12,14 @@ import {
   Package,
   Layers,
   Settings,
-  Waypoints,
   Activity,
   FlaskConical,
   SlidersHorizontal,
-  Search,
   Bell,
   Users,
   Building2,
   Wrench,
   LayoutDashboard,
-  History,
   ShoppingCart,
   TrendingDown,
   HardHat,
@@ -155,10 +149,8 @@ export const NAV: NavSectionDef[] = [
       // The order book: units / weight / SKU mix across Sales Orders, defaulting to active orders due
       // this week. ₹ (selling value) is plant_manager-only — redacted server-side in GET /po/list.
       { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
-      { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       // The worker's own Task Planner assignments for a day (read-only).
       { label: 'My Day Plan', path: '/my-day', icon: ClipboardCheck, roles: ALL_ROLES },
-      { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
       // NPD pipeline: what is in flight before a product exists in config. Managers only —
       // mirrors MANAGER_ROLES in backend/src/routes/productLaunches.ts.
@@ -175,7 +167,6 @@ export const NAV: NavSectionDef[] = [
       { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
       // Incident triage + register — managers turn reports into assigned work and track them.
       { label: 'Incidents', path: '/incidents', icon: Hammer, roles: COMPLIANCE_MGR, badgeKey: 'toTriage' },
-      { label: 'Throughput', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
       { label: 'Materials Waste', path: '/materials-analytics', icon: TrendingDown, roles: [...MGRS, 'analyst', 'accountant'] },
       // Per-worker output vs their own normal. Oversight sees the whole team (decliners first) and can
       // drill into anyone; a floor worker sees only their own trend (self-view via /me).
@@ -288,7 +279,6 @@ export const NAV: NavSectionDef[] = [
       { label: 'Flour QC Queue', path: '/production/qc-queue', icon: ClipboardCheck, roles: ['quality_manager', 'plant_manager', 'ops_manager', 'supervisor'] },
       // Held-flour disposition stays quality_manager-only (backend QC_ROLE), unlike the queue above.
       { label: 'Held Flour', path: '/production/held', icon: PauseCircle, roles: ['quality_manager'] },
-      { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
       { label: 'Lab Reports', path: '/quality/lab-reports', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },
       { label: 'Lab Test Orders', path: '/quality/lab-orders', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },
     ],
@@ -342,10 +332,6 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Utilities',
     entries: [
-      { label: 'Job Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
-      { label: 'Traceability', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
-      { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
-      { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: [...MGRS, 'supervisor'] },
       // Manual Sales Order (customer PO) upload (PDF → draft → review → jobs). Matches the server gate in routes/po.ts MANAGER_ROLES.
       { label: 'Upload Sales Order', path: '/po', icon: ClipboardList, roles: MGRS },
     ],
@@ -358,7 +344,6 @@ export const NAV: NavSectionDef[] = [
       { label: 'Users & Roles', path: '/admin/users', icon: Users, roles: ['plant_manager'] },
       { label: 'Quality Specs', path: '/quality/specs', icon: SlidersHorizontal, roles: ['plant_manager', 'quality_manager'] },
       { label: 'Upkeep Schedules', path: '/compliance/setup', icon: CalendarClock, roles: COMPLIANCE_MGR },
-      { label: 'Throughput Setup', path: '/watchtower/durations', icon: Gauge, roles: MGRS },
       { label: 'Client Setup', path: '/clients', icon: Contact, roles: MGRS },
       { label: 'Vendor Setup', path: '/vendors', icon: Building2, roles: ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager'] },
     ],

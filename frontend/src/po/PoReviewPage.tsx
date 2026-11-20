@@ -153,46 +153,6 @@ export default function PoReviewPage() {
     finally { setBusy(false) }
   }
 
-  // Grouping from the review page: (a) add a fresh PO PDF straight into THIS run, and (b) merge other
-  // open drafts for the same client into it. Both collapse separate POs into one production run.
-  const ADD_ERRORS: Record<string, string> = {
-    mixed_client: 'That PO is for a different client — a run can only combine POs from the same client.',
-    duplicate_po: 'That PO is already part of this run.',
-    po_already_completed: 'That PO was already produced and dispatched — adding it would duplicate the work.',
-  }
-  const fileToB64 = (file: File) => new Promise<string>((resolve, reject) => {
-    const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] ?? ''); r.onerror = reject; r.readAsDataURL(file)
-  })
-  const addPdfToRun = async (file: File) => {
-    setBusy(true); setErr(null)
-    try { await apiPost('/po/upload', { dataBase64: await fileToB64(file), runId: id }); await load() }
-    catch (e) {
-      let body: { error?: string } = {}; try { body = JSON.parse((e as Error).message) } catch { /* */ }
-      setErr(ADD_ERRORS[body.error ?? ''] ?? "Couldn't parse that PO — check it's a text PDF and try again.")
-    } finally { setBusy(false) }
-  }
-
-  const [mergeOpen, setMergeOpen] = useState(false)
-  const [mergeable, setMergeable] = useState<Draft[]>([])
-  const [mergePick, setMergePick] = useState<Set<string>>(new Set())
-  const openMerge = async () => {
-    setErr(null)
-    try {
-      // Open drafts (review/buffering) for the SAME client, excluding this one.
-      const all = await apiGet<Draft[]>('/po')
-      setMergeable(all.filter(x => x._id !== id && (x.clientGstin ?? '') === (d?.clientGstin ?? '') && (x.status === 'review' || x.status === 'buffering')))
-      setMergePick(new Set()); setMergeOpen(true)
-    } catch { setErr("Couldn't load other Sales Orders to merge.") }
-  }
-  const doMerge = async () => {
-    if (!mergePick.size) return
-    setBusy(true); setErr(null)
-    try { await apiPost(`/po/${id}/merge`, { sourceIds: [...mergePick] }); setMergeOpen(false); await load() }
-    catch (e) {
-      let body: { error?: string } = {}; try { body = JSON.parse((e as Error).message) } catch { /* */ }
-      setErr(body.error === 'mixed_client' ? 'Those POs are for a different client — only same-client POs can be merged.' : "Couldn't merge — check the backend connection.")
-    } finally { setBusy(false) }
-  }
 
 
 
@@ -394,44 +354,6 @@ export default function PoReviewPage() {
         </div>
       )}
 
-      {/* Grouping — combine several POs into this one run so the floor produces them once. */}
-      {!created && !readOnly && (
-        <div className="bg-surface rounded-lg p-3 shadow-sm space-y-2">
-          <p className="text-[11px] font-medium text-ink-soft">Group more POs into this run</p>
-          <div className="flex gap-2">
-            <label className={`flex-1 text-center rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer border ${busy ? 'bg-surface-alt text-ink-faint border-line' : 'bg-surface text-ink border-line'}`}>
-              {busy ? '…' : '+ Add PO PDF'}
-              <input type="file" accept="application/pdf" className="hidden" disabled={busy}
-                onChange={e => e.target.files?.[0] && addPdfToRun(e.target.files[0])} />
-            </label>
-            <button onClick={openMerge} disabled={busy}
-              className="flex-1 rounded-lg px-3 py-2 text-xs font-semibold border border-line text-ink disabled:opacity-50">
-              Merge existing Sales Orders…
-            </button>
-          </div>
-          {mergeOpen && (
-            <div className="border border-line rounded-lg p-2 space-y-1.5">
-              {mergeable.length === 0
-                ? <p className="text-xs text-ink-faint">No other open Sales Orders for {d.clientShortName || d.clientName || 'this client'}.</p>
-                : mergeable.map(m => (
-                  <label key={m._id} className="flex items-center gap-2 text-xs">
-                    <input type="checkbox" checked={mergePick.has(m._id)}
-                      onChange={e => setMergePick(prev => { const n = new Set(prev); e.target.checked ? n.add(m._id) : n.delete(m._id); return n })} />
-                    <span className="font-medium">{m.poNumber || '(no PO#)'}</span>
-                    <span className="text-ink-faint">· {m.lines.length} lines · {m.status}</span>
-                  </label>
-                ))}
-              <div className="flex gap-2 pt-1">
-                <button onClick={doMerge} disabled={busy || mergePick.size === 0}
-                  className="text-xs font-semibold text-canvas bg-ink rounded px-3 py-1.5 disabled:opacity-40">
-                  Merge {mergePick.size || ''} into this run</button>
-                <button onClick={() => setMergeOpen(false)} className="text-xs text-ink-soft">Cancel</button>
-              </div>
-            </div>
-          )}
-          <p className="text-[10px] text-ink-faint">Merging combines same-client POs into one production run; the merged Sales Orders are absorbed here.</p>
-        </div>
-      )}
 
       {err && <p className="text-xs text-bad">{err}</p>}
       <div className="space-y-2">

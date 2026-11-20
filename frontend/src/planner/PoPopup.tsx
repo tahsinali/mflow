@@ -66,7 +66,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
               {po.expiry && <span className={po.expiry < today ? 'font-bold text-warn' : ''}>{po.expiry < today ? '⏳ expired' : 'expires'} {fmtDayMonth(po.expiry)} · </span>}
               {pct}% shipped ({n(po.shipped)} of {n(po.ordered)})
             </p>
-            {po.batch.length > 0 && <p className="text-xs text-ink-faint">In a batch with {po.batch.join(', ')}: they move together</p>}
+            {po.batch.length > 0 && <p className="text-xs text-ink-faint">Came in a batch with {po.batch.join(', ')}: it moves on its own</p>}
           </div>
           <button type="button" className={btn} aria-label="Close" onClick={onClose}>×</button>
         </div>

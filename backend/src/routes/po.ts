@@ -59,60 +59,8 @@ router.post('/upload', requireAuth, async (req, res) => {
     createdAt: d.get('updatedAt'), draftId: String(d._id),
   })
 
-  const runId = req.body?.runId ? String(req.body.runId) : null
-
   try {
-    // Add-to-run (#run): attach this PO to an existing in-review run so the floor produces the
-    // combined quantity once. Guarded on the same client (clientGstin) only; different dispatch dates
-    // are allowed and collapse to the earliest (below).
-    if (runId) {
-      const run = await PoDraft.findOne({ _id: runId, orgId, status: { $in: ['review', 'buffering'] } })
-      if (!run) return res.status(404).json({ error: 'not_found' })
-      const parsed = await parsePoPdf(dataBase64)
-      if ((parsed.clientGstin || '') !== (run.get('clientGstin') || '')) return res.status(409).json({ error: 'mixed_client' })
-      await normalizeGstInclusivePrices(orgId, parsed.clientGstin, parsed.lines ?? [])
-      // Guard: this PO is already a MEMBER of a COMPLETED run (produced + dispatched) — re-adding it
-      // would duplicate that work. (Same guard on the new-run path below.)
-      if (parsed.poNumber) {
-        const doneRun = await PoDraft.findOne({ orgId, status: 'completed', 'sourcePos.poNumber': parsed.poNumber }).sort({ createdAt: -1 })
-        if (doneRun) return res.status(409).json({ error: 'po_already_completed', poNumber: parsed.poNumber, runLabel: doneRun.get('poNumber') })
-      }
-      // Member POs may carry DIFFERENT dispatch dates — that's allowed now (no date-match block). Track
-      // the EARLIEST *effective* date across all members and default the run's target delivery date to
-      // it, so every job the run produces inherits the earliest; the manager can still change it in
-      // review. "Effective" = one day before a member's own PO-expiry date when it has one, else its
-      // raw parsed dispatch date — see poDates.dueDateFromParsed for why the raw date alone isn't
-      // trusted (FirstClub notably prints it the same as the PO release date).
-      // A client with a fixed "N days after PO date" rule (services/clientPoDates) keeps the run's date — a joining PO never moves it.
-      const fixedRun = await hasFixedPoDate(orgId, run.get('clientGstin') as string)
-      const runDate = dueDateFromParsed(run.get('parsedDispatchDate') as Date | null, run.get('parsedExpiryDate') as Date | null)
-      const newDate = parsed.dispatchDate ? new Date(parsed.dispatchDate) : null
-      const newExpiry = parsed.expiryDate ? new Date(parsed.expiryDate) : null
-      const newEffective = dueDateFromParsed(newDate, newExpiry)
-      const earliestDate = [runDate, newEffective].filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0] ?? null
-
-      // toObject() — the loaded members are Mongoose subdocs; aggregatePoLines spreads each line, which
-      // would drop the schema fields on a subdoc. Plain objects keep clientSku/description/qty intact.
-      const sourcePos = (run.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
-      if (parsed.poNumber && sourcePos.some(s => s.poNumber === parsed.poNumber)) return res.status(409).json({ error: 'duplicate_po' })
-      sourcePos.push({
-        poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-        parsedDispatchDate: newDate, parsedExpiryDate: newExpiry, parsedPoDate: parsed.poDate ?? undefined,
-        deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
-        lines: parsed.lines.map(rawLine),
-        fileUrl: await savePoFile(orgId, { filename: String(req.body?.fileName ?? 'po.pdf'), base64: dataBase64 }),
-      })
-      const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
-      const lines = await determineLines(orgId, parsed.clientGstin, parsed.clientName, aggregated)
-      run.set({
-        sourcePos, lines, poNumber: runPoNumber(sourcePos),
-        parsedDispatchDate: earliestDate, parsedExpiryDate: newExpiry ?? run.get('parsedExpiryDate'),
-        ...(earliestDate && !fixedRun && !run.get('targetMoved') ? { dispatchTargetDate: earliestDate } : {}),   // a date moved by hand stays
-      })
-      run.markModified('sourcePos'); run.markModified('lines')
-      await run.save()
-      return res.json(run)
-    }
+    // No add-to-run any more (Tahsin 2026-11-20): every uploaded PO is its own Sales Order.
 
     // Locate any prior draft for this upload — identical file first (pre-parse, avoids a needless
     // Claude call), then the same PO number (post-parse). We resolve `existing` regardless of force
@@ -350,7 +298,8 @@ router.post('/aggregator/move', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'invalid_value' })
   try {
     const { tz } = await plannerToday(res.locals.orgId)
-    const out = await movePoTargets(res.locals.orgId, res.locals.uid, tz, moves.map((m: any) => ({ draftId: String(m.draftId), date: String(m.date) })))
+    const text = (v: unknown) => (typeof v === 'string' && v.trim() && v.length <= 200 ? v : undefined)
+    const out = await movePoTargets(res.locals.orgId, res.locals.uid, tz, moves.map((m: any) => ({ draftId: String(m.draftId), date: String(m.date), poNumber: text(m.poNumber), clientGstin: text(m.clientGstin) })))
     forgetPlannerOrders(res.locals.orgId)
     res.json(out)
   } catch (err) { console.error('[po aggregator] move failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
@@ -696,57 +645,8 @@ router.delete('/:id/line/:idx', requireAuth, async (req, res) => {
 
 // No POST /:id/create — Sales Orders no longer build production jobs (Tahsin 2026-10-18). A review run IS the live order.
 
-// Merge other OPEN drafts INTO this run — combine same-client POs that ended up as separate drafts (a
-// straggler that arrived after the grouping window, a run held in review, two separate uploads) so the
-// floor produces the combined quantity ONCE. The absorbed drafts are discarded (they had no jobs, being
-// review/buffering). The result becomes `review` — a manual merge is human curation, not auto-flow. Only
-// same-client drafts can combine; the per-PO provenance is kept on sourcePos for the dispatch split.
-router.post('/:id/merge', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  try {
-    const orgId = res.locals.orgId
-    const target = await PoDraft.findOne({ _id: req.params.id, orgId, status: { $in: ['review', 'buffering'] } })
-    if (!target) return res.status(404).json({ error: 'not_found' })
-    const sourceIds = Array.isArray(req.body?.sourceIds) ? req.body.sourceIds.map(String).filter((x: string) => x && x !== String(target._id)) : []
-    if (!sourceIds.length) return res.status(400).json({ error: 'no_sources' })
-    const sources = await PoDraft.find({ _id: { $in: sourceIds }, orgId, status: { $in: ['review', 'buffering'] } })
-    if (!sources.length) return res.status(404).json({ error: 'not_found' })
+// No POST /:id/merge — POs are no longer batched (Tahsin 2026-11-20): every PO is its own Sales Order.
 
-    // Every draft in the merge must be the same client — combining across clients is never valid.
-    const gstin = (target.get('clientGstin') as string) || ''
-    if (sources.some(s => ((s.get('clientGstin') as string) || '') !== gstin)) return res.status(409).json({ error: 'mixed_client' })
-
-    const toObj = (s: any) => (s.toObject ? s.toObject() : s)
-    const combined = ((target.get('sourcePos') as any[]) ?? []).map(toObj)
-    const seen = new Set(combined.map(s => s.poNumber).filter(Boolean))
-    for (const s of sources) {
-      for (const sp of ((s.get('sourcePos') as any[]) ?? []).map(toObj)) {
-        if (sp.poNumber && seen.has(sp.poNumber)) continue   // dedup member POs across the merged set
-        if (sp.poNumber) seen.add(sp.poNumber)
-        combined.push(sp)
-      }
-    }
-    // Delivery date: the earliest across all merged drafts (matches the upload add-to-run rule).
-    const dates = [target, ...sources].map(d => d.get('dispatchTargetDate') as Date | null).filter((d): d is Date => !!d)
-    const earliest = dates.length ? dates.sort((a, b) => a.getTime() - b.getTime())[0] : null
-
-    const aggregated = aggregatePoLines(combined.map(s => ({ lines: s.lines })))
-    const lines = await determineLines(orgId, gstin, (target.get('clientName') as string) || '', aggregated)
-    target.set({
-      sourcePos: combined, lines, poNumber: runPoNumber(combined), status: 'review', bufferUntil: null,
-      ...(earliest ? { dispatchTargetDate: earliest, rush: isRush(earliest) } : {}),
-    })
-    target.markModified('sourcePos'); target.markModified('lines')
-    await target.save()
-    await PoDraft.deleteMany({ _id: { $in: sources.map(s => s._id) }, orgId })   // absorbed — no jobs existed
-    res.json(target)
-  } catch (err) {
-    console.error('[po merge]', err)
-    res.status(400).json({ error: 'po_merge_failed' })
-  }
-})
-
-// Discard a still-in-review draft (no jobs were ever created) — the explicit alternative to Create.
 router.post('/:id/discard', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const draft = await PoDraft.findOneAndUpdate(

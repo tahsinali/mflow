@@ -109,3 +109,28 @@ test('Close with a reason from the planner: the PO goes grey (closed short) on i
   expect(back.sos.map(s => s.poNumbers[0]).sort()).toEqual(['B1', 'B2'])
   expect(back.closedSos).toEqual([])
 })
+
+test('moving one PO of an old batch splits it out: it moves alone, the rest stay, lines follow each PO', async () => {
+  const GST = '29AAACB1234C1Z5'
+  const run = await PoDraft.create({ orgId: ORG, clientName: 'Blinkit', clientGstin: GST, status: 'review', createdBy: 's', poNumber: 'B1 + B2',
+    dispatchTargetDate: at('2026-10-20'), poExpiryDate: at('2026-10-25'),
+    sourcePos: [
+      { poNumber: 'B1', clientGstin: GST, fileUrl: 'u1', lines: [{ clientSku: 'S', qty: 10 }, { clientSku: 'R', qty: 5 }] },
+      { poNumber: 'B2', clientGstin: GST, fileUrl: 'u2', parsedExpiryDate: at('2026-10-24'), lines: [{ clientSku: 'S', qty: 7 }] },
+    ],
+    lines: [{ clientSku: 'S', qty: 17, productLabel: 'Sharbati 1kg', packSizeGrams: 1000 }, { clientSku: 'R', qty: 5, productLabel: 'Ragi', packSizeGrams: 500 }] })
+  const r = await pm.post('/api/po/aggregator/move').send({ moves: [{ draftId: String(run._id), poNumber: 'B2', clientGstin: GST, date: '2026-10-22' }] })
+  expect(r.status).toBe(200)
+  expect(r.body.split).toHaveLength(1)
+  const left = await PoDraft.findById(run._id).lean() as any
+  expect(left.poNumber).toBe('B1')
+  expect(left.sourcePos.map((m: any) => m.poNumber)).toEqual(['B1'])
+  expect(left.lines.map((l: any) => [l.clientSku, l.qty, l.productLabel])).toEqual([['S', 10, 'Sharbati 1kg'], ['R', 5, 'Ragi']])
+  expect(left.dispatchTargetDate.toISOString().slice(0, 10)).toBe('2026-10-20')
+  const mine = await PoDraft.findById(r.body.split[0].draftId).lean() as any
+  expect(mine).toMatchObject({ poNumber: 'B2', status: 'review', clientGstin: GST })
+  expect(mine.sourcePos.map((m: any) => [m.poNumber, m.fileUrl])).toEqual([['B2', 'u2']])
+  expect(mine.lines.map((l: any) => [l.clientSku, l.qty, l.productLabel])).toEqual([['S', 7, 'Sharbati 1kg']])
+  expect(mine.dispatchTargetDate.toISOString().slice(0, 10)).toBe('2026-10-22')
+  expect(mine.poExpiryDate.toISOString().slice(0, 10)).toBe('2026-10-24')
+})

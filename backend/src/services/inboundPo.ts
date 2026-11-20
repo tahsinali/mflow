@@ -212,41 +212,15 @@ export async function processInboundPo(
     const expiryDate = fixedDate ?? parsedExpiry
     const dayKey = effectiveDate ? dispatchDayKey(effectiveDate) : null
 
-    // Try to GROUP into an open buffering run for the same client + same delivery day, else open one.
-    // Moksh forwards a day's POs together, and each takes seconds to parse, so they reach this point
-    // within a second of each other. Without the lease, each saw "no open run yet" and opened its own
-    // (one PO split off on 6, 9, 11 and 13 Nov 2026), and two joining at once could overwrite each
-    // other's append. The lease makes find-or-create-and-append one step per client + day.
+    // Every PO is its own Sales Order (Tahsin 2026-11-20: POs are no longer batched). The lease (per client + day) still
+    // makes "is this PO already held?" and the create one step, so the same PO forwarded twice at once is not created
+    // twice (Moksh forwards a day's POs within ~2 s).
     if (dayKey && effectiveDate) {
       const savedFileUrl = await fileUrl()
       return await withLease(`inbound-po|${org.orgId}|${parsed.clientGstin ?? ''}|${dayKey}`, async () => {
-        const candidates = await PoDraft.find({ orgId: org.orgId, status: 'buffering', clientGstin: parsed.clientGstin })
-        const run = candidates.find(d => {
-          const dt = d.get('dispatchTargetDate') as Date | null
-          return dt && dispatchDayKey(dt) === dayKey
-        })
-        if (run) {
-          const sourcePos = (run.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
-          // The same PO forwarded twice at once passed the "already held" check above together; only the
-          // lease holder sees the other copy, so check again here rather than group a duplicate.
-          if (parsed.poNumber && sourcePos.some((s: any) => s.poNumber === parsed.poNumber)) {
-            return { status: 'skipped', reason: 'duplicate', poNumber: parsed.poNumber, draftId: String(run._id) }
-          }
-          sourcePos.push({
-            poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-            parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, parsedPoDate: parsed.poDate ?? undefined, deliveryAddress: parsed.deliveryAddress, billingAddress: parsed.billingAddress,
-            lines: parsed.lines.map(rawLine), fileUrl: savedFileUrl,
-          })
-          const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
-          const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregated)
-          run.set({ sourcePos, lines, poNumber: runPoNumber(sourcePos) })
-          run.markModified('sourcePos'); run.markModified('lines')
-          await run.save()
-          await notify(org.settings, `PO received & added to run — ${parsed.clientName || 'client'} (${parsed.poNumber})`, [
-            `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} and added it to the open run for delivery ${fmtDate(effectiveDate)} (now ${sourcePos.length} POs).`,
-            `Jobs will be created automatically when the grouping window closes${fmtTime(run.get('bufferUntil') as Date) ? ` (around ${fmtTime(run.get('bufferUntil') as Date)})` : ''}.`,
-          ], `/po/review/${run._id}`)
-          return { status: 'grouped', reason: 'same_client_day', poNumber: parsed.poNumber, draftId: String(run._id) }
+        if (parsed.poNumber) {
+          const held = await PoDraft.findOne({ orgId: org.orgId, status: 'buffering', clientGstin: parsed.clientGstin, 'sourcePos.poNumber': parsed.poNumber }).select('_id')
+          if (held) return { status: 'skipped', reason: 'duplicate', poNumber: parsed.poNumber, draftId: String(held._id) }
         }
 
         // New run. When we have a delivery date, HOLD it as a buffering run so same-day siblings can join
@@ -258,7 +232,8 @@ export async function processInboundPo(
           lines: parsed.lines.map(rawLine), fileUrl: savedFileUrl,
         }]
         const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines(sourcePos.map(s => ({ lines: s.lines }))))
-        const bufferUntil = new Date(now.getTime() + org.inbound.bufferMinutes * 60_000)
+        // No grouping window any more: the next promotion sweep settles it (and sends the "PO received" email).
+        const bufferUntil = now
         const draft = await PoDraft.create({
           orgId: org.orgId, source: 'inbound_email', status: 'buffering', bufferUntil,
           poNumber: runPoNumber(sourcePos), clientName: parsed.clientName, clientGstin: parsed.clientGstin,
@@ -268,7 +243,7 @@ export async function processInboundPo(
         })
         await notify(org.settings, `PO received — ${parsed.clientName || 'client'} (${parsed.poNumber})`, [
           `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} for delivery ${fmtDate(effectiveDate)}${fixed ? fixedNote : parsedExpiry ? ` (one day before its ${fmtDate(parsedExpiry)} expiry)` : ''}.`,
-          `Holding it until ${fmtTime(bufferUntil)} to group any same-day POs from this client, then jobs will be created automatically. No action needed unless a SKU needs confirming.`,
+          'It is now an open Sales Order. No action needed unless a SKU needs confirming.',
         ], `/po/review/${draft._id}`)
         return { status: 'buffered', reason: 'window_open', poNumber: parsed.poNumber, draftId: String(draft._id) }
       })
