@@ -421,7 +421,8 @@ export default function WorkSheet({ data: liveData, onSave, onBatch, onCrewSaved
                   </tr>,
                   ...groupsOf(s.rows, s.def.key).flatMap(g => {
                     const gOpen = famIsOpen(g.id)
-                    const gTone = g.colour >= 0 ? `dsp-fam dsp-fam-${g.colour}` : 'dsp-head'
+                    // Family rows are neutral: colour is for the task section headers only (Tahsin 2026-11-20).
+                    const gTone = 'dsp-head'
                     return [
                       <tr key={g.id} className="text-[12px] font-semibold">
                         <th scope="rowgroup" style={frozen(0)} className={`sticky z-10 border-b border-r border-line-soft py-1 pl-6 pr-2 text-left ${gTone}`}>
