@@ -28,12 +28,12 @@ beforeEach(async () => {
   await Organization.create({ name: 'P', slug: 'P', settings: { inboundPo: { enabled: true, address: 'po@in.millstory.in', allowedSenders: ['@moksh.com'], bufferMinutes: 60 }, poNotifyEmails: [] } })
 })
 
-test('an emailed PO keeps its PDF on its member; a second PO joining the run keeps its own', async () => {
+test('an emailed PO keeps its PDF on its member; a second PO is its own Sales Order with its own', async () => {
   const a = await processInboundPo({ emailId: 'e1', from, to, subject: 'PO' }, deps(po(), URL_1), NOW)
   const b = await processInboundPo({ emailId: 'e2', from, to, subject: 'PO' }, deps(po({ poNumber: 'MOKSH-2' }), URL_2), NOW)
-  expect(b.draftId).toBe(a.draftId)
-  const d = await PoDraft.findById(a.draftId).lean() as any
-  expect(d.sourcePos.map((s: any) => [s.poNumber, s.fileUrl])).toEqual([['MOKSH-1', URL_1], ['MOKSH-2', URL_2]])
+  expect(b.draftId).not.toBe(a.draftId)
+  expect((await PoDraft.findById(a.draftId).lean() as any).sourcePos.map((s: any) => [s.poNumber, s.fileUrl])).toEqual([['MOKSH-1', URL_1]])
+  expect((await PoDraft.findById(b.draftId).lean() as any).sourcePos.map((s: any) => [s.poNumber, s.fileUrl])).toEqual([['MOKSH-2', URL_2]])
 })
 
 test('a pointless re-forward stores no file; an applied revision replaces the member\'s file', async () => {

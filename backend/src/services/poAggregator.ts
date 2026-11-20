@@ -11,6 +11,7 @@ import { dispatchedByPo, poKey } from './dispatchOps'
 import { memberPosFromDraft } from './poCloseout'
 import { orderedLinesForPo } from './poDispatchDetail'
 import { loadSkips, skipKey } from './poLineSkip'
+import { splitPoOut } from './poSplit'
 
 // PO aggregator (Tahsin 2026-10-21): an ETL step on incoming demand. Blinkit-style clients send many small POs, each
 // wanting its own day; moving them onto one or two ship days makes them manageable. A move is a hand-set target date:
@@ -121,16 +122,25 @@ export async function propagateDispatchDate(orgId: string, draft: any): Promise<
   }
 }
 
-export interface MoveResult { moved: number; skipped: string[]; pastExpiry: { draftId: string; poNumbers: string[]; expiry: string; to: string }[] }
+export interface MoveResult { moved: number; skipped: string[]; pastExpiry: { draftId: string; poNumbers: string[]; expiry: string; to: string }[]
+  split?: { poNumber: string; draftId: string }[]   // POs taken out of an old batch to move alone (undo moves their new draft)
+}
 
 /** Move Sales Orders to new ship days ({draftId, date: 'YYYY-MM-DD'}). Moving one back to the date the rules set
  *  clears its moved mark (so Undo leaves no trace). */
-export async function movePoTargets(orgId: string, uid: string, tz: string, moves: { draftId: string; date: string }[], now = new Date()): Promise<MoveResult> {
+// A move names one PO (poNumber + clientGstin): one in an old batch is split out first, so it moves alone (Tahsin
+// 2026-11-20). A move by draftId alone (undo, older page) moves the whole Sales Order.
+export async function movePoTargets(orgId: string, uid: string, tz: string, moves: { draftId: string; date: string; poNumber?: string; clientGstin?: string }[], now = new Date()): Promise<MoveResult> {
   const out: MoveResult = { moved: 0, skipped: [], pastExpiry: [] }
   const day = (d: Date | null | undefined) => (d ? localDateKey(new Date(d), tz) : null)
   for (const m of moves) {
-    const draft = await PoDraft.findOne({ _id: m.draftId, orgId, status: { $in: OPEN } })
+    let draft = await PoDraft.findOne({ _id: m.draftId, orgId, status: { $in: OPEN } })
     if (!draft) { out.skipped.push(m.draftId); continue }
+    if (m.poNumber && m.clientGstin && ((draft.get('sourcePos') as any[]) ?? []).length > 1) {
+      try { draft = await splitPoOut(orgId, m.draftId, m.poNumber, m.clientGstin, uid) }
+      catch (err) { if ((err as Error).message === 'has_jobs') { out.skipped.push(m.draftId); continue } throw err }
+      out.split = [...(out.split ?? []), { poNumber: m.poNumber, draftId: String(draft._id) }]
+    }
     const old = draft.get('dispatchTargetDate') as Date | null
     if (day(old) === m.date) continue
     const ruleDate = (draft.get('targetMoved')?.from as Date | undefined) ?? old
@@ -143,7 +153,7 @@ export async function movePoTargets(orgId: string, uid: string, tz: string, move
     out.moved++
     const members = ((draft.get('sourcePos') as any[]) ?? [])
     const expiry = [day(draft.get('poExpiryDate') as Date), ...members.map(x => day(x.parsedExpiryDate))].filter((x): x is string => !!x).sort()[0]
-    if (expiry && expiry < m.date) out.pastExpiry.push({ draftId: m.draftId, poNumbers: members.map(x => x.poNumber).filter(Boolean), expiry, to: m.date })
+    if (expiry && expiry < m.date) out.pastExpiry.push({ draftId: String(draft._id), poNumbers: members.map(x => x.poNumber).filter(Boolean), expiry, to: m.date })
   }
   return out
 }

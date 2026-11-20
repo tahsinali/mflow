@@ -49,14 +49,14 @@ test('resolveInboundPoOrg maps the PO address (with plus-tag/case) to the org; d
 
 // ---- buffering + grouping ----------------------------------------------------------------------
 
-test('a good dated PO is held in a buffering run (window = firstPO + bufferMinutes)', async () => {
+test('a good dated PO lands as its own Sales Order, settled on the next sweep (no grouping window)', async () => {
   await connectDB(); await seedOrgP()
   const out = await processInboundPo({ emailId: 'e1', from, to, subject: 'PO' }, deps(po()), NOW)
   expect(out).toMatchObject({ status: 'buffered', poNumber: 'MOKSH-1' })
   const draft = await PoDraft.findById(out.draftId).lean() as any
   expect(draft.status).toBe('buffering')
   expect(draft.source).toBe('inbound_email')
-  expect(new Date(draft.bufferUntil).getTime()).toBe(NOW.getTime() + 60 * 60_000)
+  expect(new Date(draft.bufferUntil).getTime()).toBe(NOW.getTime())
   expect(draft.dispatchTargetDate).toBeTruthy()
   expect(draft.sourcePos).toHaveLength(1)
   expect(draft.lines).toHaveLength(1)
@@ -126,40 +126,33 @@ test('sends a per-PO acknowledgment email on buffer (client + delivery date)', a
   spy.mockRestore()
 })
 
-test('a second PO, same client + same delivery day, GROUPS into the open run (one draft, two members)', async () => {
+test('a second PO, same client + same delivery day, is its own Sales Order (POs are no longer batched)', async () => {
   await connectDB(); await seedOrgP()
   await processInboundPo({ emailId: 'e1', from, to }, deps(po({ poNumber: 'MOKSH-1' })), NOW)
   const out2 = await processInboundPo({ emailId: 'e2', from, to }, deps(po({ poNumber: 'MOKSH-2', lines: [{ clientSku: 'MAIDA-1KG', description: 'Maida 1kg', qty: 4, hsn: null, unitPrice: 40, gstRate: 5 }] })), new Date(NOW.getTime() + 5 * 60_000))
-  expect(out2.status).toBe('grouped')
+  expect(out2.status).toBe('buffered')
   const drafts = await PoDraft.find({ orgId: 'P', status: 'buffering' }).lean() as any[]
-  expect(drafts).toHaveLength(1)
-  expect(drafts[0].sourcePos.map((s: any) => s.poNumber).sort()).toEqual(['MOKSH-1', 'MOKSH-2'])
-  expect(drafts[0].poNumber).toContain(' + ')                 // joined run label
-  expect(new Date(drafts[0].bufferUntil).getTime()).toBe(NOW.getTime() + 60 * 60_000)  // window NOT extended
+  expect(drafts.map(d => d.poNumber).sort()).toEqual(['MOKSH-1', 'MOKSH-2'])
+  expect(drafts.every(d => d.sourcePos.length === 1)).toBe(true)
 })
 
-test('POs arriving TOGETHER all land in ONE run — none split off, none lost (Moksh 6/9/11/13 Nov 2026)', async () => {
+test('POs arriving TOGETHER each land as their own Sales Order — none lost (Moksh 6/9/11/13 Nov 2026)', async () => {
   await connectDB(); await seedOrgP()
-  // Each parse takes a different few ms, like the real model call, so they all reach the grouping step
-  // at nearly the same moment — before any of them has saved a run.
   const slow = (parsed: ParsedPo, ms: number) => ({ ...deps(parsed), parsePdf: async () => { await new Promise(r => setTimeout(r, ms)); return parsed } })
   const nums = ['M-1', 'M-2', 'M-3', 'M-4', 'M-5']
   const outs = await Promise.all(nums.map((n, i) =>
     processInboundPo({ emailId: `e${i}`, from, to }, slow(po({ poNumber: n }), 5 + (i % 3) * 3), NOW)))
-  expect(outs.filter(o => o.status === 'buffered')).toHaveLength(1)
-  expect(outs.filter(o => o.status === 'grouped')).toHaveLength(4)
+  expect(outs.filter(o => o.status === 'buffered')).toHaveLength(5)
   const drafts = await PoDraft.find({ orgId: 'P', status: 'buffering' }).lean() as any[]
-  expect(drafts).toHaveLength(1)
-  expect(drafts[0].sourcePos.map((s: any) => s.poNumber).sort()).toEqual(nums)
+  expect(drafts.map(d => d.poNumber).sort()).toEqual(nums)
 })
 
-test('the same PO forwarded twice at the same moment is grouped once', async () => {
+test('the same PO forwarded twice at the same moment is created once', async () => {
   await connectDB(); await seedOrgP()
   await processInboundPo({ emailId: 'e0', from, to }, deps(po({ poNumber: 'M-1' })), NOW)
   await Promise.all([1, 2].map(i => processInboundPo({ emailId: `e${i}`, from, to }, deps(po({ poNumber: 'M-2' })), NOW)))
   const drafts = await PoDraft.find({ orgId: 'P', status: 'buffering' }).lean() as any[]
-  expect(drafts).toHaveLength(1)
-  expect(drafts[0].sourcePos.map((s: any) => s.poNumber).sort()).toEqual(['M-1', 'M-2'])
+  expect(drafts.map(d => d.poNumber).sort()).toEqual(['M-1', 'M-2'])
 })
 
 test('a second PO for a DIFFERENT delivery day starts its own run (not grouped)', async () => {

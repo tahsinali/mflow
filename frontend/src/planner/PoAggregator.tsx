@@ -12,19 +12,19 @@ import { CITY_WORDS, channelGroupOf } from './channelGroup'
 // by how much of it has shipped (blue all, orange part — deeper = less, red none; grey closed, dark red expired), and a
 // Total row: each day's units and kg ordered. Days scroll back and forward without end, opening with yesterday
 // first (as the Dispatch tab). A batch (POs that came in together) shares one ship day: its chips sit together under a
-// bracket and move together. Closed / completed / expired POs stay on their day and count in full; cancelled / duplicate
+// bracket; since 2026-11-20 each moves on its own (a drag splits it out of the batch). Closed / completed / expired POs stay on their day and count in full; cancelled / duplicate
 // POs stay on their day too, crossed out, and count nothing.
 // A move sticks (✋), can be undone, and past a PO's expiry (⏳) is warned, not blocked.
 interface AggMember { poNumber: string; clientGstin?: string; ordered: number; shipped: number; closed: boolean; closeNote?: string | null
   owed?: number; owedKg?: number; owedUnsized?: number; counted?: number; countedKg?: number; countedUnsized?: number; voided?: boolean }
 interface AggPo { draftId: string; brand: string; clientGstin?: string; poNumbers: string[]; status: string; target: string; expiry: string | null; units: number; movedFrom: string | null
   shipped?: number; members?: AggMember[]; movable?: boolean; closed?: boolean }
-type Pending = { ids: string[]; date: string; late: AggPo[] }
+type Pending = { ids: string[]; date: string; late: { po: string; expiry: string }[] }
+type Move = { draftId: string; date: string; poNumber?: string; clientGstin?: string }
 interface FoundPo { poNumber: string; brand: string; target: string | null; status: string; voided: boolean }
 
 const n = (x: number) => x.toLocaleString('en-IN')
 const kg = (x: number) => `${x.toLocaleString('en-IN', { maximumFractionDigits: 1 })} kg`
-const poList = (p: AggPo) => p.poNumbers.join(', ') || '(no PO number)'
 const STATUS: Record<string, string> = { buffering: 'Arriving', review: 'Open (in review)', created: 'Open (jobs created)', completed: 'Completed', expired: 'Expired' }
 const movable = (p: AggPo) => p.movable ?? true
 const dayIndex = (from: string, d: string) => Math.round((Date.parse(`${d}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5)
@@ -67,7 +67,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
   const [open, setOpen] = useState<string | null>(null)          // `${draftId}|${poNumber}` of the opened chip
   const [over, setOver] = useState<string | null>(null)          // `${channel}|${date}` being dragged over
   const [pending, setPending] = useState<Pending | null>(null)   // a move waiting on the expiry warning
-  const [done, setDone] = useState<{ text: string; undo: { draftId: string; date: string }[] } | null>(null)
+  const [done, setDone] = useState<{ text: string; undo: Move[] } | null>(null)
   const [q, setQ] = useState('')
   const [found, setFound] = useState<FoundPo[] | null>(null)
 
@@ -117,24 +117,28 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
     return () => { live = false; clearTimeout(t) }
   }, [needle])
 
-  const send = async (moves: { draftId: string; date: string }[], text: string, undo: { draftId: string; date: string }[] | null) => {
+  const send = async (moves: Move[], text: string, undo: Move[] | null) => {
     try {
-      await apiPost('/po/aggregator/move', { moves })
-      setDone(undo ? { text, undo } : null)
+      const r = await apiPost<{ split?: { poNumber: string; draftId: string }[] }>('/po/aggregator/move', { moves })
+      // A PO split out of an old batch now has its own Sales Order: Undo moves that one, not the batch it left.
+      const newId = new Map((r?.split ?? []).map(x => [x.poNumber, x.draftId]))
+      setDone(undo ? { text, undo: undo.map(u => ({ draftId: (u.poNumber && newId.get(u.poNumber)) || u.draftId, date: u.date })) } : null)
       setPending(null)
       load(); onChanged()
     } catch (e) { setErr(errorText(e)) }
   }
   const closedDone = (text: string) => { setDone({ text, undo: [] }); load(); onChanged() }
   const pos = shown?.pos ?? []
+  // Each PO moves on its own (Tahsin 2026-11-20): a drag carries one chip (`draftId|poNumber`); one in an old batch is
+  // split out of it by the server.
   const move = (ids: string[], date: string, force = false) => {
-    const mine = pos.filter(p => ids.includes(p.draftId) && p.target !== date && movable(p))
+    const mine = pos.flatMap(chipsOf).filter(c => ids.includes(`${c.run.draftId}|${c.m.poNumber}`) && c.run.target !== date && movable(c.run))
     if (!mine.length) return
-    const late = mine.filter(p => p.expiry && p.expiry < date)
+    const late = mine.filter(c => c.run.expiry && c.run.expiry < date).map(c => ({ po: c.m.poNumber, expiry: c.run.expiry! }))
     if (late.length && !force) { setPending({ ids, date, late }); return }
-    const count = mine.reduce((a, p) => a + Math.max(1, p.poNumbers.length), 0)
-    void send(mine.map(p => ({ draftId: p.draftId, date })), `Moved ${count} PO${count === 1 ? '' : 's'} to ${fmtDayMonth(date)}`,
-      mine.map(p => ({ draftId: p.draftId, date: p.target })))
+    const gst = (c: Chip) => c.m.clientGstin ?? c.run.clientGstin ?? ''
+    void send(mine.map(c => ({ draftId: c.run.draftId, date, poNumber: c.m.poNumber, clientGstin: gst(c) })), `Moved ${mine.length} PO${mine.length === 1 ? '' : 's'} to ${fmtDayMonth(date)}`,
+      mine.map(c => ({ draftId: c.run.draftId, date: c.run.target, poNumber: c.m.poNumber })))
   }
 
   if (err && !shown) return <p className="text-xs text-bad">Could not load the PO aggregator: {err}</p>
@@ -163,7 +167,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
         <span className="ml-2 text-ink-soft">{canMove ? 'drag a PO to another day to move its ship day' : 'POs by ship day'}</span></summary>
       <p className="mt-2 text-xs leading-relaxed text-ink-faint">
         One row per channel and city (Blinkit, Hyperpure and Zomato together), one column per ship day, every PO its own chip showing what is left to ship; the Total row is everything ordered for that day.
-        Scroll sideways for earlier or later days. POs that came in as one batch share a ship day: their chips sit together under a bracket and move together.
+        Scroll sideways for earlier or later days. POs that came in as one batch (before 20 Nov) sit together under a bracket; each moves on its own.
         <span className="ml-1">✋ = ship day moved by hand · ⏳ = past its expiry date. Click a PO for its details.</span>
       </p>
       <PastExpiryPos today={today} canClose={canClose} onClosed={closedDone} />
@@ -205,7 +209,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
       {pending && (
         <div role="alert" className="mt-2 rounded-xl border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
           <b>{pending.late.length} PO{pending.late.length === 1 ? '' : 's'} expire{pending.late.length === 1 ? 's' : ''} before {fmtDayMonth(pending.date)}:</b>{' '}
-          {pending.late.map(p => `${poList(p)} (expires ${fmtDayMonth(p.expiry!)})`).join('; ')}. Move anyway if the client is extending {pending.late.length === 1 ? 'it' : 'them'}.
+          {pending.late.map(p => `${p.po} (expires ${fmtDayMonth(p.expiry)})`).join('; ')}. Move anyway if the client is extending {pending.late.length === 1 ? 'it' : 'them'}.
           <span className="mt-1.5 flex gap-2">
             <button type="button" className={btnPrimary} onClick={() => move(pending.ids, pending.date, true)}>Move anyway</button>
             <button type="button" className={btn} onClick={() => setPending(null)}>Cancel</button>
@@ -248,7 +252,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                           const batch = c.inBatch > 1
                           return (
                             <div key={k} className={`${searching && !hit(c.m.poNumber) ? 'opacity-25' : ''} ${batch ? `border-l-2 border-ink-soft pl-1 ${c.first ? '' : '-mt-0.5'}` : ''}`}>
-                              <button type="button" draggable={canDrag} onDragStart={drag([c.run.draftId])} onClick={() => setOpen(o => (o === k ? null : k))}
+                              <button type="button" draggable={canDrag} onDragStart={drag([k])} onClick={() => setOpen(o => (o === k ? null : k))}
                                 title={`${c.m.poNumber}: click for details${canDrag ? ', drag to move its ship day' : ''}`}
                                 className={`planner-flag !m-0 !block w-full !rounded-md !px-1.5 !py-1 text-left !normal-case !tracking-normal ${tone} ${hit(c.m.poNumber) ? 'ring-2 ring-warn ring-offset-1' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}>
                                 {mixed.has(ch) && <span className="block text-[10px] font-bold uppercase opacity-80">{c.run.brand.replace(CITY_WORDS, '')}</span>}
