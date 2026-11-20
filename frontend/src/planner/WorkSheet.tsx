@@ -93,7 +93,7 @@ function DayCell({ row, day, col, mode, today, rowsRef, onSave, onPaste }: {
         {!isActual && day.done != null && <span className={`font-bold ${met ? 'text-good-ink' : under ? 'text-warn' : 'text-ink-soft'}`}>{num(day.done)}/</span>}
         <input id={cellId(row.key, col)} inputMode="numeric" disabled={locked} value={shown} placeholder={isActual && day.planned && !locked ? '–' : ''}
           aria-label={`${withPack(row.name, row.packSizeGrams)}, ${row.step}, ${fmtDayMonth(day.date)}`}
-          title={day.split ? 'Split by person: change it in By product' : locked ? (isActual ? 'A day still to come: nothing to count yet' : 'A past day: its plan is history') : '= takes what is left. 24+24= adds up.'}
+          title={day.split ? 'Split by person: each person has their own count, so it cannot be typed in here' : locked ? (isActual ? 'A day still to come: nothing to count yet' : 'A past day: its plan is history') : '= takes what is left. 24+24= adds up.'}
           style={{ width: `${Math.max(shown.length, 3) + 1.5}ch` }}
           className="rounded border-0 bg-transparent px-0.5 py-0.5 text-right font-mono text-[13px] font-semibold text-ink outline-none focus:ring-2 focus:ring-accent disabled:cursor-not-allowed disabled:font-normal disabled:text-ink-soft"
           onFocus={e => { focused.current = true; e.target.select() }}
