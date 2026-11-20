@@ -372,7 +372,7 @@ export default function WorkSheet({ data: liveData, onSave, onBatch, onCrewSaved
                   {data.dates.map((d, i) => {
                     const total = s.rows.reduce((a, r) => a + r.days[i].planned, 0), done = s.rows.reduce((a, r) => a + (r.days[i].done ?? 0), 0)
                     return (
-                      <td key={d} className={`sticky top-[33px] z-[15] border-b border-r border-line px-1.5 py-1 ${tone}`}>
+                      <td key={d} className={`sticky top-[33px] z-[15] border-b border-r border-line px-1.5 py-1 ${tone} ${d === data.today ? 'wrk-today' : ''}`}>
                         <div className="flex items-center justify-between gap-1">
                           {left > 0 && d >= data.today
                             ? <button type="button" title={`Put everything left in ${s.def.name} on ${fmtDayMonth(d)}`} className="rounded border border-ink/40 bg-surface-solid px-1.5 py-0.5 text-[10px] font-bold text-ink hover:bg-surface-alt"
@@ -410,7 +410,7 @@ export default function WorkSheet({ data: liveData, onSave, onBatch, onCrewSaved
                       const h = hoursOf.get(s.def.key)?.[i] ?? 0
                       const over = overLimit(h, limit)
                       return (
-                        <td key={d} className={`border-b border-r border-line-soft px-2 py-0.5 text-right font-mono text-[12px] ${over ? 'bg-warn-soft font-bold text-warn' : 'text-ink-soft'}`}
+                        <td key={d} className={`border-b border-r border-line-soft px-2 py-0.5 text-right font-mono text-[12px] ${over ? 'bg-warn-soft font-bold text-warn' : `text-ink-soft ${d === data.today ? 'bg-accent-soft/40' : ''}`}`}
                           title={over ? `${h.toFixed(1)} h is more than the ${limit} h day` : undefined}>{h ? `${h.toFixed(1)} h` : ''}</td>
                       )
                     })}
@@ -428,7 +428,7 @@ export default function WorkSheet({ data: liveData, onSave, onBatch, onCrewSaved
                         {totalsOf(g.rows).map((v, i) => <td key={i} style={frozen(i + 1)} className={`sticky z-10 border-b border-r border-line-soft px-2 text-right font-mono ${gTone} ${i === 4 ? 'dsp-tot-end' : ''}`}>{v}</td>)}
                         {data.dates.map((d, i) => {
                           const total = g.rows.reduce((a, r) => a + r.days[i].planned, 0), done = g.rows.reduce((a, r) => a + (r.days[i].done ?? 0), 0)
-                          return <td key={d} className="border-b border-r border-line-soft px-2 text-right font-mono text-xs text-ink-soft">{total ? (d <= data.today ? `${num(done)}/${num(total)}` : num(total)) : ''}</td>
+                          return <td key={d} className={`border-b border-r border-line-soft px-2 text-right font-mono text-xs text-ink-soft ${d === data.today ? 'bg-accent-soft/40' : ''}`}>{total ? (d <= data.today ? `${num(done)}/${num(total)}` : num(total)) : ''}</td>
                         })}
                       </tr>,
                       ...(gOpen ? g.rows.map(r => (
