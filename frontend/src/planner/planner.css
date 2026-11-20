@@ -81,3 +81,6 @@
 
 /* PO aggregator day pills: roomier than the small flags elsewhere (Tahsin 2026-11-06: easier on the eye). */
 .planner-flag.po-pill { margin: 0; padding: 7px 11px; border-radius: 14px; font-size: 11px; line-height: 1.4; }
+
+/* Today's column across a coloured section row (Work tab): the accent tint laid over the section's own colour. */
+.wrk-today { background-image: linear-gradient(color-mix(in srgb, var(--color-accent-soft) 70%, transparent), color-mix(in srgb, var(--color-accent-soft) 70%, transparent)); }
