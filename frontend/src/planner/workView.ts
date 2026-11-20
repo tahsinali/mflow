@@ -21,6 +21,8 @@ export interface WorkRow {
   key: string; section: string; ourSku: string; name: string; packSizeGrams: number | null; step: Step
   needed: number; poQty: number; targetEdited: boolean; canEditTarget: boolean
   left: number; late: boolean; days: WorkDay[]; channels: string[]
+  // Totals across the days shown (Tahsin 2026-11-20): plan, done, and what went out on challans on those days.
+  planned: number; completed: number; dispatched: number
 }
 
 // Stickering and batch-coding don't apply to rolls, or to Sharbati 5 kg (backend plannerMath.needsPouchPrep).
@@ -42,6 +44,8 @@ export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefin
   // are counted against this week's dispatch plan, which already leaves out what shipped earlier: only what left on a day
   // in the window counts, or an earlier shipment is taken off twice (Sprouted Ragi 2026-11-09: 80 to go, Left said 60).
   const shipped = prep ? d?.shipped ?? 0 : dates.reduce((a, x) => { const c = planOf(r, 'dispatch', x); return a + (c?.shipped ? c.doneUnits ?? 0 : 0) }, 0)
+  const dispatched = dates.reduce((a, x) => { const c = planOf(r, 'dispatch', x); return a + (c?.shipped ? c.doneUnits ?? 0 : 0) }, 0)
+  const planned = days.reduce((a, x) => a + x.planned, 0), completed = days.reduce((a, x) => a + (x.done ?? 0), 0)
   const covered = days.reduce((a, x) => a + (mode === 'actual' ? x.done ?? 0 : x.planned), 0)
   // Too late: enough is placed overall, but by today or a later day it is behind the work that depends on it. Filling
   // answers to dispatch, every other step to filling. Days gone by are locked, so a miss there can't be fixed and isn't
@@ -58,7 +62,7 @@ export function workRow(sec: SectionDef, r: PlannerRow, d: DispatchRow | undefin
     key: `${sec.key}|${r.ourSku}`, section: sec.key, ourSku: r.ourSku, name: r.displayName, packSizeGrams: r.packSizeGrams, step: sec.step,
     needed, poQty, targetEdited: target != null, canEditTarget: prep,
     left: Math.max(0, needed - Math.max(covered, shipped)), late: late && mode === 'plan', days,
-    channels: d?.orders.map(o => o.channelKey) ?? [],
+    channels: d?.orders.map(o => o.channelKey) ?? [], planned, completed, dispatched,
   }
 }
 
