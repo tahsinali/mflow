@@ -9,8 +9,9 @@ import CancelShippedChoice, { needsChoice, type ShippedSkip } from './CancelShip
 export const CLOSE_REASONS = ['Client cancelled', 'Partially fulfilled', 'Will not fulfill', 'PO expired', 'Duplicate / entered by mistake', 'Fully shipped'] as const
 
 // pos: the POs this acts on, each with its client GSTIN (a run can mix a client's GSTINs).
-export default function ClosePo({ pos, closed, onDone }: {
+export default function ClosePo({ pos, closed, onDone, buttonClass }: {
   pos: { poNumber: string; clientGstin: string }[]; closed: boolean; onDone: (text: string) => void
+  buttonClass?: string   // full-size buttons where there is room (the PO pop-up): 'Close PO' / 'Reopen PO', no ellipsis
 }) {
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -57,13 +58,13 @@ export default function ClosePo({ pos, closed, onDone }: {
   )
   if (closed) return (
     <span className="ml-1.5 inline-flex items-center gap-1" onClick={stop}>
-      <button type="button" className={link} disabled={busy} title="Open this PO again: it goes back into the plan" onClick={() => void reopen()}>Reopen</button>
+      <button type="button" className={buttonClass ?? link} disabled={busy} title="Open this PO again: it goes back into the plan" onClick={() => void reopen()}>{buttonClass ? 'Reopen PO' : 'Reopen'}</button>
       {err && <span className="text-bad">{err}</span>}
     </span>
   )
   if (!open) return (
-    <button type="button" className={`ml-1.5 ${link}`} draggable={false} title="Close this PO with a reason: it leaves the plan and shows grey"
-      onClick={e => { stop(e); setOpen(true) }}>Close…</button>
+    <button type="button" className={buttonClass ?? `ml-1.5 ${link}`} draggable={false} title="Close this PO with a reason: it leaves the plan and shows grey"
+      onClick={e => { stop(e); setOpen(true) }}>{buttonClass ? 'Close PO' : 'Close…'}</button>
   )
   return (
     <span className="ml-1.5 inline-flex flex-wrap items-center gap-1" onClick={stop} onMouseDown={stop} draggable={false} onDragStart={e => e.preventDefault()}>

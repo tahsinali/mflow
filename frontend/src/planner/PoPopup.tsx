@@ -151,8 +151,8 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
             ? <a href={d.fileUrl} target="_blank" rel="noreferrer" className={btn} title="The PO as the client sent it, in a new tab">Open PO PDF ↗</a>
             : d && <Link to={`/po/review/${d.draftId}`} target="_blank" rel="noreferrer" className={btn}
                 title={d.fileRemoved ? 'PO files are kept 30 days: this one is gone, so this opens the PO details' : 'No PO file was kept for this PO: this opens the PO details'}>PO details ↗</Link>}
-          <CopyPos poNumbers={[po.poNumber]} />
-          {po.canClose && <ClosePo closed={po.closed} onDone={t => { onClosedDone(t); onClose() }} pos={[{ poNumber: po.poNumber, clientGstin: po.clientGstin }]} />}
+          <CopyPos poNumbers={[po.poNumber]} label="Copy PO number" className={btn} />
+          {po.canClose && <ClosePo buttonClass={btn} closed={po.closed} onDone={t => { onClosedDone(t); onClose() }} pos={[{ poNumber: po.poNumber, clientGstin: po.clientGstin }]} />}
         </div>
       </div>
     </div>
