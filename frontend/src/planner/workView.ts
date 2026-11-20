@@ -167,3 +167,20 @@ export function printDay(sections: WorkSection[], date: string, dates: string[],
       total: lines.reduce((a, l) => a + l.units, 0), hours: ctx.hoursOf.get(s.def.key)?.[i] ?? 0 }
   }).filter(b => b.lines.length > 0)
 }
+
+/** A Work row's order-based numbers for the ticked channels only (Tahsin 2026-11-20, as the Dispatch tab's Channel filter):
+ *  Needed = ordered and Dispatched = shipped on the chosen clients' open orders. Completed belongs to the product (one
+ *  pouch serves every order), so it is shared out to its open orders earliest-due first and Remaining is what is left on
+ *  the chosen ones. Planned and Completed stay whole-product. No channels ticked = the row as it is. */
+export function scopeToChannels(row: WorkRow, orders: { channelKey: string; target: string; ordered: number; shipped: number; open?: boolean }[], channels: string[]): WorkRow {
+  if (!channels.length) return row
+  const open = orders.filter(o => o.open !== false).sort((a, b) => a.target.localeCompare(b.target))
+  let left = row.completed, ordered = 0, dispatched = 0, remaining = 0
+  for (const o of open) {
+    const done = Math.min(left, o.ordered)
+    left -= done
+    if (!channels.includes(o.channelKey)) continue
+    ordered += o.ordered; dispatched += o.shipped; remaining += o.ordered - done
+  }
+  return { ...row, ordered, dispatched, remaining }
+}

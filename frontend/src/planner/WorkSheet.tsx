@@ -6,7 +6,7 @@ import { usePersisted } from './persist'
 import { sumOf, sumTyping } from './sum'
 import { btn, cellInput, field, withPack } from './ui'
 import { dispatchRows, type DispatchOrderRow } from './dispatchView'
-import { crewGrid, parsePaste, putAllPatches, sectionHours, workSections, type CrewRow, type SinceOpen, type WorkDay, type WorkRow } from './workView'
+import { crewGrid, parsePaste, putAllPatches, sectionHours, workSections, scopeToChannels, type CrewRow, type SinceOpen, type WorkDay, type WorkRow } from './workView'
 import { nameOptions, overLimit } from './crew'
 import WhoCell from './WhoCell'
 import { PrintMenu, WorkPrintSheet, type PrintChoice } from './WorkPrint'
@@ -228,7 +228,10 @@ export default function WorkSheet({ data: liveData, onSave, onBatch, onCrewSaved
   const tokens = search.toLowerCase().split(/\s+/).filter(Boolean)
   const passes = (r: WorkRow) => tokens.every(t => withPack(r.name, r.packSizeGrams).toLowerCase().includes(t))
     && (!channels.length || r.channels.some(c => channels.includes(c)))
-  const sections = allSections.map(s => ({ ...s, rows: s.rows.filter(passes) })).filter(s => s.rows.length)
+  // Channel filter: the rows' order numbers (Needed, Dispatched, Remaining) count only the ticked clients' orders.
+  const ordersOf = new Map(dispatch.map(x => [x.ourSku, x.orders]))
+  const scoped = (r: WorkRow) => scopeToChannels(r, ordersOf.get(r.ourSku) ?? [], channels)
+  const sections = allSections.map(s => ({ ...s, rows: s.rows.filter(passes).map(scoped) })).filter(s => s.rows.length)
   const rowsRef = useRef<string[]>([])
   const famName = new Map(data.families.map(f => [f.id, f.name]))
   const famIndex = new Map(data.families.map((f, i) => [f.id, i]))
@@ -237,7 +240,7 @@ export default function WorkSheet({ data: liveData, onSave, onBatch, onCrewSaved
     .filter(g => g.rows.length)
   const famIsOpen = (id: string) => famOpen.includes(id) || tokens.length > 0   // a search opens every family it finds
   rowsRef.current = sections.flatMap(s => (closed.includes(s.def.key) ? [] : groupsOf(s.rows, s.def.key).flatMap(g => (famIsOpen(g.id) ? g.rows.map(r => r.key) : []))))
-  const rowOf = useMemo(() => new Map(allSections.flatMap(s => s.rows).map(r => [r.key, r])), [allSections])
+  const rowOf = new Map(sections.flatMap(s => s.rows).map(r => [r.key, r]))   // the rows as shown (copy / paste)
   const totalLeft = sections.reduce((a, s) => a + s.rows.reduce((b, r) => b + r.left, 0), 0)
   const allClosed = sections.length > 0 && sections.every(s => closed.includes(s.def.key))
   const crewOf = useMemo(() => crewGrid(crews ?? [], data.dates), [crews, data.dates])
@@ -341,6 +344,7 @@ export default function WorkSheet({ data: liveData, onSave, onBatch, onCrewSaved
 
       {printing && <WorkPrintSheet ctx={printCtx} choice={printing} />}
       <p className={`text-xs font-bold text-ink-soft ${hideOnPrint}`}>{totalLeft ? `${num(totalLeft)} units of work still to place` : 'All work is placed'}<span className="font-normal"> · each day reads <b>done / plan</b>; days to come have only a plan box</span></p>
+      {channels.length > 0 && <p className={`text-[11px] text-ink-soft ${hideOnPrint}`}>Needed, Dispatched and Remaining are for the chosen channels' orders only. Planned and Completed are for the whole product (one pouch serves every order); Completed is shared out to orders earliest-due first to work out Remaining.</p>}
       {saveErr && <p role="alert" className="text-xs text-bad">{saveErr}</p>}
 
       <div ref={scroller} onScroll={onScroll} className={`grid-scroll max-h-[calc(100vh-14rem)] overflow-auto rounded-xl border border-line bg-surface-solid ${hideOnPrint}`}>
