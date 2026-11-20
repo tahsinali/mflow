@@ -216,7 +216,11 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   const [poTicks, setPoTicks] = usePersisted<string[]>('dsp-po-ticks', [])
   const [poQuery, setPoQuery] = useState('')
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir; order: string[] } | null>(null)
-  const [closed, setClosed] = usePersisted<string[]>('dsp-closed', [])
+  // Categories start collapsed; the ones you OPEN are remembered (Tahsin 2026-11-20: remembering the collapsed ones left
+  // a category with no orders at the time of Collapse all — NOICE — opening expanded later). The sorted list is one block.
+  const [opened, setOpened] = usePersisted<string[]>('dsp-open', [])
+  // With a Channel / PO / day filter on, every category is open, so what matched is never hidden in a closed one.
+  const isOpen = (id: string) => id === '_sorted' || filtered || opened.includes(id)
   const [pop, setPop] = useState<Pop | null>(null)
   const [copied, setCopied] = useState(false)
   const popTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -273,7 +277,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
         rows: visible.filter(r => r.familyId === id),
       })).filter(s => s.rows.length)
   const rowsRef = useRef<string[]>([])
-  rowsRef.current = sections.flatMap(s => (closed.includes(s.id) ? [] : s.rows.map(r => r.ourSku)))
+  rowsRef.current = sections.flatMap(s => (isOpen(s.id) ? s.rows.map(r => r.ourSku) : []))
 
   const clickSort = (key: SortKey) => {
     const n = nextSort(sort && { key: sort.key, dir: sort.dir }, key)
@@ -315,7 +319,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
   const totalToPlan = summary.stillToPlan
   const totalToDeliver = summary.stillToDeliver
   const notStarted = visible.filter(r => { const t = tot(r); return t.stillToPlan > 0 && t.planned === 0 && t.shipped === 0 }).length
-  const allClosed = sections.length > 0 && sections.every(s => closed.includes(s.id))
+  const allClosed = sections.length > 0 && sections.every(s => !isOpen(s.id))
   const shownPos = poList.filter(p => (!hasChannel || channels.includes(p.channelKey)) && (!poQuery || p.po.toLowerCase().includes(poQuery.toLowerCase()) || p.channel.toLowerCase().includes(poQuery.toLowerCase())))
   const poDates = [...new Set(shownPos.map(p => p.date))]
 
@@ -376,7 +380,7 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
             {!poDates.length && <p className="px-3 py-2 text-ink-soft">No POs match.</p>}
           </>)}
         </Menu>
-        <button type="button" className={btn} onClick={() => setClosed(allClosed ? [] : sections.map(s => s.id))}>{allClosed ? 'Expand all' : 'Collapse all'}</button>
+        <button type="button" className={btn} onClick={() => setOpened(allClosed ? sections.map(s => s.id) : [])}>{allClosed ? 'Expand all' : 'Collapse all'}</button>
       </div>
 
       <p className="text-xs font-bold text-ink-soft">
@@ -424,12 +428,12 @@ export default function DispatchSheet({ data: liveData, onSave, onOpenWork, onSh
           </thead>
           <tbody>
             {sections.map(s => {
-              const isClosed = closed.includes(s.id)
+              const isClosed = !isOpen(s.id)
               const sum = (f: (t: Totals) => number) => num(s.rows.reduce((a, r) => a + f(tot(r)), 0))
               const toneClass = s.colour >= 0 ? `dsp-fam dsp-fam-${s.colour}` : 'dsp-head'
               return (
                 <FamilyRows key={s.id} toneClass={toneClass} name={s.name} isClosed={isClosed} sum={sum} dates={data.dates} rows={s.rows}
-                  onToggle={() => setClosed(isClosed ? closed.filter(x => x !== s.id) : [...closed, s.id])}>
+                  onToggle={() => setOpened(isClosed ? [...opened, s.id] : opened.filter(x => x !== s.id))}>
                   {!isClosed && s.rows.map(r => { const t = tot(r); return (
                     <tr key={r.ourSku}>
                       <th scope="row" style={frozen(-1)} className="sticky z-10 border-b border-r border-line-soft bg-surface-solid px-3 py-1 text-left font-semibold">
