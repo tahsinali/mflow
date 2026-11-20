@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { fmtDayMonth } from './dates'
 import { errorText } from './view'
-import { btn, withPack } from './ui'
+import { btn, btnPrimary, withPack } from './ui'
 import ClosePo from './ClosePo'
 import CopyPos from './CopyPos'
 
@@ -18,6 +18,8 @@ export interface PopupPo {
   movedFrom: string | null; expiry: string | null; ordered: number; shipped: number
   batch: string[]   // the other POs in its batch (empty when alone)
   canClose: boolean; closed: boolean
+  voided: boolean      // closed as Client cancelled / Duplicate: never an order
+  runStatus: string    // buffering | review | created | completed | expired
 }
 
 const n = (x: number) => x.toLocaleString('en-IN')
@@ -47,6 +49,21 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
       onChanged()
     } catch (e) { setErr(errorText(e)) } finally { setBusy(null) }
   }
+
+  // Dispatch (Tahsin 2026-11-20): straight to the Dispatcher's ship screen for this PO, unless there is nothing it could
+  // ship — said in words, so the button never leads to a refusal.
+  const remainingLive = d ? d.lines.reduce((a, l) => a + l.remaining, 0) : null
+  const allSkipped = !!d && d.lines.length > 0 && d.lines.every(l => l.wontShip)
+  const pastExpiry = !!po.expiry && po.expiry < today
+  const blocked: string | null =
+    po.voided ? 'Cancelled: this PO was never an order, so there is nothing to dispatch.'
+    : po.runStatus === 'buffering' ? 'Still arriving: it becomes a Sales Order within 15 minutes.'
+    : po.closed || d?.closed ? `Closed${po.runStatus === 'expired' ? ' (expired)' : ''}: reopen it ${po.canClose ? 'below' : 'in the Dispatcher'} to ship more.`
+    : allSkipped ? 'Every product on it is marked Will not ship.'
+    : remainingLive === 0 ? (po.shipped > 0 ? 'Everything on it has shipped.' : 'Nothing left to ship on it.')
+    : d && !d.canEdit ? 'Only supervisors, ops and plant can dispatch.'
+    : null
+  const shipUrl = `/sales-order-dispatcher/dispatch?po=${encodeURIComponent(po.poNumber)}&gstin=${encodeURIComponent(po.clientGstin)}`
 
   const pct = po.ordered > 0 ? Math.round((po.shipped / po.ordered) * 100) : 0
   const live = d?.lines.filter(l => !l.wontShip) ?? []
@@ -118,6 +135,18 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
+          {d && (blocked
+            ? <span className="flex items-center gap-2">
+                <button type="button" className={btnPrimary} disabled title={blocked}>Dispatch</button>
+                <span className="text-xs text-ink-soft">{blocked}</span>
+                {/* A closed PO with something shipped: its last invoice can still be corrected (the Dispatcher's link). */}
+                {(po.closed || d.closed) && !po.voided && po.shipped > 0 && d.canEdit &&
+                  <Link to={`${shipUrl}&correct=1`} className="text-xs font-bold text-accent-ink underline">Correct last invoice</Link>}
+              </span>
+            : <span className="flex items-center gap-2">
+                <Link to={shipUrl} className={btnPrimary} title="Open the Dispatcher's ship screen for this PO">Dispatch {remainingLive ? `${n(remainingLive)} left` : ''} →</Link>
+                {pastExpiry && <span className="text-xs font-bold text-warn">Past its expiry date: check the client still takes it.</span>}
+              </span>)}
           {d?.fileUrl
             ? <a href={d.fileUrl} target="_blank" rel="noreferrer" className={btn} title="The PO as the client sent it, in a new tab">Open PO PDF ↗</a>
             : d && <Link to={`/po/review/${d.draftId}`} target="_blank" rel="noreferrer" className={btn}
