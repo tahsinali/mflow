@@ -42,7 +42,8 @@ export interface SkuProfitClientRow extends Partial<SkuProfitShipped> {
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
 }
 export interface SkuProfitRow extends Partial<SkuProfitShipped> {
-  clientSku: string; productLabel: string; packSizeGrams: number
+  // clientSku is the row's main code (most units); clientSkus lists every code merged into it — see skuGroups.
+  clientSku: string; clientSkus: string[]; productLabel: string; packSizeGrams: number
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
   clients: SkuProfitClientRow[]
 }
@@ -55,6 +56,29 @@ export interface SkuProfitUnshipped { clientSku: string; productLabel: string; p
 // sum to the report totals.
 export interface SkuProfitCategory { category: string; units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number; skuCount: number }
 export interface SkuProfitReport { basis: SkuProfitBasis; orderedNotShipped?: SkuProfitUnshipped[]; skus: SkuProfitRow[]; categories: SkuProfitCategory[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]; clients: SkuProfitClientOption[] }
+
+// A GSTIN's PAN (chars 3-12) names the company behind it: FirstClub's Bangalore and Hyderabad GSTINs share one.
+const panOf = (gstin: string) => (gstin.length === 15 ? gstin.slice(2, 12) : gstin)
+
+// Which client SKU codes are one product for this report (Tahsin 2026-11-23): codes ONE client company uses for
+// the same product of ours (same confirmed ourSku) — e.g. FirstClub's two Sharbati Atta 1kg codes. Never across
+// clients: Hyperpure's code for a product stays its own row beside FirstClub's. Returns clientSku → group id
+// (union-find over codes; a code shared by several clients, as before, is still one row).
+async function skuGroups(orgId: string): Promise<(sku: string) => string> {
+  const maps = await ClientSkuMapping.find({ orgId, status: 'confirmed', ourSku: { $nin: [null, ''] } }).select('clientGstin clientSku ourSku').lean() as any[]
+  const parent = new Map<string, string>()
+  const find = (x: string): string => { let r = x; while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!; if (r !== x) parent.set(x, r); return r }
+  const firstByProduct = new Map<string, string>()
+  for (const m of maps) {
+    if (!m.clientSku) continue
+    const key = `${panOf(m.clientGstin || '')}::${m.ourSku}`
+    const first = firstByProduct.get(key)
+    if (!first) { firstByProduct.set(key, m.clientSku); continue }
+    const a = find(first), b = find(m.clientSku)
+    if (a !== b) parent.set(b, a)
+  }
+  return find
+}
 
 const margin = (revenue: number, cost: number) => (revenue > 0 ? (revenue - cost) / revenue : 0)
 
@@ -213,20 +237,31 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     cells.set(key, cell)
   }
 
-  const bySku = new Map<string, { clientSku: string; productLabel: string; packSizeGrams: number; units: number; revenue: number; rawCost: number; packingCost: number; clients: SkuProfitClientRow[] }>()
+  const groupOf = await skuGroups(orgId)
+  type Acc = { units: number; revenue: number; rawCost: number; packingCost: number }
+  const bySku = new Map<string, Acc & { productLabel: string; packSizeGrams: number; codeUnits: Map<string, number>; codeLabel: Map<string, string>; clients: Map<string, Acc & { clientGstin: string; clientName: string }> }>()
   for (const c of cells.values()) {
-    const clientProfit = c.revenue - c.rawCost - c.packingCost
-    const row = bySku.get(c.clientSku) ?? { clientSku: c.clientSku, productLabel: c.productLabel, packSizeGrams: c.packSizeGrams, units: 0, revenue: 0, rawCost: 0, packingCost: 0, clients: [] }
-    if (row.productLabel === row.clientSku) row.productLabel = c.productLabel   // another client may have the name
+    const g = groupOf(c.clientSku)
+    const row = bySku.get(g) ?? { productLabel: c.productLabel, packSizeGrams: c.packSizeGrams, units: 0, revenue: 0, rawCost: 0, packingCost: 0, codeUnits: new Map(), codeLabel: new Map(), clients: new Map() }
     if (!row.packSizeGrams) row.packSizeGrams = c.packSizeGrams
     row.units += c.units; row.revenue += c.revenue; row.rawCost += c.rawCost; row.packingCost += c.packingCost
-    row.clients.push({ clientGstin: c.clientGstin, clientName: c.clientName, clientShortName: shortNames.get(c.clientGstin) ?? null, units: c.units, revenue: c.revenue, rawCost: c.rawCost, packingCost: c.packingCost, profit: clientProfit, marginPct: margin(c.revenue, c.rawCost + c.packingCost) })
-    bySku.set(c.clientSku, row)
+    row.codeUnits.set(c.clientSku, (row.codeUnits.get(c.clientSku) ?? 0) + c.units)
+    if (c.productLabel && c.productLabel !== c.clientSku && !row.codeLabel.has(c.clientSku)) row.codeLabel.set(c.clientSku, c.productLabel)
+    // One client row per GSTIN: a client using two merged codes is still one client.
+    const cl = row.clients.get(c.clientGstin) ?? { clientGstin: c.clientGstin, clientName: c.clientName, units: 0, revenue: 0, rawCost: 0, packingCost: 0 }
+    cl.units += c.units; cl.revenue += c.revenue; cl.rawCost += c.rawCost; cl.packingCost += c.packingCost
+    row.clients.set(c.clientGstin, cl)
+    bySku.set(g, row)
   }
 
-  const skus: SkuProfitRow[] = [...bySku.values()]
-    .map(r => ({ ...r, profit: r.revenue - r.rawCost - r.packingCost, marginPct: margin(r.revenue, r.rawCost + r.packingCost) }))
-    .sort((a, b) => b.profit - a.profit)
+  const skus: SkuProfitRow[] = [...bySku.entries()].map(([g, r]) => {
+    const clientSkus = [...r.codeUnits.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([code]) => code)
+    const clientSku = clientSkus[0]
+    // The main code's name, else any code's (a GRN-recorded line may only carry the code).
+    const productLabel = r.codeLabel.get(clientSku) ?? [...r.codeLabel.values()][0] ?? r.productLabel
+    const clients: SkuProfitClientRow[] = [...r.clients.values()].map(c => ({ ...c, clientShortName: shortNames.get(c.clientGstin) ?? null, profit: c.revenue - c.rawCost - c.packingCost, marginPct: margin(c.revenue, c.rawCost + c.packingCost) }))
+    return { clientSku, clientSkus, productLabel, packSizeGrams: r.packSizeGrams, units: r.units, revenue: r.revenue, rawCost: r.rawCost, packingCost: r.packingCost, clients, profit: r.revenue - r.rawCost - r.packingCost, marginPct: margin(r.revenue, r.rawCost + r.packingCost) }
+  }).sort((a, b) => b.profit - a.profit)
 
   const totals: SkuProfitTotals = skus.reduce((t, r) => ({
     units: t.units + r.units, revenue: t.revenue + r.revenue, rawCost: t.rawCost + r.rawCost, packingCost: t.packingCost + r.packingCost, profit: 0, marginPct: 0,
@@ -245,27 +280,30 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     for (const l of d.lines || []) {
       const qty = l.qty || 0
       if (qty <= 0) continue
-      const key = `${d.clientGstin || ''}::${l.clientSku}`
+      const g = groupOf(l.clientSku)
+      const key = `${d.clientGstin || ''}::${g}`
       orderedByKey.set(key, (orderedByKey.get(key) ?? 0) + qty)
-      const sku = orderedBySku.get(l.clientSku) ?? { clientSku: l.clientSku, productLabel: l.productLabel || nameByKey.get(key) || l.clientSku, packSizeGrams: l.packSizeGrams || 0, orderedUnits: 0 }
+      const sku = orderedBySku.get(g) ?? { clientSku: l.clientSku, productLabel: l.productLabel || nameByKey.get(`${d.clientGstin || ''}::${l.clientSku}`) || l.clientSku, packSizeGrams: l.packSizeGrams || 0, orderedUnits: 0 }
       sku.orderedUnits += qty
-      orderedBySku.set(l.clientSku, sku)
+      orderedBySku.set(g, sku)
     }
   }
   const shippedByKey = new Map<string, number>()
   const shippedBySku = new Map<string, number>()
   for (const l of lines) {
     if (l.units <= 0) continue
-    const key = `${l.gstin}::${l.clientSku}`
+    const g = groupOf(l.clientSku)
+    const key = `${l.gstin}::${g}`
     shippedByKey.set(key, (shippedByKey.get(key) ?? 0) + l.units)
-    shippedBySku.set(l.clientSku, (shippedBySku.get(l.clientSku) ?? 0) + l.units)
+    shippedBySku.set(g, (shippedBySku.get(g) ?? 0) + l.units)
   }
   for (const row of skus) {
-    const orderedUnits = orderedBySku.get(row.clientSku)?.orderedUnits ?? 0
-    const shippedUnits = shippedBySku.get(row.clientSku) ?? 0
+    const g = groupOf(row.clientSku)
+    const orderedUnits = orderedBySku.get(g)?.orderedUnits ?? 0
+    const shippedUnits = shippedBySku.get(g) ?? 0
     Object.assign(row, { orderedUnits, shippedUnits, shippedPct: shippedRatio(shippedUnits, orderedUnits) })
     for (const c of row.clients) {
-      const key = `${c.clientGstin}::${row.clientSku}`
+      const key = `${c.clientGstin}::${g}`
       const cOrdered = orderedByKey.get(key) ?? 0
       const cShipped = shippedByKey.get(key) ?? 0
       Object.assign(c, { orderedUnits: cOrdered, shippedUnits: cShipped, shippedPct: shippedRatio(cShipped, cOrdered) })
@@ -275,7 +313,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   totals.orderedUnits = sum(orderedByKey.values())
   totals.shippedUnits = sum(shippedByKey.values())
   totals.shippedPct = shippedRatio(totals.shippedUnits, totals.orderedUnits)
-  const orderedNotShipped = [...orderedBySku.values()].filter(s => !shippedBySku.has(s.clientSku)).sort((a, b) => b.orderedUnits - a.orderedUnits)
+  const orderedNotShipped = [...orderedBySku.entries()].filter(([g]) => !shippedBySku.has(g)).map(([, s]) => s).sort((a, b) => b.orderedUnits - a.orderedUnits)
   return { ...base, orderedNotShipped }
 }
 

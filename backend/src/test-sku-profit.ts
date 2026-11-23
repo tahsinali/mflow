@@ -454,6 +454,37 @@ describe('computeSkuProfitReport', () => {
       expect(r.orderedNotShipped!.map(s => s.productLabel)).toEqual(['Waiting Atta'])
     })
 
+    test("one client's codes for the same product merge into one row; other clients' codes stay apart", async () => {
+      await connectDB(); await wipe(); await seedRagi()
+      // FirstClub: two GSTINs (same PAN) and two codes for one product. Hyperpure: a different company, same product.
+      const FC_BLR = '29AAGCF0834Q1Z4', FC_HYD = '36AAGCF0834Q1Z9', HP = '29AAACZ8867B1ZW'
+      const m = { grainVariety: 'ragi', productionMode: 'in_house', ourSku: 'MS-RAGI-1' }
+      await map(FC_BLR, 'FC-OLD', { ...m, productLabel: 'Ragi Atta' })
+      await map(FC_BLR, 'FC-NEW', m)
+      await map(FC_HYD, 'FC-OLD', m)
+      await map(HP, 'HP-1', m)
+      const dl = (clientSku: string, units: number) => ({ clientSku, packSizeGrams: 1000, dispatchedUnits: units, dispatchedWeightKg: units, unitSellPrice: 60 })
+      await challan(FC_BLR, [dl('FC-NEW', 30), dl('FC-OLD', 10)])
+      await challan(FC_HYD, [dl('FC-OLD', 5)])
+      await challan(HP, [dl('HP-1', 7)])
+      await order(FC_BLR, [{ clientSku: 'FC-OLD', qty: 20, unitPrice: 60 }, { clientSku: 'FC-NEW', qty: 30, unitPrice: 60 }])
+
+      const r = await dispatched()
+      const fc = r.skus.find(s => s.clientSkus.includes('FC-NEW'))!
+      expect(fc.clientSku).toBe('FC-NEW')                 // most units leads
+      expect(fc.clientSkus).toEqual(['FC-NEW', 'FC-OLD'])
+      expect(fc.productLabel).toBe('Ragi Atta')           // a merged code's name when the lead has none
+      expect(fc.units).toBe(45)
+      expect(fc.clients.map(c => [c.clientGstin, c.units]).sort()).toEqual([[FC_BLR, 40], [FC_HYD, 5]])
+      expect(fc.orderedUnits).toBe(50)
+      expect(fc.shippedUnits).toBe(45)
+      expect(fc.clients.find(c => c.clientGstin === FC_BLR)!.orderedUnits).toBe(50)
+      const hp = r.skus.find(s => s.clientSku === 'HP-1')!
+      expect(hp.clientSkus).toEqual(['HP-1'])
+      expect(hp.units).toBe(7)
+      expect(r.totals.units).toBe(52)
+    })
+
     test('ordered basis ignores challans and carries no shipped figures', async () => {
       await connectDB(); await wipe(); await seedRagi()
       await order('G1', [{ clientSku: 'RAGI-1KG', productLabel: 'Ragi', qty: 10, unitPrice: 60, packSizeGrams: 1000, grainVariety: 'ragi', productionMode: 'in_house' }])

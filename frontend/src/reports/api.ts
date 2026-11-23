@@ -179,7 +179,8 @@ export interface SkuProfitClientRow extends SkuProfitShipped {
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
 }
 export interface SkuProfitRow extends SkuProfitShipped {
-  clientSku: string; productLabel: string; packSizeGrams: number
+  // clientSku = the row's main code; clientSkus = every code of ONE client's merged into it (same product of ours).
+  clientSku: string; clientSkus: string[]; productLabel: string; packSizeGrams: number
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
   clients: SkuProfitClientRow[]
 }

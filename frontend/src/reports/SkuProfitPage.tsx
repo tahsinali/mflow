@@ -282,6 +282,7 @@ export default function SkuProfitPage() {
     if (!report) return
     const csv = toCsv(sortedSkus, [
       { header: 'SKU', value: r => skuName(r) },
+      { header: 'SKU codes', value: r => (r.clientSkus ?? [r.clientSku]).join('; ') },
       { header: 'Clients', value: r => r.clients.map(c => c.clientName).join('; ') },
       { header: 'Units', value: r => r.units },
       { header: 'Revenue ₹', value: r => Math.round(r.revenue) },
@@ -409,6 +410,7 @@ export default function SkuProfitPage() {
                 className={`w-full grid ${GRID[view]} gap-2 px-3 py-2 text-sm text-left hover:bg-surface-alt`}>
                 <span className="truncate">
                   {skuName(row)}
+                  {row.clientSkus?.length > 1 && <span className="text-ink-faint" title={`Combined SKU codes: ${row.clientSkus.join(', ')}`}> ({row.clientSkus.length} SKU codes)</span>}
                   <span className="text-ink-faint"> — {namesOf(row.clients)}</span>
                 </span>
                 <span className="text-right">{row.units.toLocaleString('en-IN')}</span>
