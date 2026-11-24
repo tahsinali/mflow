@@ -22,7 +22,7 @@ export interface PoLine {
 
 // draftId: the Sales Order the pill belongs to. Without it, an open one wins over a completed / expired one that also
 // lists the PO (an old duplicate made a live PO read as closed, 2026-11-20).
-export async function poLines(orgId: string, tz: string, now: Date, poNumber: string, clientGstin: string, draftId?: string): Promise<{ lines: PoLine[]; closed: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean } | null> {
+export async function poLines(orgId: string, tz: string, now: Date, poNumber: string, clientGstin: string, draftId?: string): Promise<{ lines: PoLine[]; closed: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean; deliveryAddress: string | null } | null> {
   const today = localDateKey(now, tz)
   const drafts = await PoDraft.find({ orgId, status: { $ne: 'discarded' }, $or: [{ poNumber }, { 'sourcePos.poNumber': poNumber }] })
   const holds = drafts.filter(d => memberPosFromDraft(d).some(m => m.poNumber === poNumber && m.clientGstin === clientGstin))
@@ -99,5 +99,7 @@ export async function poLines(orgId: string, tz: string, now: Date, poNumber: st
   }).sort((a, b) => a.name.localeCompare(b.name))
   // The client's PO PDF (kept 30 days), as the Open POs list links it; else the PO's details page.
   const member = ((draft.get('sourcePos') as any[]) ?? []).find(m => m.poNumber === poNumber)
-  return { lines, closed: runDead || closedPo.has(poKey(poNumber, clientGstin)), draftId: runId, fileUrl: member?.fileUrl ?? null, fileRemoved: !!member?.fileRemovedAt }
+  return { lines, closed: runDead || closedPo.has(poKey(poNumber, clientGstin)), draftId: runId, fileUrl: member?.fileUrl ?? null, fileRemoved: !!member?.fileRemovedAt,
+    // Where it goes (Blinkit / Hyperpure each have several warehouses and dark stores): as read off the PO, on one line.
+    deliveryAddress: String(member?.deliveryAddress ?? '').replace(/\s+/g, ' ').trim() || null }
 }
