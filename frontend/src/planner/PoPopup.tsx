@@ -12,7 +12,7 @@ import CopyPos from './CopyPos'
 // not ship leaves open demand: the Dispatch and Work tabs (and so batch-coding, stickering, filling…) stop counting it.
 interface PoLine { clientSku: string; ourSku: string | null; name: string; packSizeGrams: number | null
   ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean }
-interface Lines { lines: PoLine[]; closed: boolean; canEdit: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean; deliveryAddress?: string | null }
+interface Lines { lines: PoLine[]; closed: boolean; canEdit: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean; deliveryAddress?: string | null; deliveryPlace?: string | null; deliveryPin?: string | null }
 export interface PopupPo {
   draftId: string      // the Sales Order the pill belongs to: the lines are read from that one
   poNumber: string; clientGstin: string; brand: string; statusText: string; due: string
@@ -24,8 +24,6 @@ export interface PopupPo {
 }
 
 const n = (x: number) => x.toLocaleString('en-IN')
-// The delivery address as printed, without the client's own name in front ("Zomato Hyperpure Private Limited AVS Compound…").
-const place = (a: string) => a.replace(/^(zomato hyperpure|blink commerce)\s+(private|pvt\.?)\s+(limited|ltd\.?)[\s,]*/i, '')
 
 export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }: {
   po: PopupPo; today: string; onClose: () => void
@@ -86,7 +84,12 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
               {po.expiry && <span className={po.expiry < today ? 'font-bold text-warn' : ''}>{po.expiry < today ? '⏳ expired' : 'expires'} {fmtDayMonth(po.expiry)} · </span>}
               {pct}% shipped ({n(po.shipped)} of {n(po.ordered)})
             </p>
-            {d?.deliveryAddress && <p className="mt-1 text-xs text-ink"><b>Delivers to:</b> {place(d.deliveryAddress)}</p>}
+            {/* Where it goes, by its short place name (the full address on hover); one no rule knows yet shows its pincode. */}
+            {d?.deliveryAddress && (
+              <p className="mt-1 text-xs text-ink" title={d.deliveryAddress}>
+                Delivers to: {d.deliveryPlace ? <b>{d.deliveryPlace}</b> : <span className="text-ink-soft">a new location{d.deliveryPin ? `, PIN ${d.deliveryPin}` : ''} (no short name yet)</span>}
+              </p>
+            )}
             {po.batch.length > 0 && <p className="text-xs text-ink-faint">Came in a batch with {po.batch.join(', ')}: it moves on its own</p>}
           </div>
           <button type="button" className={btn} aria-label="Close" onClick={onClose}>×</button>
