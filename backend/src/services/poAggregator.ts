@@ -12,6 +12,7 @@ import { memberPosFromDraft } from './poCloseout'
 import { orderedLinesForPo } from './poDispatchDetail'
 import { loadSkips, skipKey } from './poLineSkip'
 import { splitPoOut } from './poSplit'
+import { deliveryPlace } from './deliveryPlace'
 
 // PO aggregator (Tahsin 2026-10-21): an ETL step on incoming demand. Blinkit-style clients send many small POs, each
 // wanting its own day; moving them onto one or two ship days makes them manageable. A move is a hand-set target date:
@@ -31,6 +32,7 @@ export interface AggregatorMember {
   // What the aggregator's Total row adds up (Tahsin 2026-11-18): the PO's full ordered quantity — completed, closed and
   // expired POs too, it is incoming demand — except a PO closed as Client cancelled or Duplicate (voided), which counts 0.
   counted: number; countedKg: number; countedUnsized: number; voided: boolean
+  place: string | null       // where it delivers, as a short place name (deliveryPlace); null when no rule knows the address
 }
 export interface AggregatorPo {
   draftId: string; brand: string; clientGstin: string; poNumbers: string[]; status: string
@@ -47,7 +49,7 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
   const lo = parseDispatchTarget(from), hi = new Date(parseDispatchTarget(to).getTime() + 24 * 3600_000)
   const [all, short] = await Promise.all([
     PoDraft.find({ orgId, status: { $in: SHOWN }, dispatchTargetDate: { $gte: new Date(lo.getTime() - 24 * 3600_000), $lt: hi } })
-      .select('clientGstin clientName status dispatchTargetDate poExpiryDate poNumber targetMoved sourcePos.poNumber sourcePos.clientGstin sourcePos.parsedExpiryDate sourcePos.lines.clientSku sourcePos.lines.qty lines.clientSku lines.qty lines.packSizeGrams'),
+      .select('clientGstin clientName status dispatchTargetDate poExpiryDate poNumber targetMoved sourcePos.poNumber sourcePos.clientGstin sourcePos.parsedExpiryDate sourcePos.deliveryAddress sourcePos.lines.clientSku sourcePos.lines.qty lines.clientSku lines.qty lines.packSizeGrams'),
     shortNameMap(orgId),
   ])
   const day = (d: Date | null | undefined) => (d ? localDateKey(new Date(d), tz) : null)
@@ -88,7 +90,8 @@ export async function aggregatorPos(orgId: string, tz: string, from: string, to:
       }
       return { poNumber: m.poNumber, clientGstin: m.clientGstin, ordered, shipped, closed: noteOf.has(k), closeNote: noteOf.get(k) ?? null,
         owed, owedKg: Math.round(owedKg * 10) / 10, owedUnsized,
-        counted: countedUnits, countedKg: Math.round(countedKg * 10) / 10, countedUnsized, voided }
+        counted: countedUnits, countedKg: Math.round(countedKg * 10) / 10, countedUnsized, voided,
+        place: deliveryPlace(sourcePos.find(x => x.poNumber === m.poNumber)?.deliveryAddress) }
     })
     const units = sourcePos.length
       ? sourcePos.reduce((a, m) => a + ((m.lines as any[]) ?? []).reduce((s, l) => s + (l.qty ?? 0), 0), 0)

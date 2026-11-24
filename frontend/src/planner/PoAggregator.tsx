@@ -18,7 +18,8 @@ import { CITY_WORDS, channelGroupOf } from './channelGroup'
 // POs stay on their day too, crossed out, and count nothing.
 // A move sticks (✋), can be undone, and past a PO's expiry (⏳) is warned, not blocked.
 interface AggMember { poNumber: string; clientGstin?: string; ordered: number; shipped: number; closed: boolean; closeNote?: string | null
-  owed?: number; owedKg?: number; owedUnsized?: number; counted?: number; countedKg?: number; countedUnsized?: number; voided?: boolean }
+  owed?: number; owedKg?: number; owedUnsized?: number; counted?: number; countedKg?: number; countedUnsized?: number; voided?: boolean
+  place?: string | null }
 interface AggPo { draftId: string; brand: string; clientGstin?: string; poNumbers: string[]; status: string; target: string; expiry: string | null; units: number; movedFrom: string | null
   shipped?: number; members?: AggMember[]; movable?: boolean; closed?: boolean }
 type Pending = { ids: string[]; date: string; late: { po: string; expiry: string }[] }
@@ -297,6 +298,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                                   {c.run.movedFrom && <span aria-label="moved by hand">✋</span>}
                                   {movable(c.run) && c.run.expiry && c.run.expiry < d && <span aria-label="past expiry">⏳</span>}
                                 </span>
+                                {c.m.place && <span className="block truncate text-[10px] font-semibold opacity-80" title={`Delivers to ${c.m.place}`}>📍 {c.m.place}</span>}
                                 <span className="block font-semibold opacity-90 tabular-nums">
                                   {c.m.voided ? `Cancelled · ${n(c.m.ordered)} not counted` : c.dead ? `${n(c.m.shipped)} of ${n(c.m.ordered)} shipped` : `${n(owedOf(c))} to ship${c.m.owedKg ? ` · ${kg(c.m.owedKg)}` : ''}`}
                                 </span>
