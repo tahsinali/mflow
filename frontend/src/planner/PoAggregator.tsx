@@ -6,6 +6,7 @@ import { errorText } from './view'
 import { btn, btnGo, btnPrimary, field } from './ui'
 import PoPopup from './PoPopup'
 import PastExpiryPos from './PastExpiryPos'
+import PackingList from './PackingList'
 import { CITY_WORDS, channelGroupOf } from './channelGroup'
 
 // PO aggregator (Tahsin 2026-10-21): an ETL step on incoming demand — move POs between ship days.
@@ -69,6 +70,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
   // Ticked POs to dispatch together (Tahsin 2026-11-20): `${draftId}|${poNumber}` keys. One client at a time — the ship
   // screen takes one client's POs.
   const [picked, setPicked] = useState<string[]>([])
+  const [packing, setPacking] = useState(false)          // the packing list for the ticked POs is open
   const [over, setOver] = useState<string | null>(null)          // `${channel}|${date}` being dragged over
   const [pending, setPending] = useState<Pending | null>(null)   // a move waiting on the expiry warning
   const [done, setDone] = useState<{ text: string; undo: Move[] } | null>(null)
@@ -263,10 +265,11 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                       <div className="flex flex-col gap-1.5">
                         {/* Dispatch, at the top of every cell holding a ticked PO: all the ticked POs go to one ship screen. */}
                         {chips.some(c => picked.includes(keyOf(c)) && shippable(c)) && (
-                          <span className="mb-1 flex items-center gap-2 border-b border-line-soft pb-2">
+                          <span className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line-soft pb-2">
                             <Link to={shipUrl} className={btnGo} title={`Open the ship screen for ${pickedChips.map(c => c.m.poNumber).join(', ')}`}>
                               Dispatch{pickedChips.length > 1 ? ` ${pickedChips.length} POs` : ''} →
                             </Link>
+                            <button type="button" className={btn} title="A sheet for the packers: each SKU, its MRP and what every ticked PO still has to ship" onClick={() => setPacking(true)}>Packing list</button>
                             <button type="button" className="text-[11px] text-ink-soft underline" onClick={() => setPicked([])}>Clear</button>
                           </span>
                         )}
@@ -331,6 +334,11 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
           </tfoot>
         </table>
       </div>
+      {packing && pickedChips.length > 0 && (
+        <PackingList today={today} onClose={() => setPacking(false)}
+          picks={[...pickedChips].sort((a, b) => a.run.target.localeCompare(b.run.target) || a.m.poNumber.localeCompare(b.m.poNumber))
+            .map(c => ({ draftId: c.run.draftId, poNumber: c.m.poNumber, clientGstin: gstOf(c), brand: c.run.brand, due: c.run.target }))} />
+      )}
       <p className="mt-1 text-[11px] text-ink-faint">{fmtDayMonth(shown.from)} – {fmtDayMonth(shownTo)} loaded · scroll to either end for more</p>
       {(() => {
         const c = open ? pos.flatMap(chipsOf).find(x => `${x.run.draftId}|${x.m.poNumber}` === open) : null

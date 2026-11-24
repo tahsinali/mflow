@@ -1,0 +1,30 @@
+import { withPack } from './ui'
+
+// Packing list (2026-11-24): the POs ticked on the aggregator as one sheet for the packers — a row per SKU, a column
+// per PO, each cell what that PO still has to ship. A SKU at two MRPs (the same product for two clients) is two rows,
+// since the packer stickers each MRP separately.
+export interface PackLine { clientSku: string; ourSku: string | null; name: string; packSizeGrams: number | null; remaining: number; mrp: number | null }
+export interface PackPo { poNumber: string; brand: string; due: string; lines: PackLine[] }
+export interface PackRow { key: string; name: string; mrp: number | null; qty: number[]; total: number }
+export interface PackSheet { pos: PackPo[]; rows: PackRow[]; totals: number[]; total: number; emptyPos: string[] }
+
+export function packSheet(pos: PackPo[]): PackSheet {
+  const rows = new Map<string, PackRow>()
+  pos.forEach((po, i) => {
+    for (const l of po.lines) {
+      if (l.remaining <= 0) continue
+      const key = `${l.ourSku ?? l.clientSku}|${l.mrp ?? ''}`
+      const r = rows.get(key) ?? { key, name: withPack(l.name, l.packSizeGrams), mrp: l.mrp, qty: pos.map(() => 0), total: 0 }
+      r.qty[i] += l.remaining
+      r.total += l.remaining
+      rows.set(key, r)
+    }
+  })
+  const list = [...rows.values()].sort((a, b) => a.name.localeCompare(b.name) || (a.mrp ?? 0) - (b.mrp ?? 0))
+  // A PO with nothing left gets no column; it is named under the sheet instead.
+  const all = pos.map((_, i) => list.reduce((a, r) => a + r.qty[i], 0))
+  const keep = pos.map((_, i) => all[i] > 0)
+  for (const r of list) r.qty = r.qty.filter((_, i) => keep[i])
+  const totals = all.filter((_, i) => keep[i])
+  return { pos: pos.filter((_, i) => keep[i]), rows: list, totals, total: totals.reduce((a, b) => a + b, 0), emptyPos: pos.filter((_, i) => !keep[i]).map(p => p.poNumber) }
+}

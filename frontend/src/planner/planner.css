@@ -46,6 +46,10 @@
   .wp-page:last-child { break-after: auto; }
   .wp-line { break-inside: avoid; page-break-inside: avoid; }
   .wp-sheet thead { display: table-header-group; }
+  /* Packing list (PackingList): printed on its own, the page behind it left off the paper. */
+  body.pl-printing > *:not(.pl-root) { display: none !important; }
+  body.pl-printing .pl-root { position: static !important; overflow: visible !important; }
+  .pl-root thead { display: table-header-group; }
 }
 @page wp-portrait { size: A4 portrait; margin: 12mm; }
 
