@@ -17,6 +17,7 @@ import { localDateKey } from './attendance'
 export interface PoLine {
   clientSku: string; ourSku: string | null; name: string; packSizeGrams: number | null
   ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean
+  mrp: number | null   // the client's MRP for this SKU, from its price master (it differs by client)
 }
 
 // draftId: the Sales Order the pill belongs to. Without it, an open one wins over a completed / expired one that also
@@ -39,11 +40,12 @@ export async function poLines(orgId: string, tz: string, now: Date, poNumber: st
     dispatchedByPo(orgId, members),
     loadSkips(orgId, members),
     PoCloseout.find({ orgId, poNumber: { $in: members.map(m => m.poNumber) } }).select('poNumber clientGstin').lean() as Promise<any[]>,
-    ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientGstin clientSku ourSku onRolls').lean() as Promise<any[]>,
+    ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientGstin clientSku ourSku onRolls mrp').lean() as Promise<any[]>,
   ])
   const closedPo = new Set(closeouts.map(c => poKey(c.poNumber, c.clientGstin)))
   const runDead = ['completed', 'expired'].includes(String(draft.get('status')))
   const ourOf = new Map(maps.filter(m => m.ourSku).map(m => [`${m.clientGstin}|${m.clientSku}`, `${m.ourSku}${m.onRolls ? ROLL_SUFFIX : ''}`]))
+  const mrpOf = new Map(maps.filter(m => m.mrp != null).map(m => [`${m.clientGstin}|${m.clientSku}`, Number(m.mrp)]))
   const ourSkuOf = (gstin: string, sku: string) => ourOf.get(`${gstin}|${sku}`) ?? ourOf.get(`${runGstin}|${sku}`) ?? null
   // What each member PO still owes per product (0 when closed, or the line is Will not ship).
   const owed = (m: { poNumber: string; clientGstin: string }, sku: string) => {
@@ -92,6 +94,7 @@ export async function poLines(orgId: string, tz: string, now: Date, poNumber: st
     return {
       clientSku: sku, ourSku: our, name: (our && names.get(our)) || o.productLabel || sku, packSizeGrams: o.packSizeGrams ?? null,
       ordered: o.qty, planned: plannedFor(sku, our), shipped, remaining, wontShip: skips.has(skipKey(poNumber, clientGstin, sku)),
+      mrp: mrpOf.get(`${clientGstin}|${sku}`) ?? mrpOf.get(`${runGstin}|${sku}`) ?? null,
     }
   }).sort((a, b) => a.name.localeCompare(b.name))
   // The client's PO PDF (kept 30 days), as the Open POs list links it; else the PO's details page.
