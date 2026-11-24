@@ -49,6 +49,7 @@ export interface PaySummary extends Expected {
   paid: number
   remaining: number                // expected − paid; > 0 still owed / unexplained, < 0 overpaid
   status: PayStatus
+  paidOnGrn: boolean               // paid as the GRN minus TDS while the invoice was higher: fair, a debit note squares it
 }
 // Unpaid / overdue until money arrives. Paid when what came in is within tolerance of what was expected. Below that,
 // "short" when the payment is clearly meant to be the whole of it (≥ 90% of expected) and the rest is a deduction
@@ -61,7 +62,12 @@ export function paySummary(t: Pick<PayTarget, 'basis' | 'invoiceValue' | 'grnVal
     : remaining <= payTolerance(e.expected) ? 'paid'
     : paid >= e.expected * 0.9 ? 'short'
     : 'part_paid'
-  return { ...e, paid, remaining, status }
+  // A client paying what its GRN accepted, less TDS, has paid in full even when our invoice was higher (Shobhit
+  // 2026-11-24: Noice pays exactly GRN − TDS). The gap is a GRN shortfall a debit note answers, not a short payment.
+  const onGrn = t.grnValue != null && t.grnValue < t.invoiceValue - 1 ? r2(t.grnValue - tdsOn(t.grnValue, t.taxRatio)) : null
+  if (status !== 'paid' && paid > 0 && onGrn != null && Math.abs(onGrn - paid) <= payTolerance(onGrn))
+    return { ...e, paid, remaining, status: 'paid', paidOnGrn: true }
+  return { ...e, paid, remaining, status, paidOnGrn: false }
 }
 export const isSettled = (s: PayStatus) => s === 'paid' || s === 'short'
 

@@ -77,6 +77,7 @@ type PayStatus = 'unpaid' | 'overdue' | 'part_paid' | 'short' | 'paid'
 interface Pay {
   basis: 'invoice' | 'grn'; basisValue: number; tds: number; creditNotes: number; grnShort: number; expected: number
   paid: number; remaining: number; status: PayStatus; paidOn: string | null; dueDate: string | null
+  paidOnGrn?: boolean   // paid as GRN − TDS while the invoice was higher: paid in full, a debit note squares the rest
   payments: { id: string; utr: string | null; paidOn: string | null; amount: number; source: string }[]
 }
 const payBadge: Record<PayStatus, { tone: BadgeTone; label: string; title: string }> = {
@@ -97,7 +98,8 @@ const payTitle = (p: Pay) => [
   `= expected ${inr(p.expected)}`,
   p.grnShort ? `(GRN short ${inr(p.grnShort)} is not paid — no debit note needed)` : '',
   ...p.payments.map(x => `${x.paidOn ?? '—'} · ${inr(x.amount)} · UTR ${x.utr ?? '—'}`),
-  p.paid && Math.abs(p.remaining) > 2 ? `${p.remaining > 0 ? 'Still owed / unexplained' : 'Overpaid'} ${inr(Math.abs(p.remaining))}` : '',
+  p.paidOnGrn ? `Paid on the GRN value less TDS: paid in full. The invoice was ${inr(p.remaining)} higher, which a debit note squares` : '',
+  !p.paidOnGrn && p.paid && Math.abs(p.remaining) > 2 ? `${p.remaining > 0 ? 'Still owed / unexplained' : 'Overpaid'} ${inr(Math.abs(p.remaining))}` : '',
 ].filter(Boolean).join('\n')
 // Per PO, lifetime. receivedUnits null = no GRN yet, so no fill rate (not 0%). dispatches: every dispatch, any period, oldest first.
 interface PoTotal { ordered: number; grnToDate: number; fillRate: number | null; orderedUnits: number; receivedUnits: number | null; dispatches: { challanId: string; dispatchedAt: string }[] }
@@ -665,7 +667,8 @@ export default function B2bBillingPage() {
                 </td>
                 <td className={tdNum} title={r.payment ? payTitle(r.payment) : undefined}>
                   {r.payment && r.payment.paid > 0 ? inr(r.payment.paid) : '—'}
-                  {r.payment && r.payment.paid > 0 && Math.abs(r.payment.remaining) > 2 && (
+                  {r.payment?.paidOnGrn ? <span className="block text-[10px] text-ink-faint">on GRN value</span>
+                    : r.payment && r.payment.paid > 0 && Math.abs(r.payment.remaining) > 2 && (
                     <span className={`block text-[10px] ${r.payment.status === 'short' ? 'text-bad' : 'text-ink-faint'}`}>{r.payment.remaining > 0 ? `${inr(r.payment.remaining)} short` : `${inr(-r.payment.remaining)} over`}</span>
                   )}
                 </td>
