@@ -155,16 +155,41 @@ describe('POST /api/challans/po-dispatch/:id/amend', () => {
 
   // ── The guards ────────────────────────────────────────────────────────────────────────────────
 
-  it('refuses once a GRN has landed on the PO', async () => {
+  const upload = (uploadedAt: Date, extra: Record<string, unknown> = {}) =>
+    ({ uploadedAt, uploadedBy: 'seed', fileHash: `h${uploadedAt.getTime()}`, parsedLines: [{ clientSku: '783207', receivedQty: 50 }], ...extra })
+
+  it('refuses once a GRN has come in after the dispatch', async () => {
     const org = await seedOrg()
     await seedPo(org, 'AM-GRN')
     const r = await raise(org, 'AM-GRN', 100)
-    await GrnReceipt.create({ orgId: org, poNumber: 'AM-GRN', clientGstin: GST, grns: [] })
+    await GrnReceipt.create({ orgId: org, poNumber: 'AM-GRN', clientGstin: GST, grns: [upload(new Date(Date.now() + 60_000))] })
 
     const a = await amend(org, r.body.challanId, 10)
     expect(a.status).toBe(409)
     expect(a.body.error).toBe('amend_grn_received')
     expect((await Challan.findById(r.body.challanId).lean() as any).lines[0].dispatchedUnits).toBe(100)
+  })
+
+  it('refuses when a GRN names this invoice, even one dated before it', async () => {
+    const org = await seedOrg()
+    await seedPo(org, 'AM-GRN2')
+    const r = await raise(org, 'AM-GRN2', 100)
+    await GrnReceipt.create({ orgId: org, poNumber: 'AM-GRN2', clientGstin: GST, grns: [upload(new Date(Date.now() - 86_400_000), { parsedInvoiceNos: [r.body.invoiceNo] })] })
+    const a = await amend(org, r.body.challanId, 10)
+    expect(a.status).toBe(409)
+    expect(a.body.error).toBe('amend_grn_received')
+  })
+
+  it('corrects a dispatch raised after the PO\'s only GRN came in (MS001591)', async () => {
+    const org = await seedOrg()
+    await seedPo(org, 'AM-LATE')
+    await GrnReceipt.create({ orgId: org, poNumber: 'AM-LATE', clientGstin: GST, status: 'discrepancy', grns: [upload(new Date(Date.now() - 86_400_000))] })
+    const r = await raise(org, 'AM-LATE', 100)
+    await Challan.updateOne({ _id: r.body.challanId }, { $set: { status: 'discrepancy' } })
+    const a = await amend(org, r.body.challanId, 60)
+    expect(a.status).toBe(200)
+    expect((await Challan.findById(r.body.challanId).lean() as any).lines[0].dispatchedUnits).toBe(60)
+    expect((await Invoice.findOne({ orgId: org, challanId: r.body.challanId }).lean() as any).invoiceNo).toBe(r.body.invoiceNo)
   })
 
   it('refuses once accounts have settled the receivable', async () => {
