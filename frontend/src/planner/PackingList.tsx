@@ -11,6 +11,7 @@ import { packSheet, type PackLine, type PackPo } from './packSheet'
 export interface PackPick { draftId: string; poNumber: string; clientGstin: string; brand: string; due: string }
 
 const n = (x: number) => x.toLocaleString('en-IN')
+const kgOf = (x: number) => `${x.toLocaleString('en-IN', { maximumFractionDigits: 1 })} kg`
 
 export default function PackingList({ picks, today, onClose }: { picks: PackPick[]; today: string; onClose: () => void }) {
   const [pos, setPos] = useState<PackPo[] | null>(null)
@@ -90,6 +91,12 @@ export default function PackingList({ picks, today, onClose }: { picks: PackPick
                 {s.totals.map((t, i) => <td key={s.pos[i].poNumber} className={`${td} border-t-2 text-right`}>{n(t)}</td>)}
                 {s.pos.length > 1 && <td className={`${td} border-t-2 text-right`}>{n(s.total)}</td>}
                 <td className={`${td} border-t-2`} />
+              </tr>
+              <tr className="font-bold">
+                <td className={td} colSpan={2} title={s.totalUnsized ? 'Packs with no pack size set have no weight, so they are counted apart' : undefined}>Total kg</td>
+                {s.kg.map((k, i) => <td key={s.pos[i].poNumber} className={`${td} text-right`}>{kgOf(k)}{s.unsized[i] ? <span className="block text-[10px] font-normal">+ {n(s.unsized[i])} unsized</span> : null}</td>)}
+                {s.pos.length > 1 && <td className={`${td} text-right`}>{kgOf(s.totalKg)}{s.totalUnsized ? <span className="block text-[10px] font-normal">+ {n(s.totalUnsized)} unsized</span> : null}</td>}
+                <td className={td} />
               </tr>
             </tfoot>
           </table>
