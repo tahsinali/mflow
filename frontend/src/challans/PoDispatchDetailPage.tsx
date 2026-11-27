@@ -66,7 +66,7 @@ const cellKey = (poNumber: string, clientSku: string) => `${poNumber}|${clientSk
 // screen could already be holding the old figures, so the honest fix is a credit note, not a quiet
 // overwrite of a document that has left the building.
 const AMEND_BLOCK: Record<string, string> = {
-  amend_grn_received: "the client has sent a GRN against this PO — correcting the invoice now would disagree with what they've already booked.",
+  amend_grn_received: "the client has sent a GRN that covers this dispatch — correcting the invoice now would disagree with what they've already booked.",
   amend_ar_settled: 'the receivable has already been settled or cancelled in accounts.',
   amend_not_latest: 'a later dispatch has been recorded on this PO. Only the most recent one can be corrected.',
   amend_not_single_po: 'this challan covers more than one PO.',

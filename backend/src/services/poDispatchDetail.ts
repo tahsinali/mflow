@@ -96,17 +96,27 @@ export function orderedLinesForPo(draft: any, poNumber: string): Map<string, {
 // route would refuse. Returns the blocking code, or null when the dispatch is correctable.
 // Each one answers "could anyone else already be holding a copy of these figures?".
 export async function amendBlocker(orgId: string, challan: any): Promise<string | null> {
-  // (1) Still a plain dispatch. 'reconciled'/'discrepancy' both mean a GRN has already landed on it.
-  if (challan.get('status') !== 'dispatched') return 'amend_grn_received'
+  // (1) A live dispatch. 'reconciled'/'discrepancy' only say the PO has a GRN, which reconciles against every dispatch
+  // on it — even ones raised after that GRN — so whether a GRN covers THIS one is (2)'s question.
+  if (!['dispatched', 'reconciled', 'discrepancy'].includes(challan.get('status'))) return 'amend_grn_received'
   const poNumbers = (challan.get('poNumbers') as string[]) ?? []
   if (poNumbers.length !== 1) return 'amend_not_single_po'
   const poNumber = poNumbers[0]
   const clientGstin = String(challan.get('clientGstin') ?? '')
 
-  if (!(await Invoice.exists({ orgId, challanId: challan._id }))) return 'amend_no_invoice'
-
-  // (2) No GRN anywhere on this PO — the client has acknowledged nothing yet.
-  if (await GrnReceipt.exists({ orgId, poNumber, clientGstin })) return 'amend_grn_received'
+  // (2) No GRN that could cover this dispatch: none attributed to it or citing its invoice, and none that reached us
+  // after it shipped. A GRN that came in before it shipped receipted earlier dispatches only (Shobhit 2026-11-27:
+  // MS001591, raised two days after the PO's one GRN, could not be corrected).
+  const invoice = await Invoice.findOne({ orgId, challanId: challan._id }).select('invoiceNo').lean() as any
+  if (!invoice) return 'amend_no_invoice'
+  // A quantity-fit attribution of an older GRN to this later dispatch is a guess with nothing else to land on, not
+  // a receipt of it, so only a match by invoice number or by hand counts.
+  const grn = await GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('grns.uploadedAt grns.challanIds grns.matchedBy grns.parsedInvoiceNos').lean() as any
+  const shippedAt = new Date(challan.get('dispatchedAt') ?? challan.get('createdAt')).getTime()
+  const covers = (u: any) => new Date(u.uploadedAt).getTime() > shippedAt
+    || (u.matchedBy !== 'qty_fit' && (u.challanIds ?? []).some((id: any) => String(id) === String(challan._id)))
+    || (!!invoice.invoiceNo && (u.parsedInvoiceNos ?? []).includes(invoice.invoiceNo))
+  if ((grn?.grns ?? []).some(covers)) return 'amend_grn_received'
 
   // (3) The receivable is untouched. A settled or cancelled entry means accounts have acted on this
   // invoice; re-running upsertReceivableForChallan would silently reopen it (it $sets status 'open').
