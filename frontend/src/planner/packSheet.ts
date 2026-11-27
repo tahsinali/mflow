@@ -5,8 +5,9 @@ import { withPack } from './ui'
 // since the packer stickers each MRP separately.
 export interface PackLine { clientSku: string; ourSku: string | null; name: string; packSizeGrams: number | null; remaining: number; mrp: number | null }
 export interface PackPo { poNumber: string; brand: string; due: string; lines: PackLine[] }
-export interface PackRow { key: string; name: string; mrp: number | null; qty: number[]; total: number }
-export interface PackSheet { pos: PackPo[]; rows: PackRow[]; totals: number[]; total: number; emptyPos: string[] }
+export interface PackRow { key: string; name: string; mrp: number | null; grams: number | null; qty: number[]; total: number }
+// kg: each PO's weight still to ship, from the pack sizes; unsized: packs whose SKU has no pack size, so no weight.
+export interface PackSheet { pos: PackPo[]; rows: PackRow[]; totals: number[]; total: number; kg: number[]; totalKg: number; unsized: number[]; totalUnsized: number; emptyPos: string[] }
 
 export function packSheet(pos: PackPo[]): PackSheet {
   const rows = new Map<string, PackRow>()
@@ -14,7 +15,7 @@ export function packSheet(pos: PackPo[]): PackSheet {
     for (const l of po.lines) {
       if (l.remaining <= 0) continue
       const key = `${l.ourSku ?? l.clientSku}|${l.mrp ?? ''}`
-      const r = rows.get(key) ?? { key, name: withPack(l.name, l.packSizeGrams), mrp: l.mrp, qty: pos.map(() => 0), total: 0 }
+      const r = rows.get(key) ?? { key, name: withPack(l.name, l.packSizeGrams), mrp: l.mrp, grams: l.packSizeGrams, qty: pos.map(() => 0), total: 0 }
       r.qty[i] += l.remaining
       r.total += l.remaining
       rows.set(key, r)
@@ -26,5 +27,8 @@ export function packSheet(pos: PackPo[]): PackSheet {
   const keep = pos.map((_, i) => all[i] > 0)
   for (const r of list) r.qty = r.qty.filter((_, i) => keep[i])
   const totals = all.filter((_, i) => keep[i])
-  return { pos: pos.filter((_, i) => keep[i]), rows: list, totals, total: totals.reduce((a, b) => a + b, 0), emptyPos: pos.filter((_, i) => !keep[i]).map(p => p.poNumber) }
+  const kg = totals.map((_, i) => Math.round(list.reduce((a, r) => a + (r.grams ? r.qty[i] * r.grams : 0), 0) / 100) / 10)
+  const unsized = totals.map((_, i) => list.reduce((a, r) => a + (r.grams ? 0 : r.qty[i]), 0))
+  const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+  return { pos: pos.filter((_, i) => keep[i]), rows: list, totals, total: sum(totals), kg, totalKg: Math.round(sum(kg) * 10) / 10, unsized, totalUnsized: sum(unsized), emptyPos: pos.filter((_, i) => !keep[i]).map(p => p.poNumber) }
 }

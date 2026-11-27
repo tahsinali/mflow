@@ -33,3 +33,14 @@ test('the same product at two MRPs is two rows', () => {
   ])
   expect(s.rows.map(r => [r.mrp, r.qty])).toEqual([[96, [3, 0]], [99, [0, 2]]])
 })
+
+test('kg per PO and in all from the pack sizes; packs with no pack size are counted apart', () => {
+  const s = packSheet([
+    { poNumber: 'P1', brand: 'Noice', due: '2026-11-27', lines: [line({ remaining: 10 }), line({ clientSku: 'c2', ourSku: 'B', packSizeGrams: 500, remaining: 3 }), line({ clientSku: 'c3', ourSku: 'C', packSizeGrams: null, remaining: 4 })] },
+    { poNumber: 'P2', brand: 'Noice', due: '2026-11-27', lines: [line({ clientSku: 'c2', ourSku: 'B', packSizeGrams: 500, remaining: 5 })] },
+  ])
+  expect(s.kg).toEqual([11.5, 2.5])
+  expect(s.totalKg).toBe(14)
+  expect(s.unsized).toEqual([4, 0])
+  expect(s.totalUnsized).toBe(4)
+})
