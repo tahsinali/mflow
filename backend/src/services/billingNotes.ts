@@ -32,7 +32,8 @@ export async function attachNotes(orgId: string, rows: RegisterRow[]): Promise<v
   for (const r of out) { r.notes = []; r.noteState = 'none' }
   if (!rows.length) return
   const gstins = [...new Set(rows.map(r => r.clientGstin).filter(Boolean))]
-  const cns = await CreditNote.find({ orgId, $or: [{ clientGstin: { $in: gstins } }, { clientGstin: null }] })
+  // A non-GST (promotion) note answers no GRN shortfall, so it must not read as one here; it reaches the row's payment instead.
+  const cns = await CreditNote.find({ orgId, kind: { $ne: 'non_gst' }, $or: [{ clientGstin: { $in: gstins } }, { clientGstin: null }] })
     .select('clientGstin status challanId invoiceNo creditNoteNo creditNoteDate debitNote.number debitNote.date debitNote.total debitNote.poNo debitNote.claimedInvoiceNo debitNote.appliedBills')
     .lean() as any[]
   if (!cns.length) return

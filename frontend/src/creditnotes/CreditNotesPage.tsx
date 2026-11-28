@@ -13,14 +13,15 @@ import SegmentedControl from '../ui/SegmentedControl'
 interface DnLine { description: string; packSizeGrams: number | null; clientSku: string | null; units: number; rate: number; amount: number }
 interface Row {
   _id: string; status: 'parked' | 'awaiting_confirmation' | 'confirmed' | 'exported' | 'rejected'
+  kind?: 'gst' | 'non_gst'   // non_gst: a promotion discount with no GST (FirstClub) — answered in the FCN series
   parkReason: string | null; clientGstin: string | null; clientName: string | null
   debitNote: {
     number: string | null; date: string | null; discrepancyType: string | null; grnNo: string | null; poNo: string | null
-    claimedInvoiceNo: string | null; lines: DnLine[]; taxable: number | null; total: number | null
+    claimedInvoiceNo: string | null; lines: DnLine[]; taxable: number | null; adjustment?: number | null; total: number | null
     appliedBills: { invoiceNo: string; billDate: string | null; amount: number }[]; source: 'inbound_email' | 'upload'; emailSubject: string | null
   }
   creditNoteNo: string | null; creditNoteDate: string | null; invoiceNo: string | null; invoiceDate: string | null
-  totals?: { taxable: number; cgst: number; sgst: number; igst: number; total: number }
+  totals?: { taxable: number; cgst: number; sgst: number; igst: number; adjustment?: number; total: number }
   confirmedByName: string | null; rejectReason: string | null; rejectedByName: string | null; createdAt: string
   firstExportedAt: string | null; exportCount: number
 }
@@ -134,7 +135,7 @@ export default function CreditNotesPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold">Credit Notes</h1>
-          <p className="text-sm text-ink-soft">Every client debit note needs a credit note from us — until then we pay output GST on goods they didn't accept.</p>
+          <p className="text-sm text-ink-soft">Every client debit note needs a credit note from us — until then we pay output GST on goods they didn't accept. A debit note with no GST (a promotion discount) gets a non-GST credit note, numbered FCN/….</p>
         </div>
         <div className="flex items-center gap-2">
           <input ref={fileRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={e => onUpload(e.target.files?.[0])} />
@@ -163,6 +164,7 @@ export default function CreditNotesPage() {
               <Card key={r._id} className="overflow-hidden">
                 <button onClick={() => setOpen(open === r._id ? null : r._id)} className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 p-3 text-left text-sm">
                   <span className="font-semibold">{r.debitNote.number ?? '(unread)'}</span>
+                  {r.kind === 'non_gst' && <Badge tone="neutral">no GST</Badge>}
                   <span className="text-ink-soft">{calDay(r.debitNote.date)}</span>
                   <span>{r.clientName ?? '—'}</span>
                   {r.debitNote.poNo && <span className="text-ink-soft">PO {r.debitNote.poNo}</span>}
@@ -211,6 +213,7 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
 
   const { row } = d
   const dn = row.debitNote
+  if (row.kind === 'non_gst' && row.status === 'awaiting_confirmation') return <NonGstPanel id={id} row={row} isPm={isPm} onDone={onDone} />
   const all = [...d.candidates, ...(extra ?? []).filter(e => !d.candidates.some(c => c.challanId === e.challanId))]
   const chosen = all.find(c => c.challanId === pick) ?? null
   const canConfirm = row.status === 'awaiting_confirmation' && !!chosen?.invoiceNo && chosen.checks.every(k => k.challanLine)
@@ -344,6 +347,92 @@ function DetailPanel({ id, isPm, onDone }: { id: string; isPm: boolean; onDone: 
   )
 }
 
+// A non-GST debit note (FirstClub's promotion discount): no PO, no invoice named, no GST. The confirmer types the
+// invoice the client took it off; MFlow finds it and says whether that invoice's payment is short by about this
+// much. The check is advice — the payment may not have come in yet — so it never blocks the confirm.
+interface InvoiceCheck {
+  invoiceNo: string; invoiceDate: string | null; clientGstin: string; customer: string | null; invoiceValue: number | null; grnValue: number | null
+  expected: number | null; paid: number | null; shortBy: number | null
+  fit: 'fits' | 'no_payment' | 'paid_in_full' | 'differs' | 'not_tracked'
+}
+const FIT_TEXT: Record<InvoiceCheck['fit'], (c: InvoiceCheck, total: number | null) => string> = {
+  fits: (c, t) => `Fits: its payment came in ${inr(c.shortBy)} short, which is this note's ${inr(t)}.`,
+  no_payment: () => 'No payment recorded on this invoice yet. If they take the deduction from it, it will show as paid once the payment comes in.',
+  paid_in_full: () => 'This invoice is already paid in full, so the deduction does not seem to have come off it. Check the invoice number.',
+  differs: (c, t) => `Its payment is ${inr(c.shortBy)} short, not this note's ${inr(t)}. Check the invoice number.`,
+  not_tracked: () => 'Found, but it is older than payment tracking (1 Sep 2026), so its payment cannot be checked.',
+}
+function NonGstPanel({ id, row, isPm, onDone }: { id: string; row: Row; isPm: boolean; onDone: () => Promise<void> }) {
+  const ro = useReadOnly()
+  const dn = row.debitNote
+  const [typed, setTyped] = useState('')
+  const [check, setCheck] = useState<InvoiceCheck | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const run = async () => {
+    setBusy(true); setMsg(''); setCheck(null)
+    try { setCheck((await apiGet<{ invoice: InvoiceCheck }>(`/credit-notes/${id}/check-invoice?invoiceNo=${encodeURIComponent(typed.trim())}`)).invoice) }
+    catch (e) { setMsg(apiErrorCode(e) === 'invoice_not_found' ? `No invoice ${typed.trim()} for ${row.clientName ?? 'this client'} (any of its GST registrations) in MFlow.` : 'Could not check that invoice.') }
+    finally { setBusy(false) }
+  }
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setMsg('')
+    try { await fn(); await onDone() }
+    catch (e) { const c = apiErrorCode(e); setMsg(CONFIRM_ERR[c] ?? `Failed (${c || 'error'}).`) }
+    finally { setBusy(false) }
+  }
+  const confirm = () => check && act(() => apiPost(`/credit-notes/${id}/confirm`, { invoiceNo: check.invoiceNo }))
+  const dismiss = () => {
+    const reason = window.prompt('Dismiss — no credit note will be raised against this debit note. Why?')
+    if (reason?.trim()) act(() => apiPost(`/credit-notes/${id}/dismiss`, { reason: reason.trim() }))
+  }
+  const tone = check?.fit === 'fits' ? 'text-good' : check?.fit === 'no_payment' || check?.fit === 'not_tracked' ? 'text-ink-soft' : 'text-warn'
+  return (
+    <div className="space-y-4 border-t border-line p-3 text-sm">
+      <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-ink-soft">
+        <span>No GST on it, and it names no PO or invoice: the client takes it off a payment.</span>
+        <span>{dn.source === 'upload' ? 'Uploaded' : `Email: ${dn.emailSubject ?? ''}`}</span>
+        <button className="text-accent underline" onClick={() => apiDownload(`/credit-notes/${id}/debit-note.pdf`)}>View debit note PDF</button>
+      </div>
+      <table className="w-full text-xs">
+        <thead className="text-left text-ink-soft"><tr><th className="p-1">Item</th><th className="p-1 text-right">Qty</th><th className="p-1 text-right">Rate</th><th className="p-1 text-right">Amount</th></tr></thead>
+        <tbody>
+          {dn.lines.map((l, i) => (
+            <tr key={i} className="border-t border-line"><td className="p-1">{l.description}</td><td className="p-1 text-right">{l.units}</td><td className="p-1 text-right">{l.rate}</td><td className="p-1 text-right">{inr(l.amount)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-xs text-ink-soft">Sub total {inr(dn.taxable)}{dn.adjustment ? ` · adjustment ${inr(dn.adjustment)}` : ''} · <b className="text-ink">total {inr(dn.total)}</b></p>
+      {!ro && (
+        <div className="space-y-2">
+          <p className="font-semibold">Which invoice's payment did they take it off?</p>
+          <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); if (typed.trim()) void run() }}>
+            <input value={typed} onChange={e => { setTyped(e.target.value); setCheck(null) }} placeholder="Invoice no., e.g. MS1154" maxLength={32}
+              aria-label="Invoice the deduction came off" className="w-48 rounded border border-line px-2 py-1 text-sm" />
+            <button type="submit" disabled={busy || !typed.trim()} className="rounded-lg border border-accent bg-accent-soft px-3 py-1 text-accent disabled:opacity-40">Check</button>
+          </form>
+          {check && (
+            <div className="rounded-lg border border-line p-2 text-xs">
+              <p><b>{check.invoiceNo}</b> · {check.invoiceDate ? calDay(`${check.invoiceDate}T00:00:00Z`) : '—'}
+                {check.clientGstin !== row.clientGstin && <> · <b>{check.customer ?? check.clientGstin}</b> (same company, other GST registration)</>}
+                {check.invoiceValue != null && <> · invoice {inr(check.invoiceValue)}</>}{check.grnValue != null && <> · GRN {inr(check.grnValue)}</>}
+                {check.paid != null && <> · paid {inr(check.paid)} of {inr(check.expected)} expected</>}</p>
+              <p className={`mt-1 ${tone}`}>{FIT_TEXT[check.fit](check, dn.total)}</p>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={confirm} disabled={busy || !check} className="rounded-lg bg-accent px-4 py-1.5 font-semibold text-white disabled:opacity-40">
+              {busy ? 'Working…' : `Issue non-GST credit note${check ? ` against ${check.invoiceNo}` : ''}`}
+            </button>
+            {isPm && <button onClick={dismiss} disabled={busy} className="rounded-lg border border-line px-3 py-1.5 text-ink-soft disabled:opacity-40">Dismiss…</button>}
+            {!check && <span className="text-xs text-ink-faint">Enter the invoice number and check it first.</span>}
+          </div>
+        </div>
+      )}
+      {msg && <p className="text-bad">{msg}</p>}
+    </div>
+  )
+}
 
 // IST calendar day of an instant as YYYY-MM-DD (en-CA formats that way) — the unit the export range is in.
 const istYmd = (s: string | null) => s ? new Date(s).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : ''
@@ -432,7 +521,7 @@ function IssuedPanel({ issued, onExported }: { issued: Row[]; onExported: () => 
               <td className="p-2">{r.debitNote.number}</td>
               <td className="p-2">{r.clientName}</td>
               <td className="p-2 text-right">{inr(r.totals?.taxable)}</td>
-              <td className="p-2 text-right">{inr(r.totals ? r.totals.cgst + r.totals.sgst + r.totals.igst : null)}</td>
+              <td className="p-2 text-right">{r.kind === 'non_gst' ? <span className="text-xs text-ink-faint">no GST</span> : inr(r.totals ? r.totals.cgst + r.totals.sgst + r.totals.igst : null)}</td>
               <td className="p-2 text-right">{inr(r.totals?.total)}</td>
               <td className="p-2">{r.firstExportedAt ? <Badge tone="good">{istDay(r.firstExportedAt)}{r.exportCount > 1 ? ` ×${r.exportCount}` : ''}</Badge> : <Badge tone="warn">not yet</Badge>}</td>
               <td className="p-2 text-right"><button className="text-accent underline" onClick={() => apiDownloadFile(`/credit-notes/${r._id}/credit-note.pdf`, 'credit-note.pdf')}>PDF</button></td>

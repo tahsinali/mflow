@@ -7,8 +7,9 @@ import Organization from '../models/Organization'
 import { CREDIT_NOTE_ROLES, ingestDebitNote } from '../services/inboundDebitNote'
 import { findCandidates, manualCandidates, rankCandidates, checkLines, poShortage } from '../services/creditNoteMatch'
 import { confirmCreditNote } from '../services/creditNoteConfirm'
+import { checkInvoice, confirmNonGstCreditNote } from '../services/creditNoteNonGst'
 import { renderCreditNotePdf } from '../services/creditNotePdf'
-import { buildExportZip, istDayStart } from '../services/creditNoteExport'
+import { buildExportZip, istDayStart, pdfName } from '../services/creditNoteExport'
 import { isPlaceholderInvoiceNo, writeBackInvoiceNo } from '../services/invoiceAttribution'
 
 // Credit notes against client debit notes (docs/superpowers/specs/2026-10-06-credit-note-automation-design.md).
@@ -72,7 +73,7 @@ router.post('/export', requireAuth, async (req, res) => {
       .sort({ creditNoteNo: 1 }).lean() as any[]
     if (rows.length !== ids.length) return res.status(409).json({ error: 'selection_out_of_range' })
     const label = `${req.body.from}_to_${req.body.to}`
-    const zip = await buildExportZip(rows, `credit-note-schedule_${label}.csv`)
+    const zip = await buildExportZip(rows, `credit-note-schedule_${label}.csv`, `non-gst-credit-notes_${label}.csv`)
     // Stamp only once the archive exists. First export freezes; every export counts.
     const now = new Date()
     await CreditNote.updateMany({ orgId, _id: { $in: ids }, firstExportedAt: null }, { $set: { firstExportedAt: now, firstExportedBy: res.locals.uid, status: 'exported' } })
@@ -112,7 +113,7 @@ router.get('/:id', requireAuth, async (req, res) => {
     const row = await CreditNote.findOne({ _id: req.params.id, orgId }).lean() as any
     if (!row) return res.status(404).json({ error: 'not_found' })
     const dn = row.debitNote ?? {}
-    const canMatch = row.status === 'awaiting_confirmation' && row.clientGstin
+    const canMatch = row.status === 'awaiting_confirmation' && row.clientGstin && row.kind !== 'non_gst'
     const candidates = canMatch ? await findCandidates(orgId, row.clientGstin, dn.poNo ?? null, dn.claimedInvoiceNo ?? null, sheetArgs(dn)) : []
     const suggestion = canMatch ? rankCandidates(dn.claimedInvoiceNo ?? null, dn.lines ?? [], candidates) : { challanId: null, suggestedBy: null }
     const shortage = row.clientGstin ? await poShortage(orgId, row.clientGstin, dn.poNo ?? null) : null
@@ -125,6 +126,25 @@ router.get('/:id', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[credit-notes] detail failed', err)
     res.status(500).json({ error: 'credit_note_detail_failed' })
+  }
+})
+
+// GET /api/credit-notes/:id/check-invoice?invoiceNo= — a non-GST note: the invoice the confirmer typed, and whether
+// its payment is short by about this note's amount (advice only — confirming is not gated on it).
+router.get('/:id/check-invoice', requireAuth, async (req, res) => {
+  if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  const typed = String(req.query.invoiceNo ?? '').trim()
+  if (!typed || typed.length > 32) return res.status(400).json({ error: 'invalid_invoice_no' })
+  try {
+    const orgId = res.locals.orgId
+    const row = await CreditNote.findOne({ _id: req.params.id, orgId }).select('clientGstin kind debitNote.total').lean() as any
+    if (!row?.clientGstin || row.kind !== 'non_gst') return res.status(404).json({ error: 'not_found' })
+    const invoice = await checkInvoice(orgId, row.clientGstin, typed, Number(row.debitNote?.total) || 0)
+    if (!invoice) return res.status(404).json({ error: 'invoice_not_found' })
+    res.json({ invoice })
+  } catch (err) {
+    console.error('[credit-notes] check-invoice failed', err)
+    res.status(500).json({ error: 'credit_note_check_invoice_failed' })
   }
 })
 
@@ -177,6 +197,19 @@ router.post('/:id/invoice-no', requireAuth, async (req, res) => {
 // ClientTerms so the next credit note prints it too.
 router.post('/:id/confirm', requireAuth, async (req, res) => {
   if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
+  // A non-GST note: { invoiceNo } — the invoice its deduction came off, as typed.
+  if (typeof req.body?.invoiceNo === 'string') {
+    const typed = req.body.invoiceNo.trim()
+    if (!typed || typed.length > 32) return res.status(400).json({ error: 'invalid_invoice_no' })
+    try {
+      const out = await confirmNonGstCreditNote(res.locals.orgId, String(req.params.id), typed, { uid: res.locals.uid, name: res.locals.displayName || '' })
+      if (!out.ok) return res.status(out.error === 'not_found' ? 404 : 409).json({ error: out.error })
+      return res.json(out)
+    } catch (err) {
+      console.error('[credit-notes] non-gst confirm failed', err)
+      return res.status(500).json({ error: 'credit_note_confirm_failed' })
+    }
+  }
   const imported = req.body?.importedInvoiceId != null
   const challanId = String((imported ? req.body?.importedInvoiceId : req.body?.challanId) ?? '')
   if (!/^[0-9a-f]{24}$/i.test(challanId)) return res.status(400).json({ error: 'invoice_required' })
@@ -274,7 +307,7 @@ router.get('/:id/credit-note.pdf', requireAuth, async (req, res) => {
     if (!row) return res.status(404).json({ error: 'not_found' })
     const buf = await renderCreditNotePdf(row)
     res.setHeader('Content-Type', 'application/pdf')
-    res.setHeader('Content-Disposition', `attachment; filename="CN-${String(row.creditNoteNo).replace(/[^\w.-]/g, '_')}.pdf"`)
+    res.setHeader('Content-Disposition', `attachment; filename="${pdfName(row)}"`)
     res.send(buf)
   } catch (err) {
     console.error('[credit-notes] cn pdf failed', err)

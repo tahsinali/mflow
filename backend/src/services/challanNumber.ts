@@ -35,6 +35,13 @@ export async function assignCreditNoteNo(orgId: string, now: Date = new Date()):
   return `CN/${fy.slice(2)}/${String(await nextSeq(orgId, 'credit_note', fy)).padStart(4, '0')}`
 }
 
+// Non-GST credit notes (FirstClub's promotion discounts) run their own series, so the GST CN/ series the CA files
+// in GSTR-1 never has a gap where one of these sits.
+export async function assignNonGstCreditNoteNo(orgId: string, now: Date = new Date()): Promise<string> {
+  const fy = financialYear(now)
+  return `FCN/${fy.slice(2)}/${String(await nextSeq(orgId, 'credit_note_non_gst', fy)).padStart(4, '0')}`
+}
+
 // ── Tax invoice: the MS series ────────────────────────────────────────────────────────────────────
 // One continuous run, NOT reset per financial year and not scoped to a series-per-FY like the others:
 // the mill's invoices have run as a single MS#### sequence across years, and the GST return reads them

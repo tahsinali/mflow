@@ -37,8 +37,11 @@ export function renderCreditNotePdf(cn: any): Promise<Buffer> {
   doc.fontSize(8).font('Helvetica').text(D(cn.seller?.address), L, doc.y + 2, { width: W * 0.6 })
   doc.text(`GSTIN: ${D(cn.seller?.gstin)}`, L, doc.y + 2, { width: W * 0.6 })
   const leftBottom = doc.y
+  const nonGst = cn.kind === 'non_gst'
   doc.fontSize(18).font('Helvetica-Bold').text('CREDIT NOTE', L, top, { width: W, align: 'right' })
-  doc.y = Math.max(leftBottom, top + 30) + 14
+  // A promotion discount the client deducted, answered without GST: say so on the face of it.
+  if (nonGst) doc.fontSize(8).font('Helvetica').text('Non-GST credit note: no tax is adjusted', L, top + 22, { width: W, align: 'right' })
+  doc.y = Math.max(leftBottom, top + (nonGst ? 40 : 30)) + 14
 
   // ── Two columns: Issued to (left) | Credit note details (right) ──
   const gap = 16, colW = (W - gap) / 2, rightX = L + colW + gap
@@ -56,6 +59,31 @@ export function renderCreditNotePdf(cn: any): Promise<Buffer> {
   ry = kv(doc, 'Against Debit Note', `${D(cn.debitNote?.number)} dated ${calDay(cn.debitNote?.date)}`, rightX, ry, colW)
   if (cn.debitNote?.poNo) ry = kv(doc, 'Customer PO', D(cn.debitNote.poNo), rightX, ry, colW)
   doc.y = Math.max(ly, ry) + 14
+
+  if (nonGst) {
+    const cols = [{ w: 18 }, { w: 300 }, { w: 60, align: 'right' as const }, { w: 70, align: 'right' as const }, { w: 67, align: 'right' as const }]
+    doc.fontSize(7.5).font('Helvetica-Bold')
+    tableRow(doc, cols, ['#', 'Description', 'Qty', 'Rate', 'Amount'], L, doc.y, true)
+    doc.font('Helvetica')
+    ;(cn.lines ?? []).forEach((l: any, i: number) => tableRow(doc, cols, [String(i + 1), D(l.productLabel), String(l.units), String(l.rate), N(l.taxable)], L, doc.y, false))
+    const t = cn.totals ?? {}
+    const tx = L + W - 200
+    let ty = doc.y + 10
+    const totalRow = (label: string, value: string, bold = false) => {
+      doc.fontSize(8.5).font(bold ? 'Helvetica-Bold' : 'Helvetica')
+      doc.text(label, tx, ty, { width: 120 }); doc.text(value, tx + 120, ty, { width: 80, align: 'right' })
+      ty += 13
+    }
+    totalRow('Sub total', N(t.taxable))
+    if (t.adjustment) totalRow('Adjustment', N(t.adjustment))
+    totalRow('Total credit (Rs.)', N(t.total), true)
+    doc.font('Helvetica').fontSize(8).text(`Amount in words: ${amountInWords(t.total ?? 0)}`, L, ty + 6, { width: W })
+    const sy = doc.y + 40
+    doc.fontSize(8.5).font('Helvetica-Bold').text(`For ${D(cn.seller?.legalName)}`, L, sy, { width: W, align: 'right' })
+    doc.font('Helvetica').text('Authorised Signatory', L, sy + 36, { width: W, align: 'right' })
+    doc.end()
+    return done
+  }
 
   // ── Lines ──
   const inter = cn.gstMode === 'inter'
