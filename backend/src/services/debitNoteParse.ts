@@ -23,6 +23,7 @@ export interface ParsedDebitNote {
   lines: ParsedDebitNoteLine[]
   taxRows: ParsedTaxRow[]
   taxable: number | null
+  adjustment: number | null        // a printed "Adjustment" (rounding) row: FirstClub's ₹3,026.53 + 0.47 = ₹3,027
   total: number | null
   appliedBills: ParsedAppliedBill[]
   // Self-description, read off the document — the GRN path's "am I really a GRN" net uses the same field.
@@ -39,6 +40,9 @@ const num = (v: any): number | null => {
 }
 const day = (v: any): Date | null => { const s = str(v); return s ? parseDdMmYyyy(s) : null }
 const r2 = (n: number) => Math.round(n * 100) / 100
+// A debit note with no tax rows is a non-GST one: FirstClub's monthly promotion discount (2026-11-28). It names no
+// PO or invoice; the human says which invoice the deduction came off, and we answer with a non-GST credit note.
+export const isNonGst = (p: Pick<ParsedDebitNote, 'taxRows'>) => !p.taxRows.length
 
 // Pure: shape + clean whatever Claude returned.
 export function normalizeParsedDebitNote(raw: any): ParsedDebitNote {
@@ -72,6 +76,7 @@ export function normalizeParsedDebitNote(raw: any): ParsedDebitNote {
     lines,
     taxRows,
     taxable: num(raw?.subTotal),
+    adjustment: num(raw?.adjustment),
     total: num(raw?.total),
     appliedBills,
     documentKind: kind === 'debit_note' || kind === 'grn' ? kind : 'other',
@@ -92,8 +97,10 @@ export function debitNoteArithmeticErrors(p: ParsedDebitNote): string[] {
   if (p.taxable == null) errs.push('no_subtotal')
   else if (Math.abs(r2(p.lines.reduce((s, l) => s + l.amount, 0)) - p.taxable) > 0.01) errs.push('lines_vs_subtotal')
   if (p.total == null) errs.push('no_total')
-  else if (p.taxable != null && Math.abs(r2(p.taxable + p.taxRows.reduce((s, t) => s + t.amount, 0)) - p.total) > 0.01) errs.push('tax_vs_total')
-  if (!p.taxRows.length) errs.push('no_tax_rows')
+  else if (p.taxable != null && Math.abs(r2(p.taxable + p.taxRows.reduce((s, t) => s + t.amount, 0) + (p.adjustment ?? 0)) - p.total) > 0.01) errs.push('tax_vs_total')
+  // No tax at all is a non-GST note (FirstClub's promotions) — but only a real one: its total must be its sub total
+  // give or take a rounding adjustment. A GST note whose tax rows were misread fails tax_vs_total above anyway.
+  if (!p.taxRows.length && Math.abs(p.adjustment ?? 0) > 1) errs.push('no_tax_rows')
   // A credit note must carry ONE rate of tax per supply; mixed CGST/SGST vs IGST would be a misread.
   const kinds = new Set(p.taxRows.map(t => t.kind))
   if (kinds.has('igst') && (kinds.has('cgst') || kinds.has('sgst'))) errs.push('mixed_tax_mode')
@@ -118,6 +125,7 @@ export async function parseDebitNotePdf(base64Pdf: string): Promise<ParsedDebitN
  "recipient": {"name": string|null, "gstin": string|null},                        // the "Vendor Address" party the note is raised AGAINST
  "lines": [{"description": string, "qty": number, "rate": number, "amount": number}],   // EVERY item row, including rows whose qty is 0; rate with ALL printed decimals (a rate may wrap onto a second line, e.g. "253.3714" then "3" = 253.37143)
  "subTotal": number|null,
+ "adjustment": number|null,          // an "Adjustment" (rounding) row in the totals block, signed; null if absent
  "taxRows": [{"kind": "cgst"|"sgst"|"igst", "rate": number, "amount": number}],   // EVERY tax row in the totals block, including 0% rows; rate is the percent in brackets
  "total": number|null,
  "grnNo": string|null, "poNo": string|null,

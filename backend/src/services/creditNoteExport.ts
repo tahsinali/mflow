@@ -38,7 +38,27 @@ export function istDayStart(s: string): Date | null {
   return back.getUTCDate() === Number(m[3]) ? new Date(t) : null
 }
 
-export const pdfName = (cn: { creditNoteNo: string }) => `CN-${String(cn.creditNoteNo).replace(/[^\w.-]/g, '_')}.pdf`
+// CN/26-27/0001 → CN-CN_26-27_0001.pdf (kept as it was); FCN/26-27/0001 → FCN_26-27_0001.pdf.
+export const pdfName = (cn: { creditNoteNo: string }) => {
+  const safe = String(cn.creditNoteNo).replace(/[^\w.-]/g, '_')
+  return safe.startsWith('FCN') ? `${safe}.pdf` : `CN-${safe}.pdf`
+}
+
+// Pure: the non-GST credit notes (promotion discounts) as their own list — never in the GSTR-1 schedule.
+export function buildNonGstSchedule(rows: any[]): string {
+  const head = ['Customer GSTIN', 'Customer name', 'Credit note no', 'Credit note date', 'Description', 'Amount', 'Adjustment',
+    'Total', 'Against invoice no', 'Invoice date', 'Debit note no', 'Debit note date', 'PDF file']
+  const out = [csvRow(head)]
+  for (const r of rows) {
+    const t = r.totals ?? {}
+    out.push(csvRow([
+      r.party?.gstin ?? r.clientGstin, r.party?.name ?? r.clientName, r.creditNoteNo, istDay(r.creditNoteDate),
+      (r.lines ?? []).map((l: any) => l.productLabel).join('; '), t.taxable, t.adjustment ?? 0, t.total,
+      r.invoiceNo, istDay(r.invoiceDate), r.debitNote?.number, calDay(r.debitNote?.date), pdfName(r),
+    ]))
+  }
+  return out.join('\n') + '\n'
+}
 
 // Pure: the schedule. One row per credit note, columns in GSTR-1 Table 9B (CDNR) order plus the debit-note
 // trail. Note type is always C (credit); single-rate notes only (taxShape refuses mixed rates at confirm).
@@ -63,7 +83,7 @@ export function buildSchedule(rows: any[]): string {
 
 // Build the zip in memory (a month is a handful of ~3KB PDFs) so the caller can stamp the freeze only AFTER
 // the whole archive exists — a failed build must never mark rows as sent.
-export async function buildExportZip(rows: any[], scheduleName: string): Promise<Buffer> {
+export async function buildExportZip(rows: any[], scheduleName: string, nonGstName = 'non-gst-credit-notes.csv'): Promise<Buffer> {
   const zip = archiver('zip', { zlib: { level: 9 } })
   const sink = new PassThrough()
   const chunks: Buffer[] = []
@@ -75,7 +95,9 @@ export async function buildExportZip(rows: any[], scheduleName: string): Promise
   zip.pipe(sink)
   const latest = rows.reduce((m, r) => Math.max(m, new Date(r.confirmedAt ?? r.creditNoteDate).getTime()), 0)
   for (const r of rows) zip.append(await renderCreditNotePdf(r), { name: pdfName(r), date: new Date(r.confirmedAt ?? r.creditNoteDate) })
-  zip.append(buildSchedule(rows), { name: scheduleName, date: new Date(latest || 0) })
+  const gst = rows.filter(r => r.kind !== 'non_gst'), nonGst = rows.filter(r => r.kind === 'non_gst')
+  if (gst.length || !nonGst.length) zip.append(buildSchedule(gst), { name: scheduleName, date: new Date(latest || 0) })
+  if (nonGst.length) zip.append(buildNonGstSchedule(nonGst), { name: nonGstName, date: new Date(latest || 0) })
   await zip.finalize()
   return done
 }

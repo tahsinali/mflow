@@ -106,22 +106,23 @@ export async function creditNoteSweep(orgId: string, now: Date = new Date()): Pr
     const who = `${dn.number ?? 'debit note'} from ${r.clientName ?? 'client'} (${inr(dn.total)})`
     const isPending = r.status === 'awaiting_confirmation' || r.status === 'parked'
     const unexported = r.status === 'confirmed'
+    const nonGst = r.kind === 'non_gst'
 
     // 1. Waiting on a human.
     const age = Math.floor((istDayStart(now).getTime() - istDayStart(new Date(r.createdAt)).getTime()) / DAY)
     tally(await syncFlag(orgId, 'debit_note_unconfirmed', id, isPending && age >= UNCONFIRMED_AFTER_DAYS
-      ? { severity: 'warning', message: `Debit note ${who} has waited ${age} days for a credit note${r.status === 'parked' ? ' (parked — needs a look)' : ''}. Until one is issued we pay output GST on goods the client did not accept.` }
+      ? { severity: 'warning', message: `Debit note ${who} has waited ${age} days for a credit note${r.status === 'parked' ? ' (parked — needs a look)' : ''}. ${nonGst ? 'It carries no GST: enter the invoice it was deducted from and issue the non-GST credit note.' : 'Until one is issued we pay output GST on goods the client did not accept.'}` }
       : null, now))
 
     // 2. Issued but never sent to the CA.
     const lvl = unexported && r.creditNoteDate ? unexportedLevel(new Date(r.creditNoteDate), now) : null
     tally(await syncFlag(orgId, 'credit_note_unexported', id, lvl
-      ? { severity: lvl.severity, message: `Credit note ${r.creditNoteNo} (${day(new Date(r.creditNoteDate))}, ${inr(r.totals?.total)}, ${r.clientName ?? ''}) was issued but never exported to the CA. It belongs in the GSTR-1 for ${lvl.period}, due ${lvl.due}.` }
+      ? { severity: lvl.severity, message: `Credit note ${r.creditNoteNo} (${day(new Date(r.creditNoteDate))}, ${inr(r.totals?.total)}, ${r.clientName ?? ''}) was issued but never exported to the CA. ${nonGst ? `It carries no GST, but the CA books it with ${lvl.period}'s accounts.` : `It belongs in the GSTR-1 for ${lvl.period}, due ${lvl.due}.`}` }
       : null, now))
 
     // 3. The 30-November deadline, for anything not yet in front of the CA.
     let want: { severity: Severity; message: string } | null = null
-    if (isPending || unexported) {
+    if ((isPending || unexported) && !nonGst) {   // no GST to reduce, so no GST deadline
       const supply = unexported && r.invoiceDate ? new Date(r.invoiceDate)
         : firstDispatch.get(`${r.clientGstin}|${dn.poNo}`) ?? (dn.date ? new Date(dn.date) : null)
       if (supply) {

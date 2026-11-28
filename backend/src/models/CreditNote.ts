@@ -37,7 +37,7 @@ const AppliedBillSchema = new Schema({
 const CreditNoteLineSchema = new Schema({
   clientSku: { type: String, default: null },
   productLabel: { type: String, required: true },
-  hsn: { type: String, required: true },
+  hsn: { type: String, default: null },             // always set on a GST note (confirm refuses without); none on a non-GST one
   units: { type: Number, required: true },
   rate: { type: Number, required: true },           // ex-GST, as on the debit note
   gstRate: { type: Number, required: true },        // from the debit note's tax rows (D9)
@@ -51,6 +51,9 @@ const CreditNoteSchema = new Schema({
   clientGstin: { type: String, default: null },     // null only on a parked row we could not read
   clientName: { type: String, default: null },
   isTest: { type: Boolean, default: false },        // set explicitly from org mode at intake (CLAUDE.md footgun)
+  // 'non_gst': the debit note carried no GST (FirstClub's monthly promotion discount). Answered with a non-GST
+  // credit note in its own FCN series — it never enters the GSTR-1 schedule or the GST deadline alarms.
+  kind: { type: String, enum: ['gst', 'non_gst'], default: 'gst' },
 
   debitNote: {
     number: { type: String, default: null },        // 'MBF-DN787921' — the dedupe key (with orgId)
@@ -65,6 +68,7 @@ const CreditNoteSchema = new Schema({
     lines: { type: [DebitNoteLineSchema], default: [] },
     taxRows: { type: [TaxRowSchema], default: [] },              // zero-rate noise rows dropped (Finding 6)
     taxable: { type: Number, default: null },
+    adjustment: { type: Number, default: null },     // a printed rounding row, e.g. +0.47
     total: { type: Number, default: null },
     appliedBills: { type: [AppliedBillSchema], default: [] },    // D7: the AR application
     fileHash: { type: String, default: null },
@@ -82,6 +86,9 @@ const CreditNoteSchema = new Schema({
   // …or, for an invoice made outside MFlow (the old invoice sheet), that ImportedInvoice. Exactly one of the two.
   importedInvoiceId: { type: Schema.Types.ObjectId, ref: 'ImportedInvoice', default: null },
   invoiceNo: { type: String, default: null },
+  // A non-GST note can come off an invoice to the same company's other GSTIN (FirstClub BLR's note, HYD's invoice);
+  // that registration's receivable is the one it reduces. null = the note's own clientGstin.
+  invoiceClientGstin: { type: String, default: null },
   invoiceDate: { type: Date, default: null },
   suggestedBy: { type: String, enum: ['invoice_no', 'po_no', 'amount_fit', null], default: null },
   // Snapshot at confirmation (D13): the PDF renders from these, never from live Company Profile / ClientTerms.
@@ -89,7 +96,7 @@ const CreditNoteSchema = new Schema({
   party: { name: String, gstin: String, address: String },
   gstMode: { type: String, enum: ['intra', 'inter', null], default: null },
   lines: { type: [CreditNoteLineSchema], default: [] },
-  totals: { taxable: Number, cgst: Number, sgst: Number, igst: Number, total: Number },
+  totals: { taxable: Number, cgst: Number, sgst: Number, igst: Number, adjustment: Number, total: Number },
   confirmingAt: { type: Date, default: null },      // short-lived lock so two confirmers can't both burn a number
   creditNoteNo: { type: String, default: null },
   creditNoteDate: { type: Date, default: null },

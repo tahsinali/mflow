@@ -93,10 +93,10 @@ export async function upsertReceivableForCreditNote(orgId: string, cn: any): Pro
     { orgId, 'source.kind': 'credit_note', 'source.id': cn._id },
     { $set: {
         orgId, type: 'receivable',
-        party: { gstin: cn.clientGstin, name: cn.clientName },
+        party: { gstin: cn.invoiceClientGstin || cn.clientGstin, name: cn.clientName },
         source: { kind: 'credit_note', id: cn._id, ref: cn.creditNoteNo },
         appliesTo, amount: -(cn.totals?.total ?? 0), issuedAt: cn.creditNoteDate, termsDays: 0, dueDate: null,
-        note: `Credit note ${cn.creditNoteNo} against invoice ${cn.invoiceNo} (debit note ${cn.debitNote?.number}); their deduction applied to ${appliesTo.invoiceNo}`
+        note: `${cn.kind === 'non_gst' ? 'Non-GST credit note' : 'Credit note'} ${cn.creditNoteNo} against invoice ${cn.invoiceNo} (debit note ${cn.debitNote?.number}); their deduction applied to ${appliesTo.invoiceNo}`
           + (others.length ? ` and ${others.join(', ')}` : '') + '.',
       },
       $setOnInsert: { status: 'open' } },   // never reopen one a human has marked applied

@@ -4,7 +4,7 @@ import ClientTerms from '../models/ClientTerms'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import CreditNote from '../models/CreditNote'
 import { pdfHash } from './poDedup'
-import { parseDebitNotePdf, debitNoteArithmeticErrors, type ParsedDebitNote } from './debitNoteParse'
+import { parseDebitNotePdf, debitNoteArithmeticErrors, isNonGst, type ParsedDebitNote } from './debitNoteParse'
 import { fetchInboundDebitNotePdfBase64, senderAllowed, extractEmail } from './resendInbound'
 import { sendResendEmail, resolveRoleRecipients, esc, rupees } from './email'
 import type { InboundEmailEvent } from './inboundGrn'
@@ -94,7 +94,8 @@ export function debitNoteParkReason(p: ParsedDebitNote, subject: SubjectClass, c
   if (p.discrepancyType && /return|rtv|\bprn\b/i.test(p.discrepancyType)) return 'purchase_return'
   const errs = debitNoteArithmeticErrors(p)
   if (errs.length) return `arithmetic:${errs.join(',')}`
-  if (!p.poNo && !p.claimedInvoiceNo) return 'no_po_or_invoice'   // nothing to find our invoice by
+  // A non-GST note never names one: the confirmer types the invoice the deduction came off.
+  if (!p.poNo && !p.claimedInvoiceNo && !isNonGst(p)) return 'no_po_or_invoice'   // nothing to find our invoice by
   return null
 }
 
@@ -242,7 +243,7 @@ export async function ingestDebitNote(
     number: parsed.number, date: parsed.date, referenceNumber: parsed.referenceNumber,
     discrepancyType: parsed.discrepancyType, grnNo: parsed.grnNo, poNo: parsed.poNo,
     claimedInvoiceNo: parsed.claimedInvoiceNo, issuer: parsed.issuer, recipient: parsed.recipient,
-    lines, taxRows: parsed.taxRows, taxable: parsed.taxable, total: parsed.total,
+    lines, taxRows: parsed.taxRows, taxable: parsed.taxable, adjustment: parsed.adjustment, total: parsed.total,
     appliedBills: parsed.appliedBills, fileHash, pdf: Buffer.from(input.base64, 'base64'),
     source: input.source, emailId: input.emailId ?? null, emailSubject: input.subject ?? null,
   }
@@ -255,7 +256,7 @@ export async function ingestDebitNote(
     const stale: any[] = [{ 'debitNote.emailId': input.emailId || '__none__' }]
     if (replaceId) stale.push({ _id: replaceId })
     await CreditNote.deleteMany({ orgId, status: 'parked', $or: stale })
-    const created = await CreditNote.create({ orgId, isTest, status, parkReason: reason, clientGstin, clientName, debitNote })
+    const created = await CreditNote.create({ orgId, isTest, status, parkReason: reason, clientGstin, clientName, kind: isNonGst(parsed) ? 'non_gst' : 'gst', debitNote })
     id = String(created._id)
   } catch (e: any) {
     if (e?.code === 11000) return { status: 'skipped', reason: 'duplicate_number', number: parsed.number ?? undefined }   // lost a race
@@ -272,7 +273,11 @@ export async function ingestDebitNote(
     ])
     return { status: 'parked', reason, number: parsed.number ?? undefined, id }
   }
-  if (!input.quiet) await notify(orgId, `Debit note received — ${parsed.number}`, [
+  if (!input.quiet && isNonGst(parsed)) await notify(orgId, `Debit note received — ${parsed.number}`, [
+    `Debit note ${summary} carries no GST (${lines.map(l => l.description).join('; ')}).`,
+    'On the Credit Notes page, enter the invoice the client deducted it from, and issue the non-GST credit note.',
+  ])
+  else if (!input.quiet) await notify(orgId, `Debit note received — ${parsed.number}`, [
     `Debit note ${summary} is awaiting confirmation.`,
     `Lines: ${lines.map(l => `${l.description} × ${l.units}`).join('; ')}.`,
     'Until a credit note is raised against it, we pay output GST on goods the client did not accept.',
