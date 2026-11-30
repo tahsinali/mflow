@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import mongoose from 'mongoose'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { ROLES, ROLE_PRIORITY, primaryRole, HR_GRANTABLE_ROLES, canGrantOnCreate } from './services/roles'
+import { ROLES, ROLE_PRIORITY, primaryRole, HR_GRANTABLE_ROLES, canGrantOnCreate, canResetLogin } from './services/roles'
 import User from './models/User'
 
 // ROLES, ROLE_PRIORITY and the User.roles enum are three separate hardcoded lists. A role added to
@@ -66,6 +66,22 @@ describe('HR creating a new joiner', () => {
   })
   it('grantable list names only real roles', () => {
     expect(HR_GRANTABLE_ROLES.filter(r => !(ROLES as readonly string[]).includes(r))).toEqual([])
+  })
+})
+
+describe('HR resetting a login for a new joiner', () => {
+  it('may reset a floor-only account', () => {
+    expect(canResetLogin(false, ['packer'])).toBe(true)
+    expect(canResetLogin(false, ['supervisor', 'housekeeping'])).toBe(true)
+  })
+  it('may not reset an account that holds any other role, or none', () => {
+    expect(canResetLogin(false, ['packer', 'accountant'])).toBe(false)
+    expect(canResetLogin(false, ['plant_manager'])).toBe(false)
+    expect(canResetLogin(false, ['hr'])).toBe(false)
+    expect(canResetLogin(false, [])).toBe(false)
+  })
+  it('a plant manager may reset any account', () => {
+    expect(canResetLogin(true, ['plant_manager'])).toBe(true)
   })
 })
 
