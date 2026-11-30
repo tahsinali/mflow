@@ -6,7 +6,7 @@ import { verifyPassword } from '../services/passwordCheck'
 import { hashPin } from '../services/pinHash'
 import { generateLoginCode, isValidLoginCode } from '../services/loginCode'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { ROLES, primaryRole, HR_WAGES_ROLES, canGrantOnCreate } from '../services/roles'
+import { ROLES, primaryRole, HR_WAGES_ROLES, canGrantOnCreate, canResetLogin } from '../services/roles'
 import { validSkills } from '../services/skills'
 import { isTodoRole, TODO_ROLES } from '../lib/todoRoles'
 
@@ -412,11 +412,12 @@ router.patch('/me/pin', requireAuth, async (req, res) => {
 })
 
 router.patch('/:id/password', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!canHr(res)) return res.status(403).json({ error: 'forbidden' })
   const { password } = req.body ?? {}
   if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ error: 'weak_password' })
   const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!user) return res.status(404).json({ error: 'not_found' })
+  if (!canResetLogin(hasRole(res, 'plant_manager'), (user.get('roles') ?? []) as string[])) return res.status(403).json({ error: 'not_floor_account' })
   try {
     await getAuth().updateUser(user.get('firebaseUid'), { password })
     await logPasswordChange(res.locals.orgId, String(user._id), res.locals.uid, 'admin_reset')
@@ -428,13 +429,15 @@ router.patch('/:id/password', requireAuth, async (req, res) => {
 })
 
 // Admin: set or regenerate a user's floor login code. Body { loginCode } to set a specific 4-digit
-// code (rejects a duplicate), or omit it to auto-assign a free random one. Plant-manager only.
+// code (rejects a duplicate), or omit it to auto-assign a free random one. Plant manager, or HR on a
+// floor-only account (canResetLogin) — same for the PIN and password resets.
 router.patch('/:id/login-code', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!canHr(res)) return res.status(403).json({ error: 'forbidden' })
   const raw = req.body?.loginCode
   if (raw !== undefined && !isValidLoginCode(raw)) return res.status(400).json({ error: 'invalid_login_code' })
   const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!user) return res.status(404).json({ error: 'not_found' })
+  if (!canResetLogin(hasRole(res, 'plant_manager'), (user.get('roles') ?? []) as string[])) return res.status(403).json({ error: 'not_floor_account' })
   try {
     if (isValidLoginCode(raw)) {
       const clash = await User.findOne({ loginCode: raw, _id: { $ne: user._id } }).select('_id').lean()
@@ -453,11 +456,12 @@ router.patch('/:id/login-code', requireAuth, async (req, res) => {
 // Admin: set or reset a user's floor PIN (the recovery path when a worker forgets theirs). Body
 // { pin } (4–8 digits). Clears any brute-force lockout. Plant-manager only.
 router.patch('/:id/pin', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!canHr(res)) return res.status(403).json({ error: 'forbidden' })
   const { pin } = req.body ?? {}
   if (!isValidPin(pin)) return res.status(400).json({ error: 'invalid_pin' })
   const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!user) return res.status(404).json({ error: 'not_found' })
+  if (!canResetLogin(hasRole(res, 'plant_manager'), (user.get('roles') ?? []) as string[])) return res.status(403).json({ error: 'not_floor_account' })
   try {
     await User.updateOne({ _id: user._id },
       { $set: { pinHash: hashPin(pin), pinFailedAttempts: 0 }, $unset: { pinLockedUntil: '' } })

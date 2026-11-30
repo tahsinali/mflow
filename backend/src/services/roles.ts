@@ -69,6 +69,10 @@ export const HR_WAGES_ROLES = ['plant_manager', 'hr']
 export const HR_GRANTABLE_ROLES = ['supervisor', 'inventory_manager', 'miller', 'siever', 'packer', 'housekeeping'] as const
 export const canGrantOnCreate = (isPlantManager: boolean, roles: string[]): boolean =>
   isPlantManager || roles.every(r => (HR_GRANTABLE_ROLES as readonly string[]).includes(r))
+// HR may also reset a login (login code, PIN, password) to hand it to a new joiner — but only on an account
+// holding floor roles alone. Resetting a manager's login would let HR sign in as them.
+export const canResetLogin = (isPlantManager: boolean, targetRoles: string[]): boolean =>
+  isPlantManager || (targetRoles.length > 0 && canGrantOnCreate(false, targetRoles))
 
 // Who DECIDES a worker's leave application (routes/attendance.ts, the leave-request block).
 //

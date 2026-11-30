@@ -10,13 +10,15 @@ const SKILLS = ['batch_coding','stickering','manual_fill','machine_fill'] as con
 type U = { id: string; email: string; notifyEmail: string; displayName: string; roles: string[]; skills: string[]; isActive: boolean; joinedOn: string | null; leftOn: string | null; loginCode: string | null; hasPin: boolean }
 type Msg = { ok: boolean; text: string }
 
-// HR sees this page too (2026-11-30): the list, and Create account with floor roles only (the server enforces
-// HR_GRANTABLE_ROLES). Every per-user control — roles, skills, password, login code, PIN, notify email,
-// deactivate — stays plant-manager-only and is not shown to HR.
+// HR sees this page too (2026-11-30): the list, Create account with floor roles only (the server enforces
+// HR_GRANTABLE_ROLES), and — on floor-only accounts — login code, PIN and password resets, so it can hand a new
+// joiner their login. Roles, skills, notify email and deactivate stay plant-manager-only and are not shown to HR.
 export default function UsersAdminPage() {
   const { user } = useAuth()
   const isPm = !!user?.roles.includes('plant_manager')
   const grantable: readonly string[] = isPm ? ROLES : HR_GRANTABLE_ROLES
+  // HR may reset a login (code, PIN, password) to hand to a new joiner — floor-only accounts (server: canResetLogin).
+  const canReset = (u: U) => isPm || (u.roles.length > 0 && u.roles.every(r => (HR_GRANTABLE_ROLES as readonly string[]).includes(r)))
   const [users, setUsers] = useState<U[]>([])
   const [msg, setMsg] = useState<Msg | null>(null)
   const [busy, setBusy] = useState(false)
@@ -153,12 +155,12 @@ export default function UsersAdminPage() {
             <div key={u.id} className={`bg-surface rounded-lg p-3 shadow-sm ${u.isActive ? '' : 'opacity-60'}`}>
               <div className="flex justify-between items-start gap-2">
                 <div><p className="font-medium text-sm">{u.displayName}{isSelf && <span className="text-xs text-ink-faint"> (you)</span>}</p><p className="text-xs text-ink-soft">{u.email}</p></div>
-                {isPm && <div className="flex gap-1 shrink-0">
+                {canReset(u) && <div className="flex gap-1 shrink-0">
                   <button onClick={() => { setPwFor(pwFor === u.id ? null : u.id); setPwDraft(''); setMsg(null) }}
                     className="text-xs rounded px-2 py-1 border text-ink-soft">reset pw</button>
-                  <button onClick={() => toggleActive(u)} disabled={isSelf || busy}
+                  {isPm && <button onClick={() => toggleActive(u)} disabled={isSelf || busy}
                     className={`text-xs rounded px-2 py-1 border ${isSelf ? 'opacity-40' : ''}`}
-                    title={isSelf ? 'You can’t deactivate yourself' : ''}>{u.isActive ? 'Deactivate' : 'Activate'}</button>
+                    title={isSelf ? 'You can’t deactivate yourself' : ''}>{u.isActive ? 'Deactivate' : 'Activate'}</button>}
                 </div>}
               </div>
 
@@ -177,10 +179,10 @@ export default function UsersAdminPage() {
                 <div className="flex items-center gap-2 flex-wrap text-xs">
                   <span className="text-ink-faint">login code:</span>
                   <span className="font-mono font-semibold text-ink tracking-widest">{u.loginCode || '—'}</span>
-                  {isPm && <button onClick={() => { setCodeFor(codeFor === u.id ? null : u.id); setCodeDraft(''); setPinFor(null); setMsg(null) }}
+                  {canReset(u) && <button onClick={() => { setCodeFor(codeFor === u.id ? null : u.id); setCodeDraft(''); setPinFor(null); setMsg(null) }}
                     className="text-accent">{u.loginCode ? 'change' : 'assign'}</button>}
                   <span className={`ml-2 rounded-full px-2 py-0.5 ${u.hasPin ? 'bg-good-soft text-good' : 'bg-warn-soft text-warn'}`}>{u.hasPin ? 'PIN set' : 'no PIN'}</span>
-                  {isPm && <button onClick={() => { setPinFor(pinFor === u.id ? null : u.id); setPinDraft(''); setCodeFor(null); setMsg(null) }}
+                  {canReset(u) && <button onClick={() => { setPinFor(pinFor === u.id ? null : u.id); setPinDraft(''); setCodeFor(null); setMsg(null) }}
                     className="text-accent">{u.hasPin ? 'reset PIN' : 'set PIN'}</button>}
                 </div>
                 {codeFor === u.id && (
