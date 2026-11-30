@@ -8,6 +8,9 @@ export const ROLE_PRIORITY = [
   'npd_manager', 'supervisor', 'miller', 'siever', 'packer', 'housekeeping',
 ] as const
 
+// Mirrors HR_GRANTABLE_ROLES in backend/src/services/roles.ts: what HR may pick for a new joiner.
+export const HR_GRANTABLE_ROLES = ['supervisor', 'inventory_manager', 'miller', 'siever', 'packer', 'housekeeping'] as const
+
 export function primaryRole(roles: string[]): string {
   for (const r of ROLE_PRIORITY) if (roles.includes(r)) return r
   return ''

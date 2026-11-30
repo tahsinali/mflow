@@ -6,7 +6,7 @@ import { verifyPassword } from '../services/passwordCheck'
 import { hashPin } from '../services/pinHash'
 import { generateLoginCode, isValidLoginCode } from '../services/loginCode'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { ROLES, primaryRole, HR_WAGES_ROLES } from '../services/roles'
+import { ROLES, primaryRole, HR_WAGES_ROLES, canGrantOnCreate } from '../services/roles'
 import { validSkills } from '../services/skills'
 import { isTodoRole, TODO_ROLES } from '../lib/todoRoles'
 
@@ -94,13 +94,15 @@ router.get('/', requireAuth, async (_req, res) => {
   })))
 })
 
+// Plant manager, or HR for a new joiner — HR may grant floor roles only (HR_GRANTABLE_ROLES).
 router.post('/', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!canHr(res)) return res.status(403).json({ error: 'forbidden' })
   const { email, password, displayName, roles } = req.body
   const orgId = res.locals.orgId
   if (typeof email !== 'string' || typeof displayName !== 'string') return res.status(400).json({ error: 'invalid_input' })
   if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ error: 'weak_password' })
   if (!validRoles(roles)) return res.status(400).json({ error: 'invalid_roles' })
+  if (!canGrantOnCreate(hasRole(res, 'plant_manager'), roles)) return res.status(403).json({ error: 'role_not_grantable' })
   const skills = req.body?.skills
   if (skills !== undefined && !validSkills(skills)) return res.status(400).json({ error: 'invalid_skills' })
   // Optional starter PIN so a new floor worker can use the code path immediately; otherwise they get

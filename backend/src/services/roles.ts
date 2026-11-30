@@ -63,6 +63,13 @@ export const ATTENDANCE_MANAGEMENT_ROLES = [
 ]
 export const HR_WAGES_ROLES = ['plant_manager', 'hr']
 
+// What HR may grant when it creates a new joiner's account (2026-11-30): floor roles only. Every
+// manager, money and access role (plant/ops/accountant/auditor/analyst/QM/NPD, and hr itself) stays
+// a plant-manager grant, as does changing anyone's roles afterwards.
+export const HR_GRANTABLE_ROLES = ['supervisor', 'inventory_manager', 'miller', 'siever', 'packer', 'housekeeping'] as const
+export const canGrantOnCreate = (isPlantManager: boolean, roles: string[]): boolean =>
+  isPlantManager || roles.every(r => (HR_GRANTABLE_ROLES as readonly string[]).includes(r))
+
 // Who DECIDES a worker's leave application (routes/attendance.ts, the leave-request block).
 //
 // Deliberately narrower than ATTENDANCE_MANAGEMENT_ROLES and not a reuse of HR_WAGES_ROLES:

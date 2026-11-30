@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { fetchEmployees, fetchEmployeeProfile, updateEmployeeProfile, updateEmployment, type EmployeeRow, type WageType } from './api'
 import { fetchWages, addWage, bulkSaveWages, type WageRow, type WageWrite } from '../reports/api'
+import { apiPost } from '../api/client'
+import { HR_GRANTABLE_ROLES } from '../auth/roles'
 import { LEAVE_TYPES, LEAVE_TYPE_LABELS, type LeaveType } from '../attendance/api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
@@ -108,6 +110,66 @@ const sameRow = (a: GridRow, b: GridRow) =>
 //   - the rate grid, for correcting the whole roster in one sitting. Rates, hours, shift, week off
 //     and grace are what actually change when pay rules change, and doing 21 of those through an
 //     expand-edit-save cycle each is the thing this page existed to stop being.
+// New joiner's account (2026-11-30): HR can create it here, with floor roles only — the server refuses any
+// other role (HR_GRANTABLE_ROLES). Manager roles, and changing roles later, stay in Users & Roles.
+function NewJoinerForm({ onCreated }: { onCreated: (text: string) => Promise<void> }) {
+  const blank = { email: '', displayName: '', password: '', roles: [] as string[], joinedOn: '' }
+  const [form, setForm] = useState(blank)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const toggle = (r: string) => setForm(f => ({ ...f, roles: f.roles.includes(r) ? f.roles.filter(x => x !== r) : [...f.roles, r] }))
+  const create = async () => {
+    setErr('')
+    if (!form.email.trim() || !form.displayName.trim()) return setErr('Enter an email and a name.')
+    if (form.password.length < 6) return setErr('Password must be at least 6 characters.')
+    if (!form.roles.length) return setErr('Pick at least one role.')
+    if (!form.joinedOn) return setErr('Enter the joining date.')
+    setBusy(true)
+    try {
+      const r = await apiPost<{ loginCode: string | null }>('/users', { ...form, email: form.email.trim(), displayName: form.displayName.trim() })
+      const name = form.displayName.trim()
+      setForm(blank); setOpen(false)
+      await onCreated(`Created ${name}${r.loginCode ? ` · floor login code ${r.loginCode}` : ''}. Set their rate and week off below.`)
+    } catch (e) {
+      setErr(e instanceof Error && /role_not_grantable/.test(e.message) ? 'HR can only give floor roles. Ask the plant manager for any other role.'
+        : 'Could not create the account. The email may already be in use.')
+    } finally { setBusy(false) }
+  }
+  if (!open) return (
+    <button onClick={() => setOpen(true)} className="rounded-lg border border-accent bg-accent-soft px-3 py-1.5 text-sm text-accent">+ Add new joiner</button>
+  )
+  return (
+    <div className="bg-surface rounded-lg p-4 shadow-sm space-y-2">
+      <p className="font-semibold text-sm">Add new joiner</p>
+      <input className="w-full border rounded p-2 text-sm" placeholder="email"
+        value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
+      <input className="w-full border rounded p-2 text-sm" placeholder="name"
+        value={form.displayName} onChange={e => setForm({ ...form, displayName: e.target.value })} />
+      <input className="w-full border rounded p-2 text-sm" type="text" placeholder="initial password (at least 6)"
+        value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
+      {/* Payroll prorates a partial month from this date — set it to when they actually started. */}
+      <label className="block text-xs text-ink-soft">
+        Joining date: when they actually started, not today
+        <input className="mt-1 w-full border rounded p-2 text-sm" type="date"
+          value={form.joinedOn} onChange={e => setForm({ ...form, joinedOn: e.target.value })} />
+      </label>
+      <div className="flex flex-wrap gap-1">
+        {HR_GRANTABLE_ROLES.map(r => (
+          <button key={r} type="button" onClick={() => toggle(r)}
+            className={`text-xs rounded-full px-2 py-1 border ${form.roles.includes(r) ? 'bg-accent text-white border-accent' : 'border-line text-ink-soft'}`}>{r}</button>
+        ))}
+      </div>
+      <p className="text-[11px] text-ink-faint">Floor roles only. For any other role, ask the plant manager (Users &amp; Roles).</p>
+      {err && <p className="text-xs text-bad">{err}</p>}
+      <div className="flex gap-2">
+        <button onClick={create} disabled={busy} className="flex-1 bg-accent text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">{busy ? 'Working…' : 'Create account'}</button>
+        <button onClick={() => { setOpen(false); setErr('') }} disabled={busy} className="rounded-lg border border-line px-3 text-sm text-ink-soft">Cancel</button>
+      </div>
+    </div>
+  )
+}
+
 export default function EmployeesPage() {
   const [rows, setRows] = useState<EmployeeRow[]>([])
   const [rates, setRates] = useState<Map<string, WageRow>>(new Map())
@@ -382,6 +444,8 @@ export default function EmployeesPage() {
     <div className="min-h-screen bg-surface-alt p-4 space-y-4">
       <div className="max-w-2xl mx-auto space-y-4">
         <h1 className="font-semibold text-ink">Employees</h1>
+
+        <NewJoinerForm onCreated={async text => { setMsg({ ok: true, text }); await load() }} />
 
         <div className="bg-surface rounded-lg p-4 shadow-sm">
           <p className="text-[11px] text-ink-faint leading-tight">Active labour pool for {month}</p>
