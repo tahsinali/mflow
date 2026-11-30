@@ -343,7 +343,8 @@ export const NAV: NavSectionDef[] = [
     entries: [
       { label: 'Profile', path: '/company', icon: Building2, roles: ['plant_manager'] },
       { label: 'Admin', path: '/admin', icon: Wrench, roles: ['plant_manager'] },
-      { label: 'Users & Roles', path: '/admin/users', icon: Users, roles: ['plant_manager'] },
+      // hr: list + create a new joiner with floor roles only; every other control on the page is plant-manager-only.
+      { label: 'Users & Roles', path: '/admin/users', icon: Users, roles: ['plant_manager', 'hr'] },
       { label: 'Quality Specs', path: '/quality/specs', icon: SlidersHorizontal, roles: ['plant_manager', 'quality_manager'] },
       { label: 'Upkeep Schedules', path: '/compliance/setup', icon: CalendarClock, roles: COMPLIANCE_MGR },
       { label: 'Client Setup', path: '/clients', icon: Contact, roles: MGRS },

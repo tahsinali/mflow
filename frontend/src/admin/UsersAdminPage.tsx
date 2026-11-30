@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost, apiPatch } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import { ROLE_PRIORITY } from '../auth/roles'
+import { ROLE_PRIORITY, HR_GRANTABLE_ROLES } from '../auth/roles'
 
 // Grantable roles = the canonical priority list (housekeeping stays grantable as before).
 const ROLES = ROLE_PRIORITY as readonly string[]
@@ -10,8 +10,13 @@ const SKILLS = ['batch_coding','stickering','manual_fill','machine_fill'] as con
 type U = { id: string; email: string; notifyEmail: string; displayName: string; roles: string[]; skills: string[]; isActive: boolean; joinedOn: string | null; leftOn: string | null; loginCode: string | null; hasPin: boolean }
 type Msg = { ok: boolean; text: string }
 
+// HR sees this page too (2026-11-30): the list, and Create account with floor roles only (the server enforces
+// HR_GRANTABLE_ROLES). Every per-user control — roles, skills, password, login code, PIN, notify email,
+// deactivate — stays plant-manager-only and is not shown to HR.
 export default function UsersAdminPage() {
   const { user } = useAuth()
+  const isPm = !!user?.roles.includes('plant_manager')
+  const grantable: readonly string[] = isPm ? ROLES : HR_GRANTABLE_ROLES
   const [users, setUsers] = useState<U[]>([])
   const [msg, setMsg] = useState<Msg | null>(null)
   const [busy, setBusy] = useState(false)
@@ -49,7 +54,8 @@ export default function UsersAdminPage() {
     if (form.password.length < 6) return setMsg({ ok: false, text: 'Password must be ≥6 characters' })
     if (!form.roles.length) return setMsg({ ok: false, text: 'Pick at least one role' })
     const ok = await run(() => apiPost('/users', form), `Created ${form.email}`,
-      'Create failed — email may be taken, or Firebase Auth is unavailable (works in production).')
+      isPm ? 'Create failed — email may be taken, or Firebase Auth is unavailable (works in production).'
+        : 'Create failed — the email may already be in use. HR can give floor roles only.')
     if (ok) setForm({ email: '', displayName: '', password: '', roles: [], joinedOn: '' })
   }
 
@@ -104,7 +110,7 @@ export default function UsersAdminPage() {
   return (
     <div className="min-h-screen bg-surface-alt p-4 space-y-4 max-w-md mx-auto">
       <h1 className="font-semibold text-ink">Users &amp; Roles</h1>
-      <a href="/admin" className="text-sm text-accent">← Admin</a>
+      {isPm && <a href="/admin" className="text-sm text-accent">← Admin</a>}
 
       {msg && (
         <div className={`sticky top-2 z-10 rounded-lg p-2 text-sm shadow ${msg.ok ? 'bg-good-soft text-good border border-good' : 'bg-bad-soft text-bad border border-bad'}`}>
@@ -130,11 +136,12 @@ export default function UsersAdminPage() {
             value={form.joinedOn} onChange={e => setForm({ ...form, joinedOn: e.target.value })} />
         </label>
         <div className="flex flex-wrap gap-1">
-          {ROLES.map(r => (
+          {grantable.map(r => (
             <button key={r} type="button" onClick={() => setForm({ ...form, roles: toggle(form.roles, r) })}
               className={`text-xs rounded-full px-2 py-1 border ${form.roles.includes(r) ? 'bg-accent text-white border-accent' : 'border-line text-ink-soft'}`}>{r}</button>
           ))}
         </div>
+        {!isPm && <p className="text-[11px] text-ink-faint">Floor roles only. For any other role, or to change an existing account, ask the plant manager.</p>}
         <button onClick={create} disabled={busy}
           className="w-full bg-accent text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">{busy ? 'Working…' : 'Create'}</button>
       </div>
@@ -146,13 +153,13 @@ export default function UsersAdminPage() {
             <div key={u.id} className={`bg-surface rounded-lg p-3 shadow-sm ${u.isActive ? '' : 'opacity-60'}`}>
               <div className="flex justify-between items-start gap-2">
                 <div><p className="font-medium text-sm">{u.displayName}{isSelf && <span className="text-xs text-ink-faint"> (you)</span>}</p><p className="text-xs text-ink-soft">{u.email}</p></div>
-                <div className="flex gap-1 shrink-0">
+                {isPm && <div className="flex gap-1 shrink-0">
                   <button onClick={() => { setPwFor(pwFor === u.id ? null : u.id); setPwDraft(''); setMsg(null) }}
                     className="text-xs rounded px-2 py-1 border text-ink-soft">reset pw</button>
                   <button onClick={() => toggleActive(u)} disabled={isSelf || busy}
                     className={`text-xs rounded px-2 py-1 border ${isSelf ? 'opacity-40' : ''}`}
                     title={isSelf ? 'You can’t deactivate yourself' : ''}>{u.isActive ? 'Deactivate' : 'Activate'}</button>
-                </div>
+                </div>}
               </div>
 
               {pwFor === u.id && (
@@ -170,11 +177,11 @@ export default function UsersAdminPage() {
                 <div className="flex items-center gap-2 flex-wrap text-xs">
                   <span className="text-ink-faint">login code:</span>
                   <span className="font-mono font-semibold text-ink tracking-widest">{u.loginCode || '—'}</span>
-                  <button onClick={() => { setCodeFor(codeFor === u.id ? null : u.id); setCodeDraft(''); setPinFor(null); setMsg(null) }}
-                    className="text-accent">{u.loginCode ? 'change' : 'assign'}</button>
+                  {isPm && <button onClick={() => { setCodeFor(codeFor === u.id ? null : u.id); setCodeDraft(''); setPinFor(null); setMsg(null) }}
+                    className="text-accent">{u.loginCode ? 'change' : 'assign'}</button>}
                   <span className={`ml-2 rounded-full px-2 py-0.5 ${u.hasPin ? 'bg-good-soft text-good' : 'bg-warn-soft text-warn'}`}>{u.hasPin ? 'PIN set' : 'no PIN'}</span>
-                  <button onClick={() => { setPinFor(pinFor === u.id ? null : u.id); setPinDraft(''); setCodeFor(null); setMsg(null) }}
-                    className="text-accent">{u.hasPin ? 'reset PIN' : 'set PIN'}</button>
+                  {isPm && <button onClick={() => { setPinFor(pinFor === u.id ? null : u.id); setPinDraft(''); setCodeFor(null); setMsg(null) }}
+                    className="text-accent">{u.hasPin ? 'reset PIN' : 'set PIN'}</button>}
                 </div>
                 {codeFor === u.id && (
                   <div className="flex gap-2 items-center">
@@ -205,7 +212,7 @@ export default function UsersAdminPage() {
                 <div className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
                   <span className="text-ink-faint">notify:</span>
                   <span>{u.notifyEmail || <span className="italic text-ink-faint">login email ({u.email})</span>}</span>
-                  <button onClick={() => { setEmailFor(u.id); setEmailDraft(u.notifyEmail || ''); setMsg(null) }} className="text-accent ml-1">edit</button>
+                  {isPm && <button onClick={() => { setEmailFor(u.id); setEmailDraft(u.notifyEmail || ''); setMsg(null) }} className="text-accent ml-1">edit</button>}
                 </div>
               )}
 
@@ -225,7 +232,7 @@ export default function UsersAdminPage() {
               ) : (
                 <div className="mt-2 flex flex-wrap gap-1 items-center">
                   {u.roles.map(r => <span key={r} className="text-xs rounded-full px-2 py-0.5 bg-surface-alt text-ink-soft">{r}</span>)}
-                  <button onClick={() => { setEditing(u.id); setDraft(u.roles); setMsg(null) }} className="text-xs text-accent ml-1">edit</button>
+                  {isPm && <button onClick={() => { setEditing(u.id); setDraft(u.roles); setMsg(null) }} className="text-xs text-accent ml-1">edit</button>}
                 </div>
               )}
 
@@ -248,7 +255,7 @@ export default function UsersAdminPage() {
                   <span className="text-[11px] text-ink-faint mr-1">skills:</span>
                   {(u.skills ?? []).length === 0 && <span className="text-xs text-ink-faint">none</span>}
                   {(u.skills ?? []).map(s => <span key={s} className="text-xs rounded-full px-2 py-0.5 bg-good-soft text-good">{s}</span>)}
-                  <button onClick={() => { setEditingSkills(u.id); setSkillDraft((u.skills ?? []).filter(s => (SKILLS as readonly string[]).includes(s))); setMsg(null) }} className="text-xs text-accent ml-1">edit</button>
+                  {isPm && <button onClick={() => { setEditingSkills(u.id); setSkillDraft((u.skills ?? []).filter(s => (SKILLS as readonly string[]).includes(s))); setMsg(null) }} className="text-xs text-accent ml-1">edit</button>}
                 </div>
               )}
             </div>
