@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import mongoose from 'mongoose'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { ROLES, ROLE_PRIORITY, primaryRole } from './services/roles'
+import { ROLES, ROLE_PRIORITY, primaryRole, HR_GRANTABLE_ROLES, canGrantOnCreate } from './services/roles'
 import User from './models/User'
 
 // ROLES, ROLE_PRIORITY and the User.roles enum are three separate hardcoded lists. A role added to
@@ -49,6 +49,23 @@ describe('role set stays internally consistent', () => {
     expect(ROLES).toContain('housekeeping')
     // Lowest precedence: a housekeeper who also packs should land on the packing screen.
     expect(primaryRole(['housekeeping', 'packer'])).toBe('packer')
+  })
+})
+
+describe('HR creating a new joiner', () => {
+  it('may grant floor roles', () => {
+    expect(canGrantOnCreate(false, ['packer'])).toBe(true)
+    expect(canGrantOnCreate(false, ['supervisor', 'miller', 'housekeeping'])).toBe(true)
+  })
+  it('may not grant a manager, money or access role, even alongside a floor role', () => {
+    for (const r of ['plant_manager', 'ops_manager', 'hr', 'accountant', 'auditor', 'analyst', 'quality_manager', 'npd_manager'])
+      expect(canGrantOnCreate(false, ['packer', r])).toBe(false)
+  })
+  it('a plant manager may grant anything', () => {
+    expect(canGrantOnCreate(true, ['plant_manager', 'hr'])).toBe(true)
+  })
+  it('grantable list names only real roles', () => {
+    expect(HR_GRANTABLE_ROLES.filter(r => !(ROLES as readonly string[]).includes(r))).toEqual([])
   })
 })
 
