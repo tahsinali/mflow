@@ -172,17 +172,21 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
   const gstOf = (c: Chip) => c.m.clientGstin ?? c.run.clientGstin ?? ''
   const keyOf = (c: Chip) => `${c.run.draftId}|${c.m.poNumber}`
   const shippable = (c: Chip) => canClose && !c.m.voided && !c.dead && c.run.status !== 'buffering' && owedOf(c) > 0 && !!gstOf(c)
+  // Packable is wider (2026-12-02): a PO already invoiced in full can still be ticked for the packing list — the invoice
+  // is often raised before the packing. It never reaches Dispatch, so nothing is invoiced twice.
+  const packable = (c: Chip) => shippable(c) || (canClose && !c.m.voided && c.run.status !== 'buffering' && c.m.shipped > 0 && !!gstOf(c))
   const allChips = pos.flatMap(chipsOf)
-  const pickedChips = allChips.filter(c => picked.includes(keyOf(c)) && shippable(c))   // a reload can drop one
+  const pickedChips = allChips.filter(c => picked.includes(keyOf(c)) && packable(c))   // a reload can drop one
+  const shipChips = pickedChips.filter(shippable)
   // Ticks can mix clients of one group: Blinkit and Hyperpure are both Eternal, so their POs can share one packing list.
   // Dispatch still goes one client (GSTIN) at a time.
   const groupOf = (c: Chip) => (/blinkit|hyperpure/i.test(c.run.brand) ? 'eternal' : gstOf(c))
   const pickedGroup = pickedChips[0] ? groupOf(pickedChips[0]) : null
-  const pickedGst = pickedChips[0] ? gstOf(pickedChips[0]) : null
-  const oneClient = pickedChips.every(c => gstOf(c) === pickedGst)
+  const pickedGst = shipChips[0] ? gstOf(shipChips[0]) : null
+  const oneClient = shipChips.every(c => gstOf(c) === pickedGst)
   const togglePick = (c: Chip) => setPicked(p => (p.includes(keyOf(c)) ? p.filter(x => x !== keyOf(c)) : [...p, keyOf(c)]))
-  const shipUrl = pickedChips.length
-    ? `/sales-order-dispatcher/dispatch?po=${encodeURIComponent([...pickedChips].sort((a, b) => a.run.target.localeCompare(b.run.target) || a.m.poNumber.localeCompare(b.m.poNumber)).map(c => c.m.poNumber).join(','))}&gstin=${encodeURIComponent(pickedGst ?? '')}`
+  const shipUrl = shipChips.length
+    ? `/sales-order-dispatcher/dispatch?po=${encodeURIComponent([...shipChips].sort((a, b) => a.run.target.localeCompare(b.run.target) || a.m.poNumber.localeCompare(b.m.poNumber)).map(c => c.m.poNumber).join(','))}&gstin=${encodeURIComponent(pickedGst ?? '')}`
     : ''
 
   return (
@@ -270,16 +274,18 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                     <td key={d} {...dropOn(cellKey, d)} className={`border-b border-r border-line-soft p-1.5 align-top ${over === cellKey ? 'bg-accent-soft' : dayTone(d)}`}>
                       <div className="flex flex-col gap-1.5">
                         {/* Dispatch, at the top of every cell holding a ticked PO: all the ticked POs go to one ship screen. */}
-                        {chips.some(c => picked.includes(keyOf(c)) && shippable(c)) && (
+                        {chips.some(c => picked.includes(keyOf(c)) && packable(c)) && (
                           <span className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line-soft pb-2">
-                            {oneClient ? (
-                              <Link to={shipUrl} className={btnGo} title={`Open the ship screen for ${pickedChips.map(c => c.m.poNumber).join(', ')}`}>
-                                Dispatch{pickedChips.length > 1 ? ` ${pickedChips.length} POs` : ''} →
+                            {!shipChips.length ? (
+                              <span className="text-[11px] text-ink-soft" title="Every ticked PO is already invoiced in full">Already invoiced: packing list only</span>
+                            ) : oneClient ? (
+                              <Link to={shipUrl} className={btnGo} title={`Open the ship screen for ${shipChips.map(c => c.m.poNumber).join(', ')}${shipChips.length < pickedChips.length ? ' (POs already invoiced in full are left out)' : ''}`}>
+                                Dispatch{shipChips.length > 1 ? ` ${shipChips.length} POs` : ''} →
                               </Link>
                             ) : (
                               <span className="text-[11px] text-ink-soft" title="Dispatch is one client at a time: tick only one client's POs to dispatch">Mixed clients: packing list only</span>
                             )}
-                            <button type="button" className={btn} title="A sheet for the packers: each SKU, its MRP and what every ticked PO still has to ship" onClick={() => setPacking(true)}>Packing list</button>
+                            <button type="button" className={btn} title="A sheet for the packers: each SKU, its MRP and every ticked PO's invoiced plus still-to-ship units" onClick={() => setPacking(true)}>Packing list</button>
                             <button type="button" className="text-[11px] text-ink-soft underline" onClick={() => setPicked([])}>Clear</button>
                           </span>
                         )}
@@ -292,15 +298,15 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                               {/* The tick sits inside the pill's bottom-right corner, beside the short "to ship" line (Tahsin 2026-11-20: beside it, it squeezed the pill
                                   and broke the PO number), so every pill keeps its full width and lines up. */}
                               <span className="relative block">
-                              {shippable(c) && (() => {
+                              {packable(c) && (() => {
                                 const other = !!pickedGroup && groupOf(c) !== pickedGroup
                                 return <input type="checkbox" className={`absolute bottom-1.5 right-1.5 z-[1] size-3.5 cursor-pointer accent-accent ${other ? 'opacity-40' : ''}`} checked={picked.includes(k)} disabled={other}
-                                  aria-label={`Tick ${c.m.poNumber} to dispatch`} title={other ? 'Ticks are one client at a time (Blinkit and Hyperpure can go together): clear the other ticks first' : 'Tick to dispatch or pack, with any others ticked'}
+                                  aria-label={`Tick ${c.m.poNumber} to dispatch`} title={other ? 'Ticks are one client at a time (Blinkit and Hyperpure can go together): clear the other ticks first' : shippable(c) ? 'Tick to dispatch or pack, with any others ticked' : 'Already invoiced in full: tick for the packing list'}
                                   onChange={() => togglePick(c)} onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()} />
                               })()}
                               <button type="button" draggable={canDrag} onDragStart={drag([k])} onClick={() => setOpen(o => (o === k ? null : k))}
                                 title={`${c.m.poNumber}: click for details${canDrag ? ', drag to move its ship day' : ''}`}
-                                className={`planner-flag !m-0 !block w-full !rounded-md !px-1.5 !py-1 text-left !normal-case !tracking-normal ${tone} ${picked.includes(k) && shippable(c) ? 'ring-2 ring-accent ring-offset-1' : hit(c.m.poNumber) ? 'ring-2 ring-warn ring-offset-1' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}>
+                                className={`planner-flag !m-0 !block w-full !rounded-md !px-1.5 !py-1 text-left !normal-case !tracking-normal ${tone} ${picked.includes(k) && packable(c) ? 'ring-2 ring-accent ring-offset-1' : hit(c.m.poNumber) ? 'ring-2 ring-warn ring-offset-1' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}>
                                 {mixed.has(ch) && <span className="block text-[10px] font-bold uppercase opacity-80">{c.run.brand.replace(CITY_WORDS, '')}</span>}
                                 <span className="flex items-center gap-1">
                                   <span className={`break-all font-mono ${c.m.voided ? 'line-through' : ''}`}>{c.m.poNumber}</span>

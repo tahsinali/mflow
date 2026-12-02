@@ -7,7 +7,7 @@ import { btn, btnPrimary } from './ui'
 import { packSheet, type PackLine, type PackPo } from './packSheet'
 
 // The packing list for the POs ticked on the aggregator (2026-11-24): on screen first, then printed on its own — the
-// rest of the page stays off the paper. Qty is what each PO still has to ship (Will not ship lines and closed POs count none).
+// rest of the page stays off the paper. Qty is each PO's invoiced plus still-to-ship units (Will not ship lines and a closed PO's unshipped rest count none).
 export interface PackPick { draftId: string; poNumber: string; clientGstin: string; brand: string; due: string }
 
 const n = (x: number) => x.toLocaleString('en-IN')
@@ -48,7 +48,7 @@ export default function PackingList({ picks, today, onClose }: { picks: PackPick
         <div className="mb-3 flex flex-wrap items-start gap-2">
           <div className="mr-auto">
             <h2 className="font-display text-lg font-bold">Packing list · {brands}</h2>
-            <p className="text-xs text-ink-soft print:text-black">{s ? s.pos.length : picks.length} PO{(s ? s.pos.length : picks.length) === 1 ? '' : 's'} · qty is what is still to ship · printed {fmtDateMonth(today)}</p>
+            <p className="text-xs text-ink-soft print:text-black">{s ? s.pos.length : picks.length} PO{(s ? s.pos.length : picks.length) === 1 ? '' : 's'} · qty is invoiced + still to ship · printed {fmtDateMonth(today)}</p>
           </div>
           <span className="flex gap-2 print:hidden">
             <button type="button" className={btnPrimary} disabled={!s?.rows.length} onClick={print}>Print</button>
@@ -101,7 +101,7 @@ export default function PackingList({ picks, today, onClose }: { picks: PackPick
             </tfoot>
           </table>
         )}
-        {s && s.emptyPos.length > 0 && <p className="mt-2 text-xs text-ink-soft print:text-black">Nothing left to ship on {s.emptyPos.join(', ')}.</p>}
+        {s && s.emptyPos.length > 0 && <p className="mt-2 text-xs text-ink-soft print:text-black">Nothing to pack on {s.emptyPos.join(', ')}.</p>}
         {s && s.rows.some(r => r.mrp == null) && <p className="mt-1 text-xs text-warn print:hidden">— = no MRP set for that SKU in Finished Goods Config.</p>}
         {s && s.rows.length > 0 && (
           <div className="mt-8 hidden gap-10 text-xs print:flex">

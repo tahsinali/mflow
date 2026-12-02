@@ -44,3 +44,15 @@ test('kg per PO and in all from the pack sizes; packs with no pack size are coun
   expect(s.unsized).toEqual([4, 0])
   expect(s.totalUnsized).toBe(4)
 })
+
+test('a PO packs what is invoiced plus what is still to ship, so a fully invoiced PO still has a column', () => {
+  const s = packSheet([
+    { poNumber: 'NEW', brand: 'Blinkit', due: '2026-12-02', lines: [line({ remaining: 50 })] },
+    { poNumber: 'PART', brand: 'Blinkit', due: '2026-12-02', lines: [line({ shipped: 30, remaining: 20 })] },
+    { poNumber: 'FULL', brand: 'Blinkit', due: '2026-12-02', lines: [line({ shipped: 50, remaining: 0 })] },
+  ])
+  expect(s.pos.map(p => p.poNumber)).toEqual(['NEW', 'PART', 'FULL'])
+  expect(s.totals).toEqual([50, 50, 50])
+  expect(s.kg).toEqual([50, 50, 50])
+  expect(s.emptyPos).toEqual([])
+})
