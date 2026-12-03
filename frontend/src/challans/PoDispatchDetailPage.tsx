@@ -21,9 +21,11 @@ interface Line {
   clientSku: string; productLabel: string
   orderedUnits: number; dispatchedUnits: number; remainingUnits: number
   suggestedUnits: number
-  // What the client's GRNs acknowledge. Shown, never acted on: a late GRN is not goods to re-ship.
-  // null = no GRN on this PO yet, which is a different thing from a GRN reporting zero.
+  // What the client's GRNs acknowledge. null = no GRN on this PO yet, which is a different thing from a GRN reporting zero.
   receivedUnits: number | null
+  // Units a GRN receipted short on a dispatch it is pinned to. Already inside remainingUnits so they can be
+  // re-shipped on a new invoice, but never pre-filled — a late GRN never counts here.
+  grnShortUnits: number
   unitSellPrice: number | null; hsn: string | null; gstRate: number | null
   packSizeGrams: number | null
   // Marked Will not ship on the planner's Incoming demand tab (ISO time), else null. Greyed with a warning; a quantity can
@@ -496,8 +498,8 @@ export default function PoDispatchDetailPage() {
                   const cap = capOf(p, l)
                   const over = entered > cap
                   const settled = cap === 0
-                  // A gap between what left and what was acknowledged. Flagged, never fed into Ship now:
-                  // the fix for a short GRN is a credit note or a conversation, not another lorry.
+                  // A gap between what left and what was acknowledged. Not pre-filled into Ship now: a re-ship
+                  // of the short units is allowed (it's inside cap) but has to be typed on purpose.
                   const shortByGrn = l.receivedUnits != null && l.receivedUnits < l.dispatchedUnits
                   const wont = !!l.wontShipOn
                   const wontDate = l.wontShipOn ? new Date(l.wontShipOn).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : ''
@@ -520,7 +522,10 @@ export default function PoDispatchDetailPage() {
                               {shortByGrn ? <span className="block text-[10px]">{l.dispatchedUnits - l.receivedUnits} not acknowledged</span> : null}
                             </span>}
                       </td>
-                      <td className={`${td} text-right ${settled ? 'text-good' : 'text-ink-soft'}`}>{settled ? '✓' : cap}</td>
+                      <td className={`${td} text-right ${settled ? 'text-good' : 'text-ink-soft'}`}>
+                        {settled ? '✓' : cap}
+                        {!settled && l.grnShortUnits > 0 && <span className="block text-[10px] text-warn">incl. {Math.min(l.grnShortUnits, cap)} to re-ship</span>}
+                      </td>
                       <td className={`${td} text-right`}>
                         <input type="number" min={0} max={cap} value={shipNow[k] ?? ''}
                           onChange={e => setShipNow(prev => ({ ...prev, [k]: e.target.value }))}
