@@ -211,3 +211,67 @@ describe('po-dispatch-lines: the Received column', () => {
     expect((await getLines(org, 'PO-R3')).body.lines[0].receivedUnits).toBe(0)
   })
 })
+
+// A dispatch the client GRN'd short can go out again on a fresh invoice (Shobhit 2026-12-03): we're on the
+// hook for stock that never landed, and re-shipping it needs a new tax invoice. Only a GRN pinned to a dispatch
+// frees its gap — a late or unattributed GRN never reads as goods to re-ship.
+describe('po-dispatch-lines: re-shipping a GRN shortfall', () => {
+  beforeAll(async () => { await connectDB() })
+
+  const GrnReceipt = () => import('./models/GrnReceipt').then(m => m.default)
+  const ship = (org: string, poNumber: string, units: number) => Challan.create({
+    orgId: org, clientGstin: 'G1', clientName: 'Acme', poNumbers: [poNumber], status: 'dispatched',
+    dispatchedAt: new Date(), createdBy: 'seed', lines: [{ clientSku: 'S1', dispatchedUnits: units, unitSellPrice: 50 }],
+  })
+  const grn = (challanIds: unknown[], receivedQty: number) => ({
+    uploadedAt: new Date(), uploadedBy: 'seed', fileHash: `h${Math.random()}`, challanIds,
+    matchedBy: challanIds.length ? 'invoice_no' : null, parsedLines: [{ clientSku: 'S1', receivedQty }],
+  })
+  const draft = (org: string, poNumber: string, units: number) =>
+    as(op(org)).post('/api/challans/po-draft').send({ poNumber, clientGstin: 'G1', lines: [{ clientSku: 'S1', units }] })
+
+  it('frees the short units as headroom, without pre-filling them', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-S1', [{ clientSku: 'S1', qty: 100 }])
+    const a = await ship(org, 'PO-S1', 100)
+    const GR = await GrnReceipt()
+    await GR.create({ orgId: org, poNumber: 'PO-S1', clientGstin: 'G1', grns: [grn([a._id], 50)] })
+
+    const line = (await getLines(org, 'PO-S1')).body.lines[0]
+    expect(line.grnShortUnits).toBe(50)
+    expect(line.remainingUnits).toBe(50)
+    expect(line.suggestedUnits).toBe(0)   // typed on purpose, never pre-filled
+
+    expect((await draft(org, 'PO-S1', 51)).status).toBe(409)
+    expect((await draft(org, 'PO-S1', 50)).status).toBe(200)
+  })
+
+  it('a re-ship uses the headroom up; only its own short GRN frees more', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-S2', [{ clientSku: 'S1', qty: 100 }])
+    const a = await ship(org, 'PO-S2', 100)
+    const GR = await GrnReceipt()
+    await GR.create({ orgId: org, poNumber: 'PO-S2', clientGstin: 'G1', grns: [grn([a._id], 50)] })
+    const b = await ship(org, 'PO-S2', 50)
+
+    // B is in transit: no GRN covers it, so it isn't short.
+    expect((await getLines(org, 'PO-S2')).body.lines[0].remainingUnits).toBe(0)
+
+    await GR.updateOne({ orgId: org, poNumber: 'PO-S2' }, { $push: { grns: grn([b._id], 40) } })
+    const line = (await getLines(org, 'PO-S2')).body.lines[0]
+    expect(line.grnShortUnits).toBe(60)   // cumulative: A short 50 (already re-shipped as B) + B short 10
+    expect(line.remainingUnits).toBe(10)
+  })
+
+  it('a GRN not pinned to any dispatch frees nothing', async () => {
+    const org = await makeOrg()
+    await mkPo(org, 'PO-S3', [{ clientSku: 'S1', qty: 100 }])
+    await ship(org, 'PO-S3', 100)
+    const GR = await GrnReceipt()
+    await GR.create({ orgId: org, poNumber: 'PO-S3', clientGstin: 'G1', grns: [grn([], 50)] })
+
+    const line = (await getLines(org, 'PO-S3')).body.lines[0]
+    expect(line.grnShortUnits).toBe(0)
+    expect(line.remainingUnits).toBe(0)
+  })
+})
