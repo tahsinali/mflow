@@ -464,6 +464,9 @@ router.get('/:month/ot', requireAuth, async (req, res) => {
       days: days.map(d => ({
         _id: String(d._id), userId: d.userId, userName: d.userName, date: d.date,
         otMinutes: d.otMinutes, workedMinutes: d.workedMinutes,
+        // The day's first punch-in and last punch-out, so an approver can see the shift behind the
+        // minutes without opening the month grid. Absent on a typed-in day with no punches.
+        firstInAt: d.firstInAt ?? null, lastOutAt: d.lastOutAt ?? null,
         otSource: d.otSource ?? 'auto',
         otStatus: otState(d),
         sendBackReason: d.otDecision?.sendBackReason ?? '',
