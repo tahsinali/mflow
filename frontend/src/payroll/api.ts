@@ -143,6 +143,9 @@ export interface OtDay {
   date: string
   otMinutes: number
   workedMinutes: number
+  // First punch-in / last punch-out of the day. Null on a typed-in day with no punches.
+  firstInAt: string | null
+  lastOutAt: string | null
   // 'auto' — derived from the punches. 'human' — typed in by HR / a supervisor / a manager.
   // Both need approving; neither is paid on its own.
   otSource: 'auto' | 'human'

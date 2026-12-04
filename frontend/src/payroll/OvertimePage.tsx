@@ -19,6 +19,26 @@ import { fetchOt, decideOt, currentMonth, fmtHours, type OtDay } from './api'
 
 const isUnsettled = (s: OtDay['otStatus']) => s === 'pending' || s === 'sent_back'
 
+// Punch times in the mill's local time. A shift is filed under the date it STARTED, so a punch-out
+// on a later date says so — otherwise a 4 pm → 7 am night shift reads like a 15-hour error.
+const istTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })
+const istDate = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+
+function PunchTimes({ day }: { day: OtDay }) {
+  if (!day.firstInAt && !day.lastOutAt) {
+    return <p className="mt-0.5 text-xs text-ink-faint">No punches this day</p>
+  }
+  const outDate = day.lastOutAt ? istDate(day.lastOutAt) : ''
+  const nextDay = outDate && outDate !== day.date
+  return (
+    <p className="mt-0.5 text-xs text-ink-soft tabular-nums">
+      In {day.firstInAt ? istTime(day.firstInAt) : '—'} → Out {day.lastOutAt ? istTime(day.lastOutAt) : '—'}
+      {nextDay && <span className="text-warn"> on {new Date(`${outDate}T12:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })}</span>}
+    </p>
+  )
+}
+
 function OtRow({ day, canApprove, onDone }: { day: OtDay; canApprove: boolean; onDone: () => void }) {
   const [minutes, setMinutes] = useState(String(day.otMinutes))
   const [note, setNote] = useState('')
@@ -54,6 +74,8 @@ function OtRow({ day, canApprove, onDone }: { day: OtDay; canApprove: boolean; o
           Worked {fmtHours(day.workedMinutes)} · <span className="text-warn">OT {fmtHours(day.otMinutes)}</span>
         </div>
       </div>
+
+      {unsettled && <PunchTimes day={day} />}
 
       {/* Who typed this in, and how — matters most to an approver deciding whether to trust it, and
           to a marker reading their own send-back. */}
