@@ -75,7 +75,7 @@ function OtRow({ day, canApprove, onDone }: { day: OtDay; canApprove: boolean; o
         </div>
       </div>
 
-      {unsettled && <PunchTimes day={day} />}
+      <PunchTimes day={day} />
 
       {/* Who typed this in, and how — matters most to an approver deciding whether to trust it, and
           to a marker reading their own send-back. */}
