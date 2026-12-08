@@ -7,7 +7,12 @@ import { withPack } from './ui'
 // Incoming demand's PO list (Tahsin 2026-10-21): the POs whose target date falls in the window, with what they
 // ordered — so a person can check every intended PO is counted. Ordered only: no shipped / left / late / close
 // (that is Progress and the Dispatcher, not demand). Same server answer as the category table (getProgress is cached).
+// GRN done / Shipped (Shobhit 2026-12-08): units the client's GRNs accepted against what we shipped; "—" before the
+// slash until a GRN is filed.
 const n = (x: number) => x.toLocaleString('en-IN')
+// Nothing shipped and no GRN → a plain dash; otherwise "GRN done / shipped", GRN side "—" until one is filed.
+const grnOverShipped = (grned: number | null | undefined, shipped: number) =>
+  grned == null && !shipped ? '—' : `${grned == null ? '—' : n(grned)} / ${n(shipped)}`
 
 export default function DemandPos({ start, sizeOf }: { start: string; sizeOf: (ourSku: string) => number | null }) {
   const [d, setD] = useState<{ start: string; data: ProgressResponse } | null>(null)
@@ -34,7 +39,7 @@ export default function DemandPos({ start, sizeOf }: { start: string; sizeOf: (o
       {runs && (runs.length ? (
         <table className="mt-2 w-full text-xs tabular-nums">
           <thead><tr className="text-left text-ink-faint">
-            <th className="py-1">Client</th><th>PO</th><th>Target</th><th className="text-right">Units ordered</th><th className="text-right">Kg ordered</th>
+            <th className="py-1">Client</th><th>PO</th><th>Target</th><th className="text-right">Units ordered</th><th className="pr-2 text-right">Kg ordered</th><th className="text-right" title="Units accepted on the client's GRNs / units we shipped, for this PO">GRN done / Shipped</th>
           </tr></thead>
           <tbody>
             {runs.map(r => (
@@ -48,13 +53,15 @@ export default function DemandPos({ start, sizeOf }: { start: string; sizeOf: (o
                   </td>
                   <td className="pr-2">{fmtDayMonth(r.due)}</td>
                   <td className="pr-2 text-right">{n(r.items.reduce((s, i) => s + i.ordered, 0))}</td>
-                  <td className="text-right">{n(Math.round(kgOf(r.items) * 10) / 10)} kg</td>
+                  <td className="pr-2 text-right">{n(Math.round(kgOf(r.items) * 10) / 10)} kg</td>
+                  <td className="text-right">{grnOverShipped(r.grned, r.dispatched)}</td>
                 </tr>
                 {open[r.key] && r.items.map(i => (
                   <tr key={i.ourSku} className="text-ink-soft">
                     <td></td><td colSpan={2} className="pl-4">{withPack(i.displayName, sizeOf(i.ourSku))}</td>
                     <td className="pr-2 text-right">{n(i.ordered)}</td>
-                    <td className="text-right">{sizeOf(i.ourSku) ? `${n(Math.round((sizeOf(i.ourSku)! * i.ordered) / 100) / 10)} kg` : '—'}</td>
+                    <td className="pr-2 text-right">{sizeOf(i.ourSku) ? `${n(Math.round((sizeOf(i.ourSku)! * i.ordered) / 100) / 10)} kg` : '—'}</td>
+                    <td className="text-right">{grnOverShipped(i.grned, i.dispatched)}</td>
                   </tr>
                 ))}
               </Fragment>

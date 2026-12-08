@@ -4,6 +4,7 @@ import PoDraft from './models/PoDraft'
 import ClientSkuMapping from './models/ClientSkuMapping'
 import PlanCell from './models/PlanCell'
 import Challan from './models/Challan'
+import GrnReceipt from './models/GrnReceipt'
 import { as, expectDenied } from './test/http'
 import { orderProgress, buildProgress } from './services/plannerProgress'
 import { buildPlanner } from './services/plannerBoard'
@@ -56,6 +57,15 @@ test('progress: packed vs planned, dispatched by client from challans (rolls on 
   ])
   expect(w.runs[1].items[0]).toMatchObject({ ourSku: 'MS-A~roll', ordered: 3600, dispatched: 1000, short: 350, status: 'short' })
   expect(w.products[0]).toMatchObject({ plannedLater: 1000 })   // Sat's filling, after today
+  // GRNed: "—" (null) until a GRN is filed; then Σ receivedQty across the PO's GRNs, per run and per item. Another
+  // client's GRN on the same PO number and an unmapped client SKU stay out of the item; the unmapped one counts in the run.
+  expect(w.runs.map(x => x.grned)).toEqual([null, null])
+  const g = (qty: number, sku = 'N1', hash = `h${qty}${sku}`) => ({ uploadedAt: NOW, uploadedBy: 'seed', fileHash: hash, parsedLines: [{ clientSku: sku, receivedQty: qty }] })
+  await GrnReceipt.create({ orgId: ORG, poNumber: 'NOI-1', clientGstin: 'NOICE', grns: [g(600), g(300), g(5, 'ZZ')] } as any)
+  await GrnReceipt.create({ orgId: ORG, poNumber: 'NOI-1', clientGstin: 'OTHER', grns: [g(999, 'N1', 'other')] } as any)
+  const wg = await buildProgress(ORG, '2026-10-16', '2026-10-22', NOW)
+  expect(wg.runs.map(x => x.grned)).toEqual([null, 905])
+  expect(wg.runs[1].items[0]).toMatchObject({ ourSku: 'MS-A~roll', grned: 900 })
   expectDenied(await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).get('/api/planner/progress'))
   expect((await as({ roles: ['supervisor'], orgId: ORG, uid: 's' }).get('/api/planner/progress?from=2026-10-15&to=2026-12-31')).status).toBe(400)
 })

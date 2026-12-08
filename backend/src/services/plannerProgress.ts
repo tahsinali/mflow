@@ -1,5 +1,8 @@
 import PlanCell from '../models/PlanCell'
 import PoCloseout from '../models/PoCloseout'
+import GrnReceipt from '../models/GrnReceipt'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import { ROLL_SUFFIX } from './plannerMath'
 import PlanTask from '../models/PlanTask'
 import PlannerProduct from '../models/PlannerProduct'
 import { shippedLines } from './plannerShipped'
@@ -57,9 +60,9 @@ export interface ProgressProduct { ourSku: string; displayName: string; familyId
 // · closed_short (closed by a person, not all shipped — grey, never at risk; closeNote says why, Tahsin 2026-11-04).
 export type RunState = 'late' | 'expired' | 'closed_short' | 'short' | 'unknown' | 'on_track' | 'ready' | 'dispatched'
 // familyId: the product's planner family (category), so a week's orders group by it even for products not on the plan.
-export interface RunItem { ourSku: string; displayName: string; familyId: string | null; ordered: number; dispatched: number; toPack: number; short: number; status: OrderStatus | null }
+export interface RunItem { ourSku: string; displayName: string; familyId: string | null; ordered: number; dispatched: number; toPack: number; short: number; status: OrderStatus | null; grned: number | null }
 // clientGstin + poNumbers: what the Close / Reopen action sends. closeNote: why it was closed (its POs' reasons, joined).
-export interface ProgressRun { key: string; channel: string; clientGstin: string; poNumbers: string[]; due: string; poStatus: string; state: RunState; closeNote: string | null; ordered: number; dispatched: number; short: number; missing: string[]; items: RunItem[] }
+export interface ProgressRun { key: string; channel: string; clientGstin: string; poNumbers: string[]; due: string; poStatus: string; state: RunState; closeNote: string | null; ordered: number; dispatched: number; short: number; missing: string[]; items: RunItem[]; grned: number | null }
 export interface ProgressOrder extends OrderLine { ourSku: string; displayName: string; brand: string; poNumbers: string[] }
 export interface ProgressResponse {
   from: string; to: string; today: string
@@ -136,11 +139,11 @@ export async function buildProgress(orgId: string, from: string, to: string, now
   for (const r of inWindow.rows) {
     const name = prod.get(r.ourSku)?.displayName ?? mostCommon(r.labels) ?? r.ourSku
     for (const s of r.sos) {
-      const run = runs.get(s.key) ?? { key: s.key, channel: s.brand, clientGstin: s.clientGstin, closeNote: null as string | null, poNumbers: [], due: s.target!, poStatus: inWindow.statusOf.get(s.key) ?? 'review', state: 'on_track' as RunState, ordered: 0, dispatched: 0, short: 0, missing: [], items: [] }
+      const run = runs.get(s.key) ?? { key: s.key, channel: s.brand, clientGstin: s.clientGstin, closeNote: null as string | null, poNumbers: [], due: s.target!, poStatus: inWindow.statusOf.get(s.key) ?? 'review', state: 'on_track' as RunState, ordered: 0, dispatched: 0, short: 0, missing: [], items: [], grned: null as number | null }
       runs.set(s.key, run)
       for (const po of s.poNumbers) if (!run.poNumbers.includes(po)) run.poNumbers.push(po)
       const line = lineOf.get(`${s.key}|${r.ourSku}`)
-      run.items.push({ ourSku: r.ourSku, displayName: name, familyId: prod.get(r.ourSku)?.familyId ?? null, ordered: s.orderedUnits, dispatched: s.dispatchedUnits, toPack: line?.toPack ?? 0, short: line?.short ?? 0, status: line?.status ?? null })
+      run.items.push({ ourSku: r.ourSku, displayName: name, familyId: prod.get(r.ourSku)?.familyId ?? null, ordered: s.orderedUnits, dispatched: s.dispatchedUnits, toPack: line?.toPack ?? 0, short: line?.short ?? 0, status: line?.status ?? null, grned: null })
       run.ordered += s.orderedUnits
       run.dispatched += s.dispatchedUnits
       if (line?.status === 'short') run.short += line.short   // a "can't tell" line's shortfall is not known yet
@@ -155,6 +158,7 @@ export async function buildProgress(orgId: string, from: string, to: string, now
       r.closeNote = mine.length ? mine.join(' · ') : null
     }
   }
+  await addGrned([...runs.values()], orgId)
   for (const run of runs.values()) {
     run.items.sort((a, b) => a.displayName.localeCompare(b.displayName))
     const open = (OPEN as readonly string[]).includes(run.poStatus)
@@ -167,3 +171,32 @@ export async function buildProgress(orgId: string, from: string, to: string, now
   return { from, to, today, lines, products: out, orders, runs: runList }
 }
 const OPEN = ['review', 'created'] as const
+
+// Units the client's GRNs accepted, per run and per item (Shobhit 2026-12-08, Incoming demand's "GRNed" column):
+// Σ receivedQty over every GRN filed against the run's PO numbers for that client — same convention as
+// demandDashboard's "accepted". null = no GRN filed yet (not the same as a GRN that accepted 0). A GRN line whose
+// client SKU has no catalog mapping counts in the run total but not under any item.
+async function addGrned(runs: ProgressRun[], orgId: string) {
+  const poNumbers = [...new Set(runs.flatMap(r => r.poNumbers))]
+  if (!poNumbers.length) return
+  const receipts = await GrnReceipt.find({ orgId, poNumber: { $in: poNumbers } }).select('poNumber clientGstin grns.parsedLines').lean() as any[]
+  if (!receipts.length) return
+  const skus = [...new Set(receipts.flatMap(r => (r.grns ?? []).flatMap((g: any) => (g.parsedLines ?? []).map((l: any) => String(l.clientSku)))))]
+  const maps = await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientGstin clientSku ourSku onRolls').lean() as any[]
+  // Same key as plannerDemand: a roll-packed mapping plans under '<ourSku>~roll'.
+  const ourOf = new Map(maps.filter(m => m.ourSku).map(m => [`${m.clientGstin}|${m.clientSku}`, `${m.ourSku}${m.onRolls ? ROLL_SUFFIX : ''}`]))
+  for (const run of runs) {
+    const mine = receipts.filter(r => run.poNumbers.includes(r.poNumber) && r.clientGstin === run.clientGstin)
+    if (!mine.some(r => (r.grns ?? []).length)) continue
+    const bySku = new Map<string, number>()
+    let total = 0
+    for (const r of mine) for (const g of r.grns ?? []) for (const l of g.parsedLines ?? []) {
+      const q = Number(l.receivedQty) || 0
+      total += q
+      const our = ourOf.get(`${r.clientGstin}|${l.clientSku}`)
+      if (our) bySku.set(our, (bySku.get(our) ?? 0) + q)
+    }
+    run.grned = total
+    for (const i of run.items) i.grned = bySku.get(i.ourSku) ?? 0
+  }
+}
