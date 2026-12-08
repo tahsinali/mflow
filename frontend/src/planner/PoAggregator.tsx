@@ -179,8 +179,10 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
   const pickedChips = allChips.filter(c => picked.includes(keyOf(c)) && packable(c))   // a reload can drop one
   const shipChips = pickedChips.filter(shippable)
   // Ticks can mix clients of one group: Blinkit and Hyperpure are both Eternal, so their POs can share one packing list.
-  // Dispatch still goes one client (GSTIN) at a time.
-  const groupOf = (c: Chip) => (/blinkit|hyperpure/i.test(c.run.brand) ? 'eternal' : gstOf(c))
+  // One company's state registrations are one client too — keyed by the PAN inside the GSTIN (chars 3-12), so Firstclub
+  // Bangalore (29…) and Hyderabad (36…) pack together (Shobhit 2026-12-08). Dispatch still goes one GSTIN at a time.
+  const panOf = (gst: string) => (/^\d{2}[A-Z]{5}\d{4}[A-Z]/i.test(gst) ? gst.slice(2, 12).toUpperCase() : gst)
+  const groupOf = (c: Chip) => (/blinkit|hyperpure/i.test(c.run.brand) ? 'eternal' : panOf(gstOf(c)))
   const pickedGroup = pickedChips[0] ? groupOf(pickedChips[0]) : null
   const pickedGst = shipChips[0] ? gstOf(shipChips[0]) : null
   const oneClient = shipChips.every(c => gstOf(c) === pickedGst)
