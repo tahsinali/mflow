@@ -1,5 +1,6 @@
 import Challan from '../models/Challan'
 import GrnReceipt from '../models/GrnReceipt'
+import GrnDocument from '../models/GrnDocument'
 import {
   ChallanLineLite, GrnMatchBy, aggregateDispatched, aggregateReceived, grnMatchStrategy, reconcile,
 } from './grnReconcile'
@@ -14,6 +15,7 @@ const DISPATCHED_STATUSES = ['dispatched', 'reconciled', 'discrepancy'] as const
 export interface GrnCommitEntry {
   uploadedBy: string; uploadedByName?: string | null; fileHash: string; fileUrl?: string | null
   parsedPoNumber?: string | null
+  grnNumber?: string | null   // the client's own GRN number, as printed — what tells two same-quantity GRNs apart
   parsedInvoiceNos?: string[]
   parsedLines: { clientSku: string; batchCode?: string | null; receivedQty: number; damagedQty?: number | null; rejectedQty?: number | null }[]
   // Provenance — defaults to a human upload; the inbound-email pipeline sets 'inbound_email' + the trail.
@@ -104,6 +106,41 @@ export function grnContentSig(lines: { clientSku: string; receivedQty: number; d
     .sort().join('|')
 }
 
+const normGrnNo = (n: unknown): string | null => {
+  const t = typeof n === 'string' ? n.trim().toUpperCase() : n == null ? '' : String(n).trim().toUpperCase()
+  return t || null
+}
+
+// Is `incoming` a re-forward of a GRN already on this receipt? Same numbers alone are NOT enough: a client
+// that ships the same quantity against one long-running PO day after day (FirstClub: 149-150 units of one
+// SKU, each delivery its own GRN) produces GRNs with identical lines but different GRN numbers. Dropping
+// those as "duplicates" silently under-counted receipts (21 FirstClub GRNs Oct-Dec 2026). So: identical
+// lines AND the same GRN number (or a number unknown on either side, where we can't tell) = duplicate.
+// The number comes from the entry itself, else from B2B Billing's copy of the same file (GrnDocument,
+// which keys on GRN number and predates this field on receipt entries).
+export async function isDuplicateGrnContent(
+  orgId: string, existing: any[], incoming: { fileHash: string; grnNumber?: string | null; parsedLines: GrnCommitEntry['parsedLines'] },
+): Promise<boolean> {
+  const sig = grnContentSig(incoming.parsedLines)
+  const same = existing.filter(g => grnContentSig(g.parsedLines) === sig)
+  if (!same.length) return false
+  const hashesToLookUp = [
+    ...(normGrnNo(incoming.grnNumber) ? [] : [incoming.fileHash]),
+    ...same.filter(g => !normGrnNo(g.grnNumber)).map(g => g.fileHash),
+  ].filter(Boolean)
+  const numByHash = new Map<string, string | null>()
+  if (hashesToLookUp.length) {
+    const docs = await GrnDocument.find({ orgId, fileHash: { $in: hashesToLookUp } }).select('fileHash grnNumber').lean() as any[]
+    for (const d of docs) if (normGrnNo(d.grnNumber)) numByHash.set(d.fileHash, normGrnNo(d.grnNumber))
+  }
+  const incomingNo = normGrnNo(incoming.grnNumber) ?? numByHash.get(incoming.fileHash) ?? null
+  if (!incomingNo) return true
+  return same.some(g => {
+    const n = normGrnNo(g.grnNumber) ?? numByHash.get(g.fileHash) ?? null
+    return !n || n === incomingNo
+  })
+}
+
 // Append one GRN to a PO's receipt (creating it, inheriting isTest from the PO's challans) and recompute.
 // allowDuplicateContent overrides the content-dedup guard (a human confirming a genuine identical reship).
 export async function commitGrn(
@@ -125,16 +162,13 @@ export async function commitGrn(
   // Content-dedup: a re-forward of an already-filed GRN has different bytes (new fileHash) but the SAME
   // parsed numbers. Catch that so re-forwards don't double-count damaged/rejected — unless explicitly
   // confirmed (a real second shipment that happens to match line-for-line).
-  if (!allowDuplicateContent) {
-    const sig = grnContentSig(entry.parsedLines)
-    if ((doc.get('grns') as any[]).some(g => grnContentSig(g.parsedLines) === sig)) {
-      return { ok: false, error: 'duplicate_content' }
-    }
+  if (!allowDuplicateContent && await isDuplicateGrnContent(orgId, doc.get('grns') as any[], entry)) {
+    return { ok: false, error: 'duplicate_content' }
   }
   ;(doc.get('grns') as any[]).push({
     uploadedAt: new Date(), uploadedBy: entry.uploadedBy, uploadedByName: entry.uploadedByName ?? null,
     fileHash: entry.fileHash, fileUrl: entry.fileUrl ?? null,
-    parsedPoNumber: entry.parsedPoNumber ?? null, parsedInvoiceNos: entry.parsedInvoiceNos ?? [],
+    parsedPoNumber: entry.parsedPoNumber ?? null, grnNumber: entry.grnNumber?.trim() || null, parsedInvoiceNos: entry.parsedInvoiceNos ?? [],
     parsedLines: entry.parsedLines,
     source: entry.source ?? 'upload',
     sourceEmailFrom: entry.sourceEmailFrom ?? null, sourceEmailId: entry.sourceEmailId ?? null,
@@ -203,8 +237,7 @@ export async function moveGrnDoc(
   // Content-dedup on the destination — it may already carry a re-forward of this same document.
   let dest = await GrnReceipt.findOne({ orgId, poNumber, clientGstin })
   if (dest) {
-    const sig = grnContentSig(entry.parsedLines)
-    if ((dest.get('grns') as any[]).some(g => grnContentSig(g.parsedLines) === sig)) return { ok: false, error: 'duplicate_content' }
+    if (await isDuplicateGrnContent(orgId, dest.get('grns') as any[], entry)) return { ok: false, error: 'duplicate_content' }
   } else {
     const anyCh = await Challan.findOne({ orgId, poNumbers: poNumber, $expr: { $eq: [{ $size: '$poNumbers' }, 1] } }).select('isTest clientName').lean() as any
     dest = new GrnReceipt({ orgId, poNumber, clientGstin, clientName: anyCh?.clientName ?? null, isTest: !!anyCh?.isTest, grns: [] })

@@ -274,12 +274,22 @@ export async function processInboundGrn(
         }
         const r = await commitGrn(org.orgId, po.poNumber, po.clientGstin, {
           uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
-          fileHash, fileUrl, parsedPoNumber: parsed.poNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedLines: parsed.lines,
+          fileHash, fileUrl, parsedPoNumber: parsed.poNumber ?? null, grnNumber: parsed.grnNumber ?? null, parsedInvoiceNos: parsed.invoiceNos ?? [], parsedLines: parsed.lines,
           source: 'inbound_email', sourceEmailFrom: extractEmail(evt.from), sourceEmailId: evt.emailId,
         }, false, { autoDispatch: true })
         if (!r.ok) {
-          // A re-forward of an already-filed GRN (same numbers, different bytes) — skip quietly, don't double-count.
-          if (r.error === 'duplicate_content') return { status: 'skipped', reason: 'duplicate_content' }
+          // A re-forward of an already-filed GRN (same numbers + same GRN number, different bytes) — don't
+          // double-count. Never silently, though: this guard once dropped 21 genuine same-quantity deliveries
+          // unseen, so say so — a human can file it with "add anyway" if it is a separate delivery.
+          if (r.error === 'duplicate_content') {
+            await notify(org.settings, `GRN skipped as a duplicate (${po.poNumber})`, [
+              `A GRN${parsed.grnNumber ? ` (no. ${parsed.grnNumber})` : ''} from ${extractEmail(evt.from)} for PO ${po.poNumber} has the same lines as a GRN already filed on that PO, and the GRN numbers either match or could not be read, so it was not counted again.`,
+              `Lines: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.`,
+              'If this is a separate delivery, upload it on the GRN page and tick "add anyway".',
+              ...billedNote,
+            ])
+            return { status: 'skipped', reason: 'duplicate_content', poNumber: po.poNumber }
+          }
           // Lost a race (committed between resolve and commit) or another guard fired → hand to a human.
           await notify(org.settings, `GRN email could not be auto-filed (${po.poNumber})`, [
             `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber} but could not be filed automatically (${r.error}).`,
