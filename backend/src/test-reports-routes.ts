@@ -18,10 +18,10 @@ test('the MIS is money-gated', async () => {
   expectDenied(await as({ roles: ['siever'], orgId }).get('/api/reports/pnl?month=2026-08'), [403])
 })
 
-test('empty month returns a zeroed report with no channels', async () => {
+test('empty month returns a zeroed report with only the DTC column', async () => {
   const res = await pm().get('/api/reports/pnl?month=2026-08')
   expect(res.status).toBe(200)
-  expect(res.body.channels).toEqual([])        // no production/revenue → no revenue channels
+  expect(res.body.channels).toEqual([{ key: 'dtc', name: 'DTC' }])   // no B2B revenue; DTC is always there to type into
   expect(res.body.revenue.combined).toBe(0)
   expect(res.body.month).toBe('2026-08')
 })

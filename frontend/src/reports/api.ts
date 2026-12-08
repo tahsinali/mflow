@@ -43,6 +43,7 @@ export interface PnlReport {
   month: string; compareMonth: string | null
   channels: PnlChannel[]
   // Ex-GST. `gst` = GST charged on it; optional so the page renders against an older API.
+  inclGst?: boolean   // revenue (and every % off it) includes GST
   revenue: { cells: Record<string, number>; combined: number; gst?: { cells: Record<string, number>; combined: number } }
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
@@ -71,8 +72,8 @@ export const dismissMissingGrn = (poNumber: string, clientGstin: string, dismiss
 export const fetchMissingGrn = (month: string) =>
   apiGet<{ month: string; pos: MissingGrnPo[] }>(`/reports/pnl/missing-grn?month=${month}`)
 
-export const fetchPnl = (month: string, compare?: string | null) =>
-  apiGet<PnlReport>(`/reports/pnl?month=${month}` + (compare === undefined ? '' : `&compare=${compare ?? ''}`))
+export const fetchPnl = (month: string, compare?: string | null, inclGst = true) =>
+  apiGet<PnlReport>(`/reports/pnl?month=${month}` + (compare === undefined ? '' : `&compare=${compare ?? ''}`) + (inclGst ? '' : '&gst=excl'))
 export const savePnlOverrides = (month: string, overrides: PnlOverrides) =>
   apiPut<{ ok: boolean; overrides: PnlOverrides }>('/reports/pnl/overrides', { month, overrides })
 /** Pull the month's unlogged bank spend into the MIS cost lines (or take it back out). */

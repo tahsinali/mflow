@@ -237,7 +237,7 @@ describe('computePnlReport', () => {
     // Pin "now" past the month so wages aren't pro-rated — the assertions below expect full-month wages.
     const rep = await computePnlReport(orgId, '2026-08', null, new Date('2026-09-05T00:00:00Z'))
 
-    expect(rep.channels.map((c: any) => c.key).sort()).toEqual(['G1', 'G2'])
+    expect(rep.channels.map((c: any) => c.key).sort()).toEqual(['G1', 'G2', 'dtc'])
     expect(rep.revenue.combined).toBe(200 * 60 + 100 * 60)   // 18000
 
     // company-wide expense splits by revenue: electricity 1000 → G1 gets 2/3
@@ -260,6 +260,56 @@ describe('computePnlReport', () => {
     expect(line(rep, 'cm1').combined).toBe(rep.revenue.combined - cm1Cost)
     // no compare month → bps 0
     expect(line(rep, 'ebitda').bps).toBe(0)
+  })
+
+  test('inclGst folds the GST charged into revenue, so CM1 and EBITDA rise by exactly that and costs stay put', async () => {
+    const challan = (await import('./models/Challan')).default
+    await seedTwoChannel()
+    await challan.updateMany({ orgId }, { $set: { 'lines.$[].gstRate': 5 } })
+    const { computePnlReport } = await import('./services/pnl')
+    const now = new Date('2026-09-05T00:00:00Z')
+    const ex = await computePnlReport(orgId, '2026-08', null, now)
+    const inc = await computePnlReport(orgId, '2026-08', null, now, { inclGst: true })
+
+    expect(ex.inclGst).toBe(false)
+    expect(inc.inclGst).toBe(true)
+    expect(ex.revenue.gst.combined).toBe(900)   // 5% of 18000
+    expect(inc.revenue.combined).toBe(18900)
+    expect(inc.revenue.cells.G1).toBe(12600)
+    expect(inc.revenue.gst.combined).toBe(900) // still reported, as the GST inside revenue
+    // costs (incl. revenue-allocated overheads) don't move
+    expect(line(inc, 'electricity').cells).toEqual(line(ex, 'electricity').cells)
+    expect(line(inc, 'cm1').combined).toBe(line(ex, 'cm1').combined + 900)
+    expect(line(inc, 'ebitda').combined).toBe(line(ex, 'ebitda').combined + 900)
+    // % of revenue runs off the GST-inclusive figure
+    expect(line(inc, 'electricity').pct).toBeCloseTo(1000 / 18900 * 100, 5)
+  })
+
+  test('DTC: typed-in revenue (incl. GST), raw and packaging; carries its share of overheads, none of the computed pool', async () => {
+    await seedTwoChannel()
+    const { computePnlReport } = await import('./services/pnl')
+    const { setOverrides, sanitizeOverrides } = await import('./services/misOverride')
+    const now = new Date('2026-09-05T00:00:00Z')
+    const before = await computePnlReport(orgId, '2026-08', null, now)
+    // DTC revenue ₹18,900 incl. 5% GST → ₹18,000 ex-GST: same as the B2B total, so it takes half of each overhead.
+    const clean = sanitizeOverrides({ __revenue__: { dtc: 18900, G1: 5 }, raw_material: { dtc: 7000 }, packing: { dtc: 1500 } })
+    expect(clean.__revenue__).toEqual({ dtc: 18900 })   // revenue is typed in for DTC only
+    await setOverrides(orgId, '2026-08', clean, 'pm')
+
+    const ex = await computePnlReport(orgId, '2026-08', null, now)
+    expect(ex.revenue.cells.dtc).toBe(18000)
+    expect(ex.revenue.gst.cells.dtc).toBe(900)
+    expect(line(ex, 'raw_material').cells.dtc).toBe(7000)
+    expect(line(ex, 'packing').cells.dtc).toBe(1500)
+    expect(line(ex, 'electricity').cells.dtc).toBe(500)
+    expect(line(ex, 'electricity').combined).toBe(1000)
+    // B2B channels' computed raw is untouched by DTC
+    expect(line(ex, 'raw_material').cells.G1).toBe(line(before, 'raw_material').cells.G1)
+    // combined EBITDA moves by exactly DTC revenue − its raw − its packaging (overheads are only re-split)
+    expect(line(ex, 'ebitda').combined).toBe(line(before, 'ebitda').combined + 18000 - 7000 - 1500)
+
+    const inc = await computePnlReport(orgId, '2026-08', null, now, { inclGst: true })
+    expect(inc.revenue.cells.dtc).toBe(18900)   // what was typed
   })
 
   test('a saved override replaces a manual line and moves EBITDA', async () => {
@@ -318,7 +368,7 @@ describe('computePnlReport', () => {
     const pm = { roles: ['plant_manager'], orgId, uid: 'pm' }
     const ok = await as(pm).get('/api/reports/pnl?month=2026-08&compare=')
     expect(ok.status).toBe(200)
-    expect(ok.body.channels.map((c: any) => c.key).sort()).toEqual(['G1', 'G2'])
+    expect(ok.body.channels.map((c: any) => c.key).sort()).toEqual(['G1', 'G2', 'dtc'])
     expect(ok.body.lines.find((l: any) => l.key === 'ebitda').bps).toBe(0)  // compare disabled
 
     const put = await as(pm).put('/api/reports/pnl/overrides')

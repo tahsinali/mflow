@@ -37,6 +37,11 @@ import { PNL_LINES, PnlTier } from './pnlLines'
 const DISPATCHED = [...DISPATCHED_STATUSES]
 const r0 = (n: number) => Math.round(n)
 
+// The DTC channel (our storefront): a fixed column whose revenue, raw material and packaging are typed in each month.
+export const DTC_KEY = 'dtc'
+export const REVENUE_KEY = '__revenue__'      // the override key DTC revenue (GST-inclusive, as banked) is saved under
+const DTC_GST_RATE = 0.05                      // flour; DTC revenue is split back to ex-GST at this rate
+
 export interface PnlChannel { key: string; name: string }
 // Bank money out with no tag: its own reconciliation row, costed under Others.
 export const UNTAGGED_KEY = '__untagged__'
@@ -75,8 +80,10 @@ export interface PriceCheckFlag {
 export interface PnlReport {
   month: string; compareMonth: string | null
   channels: PnlChannel[]
-  // Revenue is ex-GST. `gst` is the GST charged on it (each dispatch line's own rate) — the page's
-  // "Incl. GST" view shows revenue + GST, then less GST; the waterfall always runs from the ex-GST figure.
+  // Revenue is GST-inclusive when `inclGst` (the page's default: output GST is offset against input credit, so it
+  // stays in the bank) and ex-GST otherwise. Either way the whole waterfall and every % run from that figure.
+  // `gst` is the GST charged on the ex-GST revenue (each dispatch line's own rate).
+  inclGst: boolean
   revenue: { cells: Record<string, number>; combined: number; gst: { cells: Record<string, number>; combined: number } }
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
@@ -341,6 +348,15 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   // they no longer touch the MIS.
 
   const channels: PnlChannel[] = [...channelNames.entries()].map(([key, name]) => ({ key, name }))
+  // DTC (our own storefront) never passes through MFlow dispatch, so its revenue, raw material and packaging are typed
+  // in per month. Revenue is entered as it reaches the bank — GST-inclusive — and split back at the flour rate, so the
+  // ex-GST view and the revenue-share allocation below run on the same footing as every B2B channel. Its raw and
+  // packaging are saved overrides on its own cells (see computePnlReport); it takes NO share of the computed raw /
+  // packing pool (untagged production), but does carry its revenue share of every overhead.
+  const dtcInclGst = Number((await getOverrides(orgId, month))[REVENUE_KEY]?.[DTC_KEY]) || 0
+  channels.push({ key: DTC_KEY, name: 'DTC' })
+  revByChannel.set(DTC_KEY, dtcInclGst / (1 + DTC_GST_RATE))
+  gstByChannel.set(DTC_KEY, dtcInclGst - dtcInclGst / (1 + DTC_GST_RATE))
   const totalRevenue = [...revByChannel.values()].reduce((s, v) => s + v, 0)
 
   // Company-wide expense pools, keyed by misLine. Expenses AND reimbursements share ONE category
@@ -462,8 +478,14 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   const labour = await labourByRole(orgId, month, now)
 
   // Allocation weights by revenue (equal split if revenue is zero).
+  const b2b = channels.filter(c => c.key !== DTC_KEY)
   const shareOf = (ch: string): number =>
-    totalRevenue > 0 ? (revByChannel.get(ch) ?? 0) / totalRevenue : (channels.length ? 1 / channels.length : 0)
+    totalRevenue > 0 ? (revByChannel.get(ch) ?? 0) / totalRevenue : (ch !== DTC_KEY && b2b.length ? 1 / b2b.length : 0)
+  // The computed raw / packing pool is production that went out through MFlow untagged: it belongs to the B2B
+  // channels only, split by their revenue. DTC's raw and packaging are typed in.
+  const b2bRevenue = totalRevenue - (revByChannel.get(DTC_KEY) ?? 0)
+  const b2bShareOf = (ch: string): number => ch === DTC_KEY ? 0
+    : b2bRevenue > 0 ? (revByChannel.get(ch) ?? 0) / b2bRevenue : (b2b.length ? 1 / b2b.length : 0)
 
   // By-product (choker) sales: bank money-in tagged as a by-product sale, in this month's committed statements.
   const byStmts = await BankStatement.find({ orgId, month, status: 'committed' }).select('lines.direction lines.categoryKey lines.amount').lean() as any[]
@@ -494,7 +516,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       : allocatedPool(def.key)
     for (const ch of channels) {
       const d = direct?.get(ch.key) ?? 0
-      cells.set(ch.key, r0(d + pool * shareOf(ch.key)))
+      cells.set(ch.key, r0(d + pool * (def.source.kind === 'computed' ? b2bShareOf(ch.key) : shareOf(ch.key))))
     }
     base.set(def.key, cells)
   }
@@ -526,14 +548,27 @@ function combinedPercents(pb: PnlBase, overrides: Record<string, Record<string, 
   return pct
 }
 
-export async function computePnlReport(orgId: string, month: string, compareMonth?: string | null, now: Date = new Date()): Promise<PnlReport> {
+// Revenue with the GST charged on it added in, per channel — the "money that reaches the bank" view. Mutates `pb`.
+function addGstToRevenue(pb: PnlBase): void {
+  let total = 0
+  for (const [ch, g] of pb.gstByChannel) { pb.revByChannel.set(ch, (pb.revByChannel.get(ch) ?? 0) + g); total += g }
+  pb.totalRevenue += total
+}
+
+export async function computePnlReport(orgId: string, month: string, compareMonth?: string | null, now: Date = new Date(), opts: { inclGst?: boolean } = {}): Promise<PnlReport> {
   const compare = compareMonth === undefined ? prevMonth(month) : compareMonth
+  const inclGst = !!opts.inclGst
   const [pb, overrides] = await Promise.all([computeBase(orgId, month, now), getOverrides(orgId, month)])
+  // GST on the ex-GST revenue, read before it is folded in, so the report can still say how much of revenue it is.
+  const gstCells: Record<string, number> = {}
+  for (const ch of pb.channels) gstCells[ch.key] = r0(pb.gstByChannel.get(ch.key) ?? 0)
+  if (inclGst) addGstToRevenue(pb)
 
   // comparison percentages (null when no compare month) — its own base + its own saved overrides
   let comparePct: Map<string, number> | null = null
   if (compare) {
     const [cbase, coverrides] = await Promise.all([computeBase(orgId, compare, now), getOverrides(orgId, compare)])
+    if (inclGst) addGstToRevenue(cbase)   // same basis both months, or every bps would carry the GST rate
     comparePct = combinedPercents(cbase, coverrides)
   }
 
@@ -570,15 +605,13 @@ export async function computePnlReport(orgId: string, month: string, compareMont
   emitTier('cm2'); applyTier('cm2'); emitSubtotal('cm2', 'CM2')
   emitTier('overhead'); applyTier('overhead'); emitSubtotal('ebitda', 'EBITDA')
 
-  const revenueCells: Record<string, number> = {}, gstCells: Record<string, number> = {}
-  for (const ch of pb.channels) {
-    revenueCells[ch.key] = r0(pb.revByChannel.get(ch.key) ?? 0)
-    gstCells[ch.key] = r0(pb.gstByChannel.get(ch.key) ?? 0)
-  }
+  const revenueCells: Record<string, number> = {}
+  for (const ch of pb.channels) revenueCells[ch.key] = r0(pb.revByChannel.get(ch.key) ?? 0)
 
   return {
     month, compareMonth: compare ?? null,
     channels: pb.channels,
+    inclGst,
     revenue: { cells: revenueCells, combined: r0(rev), gst: { cells: gstCells, combined: Object.values(gstCells).reduce((s, v) => s + v, 0) } },
     lines,
     savedOverrides: overrides,

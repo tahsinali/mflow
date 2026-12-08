@@ -30,7 +30,9 @@ router.get('/pnl', requireAuth, async (req, res) => {
     // `compare` defaults to the prior month (computePnlReport applies that when undefined); an
     // explicit blank/invalid value disables the comparison (bps all 0).
     const compare = 'compare' in req.query ? monthOrNull(req.query.compare) : undefined
-    const report = await computePnlReport(res.locals.orgId, month, compare)
+    // Revenue includes GST unless the page asks for ex-GST (`gst=excl`): output GST is offset against input credit,
+    // so it is money the business keeps.
+    const report = await computePnlReport(res.locals.orgId, month, compare, new Date(), { inclGst: req.query.gst !== 'excl' })
     res.json(report)
   } catch (err) { console.error('[reports.pnl]', err); res.status(400).json({ error: 'pnl_failed' }) }
 })
