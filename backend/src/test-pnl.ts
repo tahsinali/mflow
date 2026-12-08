@@ -26,7 +26,7 @@ test('monthElapsed pro-rates the current month and returns full for past/future'
 test('PNL_LINES has the expected 23 line keys in tier order', () => {
   const keys = PNL_LINES.map(l => l.key)
   expect(keys).toEqual([
-    'by_product_sales', 'raw_material', 'raw_wastage', 'packing', 'contract_wages', 'contract_labour', 'contract_mfg', 'electricity', 'inward_logistics',
+    'by_product_sales', 'raw_material', 'packing', 'contract_wages', 'contract_labour', 'contract_mfg', 'electricity', 'inward_logistics',
     'outward_logistics', 'marketplace_ads', 'perf_marketing', 'free_samples',
     'supervisor_qa', 'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'services', 'consulting', 'office_expenses', 'testing_analysis', 'subscriptions', 'sga_others',
   ])
@@ -38,7 +38,7 @@ test('PNL_LINES has the expected 23 line keys in tier order', () => {
 })
 
 test('manual lines are exactly the three no-source lines; by-product is the only credit', () => {
-  expect(PNL_LINES.filter(l => l.manual).map(l => l.key)).toEqual(['raw_wastage', 'perf_marketing', 'free_samples'])
+  expect(PNL_LINES.filter(l => l.manual).map(l => l.key)).toEqual(['perf_marketing', 'free_samples'])
   expect(PNL_LINES.filter(l => l.credit).map(l => l.key)).toEqual(['by_product_sales'])
 })
 
@@ -48,7 +48,7 @@ test('MIS_LINE_KEYS covers every expense-fed line + management_salary + excluded
   expect(MIS_LINE_KEYS).toContain('excluded')
   expect(MIS_LINE_KEYS).not.toContain('raw_material')      // computed
   expect(MIS_LINE_KEYS).not.toContain('contract_wages')    // payroll-only
-  expect(MIS_LINE_KEYS).not.toContain('raw_wastage')       // manual
+  expect(MIS_LINE_KEYS).not.toContain('perf_marketing')    // manual
 })
 
 test('bucketForRoles resolves by functional precedence (supervisor/QA beats granted manager perms)', () => {
@@ -162,9 +162,9 @@ describe('MisOverride', () => {
     const clean = sanitizeOverrides({
       free_samples: { G1: 60000, G2: '30000', bad: -5 },     // -5 dropped
       not_a_line: { G1: 10 },                                 // dropped
-      raw_wastage: { G1: 45000 },
+      perf_marketing: { G1: 45000 },
     })
-    expect(clean).toEqual({ free_samples: { G1: 60000, G2: 30000 }, raw_wastage: { G1: 45000 } })
+    expect(clean).toEqual({ free_samples: { G1: 60000, G2: 30000 }, perf_marketing: { G1: 45000 } })
 
     await setOverrides(orgId, '2026-08', clean, 'pm')
     expect(await getOverrides(orgId, '2026-08')).toEqual(clean)

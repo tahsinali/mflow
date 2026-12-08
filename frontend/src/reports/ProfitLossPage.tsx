@@ -258,21 +258,6 @@ export default function ProfitLossPage() {
     finally { setSaving(false) }
   }
 
-  const exportCsv = () => {
-    if (!report) return
-    const head = ['Line', ...channels.map(c => c.name), 'Combined', '% rev', `Δbps vs ${report.compareMonth ?? '—'}`]
-    const rows: string[][] = []
-    const push = (label: string, key: string, isSub: boolean) => {
-      const combined = isSub ? subCombined(key) : combinedLine(key)
-      const pct = combinedRev() > 0 ? combined / combinedRev() * 100 : 0
-      rows.push([label, ...channels.map(c => String(Math.round(isSub ? subCh(key, c.key) : cellVal(key, c.key)))), String(Math.round(combined)), pct.toFixed(1), String(bpsFor(pct, key) ?? '')])
-    }
-    push(revLabel, REV, false)
-    for (const l of report.lines) push(l.label, l.key, l.kind === 'subtotal')
-    const csv = [head, ...rows].map(r => r.join(',')).join('\n')
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `mis-${month}.csv`; a.click()
-  }
-
   // ── render ────────────────────────────────────────────────────────────────────
   const tierLabel: Record<string, string> = { cm1: 'CM1 · Variable Production', cm2: 'CM2 · Channel Costs', overhead: 'Overhead · Fixed Operating' }
   const rev = combinedRev()
@@ -346,7 +331,6 @@ export default function ProfitLossPage() {
           Revenue incl. GST
         </label>
         <div className="ml-auto flex items-center gap-2">
-          <button onClick={exportCsv} className="text-sm border rounded px-3 py-1">Export CSV</button>
           <div className="relative">
             <button onClick={openXlsx} className="text-sm border rounded px-3 py-1">Download Excel</button>
             {xlsxOpen && (

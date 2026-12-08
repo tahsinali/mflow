@@ -53,7 +53,6 @@ export const PNL_LINES: PnlLineDef[] = [
   // ── CM1 · variable production contribution ──
   L('by_product_sales',  'By-product Sales',          'cm1', { kind: 'byproduct' }, { credit: true }),
   L('raw_material',      'Raw Materials',             'cm1', { kind: 'computed', part: 'raw' }),
-  L('raw_wastage',       'Raw Material Wastage',      'cm1', { kind: 'manual' }),
   L('packing',           'Packaging for FG',          'cm1', { kind: 'computed', part: 'packing' }),
   L('contract_wages',    'Contract Wages',            'cm1', { kind: 'payroll', bucket: 'contract' }),
   // Ad-hoc / piece-rate contract labour paid as an EXPENSE (an outside miller, a porter) — someone
