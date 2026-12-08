@@ -3,6 +3,7 @@ import MisAlertDismissal from '../models/MisAlertDismissal'
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import { requireAuth, hasMoneyAccess, hasRole } from '../middleware/auth'
 import { computePnlReport } from '../services/pnl'
+import { buildPnlWorkbook } from '../services/pnlXlsx'
 import { sanitizeOverrides, setOverrides, setUnloggedApplied } from '../services/misOverride'
 import { computeCashFlowStatement, redactIncome } from '../services/cashFlowStatement'
 import { istMonth } from '../services/recurringExpenses'
@@ -60,6 +61,28 @@ router.post('/pnl/missing-grn/dismiss', requireAuth, async (req, res) => {
     } else await MisAlertDismissal.deleteOne(key)
     res.json({ ok: true })
   } catch (err) { console.error('[reports.pnl.missing-grn.dismiss]', err); res.status(400).json({ error: 'dismiss_failed' }) }
+})
+
+// The MIS for a run of months as a formatted Excel workbook (services/pnlXlsx): a Summary of Combined per month, then a
+// sheet per month with every channel. Same engine as the page; `gst=excl` gives ex-GST revenue like the page's toggle.
+const MAX_XLSX_MONTHS = 12
+router.get('/pnl/xlsx', requireAuth, async (req, res) => {
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const from = monthOrNull(req.query.from), to = monthOrNull(req.query.to)
+    if (!from || !to || from > to) return res.status(400).json({ error: 'invalid_range' })
+    const months: string[] = []
+    for (let [y, m] = from.split('-').map(Number); `${y}-${String(m).padStart(2, '0')}` <= to; m === 12 ? (y++, m = 1) : m++)
+      months.push(`${y}-${String(m).padStart(2, '0')}`)
+    if (months.length > MAX_XLSX_MONTHS) return res.status(400).json({ error: 'too_many_months' })
+    const inclGst = req.query.gst !== 'excl'
+    const reports = []
+    for (const m of months) reports.push(await computePnlReport(res.locals.orgId, m, null, new Date(), { inclGst }))   // one at a time: each is heavy on Atlas
+    const buf = await buildPnlWorkbook(reports, inclGst)
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', `attachment; filename="MIS ${from === to ? from : `${from} to ${to}`}.xlsx"`)
+    res.send(buf)
+  } catch (err) { console.error('[reports.pnl.xlsx]', err); res.status(400).json({ error: 'pnl_xlsx_failed' }) }
 })
 
 router.put('/pnl/overrides', requireAuth, async (req, res) => {

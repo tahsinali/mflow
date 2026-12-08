@@ -93,3 +93,20 @@ test('cash-flow: money roles get the real statement, analyst gets it income-reda
   expect(redacted.body.netChange).toBe(0)
   expect(redacted.body.balanceDelta).toBe(0)
 })
+
+test('MIS Excel: money-gated, a workbook with a Summary and a sheet per month, range validated', async () => {
+  expect((await as({ roles: ['packer'], orgId }).get('/api/reports/pnl/xlsx?from=2026-08&to=2026-09')).status).toBe(403)
+
+  const res = await pm().get('/api/reports/pnl/xlsx?from=2026-11&to=2027-01').buffer(true)
+    .parse((r, cb) => { const chunks: Buffer[] = []; r.on('data', (c: Buffer) => chunks.push(c)); r.on('end', () => cb(null, Buffer.concat(chunks))) })
+  expect(res.status).toBe(200)
+  expect(res.headers['content-type']).toContain('spreadsheetml')
+  expect(res.headers['content-disposition']).toContain('MIS 2026-11 to 2027-01.xlsx')
+  const ExcelJS = (await import('exceljs')).default
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(res.body)
+  expect(wb.worksheets.map(w => w.name)).toEqual(['Summary', 'Nov 2026', 'Dec 2026', 'Jan 2027'])   // crosses the year
+
+  expect((await pm().get('/api/reports/pnl/xlsx?from=2026-09&to=2026-08')).status).toBe(400)
+  expect((await pm().get('/api/reports/pnl/xlsx?from=2025-01&to=2026-01')).body.error).toBe('too_many_months')
+})
