@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiPut } from '../api/client'
+import { apiGet, apiPost, apiPut, apiDownloadFile } from '../api/client'
 
 // ── Detailed common-size MIS (per-channel P&L waterfall) ─────────────────────
 export interface PnlChannel { key: string; name: string }
@@ -72,6 +72,8 @@ export const dismissMissingGrn = (poNumber: string, clientGstin: string, dismiss
 export const fetchMissingGrn = (month: string) =>
   apiGet<{ month: string; pos: MissingGrnPo[] }>(`/reports/pnl/missing-grn?month=${month}`)
 
+export const downloadPnlXlsx = (from: string, to: string, inclGst: boolean) =>
+  apiDownloadFile(`/reports/pnl/xlsx?from=${from}&to=${to}` + (inclGst ? '' : '&gst=excl'), `MIS ${from === to ? from : `${from} to ${to}`}.xlsx`)
 export const fetchPnl = (month: string, compare?: string | null, inclGst = true) =>
   apiGet<PnlReport>(`/reports/pnl?month=${month}` + (compare === undefined ? '' : `&compare=${compare ?? ''}`) + (inclGst ? '' : '&gst=excl'))
 export const savePnlOverrides = (month: string, overrides: PnlOverrides) =>

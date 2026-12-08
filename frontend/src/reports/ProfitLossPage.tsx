@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useReadOnly } from '../auth/AuthContext'
 import { skuName, skuWithCode } from '../lib/skuName'
 import CopyList from '../lib/CopyList'
-import { fetchPnl, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense, fetchMissingGrn, dismissMissingGrn, type MissingGrnPo } from './api'
+import { fetchPnl, downloadPnlXlsx, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense, fetchMissingGrn, dismissMissingGrn, type MissingGrnPo } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const lakh = (n: number) => `₹${(Math.round(Number(n) || 0) / 100000).toFixed(2)}L`
@@ -45,6 +45,21 @@ export default function ProfitLossPage() {
   useEffect(() => { try { localStorage.setItem('mis.revenueInclGst', inclGst ? '1' : '0') } catch { /* storage off — non-fatal */ } }, [inclGst])
   const [report, setReport] = useState<PnlReport | null>(null)
   const [loading, setLoading] = useState(false)   // true while a month / compare / GST change is being fetched
+  // Excel download: a run of months, opened from the toolbar. Defaults to the month on screen.
+  const [xlsxOpen, setXlsxOpen] = useState(false)
+  const [xlsxFrom, setXlsxFrom] = useState('')
+  const [xlsxTo, setXlsxTo] = useState('')
+  const [xlsxBusy, setXlsxBusy] = useState(false)
+  const [xlsxErr, setXlsxErr] = useState('')
+  const monthsBetween = (a: string, b: string) => { const [ya, ma] = a.split('-').map(Number), [yb, mb] = b.split('-').map(Number); return (yb - ya) * 12 + (mb - ma) + 1 }
+  const xlsxCount = xlsxFrom && xlsxTo ? monthsBetween(xlsxFrom, xlsxTo) : 0
+  const openXlsx = () => { setXlsxFrom(month); setXlsxTo(month); setXlsxErr(''); setXlsxOpen(o => !o) }
+  const downloadXlsx = async () => {
+    setXlsxBusy(true); setXlsxErr('')
+    try { await downloadPnlXlsx(xlsxFrom, xlsxTo, inclGst); setXlsxOpen(false) }
+    catch { setXlsxErr('Could not build the file. Try fewer months.') }
+    finally { setXlsxBusy(false) }
+  }
   const [err, setErr] = useState('')
   const [mode, setMode] = useState<Mode>('actuals')
   const [edits, setEdits] = useState<Edits>({})
@@ -332,6 +347,29 @@ export default function ProfitLossPage() {
         </label>
         <div className="ml-auto flex items-center gap-2">
           <button onClick={exportCsv} className="text-sm border rounded px-3 py-1">Export CSV</button>
+          <div className="relative">
+            <button onClick={openXlsx} className="text-sm border rounded px-3 py-1">Download Excel</button>
+            {xlsxOpen && (
+              <div className="absolute right-0 z-20 mt-1 w-72 rounded-lg border bg-surface p-3 shadow-lg text-sm">
+                <div className="font-medium mb-2">MIS as Excel</div>
+                <label className="flex items-center justify-between gap-2 mb-2 text-ink-soft">From
+                  <input type="month" value={xlsxFrom} max={xlsxTo || undefined} onChange={e => setXlsxFrom(e.target.value)} className="border rounded px-2 py-1" /></label>
+                <label className="flex items-center justify-between gap-2 mb-2 text-ink-soft">To
+                  <input type="month" value={xlsxTo} min={xlsxFrom || undefined} onChange={e => setXlsxTo(e.target.value)} className="border rounded px-2 py-1" /></label>
+                <p className="text-xs text-ink-soft mb-2">
+                  A summary of all channels by month, then a sheet per month with every channel. Revenue {inclGst ? 'includes' : 'excludes'} GST, as on screen.
+                  {xlsxCount > 12 && <b className="block text-bad mt-1">12 months at most.</b>}
+                </p>
+                {xlsxErr && <p className="text-xs text-bad mb-2">{xlsxErr}</p>}
+                <div className="flex justify-end gap-2">
+                  <button onClick={() => setXlsxOpen(false)} className="border rounded px-3 py-1">Cancel</button>
+                  <button onClick={downloadXlsx} disabled={xlsxBusy || xlsxCount < 1 || xlsxCount > 12} className="bg-good text-white rounded px-3 py-1 disabled:opacity-40">
+                    {xlsxBusy ? `Building ${xlsxCount} month${xlsxCount === 1 ? '' : 's'}…` : 'Download'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
           {!ro && <button onClick={addChannel} className="text-sm border border-dashed border-good text-good rounded px-3 py-1">+ Add channel</button>}
           {ro ? null : mode === 'actuals' ? (
             <>
