@@ -23,7 +23,8 @@ export function packSheet(pos: PackPo[]): PackSheet {
       rows.set(key, r)
     }
   })
-  const list = [...rows.values()].sort((a, b) => a.name.localeCompare(b.name) || (a.mrp ?? 0) - (b.mrp ?? 0))
+  // Biggest total first, so the packer starts on the bulk lines (Shobhit 2026-12-08); name then MRP break ties.
+  const list = [...rows.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name) || (a.mrp ?? 0) - (b.mrp ?? 0))
   // A PO with nothing to pack gets no column; it is named under the sheet instead.
   const all = pos.map((_, i) => list.reduce((a, r) => a + r.qty[i], 0))
   const keep = pos.map((_, i) => all[i] > 0)

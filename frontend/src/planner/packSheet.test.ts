@@ -9,8 +9,8 @@ test('a row per SKU, a column per PO, and totals both ways', () => {
     { poNumber: 'P2', brand: 'Blinkit', due: '2026-11-26', lines: [line({ remaining: 25 })] },
   ])
   expect(s.rows.map(r => [r.name, r.mrp, r.qty, r.total])).toEqual([
-    ['Jowar Flour · 1 kg', 109, [15, 0], 15],
     ['Sharbati Atta · 1 kg', 96, [59, 25], 84],
+    ['Jowar Flour · 1 kg', 109, [15, 0], 15],
   ])
   expect(s.totals).toEqual([74, 25])
   expect(s.total).toBe(99)
@@ -55,4 +55,20 @@ test('a PO packs what is invoiced plus what is still to ship, so a fully invoice
   expect(s.totals).toEqual([50, 50, 50])
   expect(s.kg).toEqual([50, 50, 50])
   expect(s.emptyPos).toEqual([])
+})
+
+test('rows run biggest total first, on one PO or many; ties fall back to name', () => {
+  const one = packSheet([
+    { poNumber: 'P1', brand: 'Firstclub', due: '2026-12-08', lines: [
+      line({ ourSku: 'A', name: 'Atta', remaining: 5 }), line({ clientSku: 'c2', ourSku: 'B', name: 'Besan', remaining: 40 }),
+      line({ clientSku: 'c3', ourSku: 'C', name: 'Chana', remaining: 12 })] },
+  ])
+  expect(one.rows.map(r => r.total)).toEqual([40, 12, 5])
+
+  const many = packSheet([
+    { poNumber: 'P1', brand: 'Firstclub', due: '2026-12-08', lines: [line({ ourSku: 'A', name: 'Atta', remaining: 30 }), line({ clientSku: 'c2', ourSku: 'B', name: 'Besan', remaining: 20 })] },
+    { poNumber: 'P2', brand: 'Firstclub', due: '2026-12-09', lines: [line({ clientSku: 'c2', ourSku: 'B', name: 'Besan', remaining: 15 }), line({ clientSku: 'c3', ourSku: 'C', name: 'Chana', remaining: 30 })] },
+  ])
+  // Besan 35 leads although neither PO's own Besan is its biggest line; Atta and Chana tie on 30 and go by name.
+  expect(many.rows.map(r => [r.name, r.total])).toEqual([['Besan · 1 kg', 35], ['Atta · 1 kg', 30], ['Chana · 1 kg', 30]])
 })
