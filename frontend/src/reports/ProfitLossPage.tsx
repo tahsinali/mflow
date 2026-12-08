@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useReadOnly } from '../auth/AuthContext'
 import { skuName, skuWithCode } from '../lib/skuName'
 import CopyList from '../lib/CopyList'
@@ -44,6 +44,7 @@ export default function ProfitLossPage() {
   const [inclGst, setInclGst] = useState(() => { try { return localStorage.getItem('mis.revenueInclGst') !== '0' } catch { return true } })
   useEffect(() => { try { localStorage.setItem('mis.revenueInclGst', inclGst ? '1' : '0') } catch { /* storage off — non-fatal */ } }, [inclGst])
   const [report, setReport] = useState<PnlReport | null>(null)
+  const [loading, setLoading] = useState(false)   // true while a month / compare / GST change is being fetched
   const [err, setErr] = useState('')
   const [mode, setMode] = useState<Mode>('actuals')
   const [edits, setEdits] = useState<Edits>({})
@@ -74,14 +75,22 @@ export default function ProfitLossPage() {
     return () => { live = false }
   }, [month])
 
+  // Which request is current: a slow answer for a month the reader has already left must not land over the new one.
+  const reqSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++reqSeq.current
+    setLoading(true)
     try {
       setErr('')
       const r = await fetchPnl(month, compare, inclGst)
+      if (seq !== reqSeq.current) return
       setReport(r)
       setEdits({}); setAddedChannels([])
     } catch (e: any) {
+      if (seq !== reqSeq.current) return
       setErr(/403|forbidden/i.test(e.message) ? 'The P&L is visible to the plant manager only.' : 'Failed to load.')
+    } finally {
+      if (seq === reqSeq.current) setLoading(false)
     }
   }, [month, compare, inclGst])
   useEffect(() => { load() }, [load])
@@ -299,6 +308,12 @@ export default function ProfitLossPage() {
     <div className="p-4">
       <div className="flex flex-wrap items-center gap-3 mb-1">
         <h1 className="text-xl font-semibold">MIS</h1>
+        {loading && (
+          <span role="status" className="inline-flex items-center gap-1.5 text-sm font-medium text-warn bg-warn-soft border border-warn rounded px-2 py-0.5">
+            <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-warn border-t-transparent animate-spin" aria-hidden />
+            Loading {monthLabel(month)}…
+          </span>
+        )}
         <label className="text-sm text-ink-soft flex items-center gap-1">Month
           <input type="month" value={month} onChange={e => { setMonth(e.target.value); setCompare(prevMonthOf(e.target.value)) }} className="border rounded px-2 py-1" /></label>
         <label className="text-sm text-ink-soft flex items-center gap-1">Compare
@@ -632,7 +647,7 @@ export default function ProfitLossPage() {
       )}
 
       {report && (
-        <div className="overflow-x-auto border rounded-lg">
+        <div className={`overflow-x-auto border rounded-lg transition-opacity ${loading ? 'opacity-40 pointer-events-none' : ''}`} aria-busy={loading}>
           <table className="min-w-full text-sm border-collapse">
             <thead>
               <tr className="text-ink-faint text-[11px] uppercase tracking-wide">
