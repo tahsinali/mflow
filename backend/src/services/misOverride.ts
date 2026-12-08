@@ -9,11 +9,14 @@ export function sanitizeOverrides(raw: unknown): OverrideMap {
   const out: OverrideMap = {}
   if (!raw || typeof raw !== 'object') return out
   for (const [lineKey, channels] of Object.entries(raw as Record<string, unknown>)) {
-    if (!PNL_LINE_BY_KEY[lineKey]) continue
+    // DTC revenue is the one non-line key: typed in for the DTC channel only (services/pnl.ts DTC_KEY).
+    const dtcRevenue = lineKey === '__revenue__'
+    if (!PNL_LINE_BY_KEY[lineKey] && !dtcRevenue) continue
     if (!channels || typeof channels !== 'object') continue
     const cleaned: Record<string, number> = {}
     for (const [ch, v] of Object.entries(channels as Record<string, unknown>)) {
       const n = Number(v)
+      if (dtcRevenue && ch !== 'dtc') continue
       if (typeof ch === 'string' && ch && Number.isFinite(n) && n >= 0) cleaned[ch] = Math.round(n)
     }
     if (Object.keys(cleaned).length) out[lineKey] = cleaned
