@@ -612,10 +612,13 @@ function VerifyQueueView({ canManage, canAdd }: { canManage: boolean; canAdd: bo
   const [err, setErr] = useState<string | null>(null)
   const [selected, setSelected] = useState<Expense | null>(null)
   const [adding, setAdding] = useState(false)
+  // Bulk verify (Shobhit 2026-12-08): tick several logged expenses, confirm the total, verify them all.
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [confirming, setConfirming] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
-    try { setExpenses((await apiGet<{ expenses: Expense[] }>('/expenses')).expenses); setErr(null) }
+    try { setExpenses((await apiGet<{ expenses: Expense[] }>('/expenses')).expenses); setErr(null); setPicked(new Set()) }
     catch (e) { setErr(apiErrorMessage(e)) } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -623,6 +626,11 @@ function VerifyQueueView({ canManage, canAdd }: { canManage: boolean; canAdd: bo
   const pendingAmt = expenses.filter(c => c.status === 'logged').reduce((s, c) => s + c.total, 0)
   const active = expenses.filter(c => ['logged', 'needs_info'].includes(c.status))
   const history = expenses.filter(c => ['verified', 'rejected', 'withdrawn'].includes(c.status))
+  const verifiable = canManage ? active.filter(c => c.status === 'logged') : []
+  const chosen = verifiable.filter(c => picked.has(c._id))
+  const chosenAmt = chosen.reduce((s, c) => s + c.total, 0)
+  const toggle = (id: string) => setPicked(p => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const allPicked = verifiable.length > 0 && chosen.length === verifiable.length
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
@@ -655,9 +663,32 @@ function VerifyQueueView({ canManage, canAdd }: { canManage: boolean; canAdd: bo
 
       {!loading && !err && (
         <>
-          <SectionLabel>To verify</SectionLabel>
+          <div className="flex items-center justify-between">
+            <SectionLabel>To verify</SectionLabel>
+            {verifiable.length > 1 && (
+              <label className="flex items-center gap-2 text-xs text-ink-soft mt-5 mb-2 cursor-pointer">
+                <input type="checkbox" checked={allPicked} className="w-4 h-4 accent-good"
+                  onChange={() => setPicked(allPicked ? new Set() : new Set(verifiable.map(c => c._id)))} />
+                Select all
+              </label>
+            )}
+          </div>
           {active.length === 0 && <div className="text-sm text-ink-faint py-4">Nothing waiting.</div>}
-          <div className="space-y-2">{active.map(c => <ExpenseRow key={c._id} exp={c} onClick={() => setSelected(c)} />)}</div>
+          <div className="space-y-2">{active.map(c => (
+            <ExpenseRow key={c._id} exp={c} onClick={() => setSelected(c)}
+              checked={verifiable.includes(c) ? picked.has(c._id) : undefined} onToggle={() => toggle(c._id)} />
+          ))}</div>
+          {chosen.length > 0 && (
+            <div className="sticky bottom-0 mt-3 -mx-4 px-4 py-3 bg-surface border-t border-line flex items-center gap-3">
+              <div className="flex-1 text-sm">
+                <span className="font-semibold">{chosen.length} selected</span>
+                <span className="text-ink-soft"> · </span>
+                <span className="font-bold tabular-nums">{rupees(chosenAmt)}</span>
+              </div>
+              <button onClick={() => setPicked(new Set())} className="text-sm text-ink-soft px-2">Clear</button>
+              <button onClick={() => setConfirming(true)} className="bg-good text-white rounded-lg px-4 py-2.5 text-sm font-semibold">Verify selected</button>
+            </div>
+          )}
 
           {history.length > 0 && (
             <>
@@ -670,6 +701,73 @@ function VerifyQueueView({ canManage, canAdd }: { canManage: boolean; canAdd: bo
 
       {selected && <VerifyDrawer exp={selected} canManage={canManage} onClose={() => setSelected(null)} onChanged={() => { setSelected(null); load() }} />}
       {adding && <ExpenseEditor expense={null} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load() }} />}
+      {confirming && <BulkVerifyConfirm expenses={chosen} onClose={() => setConfirming(false)} onDone={() => { setConfirming(false); load() }} />}
+    </div>
+  )
+}
+
+// Confirm step for bulk verify: lists every ticked expense and the grand total before anything is
+// verified. Verifies one at a time through the normal /verify route (same status guard + email), and
+// keeps the sheet open listing any that failed — e.g. another manager sent one back meanwhile.
+function BulkVerifyConfirm({ expenses, onClose, onDone }: { expenses: Expense[]; onClose: () => void; onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(0)
+  const [failed, setFailed] = useState<{ exp: Expense; msg: string }[]>([])
+  const total = expenses.reduce((s, c) => s + c.total, 0)
+
+  const run = async () => {
+    setBusy(true); setDone(0); setFailed([])
+    const bad: { exp: Expense; msg: string }[] = []
+    for (const exp of expenses) {
+      try { await apiPost(`/expenses/${exp._id}/verify`) } catch (e) { bad.push({ exp, msg: apiErrorMessage(e) }) }
+      setDone(d => d + 1)
+    }
+    setBusy(false)
+    if (bad.length === 0) onDone()
+    else setFailed(bad)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={busy ? undefined : (failed.length ? onDone : onClose)}>
+      <div className="bg-surface w-full sm:max-w-lg sm:rounded-xl rounded-t-xl max-h-[92vh] overflow-y-auto p-4" onClick={e => e.stopPropagation()}>
+        <h2 className="text-lg font-bold mb-1">Verify {expenses.length} expense{expenses.length === 1 ? '' : 's'}?</h2>
+        <p className="text-sm text-ink-soft mb-3">Each one is marked verified and accounting is emailed, same as verifying it on its own.</p>
+        <div className="border border-line rounded-lg divide-y divide-line">
+          {expenses.map(c => (
+            <div key={c._id} className="flex items-center gap-3 px-3 py-2 text-sm">
+              <div className="min-w-0 flex-1">
+                <div className="truncate">{c.loggedByName || 'Staff'}{c.payee ? ` → ${c.payee}` : ''}</div>
+                <div className="text-xs text-ink-faint truncate">{fmtDate(c.createdAt)} · {c.lines.map(l => l.categoryLabel).join(', ')}</div>
+              </div>
+              <div className="tabular-nums shrink-0">{rupees(c.total)}</div>
+            </div>
+          ))}
+          <div className="flex items-center justify-between px-3 py-2.5 bg-surface-alt">
+            <span className="text-sm font-semibold">Total being verified</span>
+            <span className="text-lg font-bold tabular-nums">{rupees(total)}</span>
+          </div>
+        </div>
+
+        {failed.length > 0 && (
+          <div className="mt-3 text-sm text-bad">
+            {expenses.length - failed.length} verified; {failed.length} could not be:
+            <ul className="mt-1 list-disc pl-5">
+              {failed.map(f => <li key={f.exp._id}>{f.exp.loggedByName || 'Staff'} · {rupees(f.exp.total)} — {f.msg}</li>)}
+            </ul>
+          </div>
+        )}
+
+        <div className="flex gap-2 mt-4">
+          {failed.length > 0
+            ? <button onClick={onDone} className="flex-1 border border-line rounded-lg py-2.5 text-sm">Close</button>
+            : <>
+                <button onClick={onClose} disabled={busy} className="flex-1 border border-line rounded-lg py-2.5 text-sm disabled:opacity-50">Cancel</button>
+                <button onClick={run} disabled={busy} className="flex-1 bg-good text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
+                  {busy ? `Verifying ${done}/${expenses.length}…` : `Verify ${rupees(total)}`}
+                </button>
+              </>}
+        </div>
+      </div>
     </div>
   )
 }
@@ -677,9 +775,22 @@ function VerifyQueueView({ canManage, canAdd }: { canManage: boolean; canAdd: bo
 const SectionLabel = ({ children }: { children: React.ReactNode }) =>
   <div className="text-xs font-semibold text-ink-faint uppercase tracking-wide mt-5 mb-2">{children}</div>
 
-function ExpenseRow({ exp, onClick }: { exp: Expense; onClick: () => void }) {
+// `checked` undefined = no checkbox (not bulk-verifiable); a boolean shows one beside the row.
+function ExpenseRow({ exp, onClick, checked, onToggle }: { exp: Expense; onClick: () => void; checked?: boolean; onToggle?: () => void }) {
+  if (checked === undefined) return <ExpenseRowButton exp={exp} onClick={onClick} />
   return (
-    <button onClick={onClick} className="w-full text-left bg-surface border border-line rounded-lg p-3">
+    <div className={`flex items-stretch bg-surface border rounded-lg ${checked ? 'border-good' : 'border-line'}`}>
+      <label className="flex items-center pl-3 pr-1 cursor-pointer" aria-label="Select for bulk verify">
+        <input type="checkbox" checked={checked} onChange={onToggle} className="w-5 h-5 accent-good" />
+      </label>
+      <ExpenseRowButton exp={exp} onClick={onClick} bare />
+    </div>
+  )
+}
+
+function ExpenseRowButton({ exp, onClick, bare }: { exp: Expense; onClick: () => void; bare?: boolean }) {
+  return (
+    <button onClick={onClick} className={`w-full text-left p-3 ${bare ? 'min-w-0 flex-1' : 'bg-surface border border-line rounded-lg'}`}>
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className="font-medium text-sm">{exp.loggedByName || 'Staff'}{exp.payee ? ` → ${exp.payee}` : ''}</div>
