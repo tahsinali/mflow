@@ -3,6 +3,7 @@ import PoCloseout from '../models/PoCloseout'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import PlannerProduct from '../models/PlannerProduct'
 import PlanCell from '../models/PlanCell'
+import GrnReceipt from '../models/GrnReceipt'
 import { dispatchedByPo, poKey } from './dispatchOps'
 import { memberPosFromDraft } from './poCloseout'
 import { orderedLinesForPo } from './poDispatchDetail'
@@ -14,10 +15,11 @@ import { deliveryPlace, deliveryPin } from './deliveryPlace'
 
 // One PO's lines for the aggregator's pop-up (Tahsin 2026-11-20): per product, needed (ordered), planned (the product's
 // dispatch plan from today on, shared out to its open orders earliest-due first — a plan is per product, not per PO),
-// dispatched, remaining, and whether it is marked Will not ship.
+// dispatched, remaining, and whether it is marked Will not ship. grned (Shobhit 2026-12-08): units the client's GRNs
+// accepted for the SKU on this PO, summed over every GRN filed against it; null = no GRN filed yet.
 export interface PoLine {
   clientSku: string; ourSku: string | null; name: string; packSizeGrams: number | null
-  ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean
+  ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean; grned: number | null
   mrp: number | null   // the client's MRP for this SKU, from its price master (it differs by client)
 }
 
@@ -37,12 +39,16 @@ export async function poLines(orgId: string, tz: string, now: Date, poNumber: st
   const linesOf = new Map(members.map(m => [poKey(m.poNumber, m.clientGstin), orderedLinesForPo(draft, m.poNumber)]))
   const mine = linesOf.get(poKey(poNumber, clientGstin)) ?? new Map()
   const skus = [...new Set([...linesOf.values()].flatMap(l => [...l.keys()]))]
-  const [sent, skips, closeouts, maps] = await Promise.all([
+  const [sent, skips, closeouts, maps, receipt] = await Promise.all([
     dispatchedByPo(orgId, members),
     loadSkips(orgId, members),
     PoCloseout.find({ orgId, poNumber: { $in: members.map(m => m.poNumber) } }).select('poNumber clientGstin').lean() as Promise<any[]>,
     ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientGstin clientSku ourSku onRolls mrp').lean() as Promise<any[]>,
+    GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('grns.parsedLines').lean() as Promise<any>,
   ])
+  const grns = (receipt?.grns as any[]) ?? []
+  const grnBySku = new Map<string, number>()
+  for (const g of grns) for (const l of g.parsedLines ?? []) grnBySku.set(l.clientSku, (grnBySku.get(l.clientSku) ?? 0) + (Number(l.receivedQty) || 0))
   const closedPo = new Set(closeouts.map(c => poKey(c.poNumber, c.clientGstin)))
   const runDead = ['completed', 'expired'].includes(String(draft.get('status')))
   const ourOf = new Map(maps.filter(m => m.ourSku).map(m => [`${m.clientGstin}|${m.clientSku}`, `${m.ourSku}${m.onRolls ? ROLL_SUFFIX : ''}`]))
@@ -95,6 +101,7 @@ export async function poLines(orgId: string, tz: string, now: Date, poNumber: st
     return {
       clientSku: sku, ourSku: our, name: (our && names.get(our)) || o.productLabel || sku, packSizeGrams: o.packSizeGrams ?? null,
       ordered: o.qty, planned: plannedFor(sku, our), shipped, remaining, wontShip: skips.has(skipKey(poNumber, clientGstin, sku)),
+      grned: grns.length ? grnBySku.get(sku) ?? 0 : null,
       mrp: mrpOf.get(`${clientGstin}|${sku}`) ?? mrpOf.get(`${runGstin}|${sku}`) ?? null,
     }
   }).sort((a, b) => a.name.localeCompare(b.name))

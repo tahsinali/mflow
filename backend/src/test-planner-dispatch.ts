@@ -3,6 +3,7 @@ import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
 import ClientSkuMapping from './models/ClientSkuMapping'
 import Challan from './models/Challan'
+import GrnReceipt from './models/GrnReceipt'
 import { as } from './test/http'
 import { dispatchOrders } from './services/plannerDispatch'
 import { closePos } from './services/openPoBook'
@@ -185,7 +186,13 @@ test('will not ship: a PO line drops out of open demand and the aggregator, and 
   await PlanCell.create({ orgId: ORG, ourSku: 'MS-S1', step: 'dispatch', date: '2026-10-19', plannedUnits: 25, updatedBy: 's' })
 
   let lines = (await poLines(ORG, 'Asia/Kolkata', NOW, 'BK1', GSTIN))!.lines
-  expect(lines.find(l => l.clientSku === 'S1')).toMatchObject({ ordered: 40, planned: 25, shipped: 0, remaining: 40, wontShip: false })
+  expect(lines.find(l => l.clientSku === 'S1')).toMatchObject({ ordered: 40, planned: 25, shipped: 0, remaining: 40, wontShip: false, grned: null })
+  // GRN done: summed per client SKU over every GRN filed for this PO and client; a SKU the GRNs leave out reads 0, not null.
+  const g = (sku: string, qty: number, hash: string) => ({ uploadedAt: NOW, uploadedBy: 's', fileHash: hash, parsedLines: [{ clientSku: sku, receivedQty: qty }] })
+  await GrnReceipt.create({ orgId: ORG, poNumber: 'BK1', clientGstin: GSTIN, grns: [g('S1', 30, 'a'), g('S1', 6, 'b')] } as any)
+  await GrnReceipt.create({ orgId: ORG, poNumber: 'BK1', clientGstin: 'OTHER', grns: [g('R5', 99, 'c')] } as any)
+  lines = (await poLines(ORG, 'Asia/Kolkata', NOW, 'BK1', GSTIN))!.lines
+  expect(lines.map(l => [l.clientSku, l.grned])).toEqual(expect.arrayContaining([['S1', 36], ['R5', 0]]))
 
   await setSkip(ORG, 'u', 'BK1', GSTIN, 'S1', true)
   lines = (await poLines(ORG, 'Asia/Kolkata', NOW, 'BK1', GSTIN))!.lines
