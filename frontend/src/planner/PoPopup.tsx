@@ -11,7 +11,7 @@ import CopyPos from './CopyPos'
 // PO PDF, and the PO's products — needed, planned, dispatched, remaining — each with Will not ship. A line marked Will
 // not ship leaves open demand: the Dispatch and Work tabs (and so batch-coding, stickering, filling…) stop counting it.
 interface PoLine { clientSku: string; ourSku: string | null; name: string; packSizeGrams: number | null
-  ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean }
+  ordered: number; planned: number; shipped: number; remaining: number; wontShip: boolean; grned?: number | null }
 interface Lines { lines: PoLine[]; closed: boolean; canEdit: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean; deliveryAddress?: string | null; deliveryPlace?: string | null; deliveryPin?: string | null }
 export interface PopupPo {
   draftId: string      // the Sales Order the pill belongs to: the lines are read from that one
@@ -70,6 +70,10 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
   const live = d?.lines.filter(l => !l.wontShip) ?? []
   const sum = (f: (l: PoLine) => number) => n(live.reduce((a, l) => a + f(l), 0))
   const th = 'px-2 py-1.5 text-right font-bold'
+  // GRN done / Shipped (Shobhit 2026-12-08): what the client's GRNs accepted beside what we shipped; "—" before the
+  // slash until a GRN is filed for this PO.
+  const grnFiled = !!d?.lines.some(l => l.grned != null)
+  const grnOver = (grned: number | null | undefined, shipped: number) => `${grned == null ? '—' : n(grned)} / ${n(shipped)}`
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-16" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
       <div role="dialog" aria-modal="true" aria-label={`PO ${po.poNumber}`} className="w-full max-w-3xl rounded-2xl border border-line bg-surface-solid text-sm text-ink shadow-xl">
@@ -83,6 +87,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
             <p className="text-xs text-ink-soft">
               {po.expiry && <span className={po.expiry < today ? 'font-bold text-warn' : ''}>{po.expiry < today ? '⏳ expired' : 'expires'} {fmtDayMonth(po.expiry)} · </span>}
               {pct}% shipped ({n(po.shipped)} of {n(po.ordered)})
+              {d && <> · {grnFiled ? `GRN done ${n(d.lines.reduce((a, l) => a + (l.grned ?? 0), 0))}` : 'no GRN yet'}</>}
             </p>
             {/* Where it goes, by its short place name (the full address on hover); one no rule knows yet shows its pincode. */}
             {d?.deliveryAddress && (
@@ -103,8 +108,8 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
                 <th className="px-2 py-1.5 text-left font-bold">Product</th>
                 <th className={th} title="What this PO ordered">Needed</th>
                 <th className={th} title="The product's dispatch plan from today on, shared out to its open POs earliest-due first">Planned</th>
-                <th className={th} title="Shipped against this PO (challans)">Dispatched</th>
-                <th className={th} title="Needed less Dispatched">Remaining</th>
+                <th className={th} title="Units accepted on the client's GRNs / units shipped against this PO (challans)">GRN done / Shipped</th>
+                <th className={th} title="Needed less Shipped">Remaining</th>
                 <th className="px-2 py-1.5 text-center font-bold" title="We will not send this product on this PO: it leaves the Dispatch and Work tabs">Will not ship</th>
               </tr></thead>
               <tbody>
@@ -116,7 +121,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono">{n(l.ordered)}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{l.wontShip || !l.planned ? '–' : n(l.planned)}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{n(l.shipped)}</td>
+                    <td className="px-2 py-1.5 text-right font-mono">{grnOver(l.grned, l.shipped)}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{l.wontShip ? '–' : l.remaining ? <b className="text-warn">{n(l.remaining)}</b> : l.shipped >= l.ordered ? <span className="text-good-ink" title="Shipped in full">✓</span> : <span className="text-ink-faint" title="Nothing more will ship: the PO is closed">–</span>}</td>
                     <td className="px-2 py-1.5 text-center">
                       <input type="checkbox" className="size-4 accent-accent" checked={l.wontShip} disabled={!d.canEdit || busy != null || (d.closed && !l.wontShip)}
@@ -132,7 +137,7 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
                   <td className="px-2 py-1.5">Total{live.length < d.lines.length ? ' (without Will not ship)' : ''}</td>
                   <td className="px-2 py-1.5 text-right font-mono">{sum(l => l.ordered)}</td>
                   <td className="px-2 py-1.5 text-right font-mono">{sum(l => l.planned)}</td>
-                  <td className="px-2 py-1.5 text-right font-mono">{sum(l => l.shipped)}</td>
+                  <td className="px-2 py-1.5 text-right font-mono">{grnOver(grnFiled ? live.reduce((a, l) => a + (l.grned ?? 0), 0) : null, live.reduce((a, l) => a + l.shipped, 0))}</td>
                   <td className="px-2 py-1.5 text-right font-mono">{sum(l => l.remaining)}</td>
                   <td />
                 </tr></tfoot>
