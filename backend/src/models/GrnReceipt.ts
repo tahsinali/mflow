@@ -16,6 +16,7 @@ const UploadSchema = new Schema({
   fileUrl: { type: String, default: null },        // null for pre-migration legacy entries (file was discarded)
   fileRemovedAt: { type: Date, default: null },    // set when the 30-day retention sweep deleted the file (grnFileStore)
   parsedPoNumber: { type: String, default: null },
+  grnNumber: { type: String, default: null },      // client's GRN number as printed; null on entries filed before 2026-12
   parsedLines: { type: [ParsedLineSchema], default: [] },
   // Provenance: how this GRN entered the system. 'upload' = a human uploaded it on the GRN page;
   // 'inbound_email' = auto-filed from a forwarded vendor email (sourceEmailFrom/Id record the trail).

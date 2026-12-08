@@ -3,16 +3,17 @@ import mongoose from 'mongoose'
 import { connectDB } from './db'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
+import GrnDocument from './models/GrnDocument'
 import PoCloseout from './models/PoCloseout'
 import ProductionJob from './models/ProductionJob'
-import { commitGrn, poDispatchedLines, reReconcilePoGrn, removeGrnDoc } from './services/grnReceipt'
+import { commitGrn, moveGrnDoc, poDispatchedLines, reReconcilePoGrn, removeGrnDoc } from './services/grnReceipt'
 import { dispatchedForPo } from './services/poCloseout'
 
 const ORG = 'grn-receipt-test'
 const GSTIN = '29AAAAA0000A1Z5'
 
 async function reset() {
-  await Promise.all([Challan.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG })])
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), GrnDocument.deleteMany({ orgId: ORG })])
 }
 
 test('poDispatchedLines: unions single-PO challans, skips legacy multi-PO', async () => {
@@ -125,6 +126,48 @@ test('commitGrn: content-dedup blocks a re-forward (same numbers, different byte
   expect((await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'bytes-C', parsedPoNumber: 'PO1', parsedLines: line }, true)).ok).toBe(true)
   gr = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
   expect(gr.grns.length).toBe(2)
+})
+
+test('commitGrn: same quantities but a DIFFERENT GRN number is a separate delivery, not a duplicate', async () => {
+  // FirstClub ships ~150 units of one SKU daily against one long-running PO; each delivery has its own GRN
+  // number but identical lines. Those were silently dropped as duplicates before 2026-12.
+  await connectDB(); await reset()
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 450, unitSellPrice: 100, gstRate: 5 }] })
+  const line = [{ clientSku: 'S1', receivedQty: 149 }]
+  // An OLDER entry: filed before receipt entries carried grnNumber — its number lives only on billing's copy.
+  expect((await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'g1', parsedPoNumber: 'PO1', parsedLines: line })).ok).toBe(true)
+  await GrnReceipt.updateOne({ orgId: ORG, poNumber: 'PO1' }, { $unset: { 'grns.0.grnNumber': 1 } })
+  await GrnDocument.create({ orgId: ORG, fileHash: 'g1', source: 'upload', uploadedAt: new Date(), uploadedBy: 'u', clientGstin: GSTIN, grnNumber: '1000030627', lines: [] })
+  // Next day's delivery: same lines, its own GRN number → counted.
+  const r2 = await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'g2', grnNumber: '1000031547', parsedPoNumber: 'PO1', parsedLines: line })
+  expect(r2.ok).toBe(true)
+  // Number known only from billing's copy of the incoming file (email path files billing first) → counted.
+  await GrnDocument.create({ orgId: ORG, fileHash: 'g3', source: 'inbound_email', uploadedAt: new Date(), uploadedBy: 'u', clientGstin: GSTIN, grnNumber: '1000031977', lines: [] })
+  expect((await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'g3', parsedPoNumber: 'PO1', parsedLines: line })).ok).toBe(true)
+  // A true re-forward of GRN 1000031547 (new bytes, same number, number case/space noise) → still blocked.
+  expect(await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'g2-fwd', grnNumber: ' 1000031547 ', parsedPoNumber: 'PO1', parsedLines: line }))
+    .toEqual({ ok: false, error: 'duplicate_content' })
+  // Same lines and NO readable number anywhere → can't tell, stays blocked (conservative, as before).
+  expect(await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'g-nonum', parsedPoNumber: 'PO1', parsedLines: line }))
+    .toEqual({ ok: false, error: 'duplicate_content' })
+  const gr = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
+  expect(gr.grns.length).toBe(3)
+  expect(gr.grns[1].grnNumber).toBe('1000031547')
+  expect(gr.reconciliation.lines[0].receivedUnits).toBe(447)
+})
+
+test('moveGrnDoc: a same-quantity GRN with a different GRN number can move onto a PO', async () => {
+  await connectDB(); await reset()
+  for (const po of ['PO1', 'PO2']) await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: [po], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 300, unitSellPrice: 100, gstRate: 5 }] })
+  const line = [{ clientSku: 'S1', receivedQty: 150 }]
+  await commitGrn(ORG, 'PO2', GSTIN, { uploadedBy: 'u', fileHash: 'a', grnNumber: 'G-1', parsedLines: line })
+  await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'b', grnNumber: 'G-2', parsedLines: line })
+  const src = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1' }).lean() as any
+  expect(await moveGrnDoc(ORG, String(src._id), 'b', 'PO2', GSTIN)).toEqual({ ok: true })
+  const dest = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO2' }).lean() as any
+  expect(dest.grns.length).toBe(2)
 })
 
 test('removeGrnDoc: drops one document and re-reconciles; deletes the receipt when it was the last', async () => {

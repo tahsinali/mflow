@@ -276,10 +276,10 @@ async function attachGrn(orgId: string, by: { uid: string; name: string | null }
       if (!receipt && po && (cached || existing)) {
         const r = await commitGrn(orgId, po, gstin, cached ? {
           uploadedBy: by.uid, uploadedByName: by.name,
-          fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null,
+          fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null, grnNumber: cached.grnNumber ?? null,
           parsedInvoiceNos: cached.parsedInvoiceNos ?? [], parsedLines: cached.parsedLines ?? [],
         } : {
-          uploadedBy: by.uid, uploadedByName: by.name, fileHash, fileUrl: existing.fileUrl ?? null, parsedPoNumber: existing.parsedPoNumber ?? null,
+          uploadedBy: by.uid, uploadedByName: by.name, fileHash, fileUrl: existing.fileUrl ?? null, parsedPoNumber: existing.parsedPoNumber ?? null, grnNumber: existing.grnNumber ?? null,
           parsedInvoiceNos: [...new Set<string>((existing.lines ?? []).map((l: any) => l.invoiceNo).filter(Boolean))],
           parsedLines: (existing.lines ?? []).map((l: any) => ({ clientSku: l.clientSku, receivedQty: Number(l.qty) || 0 })),
           ...(existing.source === 'inbound_email' ? { source: 'inbound_email' as const, sourceEmailId: existing.sourceEmailId ?? undefined } : {}),

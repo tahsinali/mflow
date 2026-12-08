@@ -144,6 +144,7 @@ router.post('/commit', requireAuth, async (req, res) => {
       const r = await commitGrn(orgId, poNumber, clientGstin, {
         uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
         fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null,
+        grnNumber: cached.grnNumber ?? null,
         parsedInvoiceNos: cached.parsedInvoiceNos ?? [],
         parsedLines: cached.parsedLines ?? [],
       }, it?.confirmDuplicate === true, { autoDispatch: true })   // operator ticked "add anyway" past the content-dup warning
