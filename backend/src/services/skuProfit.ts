@@ -96,6 +96,7 @@ interface CostLine {
   units: number; price: number | null; finishedKg: number
   variety: string | undefined; job: any; productionMode: string | undefined
   on: Date | null   // picks the packing list in force (an order's dispatch target, a dispatch's date)
+  unconfirmed: boolean   // no confirmed SKU mapping, but one awaiting confirmation — see CostGapFlag
 }
 
 // A warning shows the product's name; a label that is only the SKU code says nothing, so it is left off.
@@ -141,8 +142,9 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     // Costed by the CURRENT confirmed mapping, as Dispatched is. A PO line snapshots grainVariety at creation,
     // so a PO raised before the SKU was linked to its recipe carries null (or a stale key, e.g. 'besan' for a
     // premix) and would drop out as uncosted. The line's own values are the fallback when there is no mapping.
-    const confirmed = await ClientSkuMapping.find({ orgId, status: 'confirmed' }).select('clientGstin clientSku grainVariety productionMode').lean() as any[]
-    const mapByKey = new Map(confirmed.map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
+    const allMaps = await ClientSkuMapping.find({ orgId }).select('clientGstin clientSku grainVariety productionMode status').lean() as any[]
+    const mapByKey = new Map(allMaps.filter(m => m.status === 'confirmed').map(m => [`${m.clientGstin}::${m.clientSku}`, m]))
+    const pendingKeys = new Set(allMaps.filter(m => m.status !== 'confirmed').map(m => `${m.clientGstin}::${m.clientSku}`))
     for (const d of drafts) {
       const gstin: string = d.clientGstin || ''
       for (const l of d.lines || []) {
@@ -153,6 +155,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
           gstin, clientName: d.clientName || gstin, clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, packSizeGrams: l.packSizeGrams || 0,
           units, price: l.unitPrice ?? null, finishedKg: units * ((l.packSizeGrams || 0) / 1000),
           variety, job: { grainVariety: variety }, productionMode: map?.productionMode || l.productionMode, on: d.dispatchTargetDate ?? null,
+          unconfirmed: !map && pendingKeys.has(`${gstin}::${l.clientSku}`),
         })
       }
     }
@@ -180,6 +183,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
           gstin, clientName: c.clientName || gstin, clientSku: l.clientSku, productLabel: nameByKey.get(key) || l.clientSku, packSizeGrams: l.packSizeGrams || anyMapBySku.get(key)?.packSizeGrams || 0,
           units: l.dispatchedUnits || 0, price: Number(l.unitSellPrice) || 0, finishedKg: l.dispatchedWeightKg || 0,
           variety: job?.grainVariety ?? map?.grainVariety, job, productionMode: map?.productionMode, on: c.dispatchedAt ?? null,
+          unconfirmed: !map && anyMapBySku.has(key),
         })
       }
     }
@@ -219,7 +223,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     const zeroRaw = costed && rawResult.found && rawResult.cost === 0
     const key = `${gstin}::${l.clientSku}`
     if (unpriced || uncosted || zeroRaw) {
-      const reason: CostGapFlag['reason'] = unpriced ? 'unpriced' : uncosted ? 'uncosted' : 'zero_raw_cost'
+      const reason: CostGapFlag['reason'] = unpriced ? 'unpriced' : uncosted ? (l.unconfirmed ? 'unconfirmed_mapping' : 'uncosted') : 'zero_raw_cost'
       const netRevenue = units * (price ?? 0)
       const existing = costGapByKey.get(key)
       if (existing) { existing.units += units; existing.netRevenue += netRevenue }

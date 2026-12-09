@@ -149,6 +149,9 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' })
     .select('clientGstin clientSku nlc grainVariety productionMode productLabel packSizeGrams').lean() as any[]
   const nlcBySku = new Map(skuMaps.map(s => [`${s.clientGstin}::${s.clientSku}`, s]))
+  // Mappings still awaiting confirmation: a line they would have costed is flagged 'unconfirmed_mapping', not 'uncosted'.
+  const pendingSku = new Set((await ClientSkuMapping.find({ orgId, status: { $ne: 'confirmed' } }).select('clientGstin clientSku').lean() as any[])
+    .map(s => `${s.clientGstin}::${s.clientSku}`))
   const jobIds = new Set<string>()
   challans.forEach(c => c.lines?.forEach((l: any) => l.jobId && jobIds.add(String(l.jobId))))
   const jobs = await ProductionJob.find({ orgId, _id: { $in: [...jobIds].map(id => new mongoose.Types.ObjectId(id)) } })
@@ -295,7 +298,8 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       const uncosted = costed && !rawResult.found
       const zeroRaw = costed && rawResult.found && rawResult.cost === 0
       if (unpriced || uncosted || zeroRaw) {
-        const reason: CostGapFlag['reason'] = unpriced ? 'unpriced' : uncosted ? 'uncosted' : 'zero_raw_cost'
+        const reason: CostGapFlag['reason'] = unpriced ? 'unpriced'
+          : uncosted ? (!map && pendingSku.has(`${gstin}::${l.clientSku}`) ? 'unconfirmed_mapping' : 'uncosted') : 'zero_raw_cost'
         const key = `${gstin || '__untagged__'}::${l.clientSku}`
         const existing = costGapByKey.get(key)
         if (existing) { existing.units += units; existing.netRevenue += units * price }

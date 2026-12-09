@@ -15,7 +15,7 @@ export interface PnlLineOut {
 }
 // Data-gap disclosure (mirrors backend mis.ts). costGapFlags = lines EXCLUDED from the waterfall for
 // missing price/cost; costWarnings = lines counted but with a zero-packing-cost gap.
-export interface CostGapFlag { channel: string; clientName: string; sku: string; productLabel?: string; packSizeGrams?: number; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' }
+export interface CostGapFlag { channel: string; clientName: string; sku: string; productLabel?: string; packSizeGrams?: number; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' | 'unconfirmed_mapping' }
 export interface CostWarning { channel: string; clientName: string; sku: string; productLabel?: string; packSizeGrams?: number; units: number; reason: 'zero_packing' }
 // Expense/reimbursement spend that reaches no P&L line by accident (unknown category, or a category
 // whose MIS line was never chosen) — dropped from the P&L until re-tagged/mapped.

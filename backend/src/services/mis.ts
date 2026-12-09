@@ -18,9 +18,12 @@ import FinishedGoodsLot from '../models/FinishedGoodsLot'
 //   unpriced      — a TAGGED line shipped units at ₹0 price (revenue understated).
 //   uncosted      — weight shipped but no raw cost master found (COGS would silently book ₹0).
 //   zero_raw_cost — a cost master was found but priced ₹0 (a shipped good is never truly ₹0 raw).
+//   unconfirmed_mapping — 'uncosted' only because the SKU's link to its recipe is still awaiting confirmation
+//                 (Finished Goods → Config): costing trusts confirmed links only. Said separately so the
+//                 page sends people to confirm the link, not to hunt for a price that is already there.
 // A CostWarning keeps the line IN the waterfall but flags a zero packing cost (missing/unpriced BOM).
 // productLabel/packSizeGrams are for display only (the name, not the SKU code); absent when nothing names the SKU.
-export interface CostGapFlag { channel: string; clientName: string; sku: string; productLabel?: string; packSizeGrams?: number; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' }
+export interface CostGapFlag { channel: string; clientName: string; sku: string; productLabel?: string; packSizeGrams?: number; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' | 'unconfirmed_mapping' }
 export interface CostWarning { channel: string; clientName: string; sku: string; productLabel?: string; packSizeGrams?: number; units: number; reason: 'zero_packing' }
 // Expense/reimbursement spend that reaches NO P&L line by accident (as opposed to a category whose
 // misLine is a deliberate 'excluded', e.g. raw materials/capex costed elsewhere). Two accident modes:
