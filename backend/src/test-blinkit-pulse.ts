@@ -109,6 +109,32 @@ describe('pulse facts', () => {
     expect(m.html).toContain('Atta, Rice &amp; Dal')
   })
 
+  it('splits yesterday by region against each region\'s average day of the 7 before, and lists the biggest drops', () => {
+    const sales: PulseSale[] = []
+    for (let i = 1; i <= 7; i++) {
+      const d = new Date(day('2026-11-10').getTime() - i * 86400000).toISOString().slice(0, 10)
+      sales.push(sale(d, 'A', 2), sale(d, 'H', 1, 'HYDERABAD'))   // Bangalore 2 a day, Hyderabad 1 a day
+    }
+    sales.push(sale('2026-11-10', 'A', 5), sale('2026-11-10', 'H', 1, 'HYDERABAD'), sale('2026-11-02', 'A', 99))   // 8 back: outside the average
+    const f = buildPulseFacts({ asOf: '2026-11-10', stockDay: null, stock: [], sales })
+    expect(f.regions).toEqual([
+      { city: 'BENGALURU', units: 5, gmv: 500, avgUnits: 2, avgGmv: 200 },
+      { city: 'HYDERABAD', units: 1, gmv: 100, avgUnits: 1, avgGmv: 100 },
+    ])
+    const m = pulseEmail(f)
+    expect(m.text).toContain('Bengaluru: 5 units vs 2 a day (+150%), ₹500 vs ₹200 (+150%)')
+    expect(m.text).toContain('Hyderabad: 1 units vs 1 a day (+0%)')
+    expect(m.text).toContain('Total: 6 units vs 3 a day (+100%)')
+    // Drops, last 7 days vs the 7 before: P 10 → 0 (−10), Q 8 → 3 (−5), R 4 → 1 (−3), S 2 → 1 (−1), T rose.
+    const d = buildPulseFacts({ asOf: '2026-11-10', stockDay: null, stock: [], sales: [sale('2026-10-30', 'P', 10), sale('2026-10-30', 'Q', 8), sale('2026-11-09', 'Q', 3),
+      sale('2026-10-30', 'R', 4), sale('2026-11-09', 'R', 1), sale('2026-10-30', 'S', 2), sale('2026-11-09', 'S', 1), sale('2026-10-30', 'T', 1), sale('2026-11-09', 'T', 5)] })
+    expect(d.drops.map(x => [x.itemId, x.units, x.prevUnits])).toEqual([['P', 0, 10], ['Q', 3, 8], ['R', 1, 4]])
+    expect(pulseEmail(d).text).toContain('1. Item P: 0 units (week before 10), −10 (-100%)')
+    // Region first, then the rest; drops right after top sellers.
+    expect(m.text.indexOf('BY REGION')).toBeLessThan(m.text.indexOf('DAY BY DAY'))
+    expect(m.text.indexOf('TOP SELLERS')).toBeLessThan(m.text.indexOf('BIGGEST DROPS'))
+  })
+
   it('writes the email: stock first, MRP value labelled, HTML escaped', () => {
     const f = buildPulseFacts({ asOf: '2026-11-10', stockDay: null, stock: [], sales: [sale('2026-11-10', '<x>', 4)] })
     const m = pulseEmail(f, [], { stockAlerts: true })
