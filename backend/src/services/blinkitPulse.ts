@@ -41,7 +41,13 @@ export interface PulseFacts {
   days: { day: string; units: number; prevDay: string; prevUnits: number }[]
   // Blinkit's own categories, last 7 days vs the 7 before, most units first.
   categories: { name: string; units: number; prevUnits: number; gmv: number; prevGmv: number }[]
+  // Each city's last day against its own average day over the 7 days before it (Shobhit 2026-12-09: Bangalore
+  // and Hyderabad apart, first thing in the email). Most units first.
+  regions: { city: string; units: number; gmv: number; avgUnits: number; avgGmv: number }[]
   top: { itemId: string; name: string; units: number; gmv: number; prevUnits: number }[]
+  // The items that fell furthest in units, last 7 days vs the 7 before (Shobhit 2026-12-09) — an item that sold
+  // nothing this week but did the week before counts. Biggest fall first.
+  drops: { itemId: string; name: string; units: number; prevUnits: number; gmv: number }[]
   itemsSold: number                     // distinct items with a sale in the last 7 days
   stock: { itemId: string; name: string; city: string; sold14: number; backend: number; frontend: number; coverDays: number | null; issue: 'out' | 'shelves_empty' | 'low' }[]
   stockOk: number                       // item×city pairs selling with enough stock
@@ -55,6 +61,7 @@ export interface PulseFacts {
 // Thresholds, named so the email can explain them.
 export const LOW_COVER_DAYS = 7
 const TOP_N = 10
+const DROPS_N = 3
 
 // Facility names put the city first or inside ("Bengaluru B5 - Feeder Warehouse", "Super Store Lucknow
 // L4 - Warehouse"); a few cities go by two names.
@@ -78,11 +85,17 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
   let units = 0, gmv = 0, prevUnits = 0, prevGmv = 0
   const unitsByDay = new Map<number, number>()   // days back from asOf (0..13) → units
   const cats = new Map<string, { units: number; prevUnits: number; gmv: number; prevGmv: number }>()
+  const regions = new Map<string, { units: number; gmv: number; units7: number; gmv7: number }>()
   for (const s of input.sales) {
     const t = new Date(s.saleDate).getTime()
     if (t > asOfMs) continue
     const back = Math.round((asOfMs - utcDay(ymd(new Date(t))).getTime()) / DAY)
     if (back <= 13) unitsByDay.set(back, (unitsByDay.get(back) ?? 0) + s.units)
+    if (back <= 7) {
+      const r = regions.get(s.city) ?? { units: 0, gmv: 0, units7: 0, gmv7: 0 }
+      if (back === 0) { r.units += s.units; r.gmv += s.gmv } else { r.units7 += s.units; r.gmv7 += s.gmv }
+      regions.set(s.city, r)
+    }
     const a = items.get(s.channelSku) ?? { name: s.productName, nameAt: t, u7: 0, g7: 0, uPrev7: 0, byCity14: new Map() }
     if (t >= a.nameAt) { a.name = s.productName; a.nameAt = t }   // newest listing name wins
     if (inRange(s.saleDate, 6, 0)) { a.u7 += s.units; a.g7 += s.gmv; units += s.units; gmv += s.gmv }
@@ -100,6 +113,10 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
   const top = [...items.entries()].filter(([, a]) => a.u7 > 0)
     .sort((x, y) => y[1].u7 - x[1].u7 || y[1].g7 - x[1].g7).slice(0, TOP_N)
     .map(([itemId, a]) => ({ itemId, name: a.name, units: a.u7, gmv: round(a.g7), prevUnits: a.uPrev7 }))
+
+  const drops = [...items.entries()].filter(([, a]) => a.uPrev7 > a.u7)
+    .sort((x, y) => (y[1].uPrev7 - y[1].u7) - (x[1].uPrev7 - x[1].u7) || y[1].uPrev7 - x[1].uPrev7 || x[1].name.localeCompare(y[1].name)).slice(0, DROPS_N)
+    .map(([itemId, a]) => ({ itemId, name: a.name, units: a.u7, prevUnits: a.uPrev7, gmv: round(a.g7) }))
 
   const stock: PulseFacts['stock'] = []
   const citiesWithoutStock = new Set<string>()
@@ -135,7 +152,9 @@ export function buildPulseFacts(input: { sales: PulseSale[]; stock: PulseStock[]
     })),
     categories: [...cats.entries()].map(([name, c]) => ({ name, units: c.units, prevUnits: c.prevUnits, gmv: round(c.gmv), prevGmv: round(c.prevGmv) }))
       .sort((x, y) => y.units - x.units || y.prevUnits - x.prevUnits || x.name.localeCompare(y.name)),
-    top, itemsSold: [...items.values()].filter(a => a.u7 > 0).length, stock, stockOk, notTracked: notTracked.sort((x, y) => x.name.localeCompare(y.name)), citiesWithoutStock: [...citiesWithoutStock].sort(), stockDay: input.stockDay,
+    regions: [...regions.entries()].map(([city, r]) => ({ city, units: r.units, gmv: round(r.gmv), avgUnits: round(r.units7 / 7, 1), avgGmv: round(r.gmv7 / 7) }))
+      .sort((x, y) => y.units - x.units || y.avgUnits - x.avgUnits || x.city.localeCompare(y.city)),
+    top, drops, itemsSold: [...items.values()].filter(a => a.u7 > 0).length, stock, stockOk, notTracked: notTracked.sort((x, y) => x.name.localeCompare(y.name)), citiesWithoutStock: [...citiesWithoutStock].sort(), stockDay: input.stockDay,
   }
 }
 
@@ -176,6 +195,20 @@ export function pulseEmail(f: PulseFacts, notes: string[] = [], opts: { stockAle
   const headline = `Last 7 days (${dayLabel(w.from)}–${dayLabel(w.to)}): ${num(w.units)} units, ${inr(w.gmv)} MRP value — ${pct(w.units, w.prevUnits)} units and ${pct(w.gmv, w.prevGmv)} value against the 7 days before.`
   text.push(headline)
   html.push(`<p>${esc(headline)}</p>`)
+
+  // By region first: yesterday in each city against that city's average day over the 7 days before.
+  html.push(`<h3 style="margin:16px 0 4px">${esc(weekdayLabel(f.asOf))} by region</h3>`)
+  text.push('', `BY REGION (${weekdayLabel(f.asOf)} vs average day of the 7 before)`)
+  if (!f.regions.length) {
+    html.push(`<p>No sales in the last 8 days.</p>`); text.push('No sales in the last 8 days.')
+  } else {
+    const sum = (k: 'units' | 'gmv' | 'avgUnits' | 'avgGmv') => f.regions.reduce((a, r) => a + r[k], 0)
+    const regRows = f.regions.map(r => [titleCase(r.city), num(r.units), num(r.avgUnits), pct(r.units, r.avgUnits), inr(r.gmv), inr(r.avgGmv), pct(r.gmv, r.avgGmv)])
+    const regTotal = ['Total', num(sum('units')), num(round(sum('avgUnits'), 1)), pct(sum('units'), sum('avgUnits')), inr(sum('gmv')), inr(sum('avgGmv')), pct(sum('gmv'), sum('avgGmv'))]
+    html.push(table(['Region', 'Units', '7-day avg', 'Change', 'MRP value', '7-day avg', 'Change'], regRows, 1, f.regions.length > 1 ? regTotal : undefined))
+    html.push(`<p style="color:#666;font-size:12px">7-day avg = average units (and value) a day over ${esc(dayLabel(ymd(new Date(utcDay(f.asOf).getTime() - 7 * DAY))))}–${esc(dayLabel(ymd(new Date(utcDay(f.asOf).getTime() - DAY))))}, the 7 days before ${esc(dayLabel(f.asOf))}.</p>`)
+    for (const r of f.regions.length > 1 ? [...regRows, regTotal] : regRows) text.push(`${r[0]}: ${r[1]} units vs ${r[2]} a day (${r[3]}), ${r[4]} vs ${r[5]} (${r[6]})`)
+  }
 
   if (opts.stockAlerts) {
     // Stock first: it's the one you can act on today.
@@ -232,6 +265,16 @@ export function pulseEmail(f: PulseFacts, notes: string[] = [], opts: { stockAle
     html.push(table(['Item', 'Units', 'Week before', 'MRP value', 'Change'], rows, 1, total))
     for (const r of rows) text.push(`${r[0]}: ${r[1]} units (week before ${r[2]}), ${r[3]} (${r[4]})`)
     text.push(`${total[0]}: ${total[1]} units (week before ${total[2]}), ${total[3]} (${total[4]})`)
+  }
+
+  html.push(`<h3 style="margin:16px 0 4px">Biggest drops</h3>`)
+  text.push('', `BIGGEST DROPS (${dayLabel(w.from)}–${dayLabel(w.to)} vs the 7 days before)`)
+  if (!f.drops.length) {
+    html.push(`<p>No item sold fewer units than the week before.</p>`); text.push('No item sold fewer units than the week before.')
+  } else {
+    const rows = f.drops.map((t, i) => [`${i + 1}. ${t.name}`, num(t.units), num(t.prevUnits), `−${num(t.prevUnits - t.units)}`, pct(t.units, t.prevUnits)])
+    html.push(table(['Item', 'Units', 'Week before', 'Drop', 'Change'], rows, 1))
+    for (const r of rows) text.push(`${r[0]}: ${r[1]} units (week before ${r[2]}), ${r[3]} (${r[4]})`)
   }
 
   for (const n of notes) { html.push(`<p style="color:#a15c00;font-size:12px">${esc(n)}</p>`); text.push('', n) }
