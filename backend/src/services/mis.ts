@@ -52,10 +52,25 @@ const grossUp = (yieldPct?: number | null) => {
 // NOT reliably its material's varietyKey (e.g. besan→chana-dal), so resolving cost by varietyKey alone
 // booked ₹0 raw cost + a spurious CostGapFlag for those products — understating COGS. `ref` carries
 // whichever key the caller has; rawMaterialId wins.
-// `asOf` bounds the price to what was KNOWN by then — the end of the period being reported. Without it
+// `asOf` bounds the price to what was KNOWN by then — the dispatch day (costAsOf). Without it
 // the lookup took the newest priced lot as of *now*, so buying grain at a new price silently restated
 // every prior month's COGS and a closed P&L never reproduced. Correcting a genuine mispricing still
 // restates history (the lot's own price changed); what stops is a NEW purchase moving old months.
+// The date a dispatched line is costed at (Tahsin 2026-12-09): prices apply FORWARD from the day they change, so each
+// line takes the latest price on or before ITS OWN date, not the end of the period reported. The end of that IST day,
+// so a lot received earlier the same day counts. A line with no date falls back to `fallback` (the period end).
+const IST_MS = 5.5 * 3600 * 1000
+export function costAsOf(on: Date | null | undefined, fallback: Date): Date {
+  if (!on) return fallback
+  const ist = new Date(new Date(on).getTime() + IST_MS)
+  ist.setUTCHours(23, 59, 59, 999)
+  return new Date(ist.getTime() - IST_MS)
+}
+
+// A material's RawMaterial doc + every priced lot (newest first), loaded once per caller cache. Lets a report that
+// prices each line at its own date (skuProfit) pick the price for any day in memory instead of a query per day.
+const grainHistory = new WeakMap<Map<string, { cost: number; found: boolean }>, Map<string, Promise<{ rm: any; lots: any[] }>>>()
+
 export async function latestGrainCost(
   orgId: string, ref: { rawMaterialId?: string | null; varietyKey?: string | null },
   cache: Map<string, { cost: number; found: boolean }>, asOf: Date,
@@ -67,15 +82,25 @@ export async function latestGrainCost(
   if (cache.has(cacheKey)) return cache.get(cacheKey)!
   // varietyKey isn't unique (RawMaterialSchema only indexes it, no unique constraint) — tiebreak
   // deterministically so repeat calls can't pick a different doc than a prior/cached lookup.
-  const rm = ref.rawMaterialId
-    ? await RawMaterial.findOne({ orgId, _id: ref.rawMaterialId }).select('_id unitCost').lean() as any
-    : await RawMaterial.findOne({ orgId, varietyKey: ref.varietyKey }).sort({ _id: 1 }).select('_id unitCost').lean() as any
+  const hist = grainHistory.get(cache) ?? new Map<string, Promise<{ rm: any; lots: any[] }>>()
+  grainHistory.set(cache, hist)
+  if (!hist.has(ref0)) hist.set(ref0, (async () => {
+    const rm = ref.rawMaterialId
+      ? await RawMaterial.findOne({ orgId, _id: ref.rawMaterialId }).select('_id unitCost').lean() as any
+      : await RawMaterial.findOne({ orgId, varietyKey: ref.varietyKey }).sort({ _id: 1 }).select('_id unitCost').lean() as any
+    const lots = rm
+      ? await GrainLot.find({ orgId, rawMaterialId: rm._id, unitCost: { $ne: null } })
+        .sort({ receivedAt: -1, createdAt: -1 }).select('unitCost receivedAt').lean() as any[]
+      : []
+    return { rm, lots }
+  })())
+  const { rm, lots } = await hist.get(ref0)!
   let cost = 0
   const found = !!rm
   if (rm) {
-    const lot = await GrainLot.find({ orgId, rawMaterialId: rm._id, unitCost: { $ne: null }, receivedAt: { $lte: asOf } })
-      .sort({ receivedAt: -1, createdAt: -1 }).select('unitCost').limit(1).lean() as any[]
-    cost = lot[0]?.unitCost ?? rm.unitCost ?? 0
+    const t = asOf.getTime()
+    const lot = lots.find(l => l.receivedAt && new Date(l.receivedAt).getTime() <= t)
+    cost = lot?.unitCost ?? rm.unitCost ?? 0
   }
   const result = { cost, found }
   cache.set(cacheKey, result)
@@ -143,7 +168,7 @@ export async function rawCostForKg(
 // Cost of `units` of a DISPATCH-ONLY (productionMode 'outsourced') SKU — bought already packed &
 // labelled, so its cost is what we paid per unit, not a bulk material per kg. Source: the per-unit cost
 // typed on the latest white-label receipt (FinishedGoodsLot source 'white_label') for this clientSku
-// received by `asOf` (month end — a later receipt can't restate a closed month). `found:false` when no
+// received by `asOf` (the dispatch day — a later receipt can't restate an earlier dispatch). `found:false` when no
 // receipt carries a cost → caller flags 'uncosted' (never a silent ₹0). Weight plays no part.
 export async function outsourcedCostForUnits(
   orgId: string, clientSku: string, units: number,
@@ -223,16 +248,19 @@ export async function blendCostForKg(
   return { cost: total, found: allFound }
 }
 
-// Packing ₹ per unit of a SKU: Σ BOM qty × each material's price AS AT `asOf` (the end of the period reported) — the
+// Packing ₹ per unit of a SKU: Σ BOM qty × each material's price AS AT `asOf` (the line's own date — see costAsOf) — the
 // price on its latest receipt on or before then (a packing PO receipt or a packing invoice), else the catalog price
 // (Tahsin 2026-11-04). Before this it took today's catalog price, so a price change restated every past month, and a
 // pouch bought through a PO at a new price never reached MIS unless someone also typed it into the catalog. A receipt
 // that was later reversed (its PO's receipts for the material net to ≤ 0 by asOf) sets no price.
 //
 // `on` is the date of the thing being costed (a dispatch's date, an order's target date): it picks WHICH packing list
-// was in force then (bomLinesOn). Prices stay as at `asOf`. Omitted → the current list.
+// was in force then (bomLinesOn). Prices are as at `asOf`. Omitted → the current list.
 // BOM documents, loaded once per report: keyed by the caller's cost cache, so they live and die with it.
 const bomDocs = new WeakMap<Map<string, number>, Map<string, any>>()
+// Each material set's catalog rows + full receipt history, loaded once per report (same lifetime as bomDocs), so a
+// price for any asOf is picked in memory — skuProfit prices every line at its own date.
+const packHistory = new WeakMap<Map<string, number>, Map<string, Promise<{ mats: any[]; moves: any[] }>>>()
 
 export async function packingCostPerUnit(orgId: string, sku: string, cache: Map<string, number>, asOf: Date, on?: Date | null): Promise<number> {
   const boms = bomDocs.get(cache) ?? new Map<string, any>()
@@ -245,7 +273,12 @@ export async function packingCostPerUnit(orgId: string, sku: string, cache: Map<
   let cost = 0
   if (lines.length) {
     const ids = lines.map((l: any) => l.materialId)
-    const price = await packingPricesAsOf(orgId, ids, asOf)
+    const hist = packHistory.get(cache) ?? new Map<string, Promise<{ mats: any[]; moves: any[] }>>()
+    packHistory.set(cache, hist)
+    const hk = ids.map(String).sort().join(',')
+    if (!hist.has(hk)) hist.set(hk, loadPackingHistory(orgId, ids))
+    const { mats, moves } = await hist.get(hk)!
+    const price = packingPricesFrom(mats, moves, asOf)
     cost = lines.reduce((s: number, l: any) => s + (l.qty || 0) * (price.get(String(l.materialId)) ?? 0), 0)
   }
   cache.set(key, cost)
@@ -265,11 +298,23 @@ export function bomLinesOn(bom: any, on?: Date | null): { lines: any[]; version:
 
 /** Each packing material's price as at `asOf`: latest priced receipt by then, else its catalog unitCost. */
 export async function packingPricesAsOf(orgId: string, materialIds: any[], asOf: Date): Promise<Map<string, number>> {
+  const { mats, moves } = await loadPackingHistory(orgId, materialIds, asOf)
+  return packingPricesFrom(mats, moves, asOf)
+}
+
+async function loadPackingHistory(orgId: string, materialIds: any[], asOf?: Date): Promise<{ mats: any[]; moves: any[] }> {
   const [mats, moves] = await Promise.all([
     PackingMaterial.find({ orgId, _id: { $in: materialIds } }).select('unitCost').lean() as Promise<any[]>,
-    MaterialLedger.find({ orgId, materialId: { $in: materialIds }, reason: { $in: ['receipt', 'receipt_reversal'] }, createdAt: { $lte: asOf } })
+    MaterialLedger.find({ orgId, materialId: { $in: materialIds }, reason: { $in: ['receipt', 'receipt_reversal'] }, ...(asOf ? { createdAt: { $lte: asOf } } : {}) })
       .select('materialId reason delta unitCost poId createdAt').sort({ createdAt: -1 }).lean() as Promise<any[]>,
   ])
+  return { mats, moves }
+}
+
+// Prices as at `asOf` from a loaded history (moves newest first; any after asOf are ignored).
+function packingPricesFrom(mats: any[], allMoves: any[], asOf: Date): Map<string, number> {
+  const t = asOf.getTime()
+  const moves = allMoves.filter(m => new Date(m.createdAt).getTime() <= t)
   // Receipts a reversal undid: per (PO, material), received net of reversed ≤ 0.
   const net = new Map<string, number>()
   for (const m of moves) if (m.poId) { const k = `${m.poId}|${m.materialId}`; net.set(k, (net.get(k) ?? 0) + Number(m.delta || 0)) }

@@ -29,7 +29,7 @@ import { istMonthRange } from './misMonth'
 import { labourByRole } from './payroll'
 import { getOverrides, getUnloggedApplied } from './misOverride'
 import {
-  getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, outsourcedCostForUnits,
+  getConfigByVariety, costAsOf, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, outsourcedCostForUnits,
   CostGapFlag, CostWarning, UnmappedExpense,
 } from './mis'
 import { PNL_LINES, PnlTier } from './pnlLines'
@@ -273,16 +273,17 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
       const isRepack = map?.productionMode === 'repack'
       const isAssemblyBlend = !isRepack && (cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length))
       const finishedKg = l.dispatchedWeightKg || 0
-      // Grain is priced as at the END of the month being reported, never "now" — so a later purchase
-      // can't reach back and restate a closed month. See latestGrainCost.
+      // Priced as at the DISPATCH DAY (Tahsin 2026-12-09), never "now" and no longer month end: a price applies
+      // from the day it changes, so a later purchase can't reach back to earlier dispatches — see costAsOf.
+      const asOf = costAsOf(c.dispatchedAt, end)
       const rawResult = isOutsourced
-        ? await outsourcedCostForUnits(orgId, l.clientSku, units, costCache, end)
+        ? await outsourcedCostForUnits(orgId, l.clientSku, units, costCache, asOf)
         : isRepack
-        ? await repackCostForKg(orgId, cfg, costCache, finishedKg, end)
+        ? await repackCostForKg(orgId, cfg, costCache, finishedKg, asOf)
         : isAssemblyBlend
-          ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, end)
-          : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg, end)
-      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, end, c.dispatchedAt)   // priced at month end, like raw; the list in force on the dispatch day
+          ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, asOf)
+          : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg, asOf)
+      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, asOf, c.dispatchedAt)   // priced on the dispatch day, like raw; the list in force that day
 
       // Exclude + flag lines that would silently distort margin (see mis.ts for the identical rule):
       //  unpriced      — TAGGED line shipped units at ₹0 price (revenue understated). Untagged/internal

@@ -428,6 +428,31 @@ describe('computePnlReport', () => {
     expect(line(rep, 'raw_material').cells.G1).toBe(100 * 40)   // August price, NOT September's 400
   })
 
+  // Prices apply forward from the day they change (Tahsin 2026-12-09): a dispatch takes the latest price on or before
+  // its own day, not the month-end price — so a mid-month rise costs only the dispatches from that day on.
+  test('a mid-month price change costs only the dispatches on or after it', async () => {
+    const RawMaterial = (await import('./models/RawMaterial')).default
+    const GrainLot = (await import('./models/GrainLot')).default
+    const ProductConfig = (await import('./models/ProductConfig')).default
+    const ClientSkuMapping = (await import('./models/ClientSkuMapping')).default
+    const Challan = (await import('./models/Challan')).default
+    const sku = 'MIDMONTH-1KG', variety = 'ragi'
+    const rm = await RawMaterial.create({ orgId, varietyKey: variety, name: variety, unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'EARLY', receivedBy: 'u' })
+    await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 50, receivedAt: new Date('2026-08-15T04:30:00Z'), qtyReceived: 5000, lotId: 'MID', receivedBy: 'u' })   // 10:00 IST
+    await ProductConfig.create({ orgId, productKey: variety, rawMaterialId: rm._id, yieldPct: 1, productType: 'milled', updatedBy: 'u' })
+    await ClientSkuMapping.create({ orgId, clientGstin: 'G1', clientSku: sku, productLabel: sku, nlc: 60, gstRate: 0.05, status: 'confirmed', grainVariety: variety })
+    const ship = (at: string) => Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date(at), clientGstin: 'G1', clientName: 'Zomato', poNumbers: ['PO-T'], createdBy: 'u',
+      lines: [{ jobId: null, clientSku: sku, dispatchedUnits: 100, dispatchedWeightKg: 100, unitSellPrice: 60, gstRate: 0.05 }] } as any)
+    await ship('2026-08-10')
+    await ship('2026-08-15T02:00:00Z')   // same IST day as the rise, earlier hour: the day's price applies
+    await ship('2026-08-20')
+
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null)
+    expect(line(rep, 'raw_material').cells.G1).toBe(100 * 40 + 100 * 50 + 100 * 50)   // not 300 × 50
+  })
+
   // The yield gross-up is raw = flour ÷ yieldPct. It used to be `1 + (1 - yieldPct)` — the first-order
   // expansion of 1/y, which is close at high yields but understates grain badly as yield falls. Pinned
   // at 0.80, where the two disagree most: 1/0.8 = 1.25 vs the old approximation's 1.20.
