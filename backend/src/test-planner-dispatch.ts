@@ -225,3 +225,26 @@ test('pop-up lines: an old completed Sales Order listing the same PO does not ma
   expect(guessed.draftId).toBe(String(live._id))
   expect((await poLines(ORG, 'Asia/Kolkata', NOW, 'FC-1', GSTIN, String(old._id)))!.closed).toBe(true)
 })
+
+test('lines batch: several POs across clients in one call, same lines as one at a time; gated and bounded', async () => {
+  await connectDB()
+  const ORG = 'planner-lines-batch', NOW = new Date('2026-10-16T06:00:00Z'), OTHER = '36ZZZZZ9999Z1Z1'
+  const { poLines, poLinesBatch } = await import('./services/poLines')
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: GSTIN, clientSku: 'S1', ourSku: 'MS-S1', productLabel: 'Sharbati 1kg', packSizeGrams: 1000, status: 'confirmed', mrp: 120 })
+  await ClientSkuMapping.create({ orgId: ORG, clientGstin: OTHER, clientSku: 'X9', ourSku: 'MS-S1', productLabel: 'Sharbati 1kg', packSizeGrams: 1000, status: 'confirmed', mrp: 125 })
+  await PoDraft.create({ orgId: ORG, clientName: 'Blinkit', clientGstin: GSTIN, status: 'review', createdBy: 's', poNumber: 'B1',
+    dispatchTargetDate: new Date('2026-10-20T07:30:00Z'), lines: [{ clientSku: 'S1', qty: 40, packSizeGrams: 1000 }] })
+  await PoDraft.create({ orgId: ORG, clientName: 'Firstclub', clientGstin: OTHER, status: 'review', createdBy: 's', poNumber: 'F1',
+    dispatchTargetDate: new Date('2026-10-21T07:30:00Z'), lines: [{ clientSku: 'X9', qty: 15, packSizeGrams: 1000 }] })
+  const out = await poLinesBatch(ORG, 'Asia/Kolkata', NOW, [{ poNumber: 'B1', clientGstin: GSTIN }, { poNumber: 'F1', clientGstin: OTHER }, { poNumber: 'NOPE', clientGstin: GSTIN }])
+  expect(out.map(p => p.poNumber)).toEqual(['B1', 'F1', 'NOPE'])
+  expect(out[0].lines).toEqual((await poLines(ORG, 'Asia/Kolkata', NOW, 'B1', GSTIN))!.lines)
+  expect(out[1].lines![0]).toMatchObject({ ourSku: 'MS-S1', remaining: 15, mrp: 125 })
+  expect(out[2].lines).toBeNull()
+  const body = { pos: [{ poNumber: 'B1', clientGstin: GSTIN }] }
+  expect((await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).post('/api/po/aggregator/lines-batch').send(body)).status).toBe(403)
+  expect((await as({ roles: ['supervisor'], orgId: ORG, uid: 's' }).post('/api/po/aggregator/lines-batch').send({ pos: Array(151).fill(body.pos[0]) })).status).toBe(400)
+  const ok = await as({ roles: ['supervisor'], orgId: ORG, uid: 's' }).post('/api/po/aggregator/lines-batch').send(body)
+  expect(ok.status).toBe(200)
+  expect(ok.body.pos[0].lines[0]).toMatchObject({ clientSku: 'S1', remaining: 40 })
+})
