@@ -7,7 +7,7 @@ import { btn, btnGo, btnPrimary, field } from './ui'
 import PoPopup from './PoPopup'
 import PastExpiryPos from './PastExpiryPos'
 import PackingList from './PackingList'
-import { CITY_WORDS, channelGroupOf } from './channelGroup'
+import { CITY_WORDS, channelGroupOf, groupOf as clientOf } from './channelGroup'
 
 // PO aggregator (Tahsin 2026-10-21): an ETL step on incoming demand — move POs between ship days.
 // A grid (Tahsin 2026-11-18): one row per channel, one column per ship day, every PO its own chip in its cell, coloured
@@ -72,6 +72,14 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
   // screen takes one client's POs.
   const [picked, setPicked] = useState<string[]>([])
   const [packing, setPacking] = useState(false)          // the packing list for the ticked POs is open
+  // Select open POs (Shobhit 2026-12-10): tick every PO with something left to ship on a day or days, for all clients or
+  // the ones chosen — one packing list across clients. `bulk`: the ticks came from it, so the sheet opens on still to ship.
+  const [selDays, setSelDays] = useState<'today' | 'tomorrow' | 'dates'>('tomorrow')
+  const [selFrom, setSelFrom] = useState(() => addDays(today, 1))
+  const [selTo, setSelTo] = useState(() => addDays(today, 1))
+  const [selClients, setSelClients] = useState<string[]>([])   // none = every client
+  const [selWant, setSelWant] = useState<{ from: string; to: string; clients: string[] } | null>(null)   // waiting on days to load
+  const [bulk, setBulk] = useState(false)
   const [over, setOver] = useState<string | null>(null)          // `${channel}|${date}` being dragged over
   const [pending, setPending] = useState<Pending | null>(null)   // a move waiting on the expiry warning
   const [done, setDone] = useState<{ text: string; undo: Move[] } | null>(null)
@@ -111,6 +119,10 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
     }
     loading.current = false
   }, [shown])
+  // Select open POs over days not loaded yet: once they are in, tick them (applySel is set each render, below).
+  const applySel = useRef<(() => void) | null>(null)
+  useEffect(() => { if (selWant && shown) applySel.current?.() }, [selWant, shown])
+
   // Go to a day (Find PO): a fresh window around it, that day first in view.
   const goTo = (date: string) => { jumpTo.current = date; prevFrom.current = null; setRange({ from: addDays(date, -LEAD), days: 28 }) }
 
@@ -178,15 +190,36 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
   const allChips = pos.flatMap(chipsOf)
   const pickedChips = allChips.filter(c => picked.includes(keyOf(c)) && packable(c))   // a reload can drop one
   const shipChips = pickedChips.filter(shippable)
-  // Ticks can mix clients of one group: Blinkit and Hyperpure are both Eternal, so their POs can share one packing list.
-  // One company's state registrations are one client too — keyed by the PAN inside the GSTIN (chars 3-12), so Firstclub
-  // Bangalore (29…) and Hyderabad (36…) pack together (Shobhit 2026-12-08). Dispatch still goes one GSTIN at a time.
-  const panOf = (gst: string) => (/^\d{2}[A-Z]{5}\d{4}[A-Z]/i.test(gst) ? gst.slice(2, 12).toUpperCase() : gst)
-  const groupOf = (c: Chip) => (/blinkit|hyperpure/i.test(c.run.brand) ? 'eternal' : panOf(gstOf(c)))
-  const pickedGroup = pickedChips[0] ? groupOf(pickedChips[0]) : null
+  // Ticks can mix any clients (Shobhit 2026-12-10): the packing list clubs them, naming the client on each row. Dispatch
+  // still goes one GSTIN at a time (oneClient below).
   const pickedGst = shipChips[0] ? gstOf(shipChips[0]) : null
   const oneClient = shipChips.every(c => gstOf(c) === pickedGst)
   const togglePick = (c: Chip) => setPicked(p => (p.includes(keyOf(c)) ? p.filter(x => x !== keyOf(c)) : [...p, keyOf(c)]))
+  const clearPicks = () => { setPicked([]); setBulk(false) }
+  const clientNames = [...new Set(allChips.map(c => clientOf(c.run.brand)))].sort((a, b) => a.localeCompare(b))
+  const selRange = selDays === 'today' ? { from: today, to: today } : selDays === 'tomorrow' ? { from: addDays(today, 1), to: addDays(today, 1) }
+    : selFrom <= selTo ? { from: selFrom, to: selTo } : { from: selTo, to: selFrom }
+  // Open = something left to ship (shippable: not closed, expired, cancelled, arriving or fully shipped).
+  const openIn = (r: { from: string; to: string; clients: string[] }) => allChips.filter(c => c.run.target >= r.from && c.run.target <= r.to
+    && (!r.clients.length || r.clients.includes(clientOf(c.run.brand))) && shippable(c))
+  const selectOpen = () => {
+    const want = { ...selRange, clients: selClients }
+    // Days outside what is loaded: load them first, then tick (the effect below).
+    if (want.from < shown.from || want.to > shownTo) {
+      const from = want.from < shown.from ? want.from : shown.from
+      const to = want.to > shownTo ? want.to : shownTo
+      setSelWant(want)
+      setRange({ from, days: dayIndex(from, to) + 1 })
+      return
+    }
+    setPicked(openIn(want).map(keyOf)); setBulk(true)
+  }
+  applySel.current = () => {
+    if (!selWant || selWant.from < shown.from || selWant.to > shownTo) return
+    setPicked(openIn(selWant).map(keyOf)); setBulk(true); setSelWant(null)
+  }
+  const picksUnits = pickedChips.reduce((a, c) => a + owedOf(c), 0)
+  const picksClients = new Set(pickedChips.map(c => c.run.brand)).size
   const shipUrl = shipChips.length
     ? `/sales-order-dispatcher/dispatch?po=${encodeURIComponent([...shipChips].sort((a, b) => a.run.target.localeCompare(b.run.target) || a.m.poNumber.localeCompare(b.m.poNumber)).map(c => c.m.poNumber).join(','))}&gstin=${encodeURIComponent(pickedGst ?? '')}`
     : ''
@@ -198,7 +231,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
       <p className="mt-2 text-xs leading-relaxed text-ink-faint">
         One row per channel and city (Blinkit, Hyperpure and Zomato together), one column per ship day, every PO its own chip showing what is left to ship; the Total row is everything ordered for that day.
         Scroll sideways for earlier or later days. Each PO moves on its own.
-        <span className="ml-1">✋ = ship day moved by hand · ⏳ = past its expiry date. Click a PO for its details; tick POs of one client to dispatch them together.</span>
+        <span className="ml-1">✋ = ship day moved by hand · ⏳ = past its expiry date. Click a PO for its details; tick POs of one client to dispatch them together, or of any clients for one packing list.</span>
       </p>
       <PastExpiryPos today={today} canClose={canClose} onClosed={closedDone} />
       <p className="mt-4 flex flex-wrap items-center gap-x-1.5 gap-y-1.5 text-xs leading-relaxed text-ink-faint">Shipped:
@@ -235,6 +268,55 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
           </>)
         })()}
       </div>
+
+      {/* Select open POs (Shobhit 2026-12-10): one packing list for many POs, across clients and days. */}
+      {canClose && <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface-solid px-3 py-2 text-xs">
+        <b className="text-ink">Select open POs</b>
+        <span className="text-ink-soft">ship day</span>
+        {(['today', 'tomorrow', 'dates'] as const).map(v => (
+          <button key={v} type="button" aria-pressed={selDays === v} onClick={() => setSelDays(v)}
+            className={`rounded-full border px-2 py-0.5 ${selDays === v ? 'border-accent bg-accent-soft font-bold text-accent-ink' : 'border-line text-ink-soft'}`}>
+            {v === 'today' ? 'Today' : v === 'tomorrow' ? 'Tomorrow' : 'Dates…'}
+          </button>
+        ))}
+        {selDays === 'dates' && (<>
+          <input type="date" value={selFrom} onChange={e => { setSelFrom(e.target.value); if (e.target.value > selTo) setSelTo(e.target.value) }} aria-label="From ship day" className={field} />
+          <span className="text-ink-soft">to</span>
+          <input type="date" value={selTo} min={selFrom} onChange={e => setSelTo(e.target.value)} aria-label="To ship day" className={field} />
+        </>)}
+        <span className="ml-2 text-ink-soft">clients</span>
+        <button type="button" aria-pressed={!selClients.length} onClick={() => setSelClients([])}
+          className={`rounded-full border px-2 py-0.5 ${!selClients.length ? 'border-accent bg-accent-soft font-bold text-accent-ink' : 'border-line text-ink-soft'}`}>All</button>
+        {clientNames.map(name => {
+          const on = selClients.includes(name)
+          return (
+            <button key={name} type="button" aria-pressed={on} onClick={() => setSelClients(cs => (on ? cs.filter(x => x !== name) : [...cs, name]))}
+              className={`rounded-full border px-2 py-0.5 ${on ? 'border-accent bg-accent-soft font-bold text-accent-ink' : 'border-line text-ink-soft'}`}>{name}</button>
+          )
+        })}
+        {(() => {
+          const covered = selRange.from >= shown.from && selRange.to <= shownTo
+          const count = covered ? openIn({ ...selRange, clients: selClients }).length : null
+          return (
+            <button type="button" className={btnPrimary} disabled={count === 0 || !!selWant} onClick={selectOpen}
+              title="Ticks every PO with something left to ship on these days for these clients — closed, expired, cancelled and fully shipped POs are left out">
+              {selWant ? 'Loading days…' : count === null ? 'Select' : `Select ${count} PO${count === 1 ? '' : 's'}`}
+            </button>
+          )
+        })()}
+        {pickedChips.length > 0 && (
+          <span className="flex basis-full flex-wrap items-center gap-2 border-t border-line-soft pt-2">
+            <b>{pickedChips.length} PO{pickedChips.length === 1 ? '' : 's'} ticked</b>
+            <span className="text-ink-soft">· {picksClients} client{picksClients === 1 ? '' : 's'} · {n(picksUnits)} units to ship</span>
+            <button type="button" className={btn} onClick={() => setPacking(true)}>Packing list</button>
+            {shipChips.length > 0 && oneClient && (
+              <Link to={shipUrl} className={btnGo}>Dispatch{shipChips.length > 1 ? ` ${shipChips.length} POs` : ''} →</Link>
+            )}
+            {shipChips.length > 0 && !oneClient && <span className="text-ink-faint">Dispatch is one client at a time</span>}
+            <button type="button" className="text-ink-soft underline" onClick={clearPicks}>Clear</button>
+          </span>
+        )}
+      </div>}
 
       {pending && (
         <div role="alert" className="mt-2 rounded-xl border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
@@ -288,7 +370,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                               <span className="text-[11px] text-ink-soft" title="Dispatch is one client at a time: tick only one client's POs to dispatch">Mixed clients: packing list only</span>
                             )}
                             <button type="button" className={btn} title="A sheet for the packers: each SKU, its MRP and every ticked PO's invoiced plus still-to-ship units" onClick={() => setPacking(true)}>Packing list</button>
-                            <button type="button" className="text-[11px] text-ink-soft underline" onClick={() => setPicked([])}>Clear</button>
+                            <button type="button" className="text-[11px] text-ink-soft underline" onClick={clearPicks}>Clear</button>
                           </span>
                         )}
                         {chips.map(c => {
@@ -300,12 +382,11 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
                               {/* The tick sits inside the pill's bottom-right corner, beside the short "to ship" line (Tahsin 2026-11-20: beside it, it squeezed the pill
                                   and broke the PO number), so every pill keeps its full width and lines up. */}
                               <span className="relative block">
-                              {packable(c) && (() => {
-                                const other = !!pickedGroup && groupOf(c) !== pickedGroup
-                                return <input type="checkbox" className={`absolute bottom-1.5 right-1.5 z-[1] size-3.5 cursor-pointer accent-accent ${other ? 'opacity-40' : ''}`} checked={picked.includes(k)} disabled={other}
-                                  aria-label={`Tick ${c.m.poNumber} to dispatch`} title={other ? 'Ticks are one client at a time (Blinkit and Hyperpure can go together): clear the other ticks first' : shippable(c) ? 'Tick to dispatch or pack, with any others ticked' : 'Already invoiced in full: tick for the packing list'}
+                              {packable(c) && (
+                                <input type="checkbox" className="absolute bottom-1.5 right-1.5 z-[1] size-3.5 cursor-pointer accent-accent" checked={picked.includes(k)}
+                                  aria-label={`Tick ${c.m.poNumber} to dispatch`} title={shippable(c) ? 'Tick to dispatch or pack, with any others ticked (dispatch is one client at a time; a packing list can mix clients)' : 'Already invoiced in full: tick for the packing list'}
                                   onChange={() => togglePick(c)} onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()} />
-                              })()}
+                              )}
                               <button type="button" draggable={canDrag} onDragStart={drag([k])} onClick={() => setOpen(o => (o === k ? null : k))}
                                 title={`${c.m.poNumber}: click for details${canDrag ? ', drag to move its ship day' : ''}`}
                                 className={`planner-flag !m-0 !block w-full !rounded-md !px-1.5 !py-1 text-left !normal-case !tracking-normal ${tone} ${picked.includes(k) && packable(c) ? 'ring-2 ring-accent ring-offset-1' : hit(c.m.poNumber) ? 'ring-2 ring-warn ring-offset-1' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}>
@@ -354,7 +435,7 @@ export default function PoAggregator({ today, onChanged }: { today: string; onCh
         </table>
       </div>
       {packing && pickedChips.length > 0 && (
-        <PackingList today={today} onClose={() => setPacking(false)}
+        <PackingList today={today} owedOnly={bulk} onClose={() => setPacking(false)}
           picks={[...pickedChips].sort((a, b) => a.run.target.localeCompare(b.run.target) || a.m.poNumber.localeCompare(b.m.poNumber))
             .map(c => ({ draftId: c.run.draftId, poNumber: c.m.poNumber, clientGstin: gstOf(c), brand: c.run.brand, due: c.run.target }))} />
       )}

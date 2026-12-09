@@ -28,7 +28,7 @@ import { memberPosFromDraft } from '../services/poCloseout'
 import { savePoFile } from '../services/grnFileStore'
 import mongoose from 'mongoose'
 import { aggregatorPos, movePoTargets, findPos } from '../services/poAggregator'
-import { poLines } from '../services/poLines'
+import { poLines, poLinesBatch, BATCH_MAX } from '../services/poLines'
 import { setSkip } from '../services/poLineSkip'
 import { plannerToday, forgetPlannerOrders } from '../services/plannerBoard'
 
@@ -279,6 +279,19 @@ router.get('/aggregator/lines', requireAuth, async (req, res) => {
     if (!out) return res.status(404).json({ error: 'not_found' })
     res.json({ ...out, canEdit: VIEW_ROLES.some(r => hasRole(res, r)) })
   } catch (err) { console.error('[po aggregator] lines failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
+})
+
+// Many POs' lines at once, for a packing list across clients and days (Shobhit 2026-12-10). Same people as one PO's.
+router.post('/aggregator/lines-batch', requireAuth, async (req, res) => {
+  if (!PLANNER_VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const raw = req.body?.pos
+  if (!Array.isArray(raw) || !raw.length || raw.length > BATCH_MAX) return res.status(400).json({ error: 'invalid_value' })
+  if (!raw.every((p: any) => PO_TEXT(p?.poNumber) && PO_TEXT(p?.clientGstin) && (p?.draftId === undefined || mongoose.isValidObjectId(p.draftId)))) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const { tz } = await plannerToday(res.locals.orgId)
+    const pos = raw.map((p: any) => ({ poNumber: String(p.poNumber), clientGstin: String(p.clientGstin), draftId: p.draftId === undefined ? undefined : String(p.draftId) }))
+    res.json({ pos: await poLinesBatch(res.locals.orgId, tz, new Date(), pos) })
+  } catch (err) { console.error('[po aggregator] lines batch failed', err); res.status(500).json({ error: 'po_aggregator_failed' }) }
 })
 
 // Will not ship one line of a PO, or undo it. Same people as closing a PO.

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { packSheet, type PackLine } from './packSheet'
+import { packSheet, packList, type PackLine } from './packSheet'
 
 const line = (over: Partial<PackLine>): PackLine => ({ clientSku: 'c1', ourSku: 'A', name: 'Sharbati Atta', packSizeGrams: 1000, remaining: 0, mrp: 96, ...over })
 
@@ -71,4 +71,27 @@ test('rows run biggest total first, on one PO or many; ties fall back to name', 
   ])
   // Besan 35 leads although neither PO's own Besan is its biggest line; Atta and Chana tie on 30 and go by name.
   expect(many.rows.map(r => [r.name, r.total])).toEqual([['Besan · 1 kg', 35], ['Atta · 1 kg', 30], ['Chana · 1 kg', 30]])
+})
+
+test('still to ship only: an invoiced PO counts its remainder alone, so nothing is packed twice', () => {
+  const pos = [{ poNumber: 'P1', brand: 'Blinkit', due: '2026-12-10', lines: [line({ shipped: 30, remaining: 10 })] },
+    { poNumber: 'P2', brand: 'Blinkit', due: '2026-12-10', lines: [line({ shipped: 20, remaining: 0 })] }]
+  expect(packSheet(pos).total).toBe(60)
+  const owed = packSheet(pos, true)
+  expect(owed.total).toBe(10)
+  expect(owed.emptyPos).toEqual(['P2'])
+})
+
+test('list layout: a row per SKU, client and MRP, the SKU total above them; biggest SKU and client first', () => {
+  const l = packList([
+    { poNumber: 'F1', brand: 'Firstclub Bangalore', due: '2026-12-10', lines: [line({ remaining: 12, mrp: 99 }), line({ clientSku: 'c2', ourSku: 'B', name: 'Besan', packSizeGrams: 500, remaining: 50, mrp: 80 })] },
+    { poNumber: 'F2', brand: 'Firstclub Bangalore', due: '2026-12-11', lines: [line({ remaining: 8, mrp: 99 })] },
+    { poNumber: 'B1', brand: 'Blinkit Bangalore', due: '2026-12-11', lines: [line({ clientSku: 'x', remaining: 30, shipped: 5, mrp: 96 })] },
+    { poNumber: 'M1', brand: 'Moksh', due: '2026-12-11', lines: [line({ remaining: 0, shipped: 9 })] },
+  ], true)
+  expect(l.groups.map(g => [g.name, g.total, g.rows.map(r => [r.client, r.mrp, r.qty])])).toEqual([
+    ['Besan · 500 g', 50, [['Firstclub Bangalore', 80, 50]]],
+    ['Sharbati Atta · 1 kg', 50, [['Blinkit Bangalore', 96, 30], ['Firstclub Bangalore', 99, 20]]],
+  ])
+  expect(l).toMatchObject({ total: 100, totalKg: 75, totalUnsized: 0, clients: 2, emptyPos: ['M1'] })
 })

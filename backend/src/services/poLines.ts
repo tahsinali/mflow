@@ -25,7 +25,8 @@ export interface PoLine {
 
 // draftId: the Sales Order the pill belongs to. Without it, an open one wins over a completed / expired one that also
 // lists the PO (an old duplicate made a live PO read as closed, 2026-11-20).
-export async function poLines(orgId: string, tz: string, now: Date, poNumber: string, clientGstin: string, draftId?: string): Promise<{ lines: PoLine[]; closed: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean; deliveryAddress: string | null; deliveryPlace: string | null; deliveryPin: string | null } | null> {
+// memo: shared across the POs of one packing list (poLinesBatch), so open demand is worked out once, not once a PO.
+export async function poLines(orgId: string, tz: string, now: Date, poNumber: string, clientGstin: string, draftId?: string, memo: { demand?: ReturnType<typeof openDemand> } = {}): Promise<{ lines: PoLine[]; closed: boolean; draftId: string; fileUrl: string | null; fileRemoved: boolean; deliveryAddress: string | null; deliveryPlace: string | null; deliveryPin: string | null } | null> {
   const today = localDateKey(now, tz)
   const drafts = await PoDraft.find({ orgId, status: { $ne: 'discarded' }, $or: [{ poNumber }, { 'sourcePos.poNumber': poNumber }] })
   const holds = drafts.filter(d => memberPosFromDraft(d).some(m => m.poNumber === poNumber && m.clientGstin === clientGstin))
@@ -67,7 +68,7 @@ export async function poLines(orgId: string, tz: string, now: Date, poNumber: st
   const runShare = new Map<string, number>()
   if (ours.length) {
     const [demand, cells] = await Promise.all([
-      openDemand(orgId, tz, now),
+      (memo.demand ??= openDemand(orgId, tz, now)),
       PlanCell.find({ orgId, step: 'dispatch', ourSku: { $in: ours }, date: { $gte: today } }).select('ourSku plannedUnits').lean() as Promise<any[]>,
     ])
     for (const our of ours) {
@@ -112,4 +113,14 @@ export async function poLines(orgId: string, tz: string, now: Date, poNumber: st
     // as read off the PO, on one line, is kept for the hover.
     deliveryAddress: String(member?.deliveryAddress ?? '').replace(/\s+/g, ' ').trim() || null,
     deliveryPlace: deliveryPlace(member?.deliveryAddress), deliveryPin: deliveryPin(member?.deliveryAddress) }
+}
+
+// Many POs' lines in one go, for a packing list that clubs POs across clients and days (Shobhit 2026-12-10): one
+// open-demand pass shared by all, each PO in order. A PO that is no longer found comes back with lines: null.
+export const BATCH_MAX = 150
+export async function poLinesBatch(orgId: string, tz: string, now: Date, pos: { poNumber: string; clientGstin: string; draftId?: string }[]) {
+  const memo: { demand?: ReturnType<typeof openDemand> } = {}
+  const out: { poNumber: string; clientGstin: string; lines: PoLine[] | null }[] = []
+  for (const p of pos) out.push({ poNumber: p.poNumber, clientGstin: p.clientGstin, lines: (await poLines(orgId, tz, now, p.poNumber, p.clientGstin, p.draftId, memo))?.lines ?? null })
+  return out
 }
