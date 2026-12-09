@@ -221,6 +221,29 @@ describe('computeSkuProfitReport', () => {
     expect(early.skus[0].rawCost).toBeCloseTo(400, 5)
   })
 
+  test('a line uncosted only because its SKU mapping awaits confirmation is flagged unconfirmed_mapping', async () => {
+    await connectDB(); await wipe()
+    const bajra = await RawMaterial.create({ orgId: ORG, varietyKey: 'bajra', name: 'Bajra', unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId: ORG, rawMaterialId: bajra._id, unitCost: 40, receivedAt: new Date('2026-07-01'), qtyReceived: 500, lotId: 'GLB', receivedBy: 'u' })
+    await ProductConfig.create({ orgId: ORG, productKey: 'bajra', rawMaterialId: bajra._id, yieldPct: 1, productType: 'milled', updatedBy: 'u' })
+    await ClientSkuMapping.create({ orgId: ORG, clientGstin: 'G1', clientSku: 'BAJRA-1KG', productLabel: 'Bajra Atta', packSizeGrams: 1000, grainVariety: 'bajra', productionMode: 'in_house', status: 'pending' })
+    // A dispatch line with no job: only the mapping could say it is bajra, and that mapping isn't confirmed.
+    await Challan.collection.insertOne({ orgId: ORG, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'FC', poNumbers: ['PO-1'], createdBy: 'u',
+      lines: [
+        { jobId: null, clientSku: 'BAJRA-1KG', dispatchedUnits: 10, dispatchedWeightKg: 10, unitSellPrice: 70 },
+        { jobId: null, clientSku: 'NOMAP-1KG', dispatchedUnits: 5, dispatchedWeightKg: 5, unitSellPrice: 70 },   // no mapping at all
+      ] } as any)
+    const r = await computeSkuProfitReport(ORG, new Date('2026-08-01'), new Date('2026-09-01'), undefined, 'dispatched')
+    expect(r.costGapFlags.find(f => f.sku === 'BAJRA-1KG')?.reason).toBe('unconfirmed_mapping')
+    expect(r.costGapFlags.find(f => f.sku === 'NOMAP-1KG')?.reason).toBe('uncosted')
+
+    // Once confirmed, the line is costed.
+    await ClientSkuMapping.updateOne({ orgId: ORG, clientSku: 'BAJRA-1KG' }, { $set: { status: 'confirmed' } })
+    const after = await computeSkuProfitReport(ORG, new Date('2026-08-01'), new Date('2026-09-01'), undefined, 'dispatched')
+    expect(after.costGapFlags.find(f => f.sku === 'BAJRA-1KG')).toBeUndefined()
+    expect(after.skus.find(s => s.clientSku === 'BAJRA-1KG')?.rawCost).toBeCloseTo(400, 5)
+  })
+
   test('skuCategory: families first, flours split wheat / non-wheat by grain', () => {
     expect(skuCategory('Pancakes', 'Banana Pancake')).toBe('Breakfast mixes')
     expect(skuCategory('Chilla Mix', 'Sp_Moong_Chilla')).toBe('Breakfast mixes')
@@ -359,7 +382,7 @@ describe('computeSkuProfitReport', () => {
       expect(raw('MIX-500G')).toBeCloseTo(10 * 50, 5)           // blend roll-up
       expect(raw('WL-1')).toBe(10 * 7)                          // outsourced: per unit, weight-free
       expect(raw('JOB-1KG')).toBeCloseTo(10 * (50 / 0.5), 5)    // job's variety, milled gross-up
-      expect(r.costGapFlags.map(f => `${f.sku}:${f.reason}`)).toEqual(['PENDING-1KG:uncosted'])
+      expect(r.costGapFlags.map(f => `${f.sku}:${f.reason}`)).toEqual(['PENDING-1KG:unconfirmed_mapping'])
       expect(r.costWarnings.map(w => w.sku)).not.toContain('WL-1')   // arrives packed, no BOM expected
     })
 

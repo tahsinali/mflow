@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useReadOnly } from '../auth/AuthContext'
+import { Link } from 'react-router-dom'
 import { skuName, skuWithCode } from '../lib/skuName'
 import CopyList from '../lib/CopyList'
 import { fetchPnl, downloadPnlXlsx, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense, fetchMissingGrn, dismissMissingGrn, type MissingGrnPo } from './api'
@@ -457,7 +458,7 @@ export default function ProfitLossPage() {
       {report?.costGapFlags && report.costGapFlags.length > 0 && (
         <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">
           <p className="font-semibold">
-            ⚠ Some dispatch lines are excluded from this P&amp;L — missing price or cost data (complete the SKU price / product config to include them). <CopyList items={[...new Set(report.costGapFlags.map(f => skuWithCode({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })))]} label="Copy products" what="products" />
+            ⚠ Some dispatch lines are excluded from this P&amp;L — missing price or cost data, or an SKU not confirmed yet (see the reason on each line). <CopyList items={[...new Set(report.costGapFlags.map(f => skuWithCode({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })))]} label="Copy products" what="products" />
           </p>
           <div className="overflow-x-auto mt-2">
             <table className="min-w-full text-sm">
@@ -477,7 +478,8 @@ export default function ProfitLossPage() {
                     <td className="p-1 pr-4 select-text"><SkuCell productLabel={f.productLabel} clientSku={f.sku} packSizeGrams={f.packSizeGrams} /></td>
                     <td className="p-1 pr-4 text-right tabular-nums">{f.units}</td>
                     <td className="p-1 pr-4 text-right tabular-nums">{rupees(f.netRevenue)}</td>
-                    <td className="p-1">{f.reason === 'unpriced' ? 'Missing price' : f.reason === 'zero_raw_cost' ? 'Zero material cost (unpriced)' : 'Missing cost'}</td>
+                    <td className="p-1">{f.reason === 'unpriced' ? 'Missing price' : f.reason === 'zero_raw_cost' ? 'Zero material cost (unpriced)'
+                      : f.reason === 'unconfirmed_mapping' ? <>SKU not confirmed — <Link to="/finished-goods/config" className="underline">confirm in Finished Goods → Config</Link></> : 'Missing cost'}</td>
                   </tr>
                 ))}
               </tbody>

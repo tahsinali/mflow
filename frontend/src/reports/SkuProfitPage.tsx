@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Treemap, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend } from 'recharts'
 import { fetchSkuProfit, type SkuProfitBasis, type SkuProfitCategory, type SkuProfitReport, type SkuProfitRow } from './api'
 import { useStickyState } from '../hooks/useStickyState'
@@ -23,6 +24,12 @@ const shippedLabel = (v: number | null | undefined) => (v == null ? '—' : `~${
 
 // Warnings name the product; the SKU code shows only when nothing names it.
 const flagName = (f: { sku: string; productLabel?: string; packSizeGrams?: number }) => skuWithCode({ productLabel: f.productLabel, clientSku: f.sku, packSizeGrams: f.packSizeGrams })
+// What the excluded lines are missing, in words, for the reasons present (unconfirmed SKUs get their own message).
+const gapReasonText = (flags: { reason: string }[]) => {
+  const has = (r: string) => flags.some(f => f.reason === r)
+  const parts = [has('unpriced') && 'no selling price', has('uncosted') && 'no raw-material cost', has('zero_raw_cost') && 'raw material priced at ₹0'].filter(Boolean)
+  return parts.length ? parts.join(' or ') : 'missing price or cost'
+}
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const pct = (n: number) => `${(Number(n) * 100).toFixed(1)}%`
@@ -234,6 +241,8 @@ export default function SkuProfitPage() {
   const [basisRaw, setBasis] = useStickyState('sku-profit.basis', 'dispatched')
   const basis: SkuProfitBasis = basisRaw === 'ordered' ? 'ordered' : 'dispatched'
   const [report, setReport] = useState<SkuProfitReport | null>(null)
+  const unconfirmedFlags = useMemo(() => (report?.costGapFlags ?? []).filter(f => f.reason === 'unconfirmed_mapping'), [report])
+  const otherFlags = useMemo(() => (report?.costGapFlags ?? []).filter(f => f.reason !== 'unconfirmed_mapping'), [report])
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
   const [sortKey, setSortKey] = useState<SortKey>('profit')
@@ -369,10 +378,18 @@ export default function SkuProfitPage() {
         </p>
       )}
 
-      {report && report.costGapFlags.length > 0 && (
+      {report && unconfirmedFlags.length > 0 && (
         <p className="text-xs text-warn bg-warn-soft border border-warn rounded-lg px-3 py-2 mb-3">
-          ⚠ {report.costGapFlags.length} line{report.costGapFlags.length === 1 ? '' : 's'} excluded — missing price or cost master ({[...new Set(report.costGapFlags.map(flagName))].join(', ')}).
-          <CopyList items={[...new Set(report.costGapFlags.map(flagName))]} label="Copy products" what="products" />
+          ⚠ {unconfirmedFlags.length} line{unconfirmedFlags.length === 1 ? '' : 's'} excluded — the SKU isn't confirmed yet, so its recipe can't be costed ({[...new Set(unconfirmedFlags.map(flagName))].join(', ')}).
+          Confirm {unconfirmedFlags.length === 1 ? 'it' : 'them'} in <Link to="/finished-goods/config" className="underline font-semibold">Finished Goods → Config</Link>.
+          <CopyList items={[...new Set(unconfirmedFlags.map(flagName))]} label="Copy products" what="products" />
+        </p>
+      )}
+
+      {report && otherFlags.length > 0 && (
+        <p className="text-xs text-warn bg-warn-soft border border-warn rounded-lg px-3 py-2 mb-3">
+          ⚠ {otherFlags.length} line{otherFlags.length === 1 ? '' : 's'} excluded — {gapReasonText(otherFlags)} ({[...new Set(otherFlags.map(flagName))].join(', ')}).
+          <CopyList items={[...new Set(otherFlags.map(flagName))]} label="Copy products" what="products" />
         </p>
       )}
 

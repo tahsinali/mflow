@@ -453,6 +453,24 @@ describe('computePnlReport', () => {
     expect(line(rep, 'raw_material').cells.G1).toBe(100 * 40 + 100 * 50 + 100 * 50)   // not 300 × 50
   })
 
+  test('a line uncosted only because its SKU mapping awaits confirmation is flagged unconfirmed_mapping', async () => {
+    const RawMaterial = (await import('./models/RawMaterial')).default
+    const GrainLot = (await import('./models/GrainLot')).default
+    const ProductConfig = (await import('./models/ProductConfig')).default
+    const ClientSkuMapping = (await import('./models/ClientSkuMapping')).default
+    const Challan = (await import('./models/Challan')).default
+    const sku = 'PENDING-1KG', variety = 'bajra'
+    const rm = await RawMaterial.create({ orgId, varietyKey: variety, name: variety, unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 40, receivedAt: new Date('2026-07-01'), qtyReceived: 500, lotId: 'PB', receivedBy: 'u' })
+    await ProductConfig.create({ orgId, productKey: variety, rawMaterialId: rm._id, yieldPct: 1, productType: 'milled', updatedBy: 'u' })
+    await ClientSkuMapping.create({ orgId, clientGstin: 'G1', clientSku: sku, productLabel: sku, nlc: 60, gstRate: 0.05, status: 'pending', grainVariety: variety })
+    await Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', poNumbers: ['PO-T'], createdBy: 'u',
+      lines: [{ jobId: null, clientSku: sku, dispatchedUnits: 10, dispatchedWeightKg: 10, unitSellPrice: 60, gstRate: 0.05 }] } as any)
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null)
+    expect(rep.costGapFlags?.find(f => f.sku === sku)?.reason).toBe('unconfirmed_mapping')
+  })
+
   // The yield gross-up is raw = flour ÷ yieldPct. It used to be `1 + (1 - yieldPct)` — the first-order
   // expansion of 1/y, which is close at high yields but understates grain badly as yield falls. Pinned
   // at 0.80, where the two disagree most: 1/0.8 = 1.25 vs the old approximation's 1.20.
