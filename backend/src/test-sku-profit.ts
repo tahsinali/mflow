@@ -197,6 +197,30 @@ describe('computeSkuProfitReport', () => {
     expect(all.skus.reduce((n, r) => n + r.units, 0)).toBe(120)
   })
 
+  test('prices apply forward: each line costs at the latest price on or before its own date', async () => {
+    await connectDB(); await wipe()
+
+    const ragi = await RawMaterial.create({ orgId: ORG, varietyKey: 'ragi', name: 'Ragi', unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId: ORG, rawMaterialId: ragi._id, unitCost: 40, receivedAt: new Date('2026-08-01T04:00:00Z'), qtyReceived: 5000, lotId: 'GL1', receivedBy: 'u' })
+    // Price rises mid-window, at 2026-08-15 10:00 IST.
+    await GrainLot.create({ orgId: ORG, rawMaterialId: ragi._id, unitCost: 50, receivedAt: new Date('2026-08-15T04:30:00Z'), qtyReceived: 5000, lotId: 'GL2', receivedBy: 'u' })
+    await ProductConfig.create({ orgId: ORG, productKey: 'ragi', rawMaterialId: ragi._id, yieldPct: 1, productType: 'milled', updatedBy: 'u' })
+
+    const line = (qty: number) => ({ clientSku: 'RAGI-1KG', productLabel: 'Ragi Atta', qty, unitPrice: 60, packSizeGrams: 1000, grainVariety: 'ragi', productionMode: 'in_house' })
+    // Before the rise, the same day as the rise (later that day counts too), and after it.
+    await PoDraft.create({ orgId: ORG, poNumber: 'PO-A', clientName: 'Z', clientGstin: 'G1', createdBy: 'u', status: 'created', dispatchTargetDate: new Date('2026-08-10T00:00:00Z'), lines: [line(10)] })
+    await PoDraft.create({ orgId: ORG, poNumber: 'PO-B', clientName: 'Z', clientGstin: 'G1', createdBy: 'u', status: 'created', dispatchTargetDate: new Date('2026-08-15T02:00:00Z'), lines: [line(10)] })
+    await PoDraft.create({ orgId: ORG, poNumber: 'PO-C', clientName: 'Z', clientGstin: 'G1', createdBy: 'u', status: 'created', dispatchTargetDate: new Date('2026-08-20T00:00:00Z'), lines: [line(10)] })
+
+    const r = await computeSkuProfitReport(ORG, new Date('2026-08-01'), new Date('2026-09-01'))
+    // 10 kg @ 40 + 10 kg @ 50 + 10 kg @ 50 — not 30 kg at the window-end price of 50.
+    expect(r.skus[0].rawCost).toBeCloseTo(400 + 500 + 500, 5)
+
+    // A window ending before the rise is unchanged by it.
+    const early = await computeSkuProfitReport(ORG, new Date('2026-08-01'), new Date('2026-08-14'))
+    expect(early.skus[0].rawCost).toBeCloseTo(400, 5)
+  })
+
   test('skuCategory: families first, flours split wheat / non-wheat by grain', () => {
     expect(skuCategory('Pancakes', 'Banana Pancake')).toBe('Breakfast mixes')
     expect(skuCategory('Chilla Mix', 'Sp_Moong_Chilla')).toBe('Breakfast mixes')

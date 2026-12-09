@@ -10,6 +10,11 @@
 // packingCostPerUnit) and carry no logistics/payroll/opex allocation: revenue − raw − packing is the
 // whole story.
 //
+// Prices apply FORWARD from the day they change (Tahsin 2026-12-09): each line is costed at the latest
+// grain/packing price on or before ITS OWN date (a dispatch's dispatchedAt, an order's dispatch target),
+// not at the end of the window. So a new lot price moves every dispatch from that day on, and none before
+// it; an order dated in the future takes today's latest price. The MIS (pnl.ts) costs dispatches the same way.
+//
 // Same data-gap discipline as mis.ts/pnl.ts: a line with no price, no cost master, or a ₹0 cost
 // master is EXCLUDED from every total and reported in costGapFlags — never silently booked as ₹0,
 // which would make a real data gap misread as "this SKU is a loss."
@@ -20,7 +25,7 @@ import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductionJob from '../models/ProductionJob'
 import {
-  getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, outsourcedCostForUnits, CostGapFlag, CostWarning,
+  getConfigByVariety, costAsOf, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, outsourcedCostForUnits, CostGapFlag, CostWarning,
 } from './mis'
 import { shortNameMap } from './clientShortNames'
 import PlannerProduct from '../models/PlannerProduct'
@@ -196,15 +201,16 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     const isOutsourced = l.productionMode === 'outsourced'
     const isRepack = l.productionMode === 'repack'
     const isAssemblyBlend = !isRepack && (cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length))
-    // Priced as at the end of the reported window, not "now" — see latestGrainCost.
+    // Priced as at the line's own date — see costAsOf and the header.
+    const asOf = costAsOf(l.on, to)
     const rawResult = isOutsourced
-      ? await outsourcedCostForUnits(orgId, l.clientSku, units, costCache, to)
+      ? await outsourcedCostForUnits(orgId, l.clientSku, units, costCache, asOf)
       : isRepack
-      ? await repackCostForKg(orgId, cfg, costCache, finishedKg, to)
+      ? await repackCostForKg(orgId, cfg, costCache, finishedKg, asOf)
       : isAssemblyBlend
-        ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, to)
-        : await rawCostForKg(orgId, l.job, cfg, cfgCache, costCache, rmCache, finishedKg, to)
-    const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, to, l.on)
+        ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg, asOf)
+        : await rawCostForKg(orgId, l.job, cfg, cfgCache, costCache, rmCache, finishedKg, asOf)
+    const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache, asOf, l.on)
 
     const unpriced = price === null || price === 0
     const zeroWeight = !isOutsourced && units > 0 && finishedKg <= 0
