@@ -48,7 +48,6 @@ export default function WeekCompare({ start, win, prevWin, range, cur: given, fa
   // Units / Weight (Tahsin 2026-12-11): the charts' toggle also drives the tables' Change and % (and their sort), so a
   // shift between pack sizes reads as the weight it is. Kept with the charts' choice.
   const [metric, setMetric] = usePersisted<Metric>('trendMetric', 'units')
-  const byKg = trend && metric === 'kg'
   const [own, setOwn] = useState<{ start: string; data: ProgressResponse } | null>(null)
   useEffect(() => {
     if (given) return
@@ -62,6 +61,10 @@ export default function WeekCompare({ start, win, prevWin, range, cur: given, fa
   const [catSort, setCatSort] = useState<Sort>(null)
   const [prodSort, setProdSort] = useState<Sort>(null)
   const m = measures.includes(picked) ? picked : measures[0]
+  // ₹ per order line arrives only for a plant manager (server-stripped otherwise); without it ₹ falls back to units.
+  const hasRs = !!cur?.runs?.some(r => r.items.some(i => i.orderedValue !== undefined))
+  const mode: Metric = !trend || m !== 'ordered' ? 'units' : metric === 'rs' && !hasRs ? 'units' : metric
+  const byKg = mode === 'kg', byRs = mode === 'rs'
   useEffect(() => {
     let live = true
     getWindow(prevStart, prevEnd).then(r => { if (live) setPrev({ start: prevStart, data: r }) }, () => {})
@@ -77,6 +80,16 @@ export default function WeekCompare({ start, win, prevWin, range, cur: given, fa
     else for (const p of d.products) add(p.ourSku, m === 'planned' ? p.planned : m === 'packed' ? p.packed : p.dispatched.reduce((a, x) => a + x.units, 0))
     return out
   }
+  // ₹ per product for the window (ordered at PO line prices) and units with no price.
+  const rupees = (d: ProgressResponse, from: string, to: string) => {
+    const out = new Map<string, { rs: number; unpriced: number }>()
+    for (const r of d.runs ?? []) if (r.due >= from && r.due <= to) for (const i of r.items) {
+      const o = out.get(i.ourSku) ?? { rs: 0, unpriced: 0 }
+      o.rs += i.orderedValue ?? 0; o.unpriced += i.unpriced ?? 0
+      out.set(i.ourSku, o)
+    }
+    return out
+  }
   const sortHead = (s: Sort, set: (s: Sort) => void, key: SortKey, label: string) => (
     <th className="text-right" aria-sort={s?.key === key ? (s.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
       <button type="button" className="font-bold uppercase hover:underline" title="Click: biggest first · again: smallest first · again: back to the usual order"
@@ -88,19 +101,27 @@ export default function WeekCompare({ start, win, prevWin, range, cur: given, fa
   // An order line carries its product's family (server); older answers fall back to this week's plan.
   for (const d of [cur, last]) for (const r of d?.runs ?? []) for (const i of r.items) if (!famOf.get(i.ourSku)) famOf.set(i.ourSku, i.familyId ?? familyOf(i.ourSku) ?? '')
   const name = new Map(families.map(f => [f.id, f.name]))
-  const sum = (u: Map<string, number>, fam: string) => {
-    let packs = 0, kg = 0, sized = true
+  const curRs = rupees(cur, start, end)
+  const lastRs = last ? rupees(last, prevStart, prevEnd) : new Map<string, { rs: number; unpriced: number }>()
+  const sum = (u: Map<string, number>, fam: string, money: Map<string, { rs: number; unpriced: number }>) => {
+    let packs = 0, kg = 0, sized = true, rs = 0, priced = true
     for (const [sku, n] of u) {
       if ((name.has(famOf.get(sku) ?? '') ? famOf.get(sku) : '') !== fam) continue
       packs += n
       const g = sizeOf(sku)
       if (g == null) { if (n) sized = false } else kg += (n * g) / 1000
+      const v = money.get(sku)
+      if (v) { rs += v.rs; if (v.unpriced) priced = false }
     }
-    return { packs, kg, sized }
+    return { packs, kg, sized, rs, priced }
   }
   const curU = units(cur, start, end)
   const lastU = last ? units(last, prevStart, prevEnd) : new Map<string, number>()
-  const rows = [...families.map(f => f.id), ''].map(id => ({ id, label: id ? name.get(id)! : 'No category', now: sum(curU, id), was: sum(lastU, id) }))
+  // The figure Change / % / sort run on, and whether it is complete (every unit sized / priced).
+  type Agg = { packs: number; kg: number; sized: boolean; rs: number; priced: boolean }
+  const fig = (a: Agg) => (byRs ? a.rs : byKg ? a.kg : a.packs)
+  const whole = (a: Agg) => (byRs ? a.priced : byKg ? a.sized : true)
+  const rows = [...families.map(f => f.id), ''].map(id => ({ id, label: id ? name.get(id)! : 'No category', now: sum(curU, id, curRs), was: sum(lastU, id, lastRs) }))
     .filter(r => r.now.packs || r.was.packs)
     // Biggest this week first, then last week (Tahsin 2026-10-18).
     .sort((a, b) => b.now.packs - a.now.packs || b.was.packs - a.was.packs || a.label.localeCompare(b.label))
@@ -109,10 +130,16 @@ export default function WeekCompare({ start, win, prevWin, range, cur: given, fa
   for (const d of [last, cur]) { for (const p of d?.products ?? []) label.set(p.ourSku, p.displayName); for (const r of d?.runs ?? []) for (const i of r.items) label.set(i.ourSku, i.displayName) }
   const prodRows = [...new Set([...curU.keys(), ...lastU.keys()])]
     .map(sku => ({ sku, name: withPack(label.get(sku) ?? sku.split(':').pop()!, sizeOf(sku)), cat: name.get(famOf.get(sku) ?? '') ?? 'No category', now: curU.get(sku) ?? 0, was: lastU.get(sku) ?? 0, g: sizeOf(sku) }))
-    .map(x => ({ ...x, nowKg: x.g ? (x.now * x.g) / 1000 : 0, wasKg: x.g ? (x.was * x.g) / 1000 : 0 }))
+    .map(x => {
+      const nr = curRs.get(x.sku), wr = lastRs.get(x.sku)
+      return { ...x, nowKg: x.g ? (x.now * x.g) / 1000 : 0, wasKg: x.g ? (x.was * x.g) / 1000 : 0,
+        nowRs: nr?.rs ?? 0, wasRs: wr?.rs ?? 0, priced: !(nr?.unpriced) && !(wr?.unpriced) }
+    })
     .filter(x => x.now || x.was)
     .sort((a, b) => b.now - a.now || b.was - a.was || a.name.localeCompare(b.name))
-  const total = rows.reduce((a, r) => ({ now: a.now + r.now.packs, was: a.was + r.was.packs, nowKg: a.nowKg + r.now.kg, wasKg: a.wasKg + r.was.kg }), { now: 0, was: 0, nowKg: 0, wasKg: 0 })
+  const total = rows.reduce((a, r) => ({ now: a.now + r.now.packs, was: a.was + r.was.packs, nowKg: a.nowKg + r.now.kg, wasKg: a.wasKg + r.was.kg, nowRs: a.nowRs + r.now.rs, wasRs: a.wasRs + r.was.rs }), { now: 0, was: 0, nowKg: 0, wasKg: 0, nowRs: 0, wasRs: 0 })
+  const totalNow: Agg = { packs: total.now, kg: total.nowKg, rs: total.nowRs, sized: rows.every(r => r.now.sized), priced: rows.every(r => r.now.priced) }
+  const totalWas: Agg = { packs: total.was, kg: total.wasKg, rs: total.wasRs, sized: rows.every(r => r.was.sized), priced: rows.every(r => r.was.priced) }
   // Every order due in all 7 days, each week. A channel that sends a PO every day (NOICE) may still add some to a week
   // not over yet — a tooltip on its row says so (Tahsin 2026-10-18).
   const ongoing = cur.today >= start && cur.today < end
@@ -123,19 +150,27 @@ export default function WeekCompare({ start, win, prevWin, range, cur: given, fa
   const prevName = range ? `${rangeName(range, true)} (${span(prevStart, prevEnd)})` : span(prevStart, prevEnd)
   const curCol = range ? rangeName(range) : curName, prevCol = range ? rangeName(range, true) : prevName
   const n = (x: number) => Math.round(x).toLocaleString('en-IN')
-  // In kg mode the difference is in kg (whole kg); `sized` false = some units had no pack size, so the kg is a floor (~).
+  // In kg / ₹ mode the difference is in kg / ₹; `sized` false = some units had no pack size (kg) or no PO price (₹), so the
+  // figure is a floor (~); with none known at all it is —.
+  const rsText = (x: number) => `₹${n(x)}`
   const delta = (now: number, was: number, sized = true) => {
-    if (byKg && !sized && !now && !was) return <><td className="text-right font-mono text-ink-faint" title="No pack size: weight unknown">—</td><td className="text-right font-mono text-ink-faint">—</td></>
+    if (mode !== 'units' && !sized && !now && !was) return <><td className="text-right font-mono text-ink-faint" title={byRs ? 'No price on the PO' : 'No pack size: weight unknown'}>—</td><td className="text-right font-mono text-ink-faint">—</td></>
     const d = now - was
     const pct = was ? Math.round((d / was) * 100) : null
     // Change = this week − last week (+ = up). Up = green, down = amber (Tahsin 2026-10-18); flat = plain.
     const cls = !d ? 'text-ink-soft' : d > 0 ? 'text-good-ink' : 'text-warn'
     return <>
-      <td className={`text-right font-mono font-bold ${cls}`}>{byKg && !sized ? '~' : ''}{d > 0 ? '+' : ''}{n(d)}{byKg ? ' kg' : ''}</td>
+      <td className={`text-right font-mono font-bold ${cls}`}>{mode !== 'units' && !sized ? '~' : ''}{d > 0 ? '+' : d < 0 ? '−' : ''}{byRs ? '₹' : ''}{n(Math.abs(d))}{byKg ? ' kg' : ''}</td>
       <td className={`text-right font-mono ${cls}`}>{pct == null ? (now ? 'new' : '—') : `${pct > 0 ? '+' : ''}${pct}%`}</td>
     </>
   }
 
+  // The small line under a category's packs: ₹ in ₹ mode, else kg (~ = not every unit priced / sized).
+  const sub = (a: Agg, bold = false) => {
+    const v = byRs ? a.rs : a.kg
+    if (!v) return null
+    return <span className={`block text-[10px] text-ink-faint ${bold ? 'font-normal' : ''}`}>{(byRs ? a.priced : a.sized) ? '' : '~'}{byRs ? rsText(v) : `${n(v)} kg`}</span>
+  }
   return (
     <div className="rounded-2xl border border-line bg-surface p-3.5 backdrop-blur-lg">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -149,8 +184,9 @@ export default function WeekCompare({ start, win, prevWin, range, cur: given, fa
       </div>
       <p className="text-xs text-ink-faint">
         {span(start, end)} against {span(prevStart, prevEnd)}. {MEASURES.find(x => x[0] === m)![2]}, in packs
-        (kg below where pack sizes are known). Change = {curCol} − {prevCol}{byKg ? ', in kg' : ', in packs'}: <span className="text-good-ink">green</span> = up, <span className="text-warn">amber</span> = down.
+        (kg below where pack sizes are known). Change = {curCol} − {prevCol}{byRs ? ', in ₹ (PO line prices, before GST)' : byKg ? ', in kg' : ', in packs'}: <span className="text-good-ink">green</span> = up, <span className="text-warn">amber</span> = down.
         {byKg && ' Products with no pack size have no weight and show —.'}
+        {byRs && ' Lines with no price on their PO are left out of ₹ (~ = partly priced, — = no price).'}
       </p>
       {trend && <div className="mt-3"><DemandTrend start={start} range={range} metric={metric} setMetric={setMetric} /></div>}
       {!last ? <p className="mt-2 text-sm text-ink-faint">Loading {prevName}…</p> : (
@@ -158,22 +194,22 @@ export default function WeekCompare({ start, win, prevWin, range, cur: given, fa
           <table className="w-full min-w-[640px] text-[13px] tabular-nums">
             <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right" title={prevName}>{prevCol}</th><th className="text-right" title={curName}>{curCol}</th>{sortHead(catSort, setCatSort, 'change', 'Change')}{sortHead(catSort, setCatSort, 'pct', '%')}</tr></thead>
             <tbody>
-              {bySort(rows, catSort, r => (byKg ? r.now.kg : r.now.packs), r => (byKg ? r.was.kg : r.was.packs)).map(r => (
+              {bySort(rows, catSort, r => fig(r.now), r => fig(r.was)).map(r => (
                 <tr key={r.id || 'none'} className="border-t border-line-soft">
                   <td className="py-1.5 pr-2 font-bold">{r.label}{ongoing && daily(r.label) && (
                     <span className="ml-1 cursor-help font-normal text-ink-faint" title="All orders for the week may not have arrived. Please check yourself.">ⓘ</span>)}</td>
-                  <td className="text-right font-mono text-ink-soft">{n(r.was.packs)}{r.was.kg ? <span className="block text-[10px] text-ink-faint">{r.was.sized ? '' : '~'}{n(r.was.kg)} kg</span> : null}</td>
-                  <td className="text-right font-mono">{n(r.now.packs)}{r.now.kg ? <span className="block text-[10px] text-ink-faint">{r.now.sized ? '' : '~'}{n(r.now.kg)} kg</span> : null}</td>
-                  {byKg ? delta(r.now.kg, r.was.kg, r.now.sized && r.was.sized) : delta(r.now.packs, r.was.packs)}
+                  <td className="text-right font-mono text-ink-soft">{n(r.was.packs)}{sub(r.was)}</td>
+                  <td className="text-right font-mono">{n(r.now.packs)}{sub(r.now)}</td>
+                  {delta(fig(r.now), fig(r.was), whole(r.now) && whole(r.was))}
                 </tr>
               ))}
               {!rows.length && <tr><td colSpan={5} className="py-3 text-ink-faint">Nothing in either window.</td></tr>}
               {rows.length > 0 && (
                 <tr className="border-t-2 border-line font-bold">
                   <td className="py-1.5">All categories</td>
-                  <td className="text-right font-mono text-ink-soft">{n(total.was)}<span className="block text-[10px] font-normal text-ink-faint">{n(total.wasKg)} kg</span></td>
-                  <td className="text-right font-mono">{n(total.now)}<span className="block text-[10px] font-normal text-ink-faint">{n(total.nowKg)} kg</span></td>
-                  {byKg ? delta(total.nowKg, total.wasKg, rows.every(r => r.now.sized && r.was.sized)) : delta(total.now, total.was)}
+                  <td className="text-right font-mono text-ink-soft">{n(total.was)}{sub(totalWas, true)}</td>
+                  <td className="text-right font-mono">{n(total.now)}{sub(totalNow, true)}</td>
+                  {delta(fig(totalNow), fig(totalWas), whole(totalNow) && whole(totalWas))}
                 </tr>
               )}
             </tbody>
@@ -182,14 +218,14 @@ export default function WeekCompare({ start, win, prevWin, range, cur: given, fa
           <table className="mt-1 w-full min-w-[720px] text-[13px] tabular-nums">
             <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right" title={prevName}>{prevCol}</th><th className="text-right" title={curName}>{curCol}</th>{sortHead(prodSort, setProdSort, 'change', 'Change')}{sortHead(prodSort, setProdSort, 'pct', '%')}</tr></thead>
             <tbody>
-              {bySort(prodRows, prodSort, x => (byKg ? x.nowKg : x.now), x => (byKg ? x.wasKg : x.was)).map(x => (
+              {bySort(prodRows, prodSort, x => (byRs ? x.nowRs : byKg ? x.nowKg : x.now), x => (byRs ? x.wasRs : byKg ? x.wasKg : x.was)).map(x => (
                 <tr key={x.sku} className="border-t border-line-soft">
                   <td className="py-1.5 pr-2 font-bold">{x.name}</td>
                   <td className="pr-2 text-xs text-ink-soft">{x.cat}{ongoing && daily(x.cat) && (
                     <span className="ml-1 cursor-help text-ink-faint" title="All orders for the week may not have arrived. Please check yourself.">ⓘ</span>)}</td>
-                  <td className="text-right font-mono text-ink-soft">{n(x.was)}{x.g && x.was ? <span className="block text-[10px] text-ink-faint">{n((x.was * x.g) / 1000)} kg</span> : null}</td>
-                  <td className="text-right font-mono">{n(x.now)}{x.g && x.now ? <span className="block text-[10px] text-ink-faint">{n((x.now * x.g) / 1000)} kg</span> : null}</td>
-                  {byKg ? delta(x.nowKg, x.wasKg, !!x.g) : delta(x.now, x.was)}
+                  <td className="text-right font-mono text-ink-soft">{n(x.was)}{byRs ? (x.wasRs ? <span className="block text-[10px] text-ink-faint">{rsText(x.wasRs)}</span> : null) : x.g && x.was ? <span className="block text-[10px] text-ink-faint">{n((x.was * x.g) / 1000)} kg</span> : null}</td>
+                  <td className="text-right font-mono">{n(x.now)}{byRs ? (x.nowRs ? <span className="block text-[10px] text-ink-faint">{rsText(x.nowRs)}</span> : null) : x.g && x.now ? <span className="block text-[10px] text-ink-faint">{n((x.now * x.g) / 1000)} kg</span> : null}</td>
+                  {byRs ? delta(x.nowRs, x.wasRs, x.priced) : byKg ? delta(x.nowKg, x.wasKg, !!x.g) : delta(x.now, x.was)}
                 </tr>
               ))}
               {!prodRows.length && <tr><td colSpan={6} className="py-3 text-ink-faint">Nothing in either window.</td></tr>}

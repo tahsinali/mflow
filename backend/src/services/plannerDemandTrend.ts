@@ -11,9 +11,19 @@ export const WEEKS = 8
 const DAY_MS = 24 * 60 * 60 * 1000
 const CURRENT_MS = 10 * 60 * 1000
 
-export interface TrendChannel { key: string; label: string; units: number; kg: number }
-export interface TrendShipped { units: number; kg: number; unsizedUnits: number; byChannel: TrendChannel[] }
-export interface TrendWeek { start: string; end: string; units: number; kg: number; unsizedUnits: number; partial: boolean; byChannel: TrendChannel[]; shippedByDue: TrendShipped }
+// rs = ₹ at PO line prices (ex-GST), unpricedUnits = units with no price — plant manager only: the route strips both.
+export interface TrendChannel { key: string; label: string; units: number; kg: number; rs?: number }
+export interface TrendShipped { units: number; kg: number; unsizedUnits: number; rs?: number; unpricedUnits?: number; byChannel: TrendChannel[] }
+export interface TrendWeek { start: string; end: string; units: number; kg: number; unsizedUnits: number; rs?: number; unpricedUnits?: number; partial: boolean; byChannel: TrendChannel[]; shippedByDue: TrendShipped }
+
+/** Drop every ₹ figure from a trend (for anyone but a plant manager). */
+export function withoutRupees(weeks: TrendWeek[]): TrendWeek[] {
+  const ch = (c: TrendChannel) => ({ key: c.key, label: c.label, units: c.units, kg: c.kg })
+  return weeks.map(({ rs: _r, unpricedUnits: _u, ...w }) => {
+    const { rs: _sr, unpricedUnits: _su, ...s } = w.shippedByDue
+    return { ...w, byChannel: w.byChannel.map(ch), shippedByDue: { ...s, byChannel: s.byChannel.map(ch) } }
+  })
+}
 // A company's name from one of its brands: the city a short name ends with goes ("FirstClub Bangalore" → "FirstClub").
 const CITY = /\s+(bangalore|bengaluru|blr|hyderabad|hyd|mumbai|delhi|ncr|gurgaon|gurugram|noida|chennai|pune|kolkata|ahmedabad)$/i
 export const channelLabel = (brand: string) => brand.replace(CITY, '').trim() || brand
@@ -61,7 +71,7 @@ async function trendOver(orgId: string, wins: TrendWindow[], now: Date): Promise
   const stored = new Map((await DemandWeek.find({ orgId, start: { $in: keys } }).lean() as any[]).map(w => [w.start as string, w]))
   const fresh = (s: string) => {
     const w = stored.get(s)
-    if (!w || !w.byChannel || !w.shippedByDue) return false
+    if (!w || !w.byChannel || !w.shippedByDue || w.rs == null) return false
     const age = now.getTime() - new Date(w.computedAt).getTime()
     return winOf.get(s)!.to < today ? age < DAY_MS : age < CURRENT_MS
   }
@@ -73,8 +83,9 @@ async function trendOver(orgId: string, wins: TrendWindow[], now: Date): Promise
       PlannerProduct.find({ orgId }).select('ourSku packSizeGrams').lean() as Promise<any[]>,
     ])
     const size = new Map(prods.map(p => [p.ourSku as string, p.packSizeGrams as number | null]))
-    const tally = new Map(need.map(s => [s, { units: 0, kg: 0, unsizedUnits: 0, ch: new Map<string, TrendChannel>() }]))
-    const byDue = new Map(need.map(s => [s, { units: 0, kg: 0, unsizedUnits: 0, ch: new Map<string, TrendChannel>() }]))
+    const blank = () => ({ units: 0, kg: 0, unsizedUnits: 0, rs: 0, unpricedUnits: 0, ch: new Map<string, TrendChannel>() })
+    const tally = new Map(need.map(s => [s, blank()]))
+    const byDue = new Map(need.map(s => [s, blank()]))
     for (const r of rows) {
       const g = size.get(r.ourSku) ?? r.packSizeGrams ?? null
       for (const so of r.sos) {
@@ -83,34 +94,38 @@ async function trendOver(orgId: string, wins: TrendWindow[], now: Date): Promise
         const t = tally.get(s)!
         t.units += so.orderedUnits
         if (g) t.kg += (so.orderedUnits * g) / 1000; else t.unsizedUnits += so.orderedUnits
+        t.rs += so.orderedValue ?? 0; t.unpricedUnits += so.unpricedUnits ?? 0
         const key = (so.clientGstin ?? '').slice(2, 12) || so.brand
-        const c = t.ch.get(key) ?? { key, label: channelLabel(so.brand), units: 0, kg: 0 }
+        const c = t.ch.get(key) ?? { key, label: channelLabel(so.brand), units: 0, kg: 0, rs: 0 }
         c.units += so.orderedUnits
         if (g) c.kg += (so.orderedUnits * g) / 1000
+        c.rs! += so.orderedValue ?? 0
         t.ch.set(key, c)
         const d = byDue.get(s)!, out = so.dispatchedUnits
         d.units += out
         if (g) d.kg += (out * g) / 1000; else d.unsizedUnits += out
-        const dc = d.ch.get(key) ?? { key, label: channelLabel(so.brand), units: 0, kg: 0 }
+        d.rs += so.dispatchedValue ?? 0
+        const dc = d.ch.get(key) ?? { key, label: channelLabel(so.brand), units: 0, kg: 0, rs: 0 }
         dc.units += out
         if (g) dc.kg += (out * g) / 1000
+        dc.rs! += so.dispatchedValue ?? 0
         d.ch.set(key, dc)
       }
     }
-    const channels = (ch: Map<string, TrendChannel>) => [...ch.values()].map(c => ({ ...c, kg: Math.round(c.kg * 10) / 10 })).sort((a, b) => a.label.localeCompare(b.label))
+    const channels = (ch: Map<string, TrendChannel>) => [...ch.values()].map(c => ({ ...c, kg: Math.round(c.kg * 10) / 10, rs: Math.round(c.rs ?? 0) })).sort((a, b) => a.label.localeCompare(b.label))
     const doc = (s: string) => {
       const t = tally.get(s)!, d = byDue.get(s)!
-      return { units: t.units, kg: Math.round(t.kg * 10) / 10, unsizedUnits: t.unsizedUnits, computedAt: now, byChannel: channels(t.ch),
-        shippedByDue: { units: d.units, kg: Math.round(d.kg * 10) / 10, unsizedUnits: d.unsizedUnits, byChannel: channels(d.ch) } }
+      return { units: t.units, kg: Math.round(t.kg * 10) / 10, unsizedUnits: t.unsizedUnits, rs: Math.round(t.rs), unpricedUnits: t.unpricedUnits, computedAt: now, byChannel: channels(t.ch),
+        shippedByDue: { units: d.units, kg: Math.round(d.kg * 10) / 10, unsizedUnits: d.unsizedUnits, rs: Math.round(d.rs), unpricedUnits: d.unpricedUnits, byChannel: channels(d.ch) } }
     }
     await DemandWeek.bulkWrite(need.map(s => ({ updateOne: { filter: { orgId, start: s }, update: { $set: doc(s) as any }, upsert: true } })), { ordered: false })
     for (const s of need) stored.set(s, { start: s, ...doc(s) })
   }
   return keys.map(s => {
     const w = stored.get(s)!, win = winOf.get(s)!
-    return { start: win.from, end: win.to, units: w.units ?? 0, kg: w.kg ?? 0, unsizedUnits: w.unsizedUnits ?? 0, partial: win.to > today,   // a window ending today counts in full (Incoming demand: last 7 days to today, Tahsin 2026-11-20)
-      byChannel: (w.byChannel ?? []).map((c: any) => ({ key: c.key, label: c.label, units: c.units ?? 0, kg: c.kg ?? 0 })),
-      shippedByDue: { units: w.shippedByDue?.units ?? 0, kg: w.shippedByDue?.kg ?? 0, unsizedUnits: w.shippedByDue?.unsizedUnits ?? 0,
-        byChannel: (w.shippedByDue?.byChannel ?? []).map((c: any) => ({ key: c.key, label: c.label, units: c.units ?? 0, kg: c.kg ?? 0 })) } }
+    return { start: win.from, end: win.to, units: w.units ?? 0, kg: w.kg ?? 0, unsizedUnits: w.unsizedUnits ?? 0, rs: w.rs ?? 0, unpricedUnits: w.unpricedUnits ?? 0, partial: win.to > today,   // a window ending today counts in full (Incoming demand: last 7 days to today, Tahsin 2026-11-20)
+      byChannel: (w.byChannel ?? []).map((c: any) => ({ key: c.key, label: c.label, units: c.units ?? 0, kg: c.kg ?? 0, rs: c.rs ?? 0 })),
+      shippedByDue: { units: w.shippedByDue?.units ?? 0, kg: w.shippedByDue?.kg ?? 0, unsizedUnits: w.shippedByDue?.unsizedUnits ?? 0, rs: w.shippedByDue?.rs ?? 0, unpricedUnits: w.shippedByDue?.unpricedUnits ?? 0,
+        byChannel: (w.shippedByDue?.byChannel ?? []).map((c: any) => ({ key: c.key, label: c.label, units: c.units ?? 0, kg: c.kg ?? 0, rs: c.rs ?? 0 })) } }
   })
 }

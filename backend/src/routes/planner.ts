@@ -9,7 +9,7 @@ import { parsePatch, applyPatches, moveCell, MAX_BATCH, MAX_UNITS, type PatchErr
 import { runFill } from '../services/plannerFill'
 import { afterPlanWrite } from '../services/plannerAutoFill'
 import { planWeek } from '../services/plannerLikeLastWeek'
-import { demandTrend, demandTrendRange, isDemandRange } from '../services/plannerDemandTrend'
+import { demandTrend, demandTrendRange, isDemandRange, withoutRupees } from '../services/plannerDemandTrend'
 import { dispatchOrders } from '../services/plannerDispatch'
 import PlanTarget from '../models/PlanTarget'
 import { buildProgress } from '../services/plannerProgress'
@@ -408,7 +408,11 @@ router.get('/demand-trend', requireAuth, async (req, res) => {
   const { range, start } = req.query
   if (range !== undefined && !isDemandRange(range)) return res.status(400).json({ error: 'invalid_value' })
   if (range === undefined && !isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
-  try { res.json(range !== undefined ? await demandTrendRange(res.locals.orgId, range) : await demandTrend(res.locals.orgId, start as string)) }
+  try {
+    const weeks = range !== undefined ? await demandTrendRange(res.locals.orgId, range) : await demandTrend(res.locals.orgId, start as string)
+    // ₹ (Tahsin 2026-12-11): plant manager only — stripped here, so no other role's browser ever receives it.
+    res.json(hasRole(res, 'plant_manager') ? weeks : withoutRupees(weeks))
+  }
   catch (err) { console.error('[planner] demand trend failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 
@@ -423,7 +427,10 @@ router.get('/progress', requireAuth, async (req, res) => {
     const t = start ? shiftDate(start as string, 6) : (to as string | undefined) ?? f
     if (t < f || daysBetween(f, t) > 31) return res.status(400).json({ error: 'invalid_date' })
     // canClose: closing a PO from Progress is the Dispatcher's close action (challans CHALLAN_ROLES).
-    res.json({ ...(await buildProgress(res.locals.orgId, f, t)), canClose: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'].some(r => hasRole(res, r)) })
+    const p = await buildProgress(res.locals.orgId, f, t)
+    // ₹ per order line: plant manager only (Tahsin 2026-12-11) — dropped before it leaves the server for anyone else.
+    if (!hasRole(res, 'plant_manager')) for (const r of p.runs) for (const i of r.items) { delete i.orderedValue; delete i.unpriced }
+    res.json({ ...p, canClose: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'].some(r => hasRole(res, r)) })
   } catch (err) { console.error('[planner] progress failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 

@@ -40,6 +40,11 @@ export interface SoDemand {
   orderedUnits: number
   dispatchedUnits: number
   remainingUnits: number
+  // ₹ at the PO line's price (ex-GST), for Incoming demand's Rupees view (plant manager only — routes strip it otherwise).
+  // unpricedUnits: ordered units whose line had no price, so they are not in the ₹.
+  orderedValue?: number
+  dispatchedValue?: number
+  unpricedUnits?: number
   // Local date of this order's latest dispatch of the product (null = nothing shipped): the Dispatch tab's tag hover
   // (Tahsin 2026-11-19).
   shippedOn?: string | null
@@ -186,7 +191,7 @@ async function demandOf(orgId: string, tz: string, all: any[], skipClosed = fals
           movedFrom: d.get('targetMoved')?.from ? localDateKey(new Date(d.get('targetMoved').from as Date), tz) : null,
           closed: d.get('status') === 'completed',
           expired: d.get('status') === 'expired',
-          orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0, shippedOn: null,
+          orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0, orderedValue: 0, dispatchedValue: 0, unpricedUnits: 0, shippedOn: null,
         }
         row.sos.push(so)
       }
@@ -194,6 +199,7 @@ async function demandOf(orgId: string, tz: string, all: any[], skipClosed = fals
       const out = Math.min(sent?.get(sku) ?? 0, o.qty)   // an over-shipment must not inflate the credit
       so.orderedUnits += o.qty
       so.dispatchedUnits += out
+      if (o.unitPrice != null) { so.orderedValue! += o.qty * o.unitPrice; so.dispatchedValue! += out * o.unitPrice } else so.unpricedUnits! += o.qty
       if (!skips.has(skipKey(m.poNumber, m.clientGstin, sku))) so.remainingUnits += o.qty - out
       const at = out > 0 ? lastAt.get(poKey(m.poNumber, m.clientGstin))?.get(sku) : undefined
       if (at) { const day = localDateKey(at, tz); if (!so.shippedOn || day > so.shippedOn) so.shippedOn = day }

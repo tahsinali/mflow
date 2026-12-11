@@ -20,7 +20,7 @@ test('demand trend: 8 windows of units + kg ordered, stored; a past window is no
   const r = await demandTrend(ORG, '2026-10-14', NOW)
   expect(r).toHaveLength(8)
   expect(r[0].start).toBe('2026-08-26')
-  expect(r[6]).toEqual({ start: '2026-10-07', end: '2026-10-13', units: 100, kg: 50, unsizedUnits: 0, partial: false, byChannel: [{ key: 'C', label: 'C', units: 100, kg: 50 }], shippedByDue: { units: 0, kg: 0, unsizedUnits: 0, byChannel: [{ key: 'C', label: 'C', units: 0, kg: 0 }] } })
+  expect(r[6]).toEqual({ start: '2026-10-07', end: '2026-10-13', units: 100, kg: 50, unsizedUnits: 0, rs: 0, unpricedUnits: 100, partial: false, byChannel: [{ key: 'C', label: 'C', units: 100, kg: 50, rs: 0 }], shippedByDue: { units: 0, kg: 0, unsizedUnits: 0, rs: 0, unpricedUnits: 0, byChannel: [{ key: 'C', label: 'C', units: 0, kg: 0, rs: 0 }] } })
   expect(r[7]).toMatchObject({ start: '2026-10-14', units: 50, kg: 20, unsizedUnits: 10, partial: true })
   expect(await DemandWeek.countDocuments({ orgId: ORG })).toBe(8)
 
@@ -71,4 +71,28 @@ test('demand trend over a range: 15-day windows counted and stored apart from th
   expect(r[6]).toMatchObject({ start: '2026-09-17', end: '2026-10-01', units: 0 })
   expect(await DemandWeek.countDocuments({ orgId: org, start: '2026-10-02~2026-10-16' })).toBe(1)
   expect((await demandTrendRange(org, 'mtd', NOW))[7]).toMatchObject({ start: '2026-10-01', end: '2026-10-16', units: 20 })
+})
+
+test('demand ₹: at PO line prices, plant manager only — other roles never receive it (trend and progress)', async () => {
+  await connectDB()
+  const org = 'planner-trend-rs'
+  await ClientSkuMapping.create({ orgId: org, clientGstin: 'G', clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
+  await ClientSkuMapping.create({ orgId: org, clientGstin: 'G', clientSku: 'B', ourSku: 'MS-B', productLabel: 'B', packSizeGrams: 200, status: 'confirmed' })
+  await PoDraft.create({ orgId: org, clientName: 'C', clientGstin: 'G', status: 'review', createdBy: 's', poNumber: 'RS1', dispatchTargetDate: new Date('2026-10-15T07:30:00Z'),
+    lines: [{ clientSku: 'A', qty: 10, unitPrice: 55, packSizeGrams: 500 }, { clientSku: 'B', qty: 4, packSizeGrams: 200 }] })
+  const r = await demandTrendRange(org, '7', NOW)
+  expect(r[7]).toMatchObject({ units: 14, rs: 550, unpricedUnits: 4 })
+  expect(r[7].byChannel[0].rs).toBe(550)
+
+  const pm = await as({ roles: ['plant_manager'], orgId: org, uid: 'pm' }).get('/api/planner/demand-trend?start=2026-10-14')
+  expect(pm.body[7].rs).toBe(550)
+  const ops = await as({ roles: ['ops_manager'], orgId: org, uid: 'o' }).get('/api/planner/demand-trend?start=2026-10-14')
+  expect(ops.status).toBe(200)
+  expect(JSON.stringify(ops.body)).not.toMatch(/"rs"|unpriced/)
+
+  const pmProg = await as({ roles: ['plant_manager'], orgId: org, uid: 'pm' }).get('/api/planner/progress?from=2026-10-10&to=2026-10-16')
+  expect(pmProg.body.runs[0].items.find((i: any) => i.ourSku === 'MS-A').orderedValue).toBe(550)
+  const opsProg = await as({ roles: ['ops_manager'], orgId: org, uid: 'o' }).get('/api/planner/progress?from=2026-10-10&to=2026-10-16')
+  expect(opsProg.status).toBe(200)
+  expect(JSON.stringify(opsProg.body)).not.toMatch(/orderedValue|unpriced/)
 })
