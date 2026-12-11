@@ -4,7 +4,7 @@ import { windowOrders } from './plannerDemand'
 import { plannerToday } from './plannerBoard'
 import { shiftDate } from './attendanceCalendar'
 
-// The demand and fulfilment trend: units and kg ordered, and shipped against those same POs, in each of the WEEKS 7-day windows ending with `start`'s. Stored per
+// The demand and fulfilment trend: units and kg ordered, and shipped against those same POs, in each of WEEKS windows (7-day weeks, or a range's windows). Stored per
 // window (DemandWeek) and read back; a window is counted again only when stale — past ones after a day, the current
 // one after 10 minutes. Whatever is missing or stale is counted with ONE orders query over the whole span, then stored.
 export const WEEKS = 8
@@ -18,19 +18,56 @@ export interface TrendWeek { start: string; end: string; units: number; kg: numb
 const CITY = /\s+(bangalore|bengaluru|blr|hyderabad|hyd|mumbai|delhi|ncr|gurgaon|gurugram|noida|chennai|pune|kolkata|ahmedabad)$/i
 export const channelLabel = (brand: string) => brand.replace(CITY, '').trim() || brand
 
+// Incoming demand's date range (Tahsin 2026-12-11): Last 7 / 15 / 30 days, or month to date — each window ends today.
+// The same rule as the page's frontend/src/planner/demandRange.ts (its tables compare the last two windows): keep in step.
+export type DemandRange = '7' | '15' | '30' | 'mtd'
+export const isDemandRange = (v: unknown): v is DemandRange => v === '7' || v === '15' || v === '30' || v === 'mtd'
+export interface TrendWindow { from: string; to: string }
+export function trendWindows(range: DemandRange, today: string): TrendWindow[] {
+  return Array.from({ length: WEEKS }, (_, i) => {
+    const back = WEEKS - 1 - i
+    if (range !== 'mtd') {
+      const n = Number(range), to = shiftDate(today, -n * back)
+      return { from: shiftDate(to, -(n - 1)), to }
+    }
+    const [y, m, d] = today.split('-').map(Number)
+    const first = new Date(Date.UTC(y, m - 1 - back, 1))
+    const len = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+    const from = first.toISOString().slice(0, 10)
+    return { from, to: shiftDate(from, Math.min(d, len) - 1) }
+  })
+}
+
+// The 8 windows of 7 days ending with `start`'s (the original weekly trend).
 export async function demandTrend(orgId: string, start: string, now: Date = new Date()): Promise<TrendWeek[]> {
+  const wins = Array.from({ length: WEEKS }, (_, i) => { const from = shiftDate(start, (i - (WEEKS - 1)) * 7); return { from, to: shiftDate(from, 6) } })
+  return trendOver(orgId, wins, now)
+}
+
+// The 8 windows of a range, ending today.
+export async function demandTrendRange(orgId: string, range: DemandRange, now: Date = new Date()): Promise<TrendWeek[]> {
+  const { today } = await plannerToday(orgId, now)
+  return trendOver(orgId, trendWindows(range, today), now)
+}
+
+// A window's stored key: a 7-day window keeps its first day (as ever); any other length is `from~to`, so a 15-day and a
+// 7-day window starting the same day never share a row (one field, no new unique index).
+const keyOf = (w: TrendWindow) => (shiftDate(w.from, 6) === w.to ? w.from : `${w.from}~${w.to}`)
+
+async function trendOver(orgId: string, wins: TrendWindow[], now: Date): Promise<TrendWeek[]> {
   const { tz, today } = await plannerToday(orgId, now)
-  const starts = Array.from({ length: WEEKS }, (_, i) => shiftDate(start, (i - (WEEKS - 1)) * 7))
-  const stored = new Map((await DemandWeek.find({ orgId, start: { $in: starts } }).lean() as any[]).map(w => [w.start as string, w]))
+  const keys = wins.map(keyOf)
+  const winOf = new Map(wins.map((w, i) => [keys[i], w]))
+  const stored = new Map((await DemandWeek.find({ orgId, start: { $in: keys } }).lean() as any[]).map(w => [w.start as string, w]))
   const fresh = (s: string) => {
     const w = stored.get(s)
     if (!w || !w.byChannel || !w.shippedByDue) return false
     const age = now.getTime() - new Date(w.computedAt).getTime()
-    return shiftDate(s, 6) < today ? age < DAY_MS : age < CURRENT_MS
+    return winOf.get(s)!.to < today ? age < DAY_MS : age < CURRENT_MS
   }
-  const need = starts.filter(s => !fresh(s))
+  const need = keys.filter(s => !fresh(s))
   if (need.length) {
-    const from = need[0], to = shiftDate(need[need.length - 1], 6)
+    const from = need.map(k => winOf.get(k)!.from).sort()[0], to = need.map(k => winOf.get(k)!.to).sort().pop()!
     const [{ rows }, prods] = await Promise.all([
       windowOrders(orgId, tz, from, to),
       PlannerProduct.find({ orgId }).select('ourSku packSizeGrams').lean() as Promise<any[]>,
@@ -41,7 +78,7 @@ export async function demandTrend(orgId: string, start: string, now: Date = new 
     for (const r of rows) {
       const g = size.get(r.ourSku) ?? r.packSizeGrams ?? null
       for (const so of r.sos) {
-        const s = need.find(x => so.target! >= x && so.target! <= shiftDate(x, 6))
+        const s = need.find(x => so.target! >= winOf.get(x)!.from && so.target! <= winOf.get(x)!.to)
         if (!s) continue
         const t = tally.get(s)!
         t.units += so.orderedUnits
@@ -69,9 +106,9 @@ export async function demandTrend(orgId: string, start: string, now: Date = new 
     await DemandWeek.bulkWrite(need.map(s => ({ updateOne: { filter: { orgId, start: s }, update: { $set: doc(s) as any }, upsert: true } })), { ordered: false })
     for (const s of need) stored.set(s, { start: s, ...doc(s) })
   }
-  return starts.map(s => {
-    const w = stored.get(s)!
-    return { start: s, end: shiftDate(s, 6), units: w.units ?? 0, kg: w.kg ?? 0, unsizedUnits: w.unsizedUnits ?? 0, partial: shiftDate(s, 6) > today,   // a window ending today counts in full (Incoming demand: last 7 days to today, Tahsin 2026-11-20)
+  return keys.map(s => {
+    const w = stored.get(s)!, win = winOf.get(s)!
+    return { start: win.from, end: win.to, units: w.units ?? 0, kg: w.kg ?? 0, unsizedUnits: w.unsizedUnits ?? 0, partial: win.to > today,   // a window ending today counts in full (Incoming demand: last 7 days to today, Tahsin 2026-11-20)
       byChannel: (w.byChannel ?? []).map((c: any) => ({ key: c.key, label: c.label, units: c.units ?? 0, kg: c.kg ?? 0 })),
       shippedByDue: { units: w.shippedByDue?.units ?? 0, kg: w.shippedByDue?.kg ?? 0, unsizedUnits: w.shippedByDue?.unsizedUnits ?? 0,
         byChannel: (w.shippedByDue?.byChannel ?? []).map((c: any) => ({ key: c.key, label: c.label, units: c.units ?? 0, kg: c.kg ?? 0 })) } }

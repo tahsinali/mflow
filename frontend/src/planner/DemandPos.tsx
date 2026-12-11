@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { ProgressResponse } from './types'
-import { addDays, fmtDayMonth } from './dates'
-import { getProgress } from './progressFetch'
+import { fmtDayMonth } from './dates'
+import { getWindow } from './progressFetch'
+import { rangeName, type DemandRange, type Win } from './demandRange'
 import { withPack } from './ui'
 
 // Incoming demand's PO list (Tahsin 2026-10-21): the POs whose target date falls in the window, with what they
@@ -14,26 +15,27 @@ const n = (x: number) => x.toLocaleString('en-IN')
 const grnOverShipped = (grned: number | null | undefined, shipped: number) =>
   grned == null && !shipped ? '—' : `${grned == null ? '—' : n(grned)} / ${n(shipped)}`
 
-export default function DemandPos({ start, sizeOf }: { start: string; sizeOf: (ourSku: string) => number | null }) {
+export default function DemandPos({ range, win, sizeOf }: { range: DemandRange; win: Win; sizeOf: (ourSku: string) => number | null }) {
+  const { from: start, to: end } = win
   const [d, setD] = useState<{ start: string; data: ProgressResponse } | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   useEffect(() => {
     let live = true
-    getProgress(start).then(r => { if (live) setD({ start, data: r }) }, () => {})
+    getWindow(start, end).then(r => { if (live) setD({ start, data: r }) }, () => {})
     return () => { live = false }
-  }, [start])
-  const end = addDays(start, 6)
+  }, [start, end])
+  const span = range === 'mtd' ? 'this month so far' : `the last ${range} days`
   const runs = d?.start === start ? (d.data.runs ?? []).filter(r => r.due >= start && r.due <= end).sort((a, b) => a.due.localeCompare(b.due) || a.channel.localeCompare(b.channel)) : null
   const kgOf = (items: { ourSku: string; ordered: number }[]) => items.reduce((a, i) => a + (sizeOf(i.ourSku) ?? 0) * i.ordered / 1000, 0)
   const units = (runs ?? []).reduce((a, r) => a + r.items.reduce((s, i) => s + i.ordered, 0), 0)
   return (
     <details className="rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-sm">
       <summary className="cursor-pointer">
-        <b>POs due in the last 7 days, {fmtDayMonth(start)} – {fmtDayMonth(end)}: {runs ? runs.reduce((a, r) => a + r.poNumbers.length, 0) : '…'}</b>
+        <b>POs due {range === 'mtd' ? 'month to date' : `in the ${rangeName(range).toLowerCase()}`}, {fmtDayMonth(start)} – {fmtDayMonth(end)}: {runs ? runs.reduce((a, r) => a + r.poNumbers.length, 0) : '…'}</b>
         {runs && <span className="ml-2 text-ink-soft">{n(units)} units ordered</span>}
       </summary>
       <p className="mt-1 text-xs text-ink-soft">
-        These are the POs whose target date falls in these 7 days. Target dates are set by rules and may
+        These are the POs whose target date falls in {span}. Target dates are set by rules and may
         not reflect changes made after the PO was issued — please check that every PO you expect is in the list below.
       </p>
       {runs && (runs.length ? (
@@ -68,7 +70,7 @@ export default function DemandPos({ start, sizeOf }: { start: string; sizeOf: (o
             ))}
           </tbody>
         </table>
-      ) : <p className="mt-2 text-xs text-ink-faint">No PO has a target date in these 7 days.</p>)}
+      ) : <p className="mt-2 text-xs text-ink-faint">No PO has a target date in {span}.</p>)}
     </details>
   )
 }

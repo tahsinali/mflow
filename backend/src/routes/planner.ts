@@ -9,7 +9,7 @@ import { parsePatch, applyPatches, moveCell, MAX_BATCH, MAX_UNITS, type PatchErr
 import { runFill } from '../services/plannerFill'
 import { afterPlanWrite } from '../services/plannerAutoFill'
 import { planWeek } from '../services/plannerLikeLastWeek'
-import { demandTrend } from '../services/plannerDemandTrend'
+import { demandTrend, demandTrendRange, isDemandRange } from '../services/plannerDemandTrend'
 import { dispatchOrders } from '../services/plannerDispatch'
 import PlanTarget from '../models/PlanTarget'
 import { buildProgress } from '../services/plannerProgress'
@@ -404,9 +404,11 @@ router.get('/dispatch-orders', requireAuth, async (req, res) => {
 // Progress: packed vs planned and dispatched over [from, to] (default yesterday), and open orders on track.
 router.get('/demand-trend', requireAuth, async (req, res) => {
   if (!canView(res)) return res.status(403).json({ error: 'forbidden' })
-  const start = req.query.start
-  if (!isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
-  try { res.json(await demandTrend(res.locals.orgId, start)) }
+  // range = Last 7 / 15 / 30 days or MTD, windows ending today (Incoming demand's picker); start = the old weekly form.
+  const { range, start } = req.query
+  if (range !== undefined && !isDemandRange(range)) return res.status(400).json({ error: 'invalid_value' })
+  if (range === undefined && !isDateKey(start)) return res.status(400).json({ error: 'invalid_date' })
+  try { res.json(range !== undefined ? await demandTrendRange(res.locals.orgId, range) : await demandTrend(res.locals.orgId, start as string)) }
   catch (err) { console.error('[planner] demand trend failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
 
