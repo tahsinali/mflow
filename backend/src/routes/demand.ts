@@ -7,7 +7,7 @@ import { shortNameMap } from '../services/clientShortNames'
 // Demand Dashboard: every sales order with a short LLM-written fulfilment narrative. Manager-facing
 // (plant_manager / ops_manager). Units + kg only — this view carries no ₹, so no money gate is needed.
 const router = Router()
-const VIEW_ROLES = ['plant_manager', 'ops_manager']
+const VIEW_ROLES = ['plant_manager', 'ops_manager', 'quality_manager']
 
 const DAY = 864e5
 const RANGE_KEYS = ['today', 'yesterday', 'last7', 'last30', 'last90', 'mtd', 'custom'] as const

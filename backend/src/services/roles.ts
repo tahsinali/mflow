@@ -33,7 +33,7 @@ export const ROLE_PRIORITY = [
 // Who owns the NPD pipeline: the launch tracker's audience, and the recipients of its due-date
 // nudges and weekly digest. plant_manager is included so the tracker is never unowned if the
 // dedicated seat is vacant.
-export const NPD_ROLES = ['plant_manager', 'ops_manager', 'npd_manager']
+export const NPD_ROLES = ['plant_manager', 'ops_manager', 'npd_manager', 'quality_manager']
 /** Digest/nudge recipients — the dedicated seat only, not every manager. */
 export const NPD_NOTIFY_ROLES = ['npd_manager']
 
@@ -58,14 +58,15 @@ export function primaryRole(roles: string[]): string {
 // Both lists live here, not per-route-file, because they are needed in 3+ places (attendance
 // routes, payroll routes, the wage-book routes, OT approval, the frontend nav) — the OT
 // mark-vs-approve split already learned this lesson once (services/otApprovalNotify.ts).
+// quality_manager and inventory_manager are off HR-Ops (Shobhit, 2026-12-11); quality_manager got planning,
+// sales, dashboards and inventory instead.
 export const ATTENDANCE_MANAGEMENT_ROLES = [
-  'plant_manager', 'hr', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor',
+  'plant_manager', 'hr', 'ops_manager', 'supervisor',
 ]
 export const HR_WAGES_ROLES = ['plant_manager', 'hr']
 // The Attendance Month grid (and its bulk day-marking) is narrower than the daily attendance work:
-// supervisor and inventory_manager confirm days and mark OT, but don't get the whole roster's month
-// (Shobhit, 2026-12-11).
-export const MONTH_GRID_ROLES = ATTENDANCE_MANAGEMENT_ROLES.filter(r => r !== 'supervisor' && r !== 'inventory_manager')
+// supervisor confirms days and marks OT, but doesn't get the whole roster's month (Shobhit, 2026-12-11).
+export const MONTH_GRID_ROLES = ATTENDANCE_MANAGEMENT_ROLES.filter(r => r !== 'supervisor')
 
 // What HR may grant when it creates a new joiner's account (2026-11-30): floor roles only. Every
 // manager, money and access role (plant/ops/accountant/auditor/analyst/QM/NPD, and hr itself) stays

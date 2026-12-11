@@ -10,7 +10,7 @@ import { PSD_KEYS } from '../constants/psd'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'quality_manager']   // PSD spec + lot size (quality-owned specs)
-const KG_DRUM_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager']       // kg/drum, raw/blend mapping (ops + inventory own recipes that drive deductions)
+const KG_DRUM_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager', 'quality_manager']       // kg/drum, raw/blend mapping (ops + inventory own recipes that drive deductions)
 
 // List all product configs for the org (bare array — callers include CreateJobPage; shape must not change)
 router.get('/', requireAuth, async (_req, res) => {

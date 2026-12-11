@@ -8,10 +8,10 @@ import { onHandByFgLot } from '../services/ledgerOnHand'
 import { ADJUST_REASON_SET } from '../config/adjustReasons'
 
 const router = Router()
-const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
+const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'quality_manager']
 const VALUE_ROLES = ['plant_manager', 'ops_manager'] // price/value data — managers only
-const ADJUST_ROLES = ['plant_manager', 'inventory_manager']
-const RECEIPT_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager']
+const ADJUST_ROLES = ['plant_manager', 'inventory_manager', 'quality_manager']
+const RECEIPT_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager', 'quality_manager']
 
 // Parse a YYYY-MM-DD query param into a Date (interpreted as an IST calendar day downstream).
 function parseDay(s: unknown): Date | null {

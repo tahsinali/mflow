@@ -103,6 +103,7 @@ let orgId = '', orgB = ''
 const pm = () => as({ uid: 'pm', roles: ['plant_manager'], orgId, displayName: 'Boss' })
 const om = () => as({ uid: 'om', roles: ['ops_manager'], orgId })
 const qm = () => as({ uid: 'qm', roles: ['quality_manager'], orgId })
+const inv = () => as({ uid: 'inv', roles: ['inventory_manager'], orgId })
 const packer = () => as({ uid: 'pk', roles: ['packer'], orgId })
 const pmB = () => as({ uid: 'pmb', roles: ['plant_manager'], orgId: orgB })
 
@@ -112,20 +113,22 @@ const create = (body: Record<string, unknown> = {}) =>
   pm().post('/api/launches').send({ name: 'Ragi Pancake Mix 250g', targetChannel: 'FirstClub', ...body })
 
 describe('access', () => {
-  it('is managers only — quality_manager is deliberately excluded', async () => {
+  it('is managers only — inventory_manager is deliberately excluded', async () => {
     expect((await anon().get('/api/launches')).status).toBe(401)
-    for (const who of [qm, packer]) {
+    for (const who of [inv, packer]) {
       expectDenied(await who().get('/api/launches'), [403])
       expectDenied(await who().post('/api/launches').send({ name: 'X' }), [403])
     }
     expect((await om().get('/api/launches')).status).toBe(200)
+    // quality_manager joined NPD_ROLES 2026-12-11.
+    expect((await qm().get('/api/launches')).status).toBe(200)
   })
   it('gates every write route, not just the list', async () => {
     const id = (await create()).body._id
-    expectDenied(await qm().patch(`/api/launches/${id}`).send({ name: 'Y' }), [403])
-    expectDenied(await qm().post(`/api/launches/${id}/items`).send({ stage: 'concept', title: 'X' }), [403])
-    expectDenied(await qm().patch(`/api/launches/${id}/items/bench_trial`).send({ status: 'done' }), [403])
-    expectDenied(await qm().delete(`/api/launches/${id}/items/bench_trial`), [403])
+    expectDenied(await inv().patch(`/api/launches/${id}`).send({ name: 'Y' }), [403])
+    expectDenied(await inv().post(`/api/launches/${id}/items`).send({ stage: 'concept', title: 'X' }), [403])
+    expectDenied(await inv().patch(`/api/launches/${id}/items/bench_trial`).send({ status: 'done' }), [403])
+    expectDenied(await inv().delete(`/api/launches/${id}/items/bench_trial`), [403])
   })
 })
 

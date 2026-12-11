@@ -4,7 +4,7 @@ import { computeDailyReview } from '../services/dailyReview'
 import { computeThroughput } from '../services/productionProgressDb'
 
 const router = Router()
-const ACCESS_ROLES = ['analyst', 'plant_manager', 'ops_manager']
+const ACCESS_ROLES = ['analyst', 'plant_manager', 'ops_manager', 'quality_manager']
 const DAILY_REVIEW_VALUE_ROLES = ['plant_manager']
 const MAX_SPAN_MS = 366 * 24 * 3600 * 1000 // guard against an unbounded scan
 

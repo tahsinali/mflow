@@ -16,7 +16,7 @@ import type { Role } from '../auth/AuthContext'
 // own drafts, download the PO PDF and receive goods — so those "stock manager" abilities stay on the
 // wider set while approval is plant-manager-only.
 const APPROVER_ROLES: Role[] = ['plant_manager']
-const STOCK_MANAGER_ROLES: Role[] = ['plant_manager', 'inventory_manager']
+const STOCK_MANAGER_ROLES: Role[] = ['plant_manager', 'inventory_manager', 'quality_manager']
 
 export type PoStatus =
   | 'draft' | 'pending_approval' | 'approved' | 'sent' | 'partially_received' | 'received' | 'closed'

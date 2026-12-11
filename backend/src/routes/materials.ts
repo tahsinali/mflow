@@ -20,12 +20,12 @@ import { alreadyApplied, overReceiptBlocked, parseReceiptToken } from '../servic
 import { reverseReceipt } from '../services/receiptReversal'
 
 const router = Router()
-const INV_ROLES = ['plant_manager', 'inventory_manager']
-const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'packer']
+const INV_ROLES = ['plant_manager', 'inventory_manager', 'quality_manager']
+const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'packer', 'quality_manager']
 // BOM editing now lives in the SKU Catalog (owned by plant/ops managers), so its write gate is wider
 // than the inventory-only INV_ROLES — ops_manager manages the catalog and must be able to set BOMs.
-const BOM_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager']
-const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
+const BOM_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager', 'quality_manager']
+const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor', 'quality_manager']
 
 // Catalog with live on-hand + amber/red/out status.
 router.get('/', requireAuth, async (_req, res) => {

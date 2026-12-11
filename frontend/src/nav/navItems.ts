@@ -94,14 +94,14 @@ const MGRS: Role[] = ['plant_manager', 'ops_manager']
 // Mirrors NPD_ROLES in backend/src/services/roles.ts. Note this is ACCESS, not notification: the
 // due-date nudges and weekly digest go to npd_manager alone (NPD_NOTIFY_ROLES), never to every
 // manager here — Tahsin, 2026-08-30: "i dont want plant manager to get it".
-const NPD: Role[] = ['plant_manager', 'ops_manager', 'npd_manager']
+const NPD: Role[] = ['plant_manager', 'ops_manager', 'npd_manager', 'quality_manager']
 const TODO_ROLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor', 'analyst', 'quality_manager', 'accountant']
-const INV: Role[] = ['inventory_manager', 'supervisor', 'plant_manager']
+const INV: Role[] = ['inventory_manager', 'supervisor', 'plant_manager', 'quality_manager']
 // Consumables are open to supervisors + all managers (per the standalone-inventory brief).
-const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor']
+const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor', 'quality_manager']
 // Consolidated Raise/Approve PO page: union of the per-kind raise gates (ops_manager only reaches it
 // for consumables, but the page itself hides types a given role can't raise).
-const PO_RAISE: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor']
+const PO_RAISE: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor', 'quality_manager']
 // Compliance registers + schedule setup: managers + supervisor + quality manager (workers use the
 // personal per-type queues only, which are open to ALL_ROLES).
 const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
@@ -111,10 +111,11 @@ const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'q
 //                overtime. No ₹, no bank data. Every manager role + supervisor, not just HR.
 //   WAGES      — Payout, Worker Advances, Employees (bank + rate), the rate book. plant_manager +
 //                hr ONLY — narrower than the general money surface; accountant does not get this.
-const ATTENDANCE_MANAGEMENT_ROLES: Role[] = ['plant_manager', 'hr', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor']
+// quality_manager and inventory_manager are off HR-Ops (2026-12-11).
+const ATTENDANCE_MANAGEMENT_ROLES: Role[] = ['plant_manager', 'hr', 'ops_manager', 'supervisor']
 const HR_WAGES_ROLES: Role[] = ['plant_manager', 'hr']
-// Mirrors MONTH_GRID_ROLES (backend services/roles.ts): no supervisor or inventory_manager (2026-12-11).
-const MONTH_GRID_ROLES: Role[] = ATTENDANCE_MANAGEMENT_ROLES.filter(r => r !== 'supervisor' && r !== 'inventory_manager')
+// Mirrors MONTH_GRID_ROLES (backend services/roles.ts): no supervisor (2026-12-11).
+const MONTH_GRID_ROLES: Role[] = ATTENDANCE_MANAGEMENT_ROLES.filter(r => r !== 'supervisor')
 // The people whose pay this app computes: they punch, their hours are confirmed, they get paid.
 // Gates My Wage and the punch-in nudge. Mirrors FLOOR_ROLES in backend/src/routes/payroll.ts.
 // Deliberately NOT managers — they hold a wage row for unrelated reasons, they have Payout for the
@@ -127,7 +128,7 @@ const FLOOR_ROLES: Role[] = ['miller', 'siever', 'packer', 'housekeeping']
 // it. Exported so App.tsx drops the route from the same switch rather than keeping a dead one.
 export const MY_WAGE_ENABLED = false
 // Mirrors PLANNER_ROLES in backend/src/routes/plan.ts — who can set the daily milling targets.
-const PLANNER_ROLES: Role[] = ['plant_manager', 'ops_manager', 'supervisor']
+const PLANNER_ROLES: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 // Every white-collar role sees the Task Planner and lands on its Incoming demand tab (Tahsin 2026-11-20); the floor
 // (miller, siever, packer, housekeeping) does not. Only PLANNER_ROLES + hr can change it (server-side).
 const TASK_PLANNER_ROLES: Role[] = [...ALL_ROLES.filter(r => !FLOOR_ROLES.includes(r)), 'npd_manager']
@@ -149,10 +150,10 @@ export const NAV: NavSectionDef[] = [
       // Every PO's dispatch/GRN/close-out state, PLUS the entry points to upload a new Sales Order
       // and to upload a GRN for an existing one (links on the page itself, not separate nav items).
       // ₹ figures + MLOT are redacted server-side for non-plant_manager (routes/challans.ts /grn-overview).
-      { label: 'Dispatcher', path: '/sales-order-dispatcher', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      { label: 'Dispatcher', path: '/sales-order-dispatcher', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager', 'quality_manager'] },
       // The order book: units / weight / SKU mix across Sales Orders, defaulting to active orders due
       // this week. ₹ (selling value) is plant_manager-only — redacted server-side in GET /po/list.
-      { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['supervisor', 'ops_manager', 'plant_manager', 'quality_manager'] },
       // The worker's own Task Planner assignments for a day (read-only).
       { label: 'My Day Plan', path: '/my-day', icon: ClipboardCheck, roles: ALL_ROLES },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
@@ -165,13 +166,13 @@ export const NAV: NavSectionDef[] = [
     section: 'Dashboards',
     entries: [
       { label: 'Alarms', path: '/flags', icon: AlertTriangle, roles: [...MGRS, 'quality_manager'] },
-      { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
-      { label: 'Demand', path: '/demand', icon: ListOrdered, roles: MGRS },
+      { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager', 'quality_manager'] },
+      { label: 'Demand', path: '/demand', icon: ListOrdered, roles: [...MGRS, 'quality_manager'] },
       { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
       { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
       // Incident triage + register — managers turn reports into assigned work and track them.
       { label: 'Incidents', path: '/incidents', icon: Hammer, roles: COMPLIANCE_MGR, badgeKey: 'toTriage' },
-      { label: 'Materials Waste', path: '/materials-analytics', icon: TrendingDown, roles: [...MGRS, 'analyst', 'accountant'] },
+      { label: 'Materials Waste', path: '/materials-analytics', icon: TrendingDown, roles: [...MGRS, 'analyst', 'accountant', 'quality_manager'] },
       // Per-worker output vs their own normal. Oversight sees the whole team (decliners first) and can
       // drill into anyone; a floor worker sees only their own trend (self-view via /me).
       { label: 'Worker Trends', path: '/productivity-trend', icon: TrendingUp, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager', 'miller', 'siever', 'packer'] },
@@ -261,8 +262,8 @@ export const NAV: NavSectionDef[] = [
         label: 'Finished Goods',
         icon: PackageCheck,
         children: [
-          { label: 'Stock Levels', path: '/finished-goods', icon: PackageCheck, roles: ['inventory_manager', 'supervisor', 'plant_manager', 'ops_manager'] },
-          { label: 'Config', path: '/finished-goods/config', icon: Cog, roles: ['ops_manager', 'plant_manager'] },
+          { label: 'Stock Levels', path: '/finished-goods', icon: PackageCheck, roles: ['inventory_manager', 'supervisor', 'plant_manager', 'ops_manager', 'quality_manager'] },
+          { label: 'Config', path: '/finished-goods/config', icon: Cog, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
         ],
       },
       {
@@ -337,7 +338,7 @@ export const NAV: NavSectionDef[] = [
     section: 'Utilities',
     entries: [
       // Manual Sales Order (customer PO) upload (PDF → draft → review → jobs). Matches the server gate in routes/po.ts MANAGER_ROLES.
-      { label: 'Upload Sales Order', path: '/po', icon: ClipboardList, roles: MGRS },
+      { label: 'Upload Sales Order', path: '/po', icon: ClipboardList, roles: [...MGRS, 'quality_manager'] },
     ],
   },
   {

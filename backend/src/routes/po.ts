@@ -33,11 +33,11 @@ import { setSkip } from '../services/poLineSkip'
 import { plannerToday, forgetPlannerOrders } from '../services/plannerBoard'
 
 const router = Router()
-const MANAGER_ROLES = ['plant_manager', 'ops_manager']
+const MANAGER_ROLES = ['plant_manager', 'ops_manager', 'quality_manager']
 // Who may move a Sales Order's expiry date — the dispatch desk, matching challans.ts CHALLAN_ROLES.
 // A supervisor who can record a shipment can also say the customer's deadline moved.
-const EXTEND_ROLES = ['supervisor', 'ops_manager', 'plant_manager']
-const VIEW_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
+const EXTEND_ROLES = ['supervisor', 'ops_manager', 'plant_manager', 'quality_manager']
+const VIEW_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 const MODES = ['in_house', 'outsourced', 'repack']
 const FORMS = ['pouch', 'jar', 'carton']
 

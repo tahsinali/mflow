@@ -4,7 +4,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 
 // Packs-per-carton config, keyed by pack size (W4e). Read: any authed user. Edit: managers.
 const router = Router()
-const EDIT_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager']
+const EDIT_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager', 'quality_manager']
 
 router.get('/', requireAuth, async (_req, res) => {
   const items = await CartonConfig.find({ orgId: res.locals.orgId })

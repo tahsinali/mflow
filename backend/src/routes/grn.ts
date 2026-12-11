@@ -14,7 +14,7 @@ import { isOrgStorageFileUrl } from '../services/photos'
 
 const router = Router()
 
-const CHALLAN_ROLES = ['supervisor', 'ops_manager', 'plant_manager']   // matches challans.ts:21
+const CHALLAN_ROLES = ['supervisor', 'ops_manager', 'plant_manager', 'quality_manager']   // matches challans.ts:21
 const canOperate = (res: any) => CHALLAN_ROLES.some(r => hasRole(res, r))
 
 // Phase 1: parse each uploaded GRN once, cache the parse (authoritative for commit), return a preview row.

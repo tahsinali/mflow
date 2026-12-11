@@ -37,7 +37,7 @@ const router = Router()
 
 // Dispatch (legacy dispatcher_dispatch task) is handled by supervisors + managers — the dispatcher
 // role was retired and dispatch moved to the page-based Prepare Dispatch / Review / History flow.
-const DISPATCH_ROLES = ['supervisor', 'ops_manager', 'plant_manager']
+const DISPATCH_ROLES = ['supervisor', 'ops_manager', 'plant_manager', 'quality_manager']
 // The "All Tasks" manager view (see everyone's tasks, assign/release) is plant + ops managers only.
 const MGR_ROLES = ['plant_manager', 'ops_manager']
 const isMgr = (res: { locals: { roles?: string[] } }) => (res.locals.roles ?? []).some(r => MGR_ROLES.includes(r))

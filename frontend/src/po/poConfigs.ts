@@ -22,8 +22,8 @@ export interface PoKindMeta {
 
 // Raise gates per backend route: raw/intermediate/packing/whitelabel = plant+inventory+supervisor;
 // consumables additionally allows ops_manager (consumables.ts ACCESS_ROLES).
-const RAISE: Role[] = ['plant_manager', 'inventory_manager', 'supervisor']
-const RAISE_CONSUMABLE: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor']
+const RAISE: Role[] = ['plant_manager', 'inventory_manager', 'supervisor', 'quality_manager']
+const RAISE_CONSUMABLE: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor', 'quality_manager']
 
 export const PO_KIND_META: Record<PoKind, PoKindMeta> = {
   raw:          { kind: 'raw',          label: 'Raw Materials',      blurb: 'Grain — lands quarantined on receipt', raiseRoles: RAISE },

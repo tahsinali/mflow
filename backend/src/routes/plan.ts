@@ -14,7 +14,7 @@ import { computeYieldReport } from '../services/millingYield'
 // correction/reversal is reflected immediately, no separate reconciliation step).
 
 const router = Router()
-const PLANNER_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
+const PLANNER_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 // Read access is wider than write access: production roles (siever, Task 7's per-grain-lot card)
 // need to read today's plan to pick a variety, but only PLANNER_ROLES may set targets. The plan
 // payload (varieties + target/produced kg) carries no ₹ data, so this widening is safe.

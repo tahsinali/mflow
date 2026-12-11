@@ -15,7 +15,7 @@ const todayStr = () => new Date().toISOString().slice(0, 10)
 export default function ExpiredPosPage() {
   const nav = useNavigate()
   const { user } = useAuth()
-  const canReopen = user?.roles.includes('plant_manager') || user?.roles.includes('ops_manager')
+  const canReopen = user?.roles.includes('plant_manager') || user?.roles.includes('ops_manager') || user?.roles.includes('quality_manager')
   const [items, setItems] = useState<ExpiredPo[]>([])
   const [reopening, setReopening] = useState<string | null>(null)
   const [newDate, setNewDate] = useState<Record<string, string>>({})

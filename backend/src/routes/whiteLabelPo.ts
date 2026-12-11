@@ -19,8 +19,8 @@ import { reverseReceipt } from '../services/receiptReversal'
 // is a plain order document (name + qty): ClientSkuMapping prices are channel/sell prices, not our
 // supplier cost, so we deliberately omit pricing here. Receiving reuses the white-label intake.
 const router = Router()
-const INV_ROLES = ['plant_manager', 'inventory_manager']
-const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
+const INV_ROLES = ['plant_manager', 'inventory_manager', 'quality_manager']
+const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor', 'quality_manager']
 
 async function findOutsourced(orgId: string, ids: string[]) {
   return ClientSkuMapping.find({ _id: { $in: ids }, orgId, productionMode: 'outsourced' }).select('_id').lean()

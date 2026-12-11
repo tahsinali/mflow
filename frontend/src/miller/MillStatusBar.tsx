@@ -21,7 +21,7 @@ function FloorCountdown({ orgId, hasRunning }: { orgId: string; hasRunning: bool
   )
 }
 
-const MILL_ROLES = ['miller', 'supervisor', 'plant_manager', 'ops_manager']
+const MILL_ROLES = ['miller', 'supervisor', 'plant_manager', 'ops_manager', 'quality_manager']
 
 export default function MillStatusBar() {
   const { user } = useAuth()
