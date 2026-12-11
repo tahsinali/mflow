@@ -113,6 +113,8 @@ const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'q
 //                hr ONLY — narrower than the general money surface; accountant does not get this.
 const ATTENDANCE_MANAGEMENT_ROLES: Role[] = ['plant_manager', 'hr', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor']
 const HR_WAGES_ROLES: Role[] = ['plant_manager', 'hr']
+// Mirrors MONTH_GRID_ROLES (backend services/roles.ts): no supervisor or inventory_manager (2026-12-11).
+const MONTH_GRID_ROLES: Role[] = ATTENDANCE_MANAGEMENT_ROLES.filter(r => r !== 'supervisor' && r !== 'inventory_manager')
 // The people whose pay this app computes: they punch, their hours are confirmed, they get paid.
 // Gates My Wage and the punch-in nudge. Mirrors FLOOR_ROLES in backend/src/routes/payroll.ts.
 // Deliberately NOT managers — they hold a wage row for unrelated reasons, they have Payout for the
@@ -209,7 +211,7 @@ export const NAV: NavSectionDef[] = [
       // while it's still fresh. Sits above Attendance Review because it's the one that runs daily.
       { label: 'Attendance to Confirm', path: '/attendance/queue', icon: CalendarClock, roles: ATTENDANCE_MANAGEMENT_ROLES },
       { label: 'Attendance Review', path: '/attendance/review', icon: UserCheck, roles: ATTENDANCE_MANAGEMENT_ROLES },
-      { label: 'Attendance Month', path: '/payroll/month', icon: Grid3x3, roles: ATTENDANCE_MANAGEMENT_ROLES },
+      { label: 'Attendance Month', path: '/payroll/month', icon: Grid3x3, roles: MONTH_GRID_ROLES },
       { label: 'Overtime', path: '/payroll/overtime', icon: Timer, roles: ATTENDANCE_MANAGEMENT_ROLES },
       { label: 'Payout', path: '/payroll/payout', icon: Wallet, roles: HR_WAGES_ROLES },
       { label: 'Worker Advances', path: '/payroll/advances', icon: HandCoins, roles: HR_WAGES_ROLES },

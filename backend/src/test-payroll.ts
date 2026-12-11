@@ -814,8 +814,15 @@ test('attendance management is open to every manager role + supervisor; denied t
   await enrol(ravi)
   await cleanMonth()
   for (const roles of [['plant_manager'], ['ops_manager'], ['quality_manager'], ['inventory_manager'], ['supervisor'], ['hr']]) {
-    expect((await as({ roles, orgId }).get(`/api/payroll/${MONTH}/grid`)).status).toBe(200)
     expect((await as({ roles, orgId }).get('/api/attendance/queue')).status).toBe(200)
+  }
+  // The month grid is narrower (2026-12-11): supervisor and inventory_manager confirm days but don't get the month.
+  for (const roles of [['plant_manager'], ['ops_manager'], ['quality_manager'], ['hr']]) {
+    expect((await as({ roles, orgId }).get(`/api/payroll/${MONTH}/grid`)).status).toBe(200)
+  }
+  for (const roles of [['supervisor'], ['inventory_manager'], ['supervisor', 'inventory_manager']]) {
+    expectDenied(await as({ roles, orgId }).get(`/api/payroll/${MONTH}/grid`))
+    expectDenied(await as({ roles, orgId }).post(`/api/payroll/${MONTH}/bulk-disposition`).send({ dates: ['2026-06-02'], disposition: 'present' }))
   }
   for (const roles of [['packer'], ['miller'], ['siever'], ['housekeeping'], ['accountant'], ['analyst']]) {
     expectDenied(await as({ roles, orgId }).get(`/api/payroll/${MONTH}/grid`))

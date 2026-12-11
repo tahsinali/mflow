@@ -62,6 +62,10 @@ export const ATTENDANCE_MANAGEMENT_ROLES = [
   'plant_manager', 'hr', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor',
 ]
 export const HR_WAGES_ROLES = ['plant_manager', 'hr']
+// The Attendance Month grid (and its bulk day-marking) is narrower than the daily attendance work:
+// supervisor and inventory_manager confirm days and mark OT, but don't get the whole roster's month
+// (Shobhit, 2026-12-11).
+export const MONTH_GRID_ROLES = ATTENDANCE_MANAGEMENT_ROLES.filter(r => r !== 'supervisor' && r !== 'inventory_manager')
 
 // What HR may grant when it creates a new joiner's account (2026-11-30): floor roles only. Every
 // manager, money and access role (plant/ops/accountant/auditor/analyst/QM/NPD, and hr itself) stays

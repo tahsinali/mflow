@@ -11,7 +11,7 @@ import { otState, approvedOtMinutes, OT_UNSETTLED_OR } from '../services/otAppro
 import { wageTypesForWorkers } from '../services/wages'
 import { accrueThrough, debitLeaveDay, leaveTrackingEnabled, LEAVE_TYPES, type LeaveType } from '../services/leave'
 import { notifyOtEvent } from '../services/otApprovalNotify'
-import { ATTENDANCE_MANAGEMENT_ROLES, HR_WAGES_ROLES } from '../services/roles'
+import { ATTENDANCE_MANAGEMENT_ROLES, HR_WAGES_ROLES, MONTH_GRID_ROLES } from '../services/roles'
 
 // Payroll: the ops-manager surface over the supervisor's daily work.
 //
@@ -25,9 +25,9 @@ const router = Router()
 // Two distinct surfaces here, and the split is the whole HR-Ops access model (revised 2026-08-18,
 // Tahsin's explicit design call — see services/roles.ts for the shared lists):
 //
-//   HOURS  — the month grid: who worked which days. Carries no ₹ at all. Open to every manager
-//            role + supervisor (ATTENDANCE_MANAGEMENT_ROLES) — the people actually confirming who
-//            was on the floor, not just HR.
+//   HOURS  — the month grid: who worked which days. Carries no ₹ at all. Open to the managers in
+//            MONTH_GRID_ROLES — supervisor and inventory_manager confirm the daily attendance but
+//            no longer get the whole month (2026-12-11).
 //   MONEY  — the payout sheet, month close, advances. Every one of these either shows or produces a
 //            wage figure, so it is gated on HR_WAGES_ROLES (plant_manager + hr) — deliberately
 //            NARROWER than the app's general money surface (`hasMoneyAccess` = plant_manager |
@@ -36,7 +36,7 @@ const router = Router()
 //
 // Keep anything that renders a rupee behind `canMoney`. If a new route on the hours side ever needs
 // to show an amount, it belongs on the money side instead — do not widen `canHours`.
-const canHours = (res: Response) => ATTENDANCE_MANAGEMENT_ROLES.some(r => hasRole(res, r))
+const canHours = (res: Response) => MONTH_GRID_ROLES.some(r => hasRole(res, r))
 const canMoney = (res: Response) => HR_WAGES_ROLES.some(r => hasRole(res, r))
 
 // Reopen is the exception — it deletes a closed month and reverses its advance recoveries, so it
