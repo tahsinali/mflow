@@ -40,8 +40,9 @@ export interface SoDemand {
   orderedUnits: number
   dispatchedUnits: number
   remainingUnits: number
-  // ₹ at the PO line's price (ex-GST), for Incoming demand's Rupees view (plant manager only — routes strip it otherwise).
-  // unpricedUnits: ordered units whose line had no price, so they are not in the ₹.
+  // ₹ at the PO line's price (ex-GST), for Incoming demand's Rupees view (plant manager only). Present ONLY when the caller
+  // asked for it (withValue: the demand trend, and Progress for a plant manager) — every other screen's orders never
+  // carry ₹, so no response can leak it by passing an order through. unpricedUnits: ordered units with no line price.
   orderedValue?: number
   dispatchedValue?: number
   unpricedUnits?: number
@@ -100,11 +101,12 @@ export async function closedDemand(orgId: string, tz: string, from: string, to: 
 
 // Every order due in [from, to] — open, completed or expired (discarded runs never were orders) — for Progress:
 // what was ordered and what has shipped, per order run (batch). statusOf: each run's PoDraft status.
-export async function windowOrders(orgId: string, tz: string, from: string, to: string): Promise<{ rows: ProductDemand[]; statusOf: Map<string, string> }> {
+// withValue: also count ₹ per order (see SoDemand.orderedValue) — only for callers that gate it to a plant manager.
+export async function windowOrders(orgId: string, tz: string, from: string, to: string, withValue = false): Promise<{ rows: ProductDemand[]; statusOf: Map<string, string> }> {
   const drafts = await PoDraft.find({ orgId, status: { $in: [...OPEN_SO_STATUSES, 'completed', 'expired'] },
     dispatchTargetDate: { $gte: dayBefore(from), $lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 24 * 60 * 60 * 1000) } }).select(DEMAND_FIELDS)
   const statusOf = new Map(drafts.map(d => [String(d._id), String(d.get('status'))]))
-  const rows = (await demandOf(orgId, tz, drafts))
+  const rows = (await demandOf(orgId, tz, drafts, false, withValue))
     .map(r => ({ ...r, sos: r.sos.filter(s => !!s.target && s.target >= from && s.target <= to) }))
     .filter(r => r.sos.length > 0)
   return { rows, statusOf }
@@ -135,7 +137,7 @@ export async function windowOwed(orgId: string, tz: string, from: string, to: st
 
 // skipClosed: leave out member POs that have been closed (open demand). History (windowOrders) keeps them: an order
 // that came is demand, whatever happened to it after.
-async function demandOf(orgId: string, tz: string, all: any[], skipClosed = false): Promise<ProductDemand[]> {
+async function demandOf(orgId: string, tz: string, all: any[], skipClosed = false, withValue = false): Promise<ProductDemand[]> {
   // A cancelled or duplicate PO was never an order (services/voidPos).
   const drafts = await withoutVoid(orgId, all)
   if (!drafts.length) return []
@@ -191,7 +193,8 @@ async function demandOf(orgId: string, tz: string, all: any[], skipClosed = fals
           movedFrom: d.get('targetMoved')?.from ? localDateKey(new Date(d.get('targetMoved').from as Date), tz) : null,
           closed: d.get('status') === 'completed',
           expired: d.get('status') === 'expired',
-          orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0, orderedValue: 0, dispatchedValue: 0, unpricedUnits: 0, shippedOn: null,
+          orderedUnits: 0, dispatchedUnits: 0, remainingUnits: 0, shippedOn: null,
+          ...(withValue ? { orderedValue: 0, dispatchedValue: 0, unpricedUnits: 0 } : {}),
         }
         row.sos.push(so)
       }
@@ -199,7 +202,7 @@ async function demandOf(orgId: string, tz: string, all: any[], skipClosed = fals
       const out = Math.min(sent?.get(sku) ?? 0, o.qty)   // an over-shipment must not inflate the credit
       so.orderedUnits += o.qty
       so.dispatchedUnits += out
-      if (o.unitPrice != null) { so.orderedValue! += o.qty * o.unitPrice; so.dispatchedValue! += out * o.unitPrice } else so.unpricedUnits! += o.qty
+      if (withValue) { if (o.unitPrice != null) { so.orderedValue! += o.qty * o.unitPrice; so.dispatchedValue! += out * o.unitPrice } else so.unpricedUnits! += o.qty }
       if (!skips.has(skipKey(m.poNumber, m.clientGstin, sku))) so.remainingUnits += o.qty - out
       const at = out > 0 ? lastAt.get(poKey(m.poNumber, m.clientGstin))?.get(sku) : undefined
       if (at) { const day = localDateKey(at, tz); if (!so.shippedOn || day > so.shippedOn) so.shippedOn = day }

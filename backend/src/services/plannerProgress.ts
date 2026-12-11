@@ -73,7 +73,8 @@ export interface ProgressResponse {
   runs: ProgressRun[]
 }
 
-export async function buildProgress(orgId: string, from: string, to: string, now: Date = new Date()): Promise<ProgressResponse> {
+// withValue: ₹ per order line (plant manager only — the route decides; without it no ₹ is ever counted).
+export async function buildProgress(orgId: string, from: string, to: string, now: Date = new Date(), withValue = false): Promise<ProgressResponse> {
   const { tz, today } = await plannerToday(orgId, now)
   const [demand, cells, tasks, shipped, products, inWindow] = await Promise.all([
     openDemand(orgId, tz, now),
@@ -82,7 +83,7 @@ export async function buildProgress(orgId: string, from: string, to: string, now
     PlanTask.find({ orgId, date: { $gte: from, $lte: to } }).lean() as Promise<any[]>,
     shippedLines(orgId, tz, from, to),
     PlannerProduct.find({ orgId }).select('ourSku displayName familyId').lean() as Promise<any[]>,
-    windowOrders(orgId, tz, from, to),
+    windowOrders(orgId, tz, from, to, withValue),
   ])
   const prod = new Map(products.map(p => [p.ourSku as string, p]))
   const inRange = (d: string) => d >= from && d <= to
@@ -144,7 +145,7 @@ export async function buildProgress(orgId: string, from: string, to: string, now
       runs.set(s.key, run)
       for (const po of s.poNumbers) if (!run.poNumbers.includes(po)) run.poNumbers.push(po)
       const line = lineOf.get(`${s.key}|${r.ourSku}`)
-      run.items.push({ ourSku: r.ourSku, displayName: name, familyId: prod.get(r.ourSku)?.familyId ?? null, ordered: s.orderedUnits, dispatched: s.dispatchedUnits, toPack: line?.toPack ?? 0, short: line?.short ?? 0, status: line?.status ?? null, grned: null, orderedValue: Math.round(s.orderedValue ?? 0), unpriced: s.unpricedUnits ?? 0 })
+      run.items.push({ ourSku: r.ourSku, displayName: name, familyId: prod.get(r.ourSku)?.familyId ?? null, ordered: s.orderedUnits, dispatched: s.dispatchedUnits, toPack: line?.toPack ?? 0, short: line?.short ?? 0, status: line?.status ?? null, grned: null, ...(withValue ? { orderedValue: Math.round(s.orderedValue ?? 0), unpriced: s.unpricedUnits ?? 0 } : {}) })
       run.ordered += s.orderedUnits
       run.dispatched += s.dispatchedUnits
       if (line?.status === 'short') run.short += line.short   // a "can't tell" line's shortfall is not known yet

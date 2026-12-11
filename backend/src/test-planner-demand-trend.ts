@@ -6,6 +6,7 @@ import DemandWeek from './models/DemandWeek'
 import Challan from './models/Challan'
 import { as } from './test/http'
 import { demandTrend, demandTrendRange, trendWindows } from './services/plannerDemandTrend'
+import { windowOrders } from './services/plannerDemand'
 
 const ORG = 'planner-trend'
 const NOW = new Date('2026-10-16T06:00:00Z')   // Fri 16 Oct; window starts Wed 14
@@ -95,4 +96,23 @@ test('demand ₹: at PO line prices, plant manager only — other roles never re
   const opsProg = await as({ roles: ['ops_manager'], orgId: org, uid: 'o' }).get('/api/planner/progress?from=2026-10-10&to=2026-10-16')
   expect(opsProg.status).toBe(200)
   expect(JSON.stringify(opsProg.body)).not.toMatch(/orderedValue|unpriced/)
+})
+
+test('demand ₹ is opt-in: orders carry no ₹ unless asked, and the grid / Dispatch never send it (even to a plant manager)', async () => {
+  await connectDB()
+  const org = 'planner-trend-rs-optin'
+  await ClientSkuMapping.create({ orgId: org, clientGstin: 'G', clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
+  await PoDraft.create({ orgId: org, clientName: 'C', clientGstin: 'G', status: 'review', createdBy: 's', poNumber: 'OI1', dispatchTargetDate: new Date('2026-10-15T07:30:00Z'),
+    lines: [{ clientSku: 'A', qty: 10, unitPrice: 55, packSizeGrams: 500 }] })
+  const plain = await windowOrders(org, 'Asia/Kolkata', '2026-10-10', '2026-10-20')
+  expect(JSON.stringify(plain.rows)).not.toMatch(/orderedValue|dispatchedValue|unpricedUnits/)
+  const valued = await windowOrders(org, 'Asia/Kolkata', '2026-10-10', '2026-10-20', true)
+  expect(valued.rows[0].sos[0].orderedValue).toBe(550)
+
+  const pm = as({ roles: ['plant_manager'], orgId: org, uid: 'pm' })
+  for (const url of ['/api/planner?start=2026-10-14', '/api/planner/dispatch-orders?start=2026-10-14&outside=1']) {
+    const r = await pm.get(url)
+    expect(r.status).toBe(200)
+    expect(JSON.stringify(r.body)).not.toMatch(/orderedValue|dispatchedValue|unpricedUnits|"unpriced"/)
+  }
 })

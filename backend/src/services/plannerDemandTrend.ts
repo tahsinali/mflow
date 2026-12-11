@@ -79,7 +79,7 @@ async function trendOver(orgId: string, wins: TrendWindow[], now: Date): Promise
   if (need.length) {
     const from = need.map(k => winOf.get(k)!.from).sort()[0], to = need.map(k => winOf.get(k)!.to).sort().pop()!
     const [{ rows }, prods] = await Promise.all([
-      windowOrders(orgId, tz, from, to),
+      windowOrders(orgId, tz, from, to, true),   // ₹ stored; the route hands it to a plant manager only
       PlannerProduct.find({ orgId }).select('ourSku packSizeGrams').lean() as Promise<any[]>,
     ])
     const size = new Map(prods.map(p => [p.ourSku as string, p.packSizeGrams as number | null]))
