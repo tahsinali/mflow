@@ -60,7 +60,8 @@ export interface ProgressProduct { ourSku: string; displayName: string; familyId
 // · closed_short (closed by a person, not all shipped — grey, never at risk; closeNote says why, Tahsin 2026-11-04).
 export type RunState = 'late' | 'expired' | 'closed_short' | 'short' | 'unknown' | 'on_track' | 'ready' | 'dispatched'
 // familyId: the product's planner family (category), so a week's orders group by it even for products not on the plan.
-export interface RunItem { ourSku: string; displayName: string; familyId: string | null; ordered: number; dispatched: number; toPack: number; short: number; status: OrderStatus | null; grned: number | null }
+// orderedValue / unpriced: ₹ at the PO line price (ex-GST) and units with no price — plant manager only (the route strips them).
+export interface RunItem { ourSku: string; displayName: string; familyId: string | null; ordered: number; dispatched: number; toPack: number; short: number; status: OrderStatus | null; grned: number | null; orderedValue?: number; unpriced?: number }
 // clientGstin + poNumbers: what the Close / Reopen action sends. closeNote: why it was closed (its POs' reasons, joined).
 export interface ProgressRun { key: string; channel: string; clientGstin: string; poNumbers: string[]; due: string; poStatus: string; state: RunState; closeNote: string | null; ordered: number; dispatched: number; short: number; missing: string[]; items: RunItem[]; grned: number | null }
 export interface ProgressOrder extends OrderLine { ourSku: string; displayName: string; brand: string; poNumbers: string[] }
@@ -143,7 +144,7 @@ export async function buildProgress(orgId: string, from: string, to: string, now
       runs.set(s.key, run)
       for (const po of s.poNumbers) if (!run.poNumbers.includes(po)) run.poNumbers.push(po)
       const line = lineOf.get(`${s.key}|${r.ourSku}`)
-      run.items.push({ ourSku: r.ourSku, displayName: name, familyId: prod.get(r.ourSku)?.familyId ?? null, ordered: s.orderedUnits, dispatched: s.dispatchedUnits, toPack: line?.toPack ?? 0, short: line?.short ?? 0, status: line?.status ?? null, grned: null })
+      run.items.push({ ourSku: r.ourSku, displayName: name, familyId: prod.get(r.ourSku)?.familyId ?? null, ordered: s.orderedUnits, dispatched: s.dispatchedUnits, toPack: line?.toPack ?? 0, short: line?.short ?? 0, status: line?.status ?? null, grned: null, orderedValue: Math.round(s.orderedValue ?? 0), unpriced: s.unpricedUnits ?? 0 })
       run.ordered += s.orderedUnits
       run.dispatched += s.dispatchedUnits
       if (line?.status === 'short') run.short += line.short   // a "can't tell" line's shortfall is not known yet

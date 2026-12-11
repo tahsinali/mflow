@@ -9,13 +9,14 @@ import type { DemandRange } from './demandRange'
 // chart leads. A channel is a company (FirstClub Bangalore + Hyderabad = FirstClub). Each chart has its own scale:
 // channels differ by 10x and one shared scale would flatten the small ones. Stored per window on the server (DemandWeek),
 // recounted only when stale. The open window is hollow on a dashed segment — it can still grow.
-interface Channel { key: string; label: string; units: number; kg: number }
-interface Totals { units: number; kg: number; unsizedUnits: number; byChannel: Channel[] }
+// rs (₹ at PO line prices, ex-GST) and unpricedUnits arrive only for a plant manager — the server strips them otherwise.
+interface Channel { key: string; label: string; units: number; kg: number; rs?: number }
+interface Totals { units: number; kg: number; unsizedUnits: number; rs?: number; unpricedUnits?: number; byChannel: Channel[] }
 interface Week extends Totals { start: string; end: string; partial: boolean; shippedByDue: Totals }
 interface Series { key: string; label: string; color: string; width: number; at: (w: Week) => number }
 
-export type Metric = 'units' | 'kg'
-const METRICS: [Metric, string][] = [['units', 'Units'], ['kg', 'Weight']]
+export type Metric = 'units' | 'kg' | 'rs'
+const METRICS: [Metric, string][] = [['units', 'Units'], ['kg', 'Weight'], ['rs', '₹']]
 // Same two colours in every chart: identity is Ordered vs Dispatched, never the channel.
 const ORDERED_COLOR = 'var(--color-ink)', DISPATCHED_COLOR = 'var(--series-1)'
 
@@ -25,7 +26,7 @@ export default function DemandTrend({ start, range, metric: given, setMetric: se
   start: string; range?: DemandRange; metric?: Metric; setMetric?: (m: Metric) => void
 }) {
   const [own, setOwn] = usePersisted<Metric>('trendMetric', 'units')
-  const metric = given ?? own, setMetric = setGiven ?? setOwn
+  const chosen = given ?? own, setMetric = setGiven ?? setOwn
   const [hover, setHover] = useState<number | null>(null)
   const [weeks, setWeeks] = useState<{ q: string; data: Week[] } | null>(null)
   const [err, setErr] = useState(false)
@@ -36,12 +37,16 @@ export default function DemandTrend({ start, range, metric: given, setMetric: se
     return () => { live = false }
   }, [q])
   const data = weeks?.q === q ? weeks.data : null
+  // ₹ (Tahsin 2026-12-11): offered only when the server sent it, i.e. to a plant manager.
+  const hasRs = !!data?.length && data[0].rs !== undefined
+  const metric: Metric = chosen === 'rs' && !hasRs ? 'units' : chosen
   if (err) return <p className="text-xs text-bad">Could not load the trend.</p>
   const what = !range || range === '7' ? 'Last 8 weeks, each point a 7-day window by its first day'
     : range === 'mtd' ? 'Last 8 months, each point the 1st of the month up to today\'s day (month to date)'
     : `Last 8 windows of ${range} days, each point ${range} days ending on its last day`
-  const fmt = metric === 'units' ? (n: number) => Math.round(n).toLocaleString('en-IN') : (n: number) => `${Math.round(n).toLocaleString('en-IN')} kg`
-  const unit = metric === 'units' ? 'units' : 'kg'
+  const fmt = metric === 'units' ? (n: number) => Math.round(n).toLocaleString('en-IN')
+    : metric === 'rs' ? (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}` : (n: number) => `${Math.round(n).toLocaleString('en-IN')} kg`
+  const unit = metric === 'units' ? 'units' : metric === 'rs' ? '₹' : 'kg'
   const pick = (t: Totals | undefined, key: string | null) => (key == null ? t?.[metric] ?? 0 : t?.byChannel?.find(c => c.key === key)?.[metric] ?? 0)
   const pair = (key: string | null): Series[] => [
     { key: 'ordered', label: 'Ordered', color: ORDERED_COLOR, width: 2.25, at: w => pick(w, key) },
@@ -54,6 +59,7 @@ export default function DemandTrend({ start, range, metric: given, setMetric: se
   const channels = [...labels.keys()].sort((a, b) => orderedSum(b) - orderedSum(a) || labels.get(a)!.localeCompare(labels.get(b)!))
   const charts = [{ key: 'all', title: 'All channels', series: pair(null) }, ...channels.map(k => ({ key: k, title: labels.get(k)!, series: pair(k) }))]
   const unsized = metric === 'kg' ? (data ?? []).reduce((a, w) => a + (w.unsizedUnits ?? 0) + (w.shippedByDue?.unsizedUnits ?? 0), 0) : 0
+  const unpriced = metric === 'rs' ? (data ?? []).reduce((a, w) => a + (w.unpricedUnits ?? 0), 0) : 0
   return (
     <div className="planner-viz">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
@@ -61,9 +67,10 @@ export default function DemandTrend({ start, range, metric: given, setMetric: se
           {what}; hollow = still open. Ordered is by the PO's due date. Dispatched is from challans,
           counted in the window its PO was due, so it never exceeds Ordered and can still grow as late shipments go out. Each chart has its own scale.
           {unsized ? ` ${unsized.toLocaleString('en-IN')} units with no pack size are left out of kg.` : ''}
+          {metric === 'rs' ? ` ₹ = units × the PO line's price, before GST.${unpriced ? ` ${unpriced.toLocaleString('en-IN')} ordered units had no price on their PO and are left out.` : ''}` : ''}
         </p>
         <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Units or weight">
-          {METRICS.map(([k, label]) => (
+          {METRICS.filter(([k]) => k !== 'rs' || hasRs).map(([k, label]) => (
             <button key={k} type="button" role="radio" aria-checked={metric === k} onClick={() => setMetric(k)}
               className={`rounded-full px-3 py-1 text-xs font-bold ${metric === k ? 'bg-accent text-white' : 'bg-surface-alt text-ink-soft hover:text-ink'}`}>{label}</button>
           ))}
@@ -95,7 +102,8 @@ function ticks(v: number) {
   const step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p
   return Array.from({ length: Math.ceil(v / step) + 1 }, (_, i) => i * step)
 }
-const short = (n: number) => (n >= 1e5 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : `${Math.round(n)}`)
+// From 1 lakh up, in lakh (₹ totals run into lakhs): 1.5L, 12L.
+const short = (n: number) => (n >= 1e5 ? `${(n / 1e5).toFixed(n >= 1e6 ? 0 : 1).replace(/\.0$/, '')}L` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : `${Math.round(n)}`)
 
 function Line({ title, weeks, series, fmt, unit, top, hover, setHover }: {
   title: string; weeks: Week[] | null; series: Series[]; fmt: (n: number) => string; unit: string

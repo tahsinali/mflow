@@ -11,15 +11,18 @@ const DemandWeekSchema = new mongoose.Schema({
   units: { type: Number, default: 0 },
   kg: { type: Number, default: 0 },
   unsizedUnits: { type: Number, default: 0 },
+  // ₹ at PO line prices (ex-GST); unpricedUnits = units with no price. Missing (stored before ₹ existed) = counted again.
+  rs: { type: Number, default: undefined },
+  unpricedUnits: { type: Number, default: 0 },
   // Per channel = per company (the PAN inside the GSTIN: FirstClub Bangalore + Hyderabad = FirstClub). null = not
   // counted yet (a window stored before channels existed), so it is counted again.
-  byChannel: { type: [{ _id: false, key: String, label: String, units: Number, kg: Number }], default: undefined },
+  byChannel: { type: [{ _id: false, key: String, label: String, units: Number, kg: Number, rs: Number }], default: undefined },
   // What has shipped against the POs due in this window, whenever it left, in the same shape as the demand above. It can
   // never exceed what was ordered. Missing = stored before this existed, so it is counted again.
   shippedByDue: {
     type: new mongoose.Schema({
-      units: Number, kg: Number, unsizedUnits: Number,
-      byChannel: [{ _id: false, key: String, label: String, units: Number, kg: Number }],
+      units: Number, kg: Number, unsizedUnits: Number, rs: Number, unpricedUnits: Number,
+      byChannel: [{ _id: false, key: String, label: String, units: Number, kg: Number, rs: Number }],
     }, { _id: false }),
     default: undefined,
   },

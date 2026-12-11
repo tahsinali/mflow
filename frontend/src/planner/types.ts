@@ -80,7 +80,9 @@ export const FILLING_LABEL: Record<Filling, string> = { hand: 'By hand', ffs: 'F
 export type OrderStatus = 'ready' | 'unknown' | 'on_track' | 'short'
 export interface ProgressProduct { ourSku: string; displayName: string; familyId: string | null; planned: number; packed: number; notCounted: number; plannedLater?: number; dispatchPlanned?: number; dispatched: { brand: string; units: number }[] }
 export type RunState = 'late' | 'expired' | 'closed_short' | 'short' | 'unknown' | 'on_track' | 'ready' | 'dispatched'
-export interface RunItem { ourSku: string; displayName: string; familyId?: string | null; ordered: number; dispatched: number; toPack: number; short: number; status: OrderStatus | null; grned?: number | null }
+export interface RunItem { ourSku: string; displayName: string; familyId?: string | null; ordered: number; dispatched: number; toPack: number; short: number; status: OrderStatus | null; grned?: number | null
+  orderedValue?: number; unpriced?: number   // ₹ at PO line prices (ex-GST) / units with no price — plant manager only
+}
 export interface ProgressRun { key: string; channel: string; clientGstin?: string; poNumbers: string[]; due: string; poStatus: string; state: RunState; closeNote?: string | null; ordered: number; dispatched: number; short: number; missing: string[]; items: RunItem[]; grned?: number | null }
 export interface ProgressOrder { key: string; due: string; remaining: number; dispatched: number; packed: number; toPack: number; plannedAhead: number; status: OrderStatus; short: number; missing: string[]; ourSku: string; displayName: string; brand: string; poNumbers: string[] }
 export interface ProgressResponse { from: string; to: string; today: string; lines: { total: number; counted: number }; products: ProgressProduct[]; orders: ProgressOrder[]; runs?: ProgressRun[]; canClose?: boolean }
