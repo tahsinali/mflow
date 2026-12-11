@@ -428,7 +428,7 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
 }) {
   // Restore an in-progress upload (parsed lines + taggings) after a refresh so the expensive Claude
   // parse never has to re-run and no tokens are spent again. Persisted in localStorage per org,
-  // dropped on commit or after 7 days — matching the server parse-cache TTL, past which a restored
+  // dropped on commit, on Discard, or after 7 days — matching the server parse-cache TTL, past which a restored
   // draft couldn't be committed anyway.
   const draftKey = `bankStmtDraft:${orgId}`
   const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -472,15 +472,17 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
   const [committed, setCommitted] = useState(false)
   const [commitMsg, setCommitMsg] = useState('')
 
-  // Persist the working draft on every change so a refresh restores it. It lives until the user
-  // Discards it or uploads a different file.
+  // Persist the working draft on every change so a refresh restores it. It lives until it is
+  // committed, the user Discards it, or a different file is uploaded. Once committed the rows live
+  // on the server (tag them in "View and Tag Records"), so the draft is dropped: keeping it made a
+  // refresh restore an already-saved upload as if it were unsaved, with a stray Commit button.
   useEffect(() => {
     try {
-      if (resolved)
+      if (resolved && !committed)
         localStorage.setItem(draftKey, JSON.stringify({ resolved, lines, accountLabel, savedAt: Date.now() }))
       else localStorage.removeItem(draftKey)
     } catch { /* storage full/disabled — non-fatal, just loses refresh-safety */ }
-  }, [resolved, lines, accountLabel, draftKey])
+  }, [resolved, lines, accountLabel, committed, draftKey])
 
   const discardDraft = () => {
     if (!confirm('Discard this upload and its tagging? Anything you already committed stays saved — this only clears the in-progress upload.')) return
