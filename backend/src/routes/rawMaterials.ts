@@ -41,7 +41,7 @@ const router = Router()
 const GRAIN_READING_KEYS = new Set(parametersForStage('grain_inspection').map(p => p.key))
 // Qualitative visual checks captured on the inward inspection (present vs none).
 const GRAIN_VISUAL_KEYS = new Set(['colour', 'appearance', 'liveInsects', 'mould', 'webbing', 'sizeUniformity'])
-const INV_ROLES = ['plant_manager', 'inventory_manager']
+const INV_ROLES = ['plant_manager', 'inventory_manager', 'quality_manager']
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'quality_manager']
 // Floor production roles consume from raw-material lots in their task forms (e.g. a packer running a
 // blend picks additive/repack lots). They must be able to READ stock + lots, or the form sees nothing
@@ -49,7 +49,7 @@ const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_man
 // Exported: other floor-facing read routes over raw/grain lots (e.g. routes/production.ts's grain
 // picker) reuse this exact list rather than growing a second copy that could drift out of sync.
 export const FLOOR_READ_ROLES = [...READ_ROLES, 'packer', 'siever', 'miller']
-const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
+const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor', 'quality_manager']
 
 router.get('/', requireAuth, async (req, res) => {
   if (!FLOOR_READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })

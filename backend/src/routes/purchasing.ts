@@ -7,7 +7,7 @@ const router = Router()
 // The consolidated Raise/Approve PO page (history + pending badges) is open to the roles that raise
 // or receive POs (plant + inventory managers + supervisors + ops for consumables). ₹ cost figures on
 // top of that are plant-manager-only, matching money gating everywhere else — enforced via `money`.
-const PO_ROLES = ['plant_manager', 'inventory_manager', 'supervisor', 'ops_manager']
+const PO_ROLES = ['plant_manager', 'inventory_manager', 'supervisor', 'ops_manager', 'quality_manager']
 
 // GET /purchasing/pos?kind=&from=&to=&vendorId=
 // kind: packing | raw | intermediate | whitelabel | all (default all)
@@ -37,7 +37,7 @@ router.get('/pending', requireAuth, async (_req, res) => {
   if (!PO_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const canApprove = hasRole(res, 'plant_manager')
-    const canReceive = ['plant_manager', 'inventory_manager'].some(r => hasRole(res, r))
+    const canReceive = ['plant_manager', 'inventory_manager', 'quality_manager'].some(r => hasRole(res, r))
     const empty = { total: 0, byKind: {} }
     const actions = await computePendingActions(res.locals.orgId)
     res.json({

@@ -8,7 +8,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { shortNameMap } from '../services/clientShortNames'
 
 const router = Router()
-const MANAGER_ROLES = ['plant_manager', 'ops_manager']
+const MANAGER_ROLES = ['plant_manager', 'ops_manager', 'quality_manager']
 const MODES = ['in_house', 'outsourced', 'repack']
 const FORMS = ['pouch', 'jar', 'carton']
 
@@ -53,7 +53,7 @@ router.get('/our-skus', requireAuth, async (_req, res) => {
 
 // Narrow read for receipt roles — returns ONLY outsourced SKUs with no pricing fields.
 // Must be placed before /:id routes so the literal path is not shadowed.
-const RECEIPT_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager']
+const RECEIPT_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager', 'quality_manager']
 router.get('/outsourced', requireAuth, async (req, res) => {
   if (!RECEIPT_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const items = await ClientSkuMapping.find(

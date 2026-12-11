@@ -52,7 +52,7 @@ export default function PoListPage() {
   // drops the ₹ tile/chart/row text instead of showing ₹0.
   const showMoney = !!user?.roles.includes('plant_manager')
   // The drill-down (GET /po/:id) is manager-only, so a supervisor's rows are not links.
-  const canOpen = !!user && (['plant_manager', 'ops_manager'] as const).some(r => user.roles.includes(r))
+  const canOpen = !!user && (['plant_manager', 'ops_manager', 'quality_manager'] as const).some(r => user.roles.includes(r))
   const [clients, setClients] = useState<string[]>([])
   const [client, setClient] = useState('')
   const [from, setFrom] = useState(defaultFrom)

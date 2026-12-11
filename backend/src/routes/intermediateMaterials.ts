@@ -18,8 +18,8 @@ import { markPayableDueForPo } from '../services/accountEntries'
 // lines resolve against RawMaterial; the 'intermediate' kind keeps this history separate from the
 // raw-material PO list. Receiving reuses the existing intermediate-goods intake (inwarding).
 const router = Router()
-const INV_ROLES = ['plant_manager', 'inventory_manager']
-const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
+const INV_ROLES = ['plant_manager', 'inventory_manager', 'quality_manager']
+const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor', 'quality_manager']
 
 // Only non-grain materials qualify as intermediate goods (grain is milled, not packed as-is).
 async function findNonGrain(orgId: string, ids: string[]) {

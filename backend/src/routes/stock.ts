@@ -16,7 +16,7 @@ import { planVarietyReconcile, commitVarietyReconcile } from '../services/reconc
 import { reconcileAdapter } from '../services/reconcile'
 
 const router = Router()
-const STOCK_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
+const STOCK_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'quality_manager']
 // Floor roles that read on-hand / raise shortfall + declared-empty signals.
 const FLOOR_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager', 'miller', 'siever', 'packer']
 
@@ -264,7 +264,7 @@ router.post('/reconcile/commit', requireAuth, async (req, res) => {
 // per-category manual-adjust gates it replaces (flour's was STOCK_ROLES; raw/FG/packing's were
 // plant_manager/inventory_manager only) so supervisor keeps/gains one uniform correction capability.
 // Body: { itemId, physicalQty }. Preview is a dry-run; commit applies.
-const RECONCILE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
+const RECONCILE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor', 'quality_manager']
 function reconcileBody(req: import('express').Request):
   { itemId: string; physicalQty: number; adapter: ReturnType<typeof reconcileAdapter> } | { error: string } {
   const adapter = reconcileAdapter(String(req.params.category))

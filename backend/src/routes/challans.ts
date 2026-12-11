@@ -37,8 +37,8 @@ import { syncChallanStock } from '../services/dispatchBackflush'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
-const CHALLAN_ROLES = ['supervisor', 'ops_manager', 'plant_manager']
-const MANAGER_ROLES = ['plant_manager', 'ops_manager']
+const CHALLAN_ROLES = ['supervisor', 'ops_manager', 'plant_manager', 'quality_manager']
+const MANAGER_ROLES = ['plant_manager', 'ops_manager', 'quality_manager']
 const canOperate = (res: any) => CHALLAN_ROLES.some(r => hasRole(res, r))
 const canManage = (res: any) => MANAGER_ROLES.some(r => hasRole(res, r))
 

@@ -23,9 +23,9 @@ import { reverseReceipt } from '../services/receiptReversal'
 const router = Router()
 
 // "Supervisor and managers": who can view, define items, adjust stock, and raise POs.
-const ACCESS_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor']
+const ACCESS_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor', 'quality_manager']
 // Approvers / receivers — same as every other inventory kind.
-const INV_ROLES = ['plant_manager', 'inventory_manager']
+const INV_ROLES = ['plant_manager', 'inventory_manager', 'quality_manager']
 const access = (res: any) => ACCESS_ROLES.some(r => hasRole(res, r))
 const inv = (res: any) => INV_ROLES.some(r => hasRole(res, r))
 

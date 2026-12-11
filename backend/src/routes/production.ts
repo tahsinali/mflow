@@ -28,7 +28,7 @@ const router = Router()
 const QUALITIES = ['normal', 'coarse', 'fine']
 // Who may record/correct a production run: the floor role (siever) plus managers
 // who oversee and may record on the floor's behalf.
-const RECORD_ROLES = ['miller', 'siever', 'plant_manager', 'ops_manager', 'supervisor']
+const RECORD_ROLES = ['miller', 'siever', 'plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 const canRecord = (res: import('express').Response) => RECORD_ROLES.some(r => hasRole(res, r))
 
 // Known service-thrown codes → HTTP status. Anything else is logged server-side and answered opaquely.

@@ -30,7 +30,7 @@ const REASONS = Object.keys(REASON_LABELS) as UnauthorisedReason[]
 // Mirrors backend ATTENDANCE_MANAGEMENT_ROLES (services/roles.ts) — who may TYPE overtime in, as
 // distinct from who may approve it. This only decides whether the client shows the affordance; the
 // server route (POST /attendance/day/:id/ot) is the actual gate and 403s anyone else.
-const OT_MARK_ROLES: Role[] = ['plant_manager', 'hr', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor']
+const OT_MARK_ROLES: Role[] = ['plant_manager', 'hr', 'ops_manager', 'supervisor']
 
 const otUnsettled = (s: GridCell['otStatus']) => s === 'pending' || s === 'sent_back'
 

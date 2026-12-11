@@ -40,10 +40,10 @@ let marker: any
 
 // The three gates this phase splits apart. `hr` here is the local name for the MARKER actor
 // (matches the `marker` doc below) — deliberately given a role that can mark OT but NOT approve
-// it (quality_manager, in ATTENDANCE_MANAGEMENT_ROLES but not HR_WAGES_ROLES), so the
+// it (supervisor, in ATTENDANCE_MANAGEMENT_ROLES but not HR_WAGES_ROLES), so the
 // mark-vs-approve tests below still prove the separation. Not the literal `hr` ROLE — the real
 // `hr` role is also an APPROVER now (HR_WAGES_ROLES), so using it here would defeat the point.
-const hr = () => as({ uid: marker.firebaseUid, roles: ['quality_manager'], orgId, displayName: 'Meena' })
+const hr = () => as({ uid: marker.firebaseUid, roles: ['supervisor'], orgId, displayName: 'Meena' })
 const supervisor = () => as({ roles: ['supervisor'], orgId, displayName: 'Sonu' })
 const pm = () => as({ uid: approver.firebaseUid, roles: ['plant_manager'], orgId, displayName: 'Tahsin' })
 const packer = () => as({ roles: ['packer'], orgId })
@@ -67,7 +67,7 @@ beforeEach(async () => {
     displayName: 'Tahsin', roles: ['plant_manager'], notifyEmail: 'pm@mill.test', joinedOn: new Date('2026-01-01'),
   })
   marker = await makeUser(orgId, {
-    displayName: 'Meena', roles: ['quality_manager'], notifyEmail: 'hr@mill.test', joinedOn: new Date('2026-01-01'),
+    displayName: 'Meena', roles: ['supervisor'], notifyEmail: 'hr@mill.test', joinedOn: new Date('2026-01-01'),
   })
   // Sunday off — the ONLY source of a worker's off day (no org-level fallback), and the divisor
   // behind the ₹125/h above: June 2026 is 30 days − 4 Sundays = 26, so WAGE/26/8h = ₹125.

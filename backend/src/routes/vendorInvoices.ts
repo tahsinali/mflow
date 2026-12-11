@@ -8,8 +8,8 @@ import { determineRawMaterialLine, ensureVendor } from '../services/rawMaterialD
 import { recordInwarding } from '../services/rawInwarding'
 
 const router = Router()
-const INV_ROLES = ['plant_manager', 'inventory_manager']
-const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
+const INV_ROLES = ['plant_manager', 'inventory_manager', 'quality_manager']
+const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'quality_manager']
 const isInv = (res: any) => INV_ROLES.some(r => hasRole(res, r))
 const isRead = (res: any) => READ_ROLES.some(r => hasRole(res, r))
 
