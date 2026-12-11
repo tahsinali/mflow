@@ -427,9 +427,11 @@ router.get('/progress', requireAuth, async (req, res) => {
     const t = start ? shiftDate(start as string, 6) : (to as string | undefined) ?? f
     if (t < f || daysBetween(f, t) > 31) return res.status(400).json({ error: 'invalid_date' })
     // canClose: closing a PO from Progress is the Dispatcher's close action (challans CHALLAN_ROLES).
-    const p = await buildProgress(res.locals.orgId, f, t)
-    // ₹ per order line: plant manager only (Tahsin 2026-12-11) — dropped before it leaves the server for anyone else.
-    if (!hasRole(res, 'plant_manager')) for (const r of p.runs) for (const i of r.items) { delete i.orderedValue; delete i.unpriced }
+    // ₹ per order line: plant manager only (Tahsin 2026-12-11) — not even counted for anyone else, and dropped again
+    // here as a second guard.
+    const pm = hasRole(res, 'plant_manager')
+    const p = await buildProgress(res.locals.orgId, f, t, new Date(), pm)
+    if (!pm) for (const r of p.runs) for (const i of r.items) { delete i.orderedValue; delete i.unpriced }
     res.json({ ...p, canClose: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'].some(r => hasRole(res, r)) })
   } catch (err) { console.error('[planner] progress failed', err); res.status(500).json({ error: 'planner_load_failed' }) }
 })
