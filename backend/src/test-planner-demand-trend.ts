@@ -5,7 +5,7 @@ import ClientSkuMapping from './models/ClientSkuMapping'
 import DemandWeek from './models/DemandWeek'
 import Challan from './models/Challan'
 import { as } from './test/http'
-import { demandTrend } from './services/plannerDemandTrend'
+import { demandTrend, demandTrendRange, trendWindows } from './services/plannerDemandTrend'
 
 const ORG = 'planner-trend'
 const NOW = new Date('2026-10-16T06:00:00Z')   // Fri 16 Oct; window starts Wed 14
@@ -47,4 +47,28 @@ test('demand trend route: editors only, needs a start', async () => {
   await connectDB()
   expect((await as({ roles: ['packer'], orgId: ORG, uid: 'p' }).get('/api/planner/demand-trend?start=2026-10-14')).status).toBe(403)
   expect((await as({ roles: ['plant_manager'], orgId: ORG, uid: 'pm' }).get('/api/planner/demand-trend')).status).toBe(400)
+})
+
+test('demand range windows: N days ending today, back to back; MTD = 1st to today\'s day, clamped to short months', () => {
+  const w15 = trendWindows('15', '2026-12-11')
+  expect(w15).toHaveLength(8)
+  expect(w15[7]).toEqual({ from: '2026-11-27', to: '2026-12-11' })
+  expect(w15[6]).toEqual({ from: '2026-11-12', to: '2026-11-26' })
+  expect(trendWindows('7', '2026-12-11')[7]).toEqual({ from: '2026-12-05', to: '2026-12-11' })
+  const mtd = trendWindows('mtd', '2026-03-31')
+  expect(mtd[7]).toEqual({ from: '2026-03-01', to: '2026-03-31' })
+  expect(mtd[6]).toEqual({ from: '2026-02-01', to: '2026-02-28' })   // LMTD clamps to February
+  expect(mtd[0]).toEqual({ from: '2025-08-01', to: '2025-08-31' })
+})
+
+test('demand trend over a range: 15-day windows counted and stored apart from the 7-day ones', async () => {
+  await connectDB()
+  const org = 'planner-trend-range'
+  await ClientSkuMapping.create({ orgId: org, clientGstin: 'G', clientSku: 'A', ourSku: 'MS-A', productLabel: 'A 500g', packSizeGrams: 500, status: 'confirmed' })
+  await PoDraft.create({ orgId: org, clientName: 'C', clientGstin: 'G', status: 'review', createdBy: 's', poNumber: 'R1', dispatchTargetDate: new Date('2026-10-03T07:30:00Z'), lines: [{ clientSku: 'A', qty: 20, packSizeGrams: 500 }] })
+  const r = await demandTrendRange(org, '15', NOW)   // today 16 Oct: last window 2–16 Oct
+  expect(r[7]).toMatchObject({ start: '2026-10-02', end: '2026-10-16', units: 20, kg: 10, partial: false })
+  expect(r[6]).toMatchObject({ start: '2026-09-17', end: '2026-10-01', units: 0 })
+  expect(await DemandWeek.countDocuments({ orgId: org, start: '2026-10-02~2026-10-16' })).toBe(1)
+  expect((await demandTrendRange(org, 'mtd', NOW))[7]).toMatchObject({ start: '2026-10-01', end: '2026-10-16', units: 20 })
 })

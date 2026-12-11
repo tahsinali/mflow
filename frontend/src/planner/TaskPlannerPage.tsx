@@ -16,6 +16,7 @@ import PlanWeek from './PlanWeek'
 import WeekCompare from './WeekCompare'
 import DemandPos from './DemandPos'
 import PoAggregator from './PoAggregator'
+import { DEMAND_RANGES, demandWindow, type DemandRange } from './demandRange'
 import { clearProgressCache, defaultWeekStart, getProgress } from './progressFetch'
 import { STEPS, STEP_LABEL, WEEKDAY, type Cell, type PlannerResponse, type PlanTask, type Share, type Step } from './types'
 import { addDays, fmtDateMonth, fmtDay, fmtDayMonth } from './dates'
@@ -75,6 +76,7 @@ export default function TaskPlannerPage() {
   const [open, setOpen] = usePersistedSet('open')        // products start collapsed
   const [query, setQuery] = usePersisted('query', '')
   const [filter, setFilter] = usePersisted<Filter>('filter', 'all')
+  const [demandRange, setDemandRange] = usePersisted<DemandRange>('demandRange', '7')   // Incoming demand's date range
   const [channels, setChannels] = usePersistedSet('channels')   // ticked channels; none = all (Tahsin 2026-11-03)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<string | null>(null)
@@ -759,11 +761,27 @@ export default function TaskPlannerPage() {
       {/* No date range (Tahsin 2026-11-20): the aggregator scrolls endlessly, like Dispatch and Work; the PO list and the
           category comparison are the last 7 days (to today, by due date) against the 7 before. A calendar week still
           running compared a part week with a whole one; any 7 days in a row hold one of each weekday, so weekends cancel. */}
-      {tab === 'demand' && (() => { const wk = addDays(data.today, -6); return (
+      {/* Date range (Tahsin 2026-12-11): Last 7 / 15 / 30 days or MTD — the PO list, the charts and the tables all follow it;
+          the tables compare it with the window before (MTD against LMTD). The aggregator above keeps its own endless dates. */}
+      {tab === 'demand' && (() => {
+        const cur = demandWindow(demandRange, data.today), prev = demandWindow(demandRange, data.today, 1)
+        const k = `${demandRange}|${cur.from}|${demandVer}`
+        return (
         <section className="flex flex-col gap-3">
           <PoAggregator today={data.today} onChanged={() => { clearProgressCache(); setDemandVer(v => v + 1); void reload() }} />
-          <DemandPos key={`pos|${wk}|${demandVer}`} start={wk} sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />
-          <WeekCompare key={`${wk}|${demandVer}`} start={wk} measures={['ordered']} trend families={data.families}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={eyebrow}>Date range</span>
+            <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Date range">
+              {DEMAND_RANGES.map(([r, label]) => (
+                <button key={r} type="button" role="radio" aria-checked={demandRange === r} onClick={() => setDemandRange(r)}
+                  title={r === 'mtd' ? 'This month to today, against the same days last month (LMTD)' : `The last ${r} days to today, against the ${r} days before`}
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${demandRange === r ? 'bg-accent text-white' : 'bg-surface-alt text-ink-soft hover:text-ink'}`}>{label}</button>
+              ))}
+            </div>
+            <span className="text-xs text-ink-faint">{fmtDayMonth(cur.from)} – {fmtDayMonth(cur.to)} against {fmtDayMonth(prev.from)} – {fmtDayMonth(prev.to)}</span>
+          </div>
+          <DemandPos key={`pos|${k}`} range={demandRange} win={cur} sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} />
+          <WeekCompare key={k} start={cur.from} win={cur} prevWin={prev} range={demandRange} measures={['ordered']} trend families={data.families}
             sizeOf={sku => data.products.find(r => r.ourSku === sku)?.packSizeGrams ?? null} familyOf={sku => data.products.find(r => r.ourSku === sku)?.familyId ?? null} />
         </section>
       ) })()}

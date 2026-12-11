@@ -25,6 +25,8 @@ export function getProgressRange(from: string, to: string): Promise<ProgressResp
   p.catch(() => cache.delete(k))
   return p
 }
+// Any window: a 7-day one through the weekly call (the page asks for it early, so it is often already here), else a span.
+export const getWindow = (from: string, to: string) => (addDays(from, 6) === to ? getProgress(from) : getProgressRange(from, to))
 // The planner's own default window: the most recent Wednesday (backend weekStartFor), from the local date.
 export function defaultWeekStart(now = new Date()): string {
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)

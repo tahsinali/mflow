@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
-import { getProgress } from './progressFetch'
-import DemandTrend from './DemandTrend'
+import { getWindow } from './progressFetch'
+import DemandTrend, { type Metric } from './DemandTrend'
+import { rangeName, type DemandRange, type Win } from './demandRange'
+import { usePersisted } from './persist'
 import type { ProgressResponse } from './types'
 import { addDays, fmtDayMonth } from './dates'
 import { eyebrow, withPack } from './ui'
@@ -32,20 +34,28 @@ const MEASURES: [Measure, string, string][] = [
 
 // cur: this week's progress when the page already has it (else loaded here). measures: the ones offered (Incoming
 // demand shows only Ordered).
-export default function WeekCompare({ start, cur: given, families, sizeOf, familyOf, measures = MEASURES.map(x => x[0]), trend = false }: {
-  start: string; cur?: ProgressResponse | null; families: { id: string; name: string }[]; sizeOf: (ourSku: string) => number | null
+// win / prevWin / range (Incoming demand's date range, Tahsin 2026-12-11): the window and the one it is compared with —
+// any length, MTD against LMTD. Without them, the 7 days from `start` against the 7 before.
+export default function WeekCompare({ start, win, prevWin, range, cur: given, families, sizeOf, familyOf, measures = MEASURES.map(x => x[0]), trend = false }: {
+  start: string; win?: Win; prevWin?: Win; range?: DemandRange
+  cur?: ProgressResponse | null; families: { id: string; name: string }[]; sizeOf: (ourSku: string) => number | null
   familyOf: (ourSku: string) => string | null   // the planner's family for a product only on an order
   measures?: Measure[]
-  trend?: boolean   // the 8-week units / kg charts above the category table (Incoming demand)
+  trend?: boolean   // the units / kg charts above the category table (Incoming demand)
 }) {
-  const prevStart = addDays(start, -7)
+  const end = win?.to ?? addDays(start, 6)
+  const prevStart = prevWin?.from ?? addDays(start, -7), prevEnd = prevWin?.to ?? addDays(prevStart, 6)
+  // Units / Weight (Tahsin 2026-12-11): the charts' toggle also drives the tables' Change and % (and their sort), so a
+  // shift between pack sizes reads as the weight it is. Kept with the charts' choice.
+  const [metric, setMetric] = usePersisted<Metric>('trendMetric', 'units')
+  const byKg = trend && metric === 'kg'
   const [own, setOwn] = useState<{ start: string; data: ProgressResponse } | null>(null)
   useEffect(() => {
     if (given) return
     let live = true
-    getProgress(start).then(r => { if (live) setOwn({ start, data: r }) }, () => {})
+    getWindow(start, end).then(r => { if (live) setOwn({ start, data: r }) }, () => {})
     return () => { live = false }
-  }, [start, given])
+  }, [start, end, given])
   const cur = given ?? (own?.start === start ? own.data : null)
   const [prev, setPrev] = useState<{ start: string; data: ProgressResponse } | null>(null)
   const [picked, setM] = useState<Measure>(measures[0])
@@ -54,9 +64,9 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   const m = measures.includes(picked) ? picked : measures[0]
   useEffect(() => {
     let live = true
-    getProgress(prevStart).then(r => { if (live) setPrev({ start: prevStart, data: r }) }, () => {})
+    getWindow(prevStart, prevEnd).then(r => { if (live) setPrev({ start: prevStart, data: r }) }, () => {})
     return () => { live = false }
-  }, [prevStart])
+  }, [prevStart, prevEnd])
   const last = prev?.start === prevStart ? prev.data : null
 
   // Units per product for the measure in one week.
@@ -88,8 +98,8 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
     }
     return { packs, kg, sized }
   }
-  const curU = units(cur, start, addDays(start, 6))
-  const lastU = last ? units(last, prevStart, addDays(prevStart, 6)) : new Map<string, number>()
+  const curU = units(cur, start, end)
+  const lastU = last ? units(last, prevStart, prevEnd) : new Map<string, number>()
   const rows = [...families.map(f => f.id), ''].map(id => ({ id, label: id ? name.get(id)! : 'No category', now: sum(curU, id), was: sum(lastU, id) }))
     .filter(r => r.now.packs || r.was.packs)
     // Biggest this week first, then last week (Tahsin 2026-10-18).
@@ -99,24 +109,29 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
   for (const d of [last, cur]) { for (const p of d?.products ?? []) label.set(p.ourSku, p.displayName); for (const r of d?.runs ?? []) for (const i of r.items) label.set(i.ourSku, i.displayName) }
   const prodRows = [...new Set([...curU.keys(), ...lastU.keys()])]
     .map(sku => ({ sku, name: withPack(label.get(sku) ?? sku.split(':').pop()!, sizeOf(sku)), cat: name.get(famOf.get(sku) ?? '') ?? 'No category', now: curU.get(sku) ?? 0, was: lastU.get(sku) ?? 0, g: sizeOf(sku) }))
+    .map(x => ({ ...x, nowKg: x.g ? (x.now * x.g) / 1000 : 0, wasKg: x.g ? (x.was * x.g) / 1000 : 0 }))
     .filter(x => x.now || x.was)
     .sort((a, b) => b.now - a.now || b.was - a.was || a.name.localeCompare(b.name))
   const total = rows.reduce((a, r) => ({ now: a.now + r.now.packs, was: a.was + r.was.packs, nowKg: a.nowKg + r.now.kg, wasKg: a.wasKg + r.was.kg }), { now: 0, was: 0, nowKg: 0, wasKg: 0 })
   // Every order due in all 7 days, each week. A channel that sends a PO every day (NOICE) may still add some to a week
   // not over yet — a tooltip on its row says so (Tahsin 2026-10-18).
-  const ongoing = cur.today >= start && cur.today < addDays(start, 6)
+  const ongoing = cur.today >= start && cur.today < end
   const daily = (label: string) => /noice/i.test(label)
   // Named by their dates, not "this / last week" — the window can be any 7 days (Tahsin 2026-10-18).
-  const range = (from: string) => `${fmtDayMonth(from)} – ${fmtDayMonth(addDays(from, 6))}`
-  const curName = range(start), prevName = range(prevStart)
+  const span = (from: string, to: string) => `${fmtDayMonth(from)} – ${fmtDayMonth(to)}`
+  const curName = range ? `${rangeName(range)} (${span(start, end)})` : span(start, end)
+  const prevName = range ? `${rangeName(range, true)} (${span(prevStart, prevEnd)})` : span(prevStart, prevEnd)
+  const curCol = range ? rangeName(range) : curName, prevCol = range ? rangeName(range, true) : prevName
   const n = (x: number) => Math.round(x).toLocaleString('en-IN')
-  const delta = (now: number, was: number) => {
+  // In kg mode the difference is in kg (whole kg); `sized` false = some units had no pack size, so the kg is a floor (~).
+  const delta = (now: number, was: number, sized = true) => {
+    if (byKg && !sized && !now && !was) return <><td className="text-right font-mono text-ink-faint" title="No pack size: weight unknown">—</td><td className="text-right font-mono text-ink-faint">—</td></>
     const d = now - was
     const pct = was ? Math.round((d / was) * 100) : null
     // Change = this week − last week (+ = up). Up = green, down = amber (Tahsin 2026-10-18); flat = plain.
     const cls = !d ? 'text-ink-soft' : d > 0 ? 'text-good-ink' : 'text-warn'
     return <>
-      <td className={`text-right font-mono font-bold ${cls}`}>{d > 0 ? '+' : ''}{n(d)}</td>
+      <td className={`text-right font-mono font-bold ${cls}`}>{byKg && !sized ? '~' : ''}{d > 0 ? '+' : ''}{n(d)}{byKg ? ' kg' : ''}</td>
       <td className={`text-right font-mono ${cls}`}>{pct == null ? (now ? 'new' : '—') : `${pct > 0 ? '+' : ''}${pct}%`}</td>
     </>
   }
@@ -133,50 +148,51 @@ export default function WeekCompare({ start, cur: given, families, sizeOf, famil
         </div>}
       </div>
       <p className="text-xs text-ink-faint">
-        {fmtDayMonth(start)} – {fmtDayMonth(addDays(start, 6))} against {fmtDayMonth(prevStart)} – {fmtDayMonth(addDays(prevStart, 6))}. {MEASURES.find(x => x[0] === m)![2]}, in packs
-        (kg below where pack sizes are known). Change = {curName} − {prevName}: <span className="text-good-ink">green</span> = up, <span className="text-warn">amber</span> = down.
+        {span(start, end)} against {span(prevStart, prevEnd)}. {MEASURES.find(x => x[0] === m)![2]}, in packs
+        (kg below where pack sizes are known). Change = {curCol} − {prevCol}{byKg ? ', in kg' : ', in packs'}: <span className="text-good-ink">green</span> = up, <span className="text-warn">amber</span> = down.
+        {byKg && ' Products with no pack size have no weight and show —.'}
       </p>
-      {trend && <div className="mt-3"><DemandTrend start={start} /></div>}
+      {trend && <div className="mt-3"><DemandTrend start={start} range={range} metric={metric} setMetric={setMetric} /></div>}
       {!last ? <p className="mt-2 text-sm text-ink-faint">Loading {prevName}…</p> : (
         <div className="mt-2 overflow-x-auto">
           <table className="w-full min-w-[640px] text-[13px] tabular-nums">
-            <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right">{prevName}</th><th className="text-right">{curName}</th>{sortHead(catSort, setCatSort, 'change', 'Change')}{sortHead(catSort, setCatSort, 'pct', '%')}</tr></thead>
+            <thead><tr className={eyebrow}><th className="py-1 text-left">Category</th><th className="text-right" title={prevName}>{prevCol}</th><th className="text-right" title={curName}>{curCol}</th>{sortHead(catSort, setCatSort, 'change', 'Change')}{sortHead(catSort, setCatSort, 'pct', '%')}</tr></thead>
             <tbody>
-              {bySort(rows, catSort, r => r.now.packs, r => r.was.packs).map(r => (
+              {bySort(rows, catSort, r => (byKg ? r.now.kg : r.now.packs), r => (byKg ? r.was.kg : r.was.packs)).map(r => (
                 <tr key={r.id || 'none'} className="border-t border-line-soft">
                   <td className="py-1.5 pr-2 font-bold">{r.label}{ongoing && daily(r.label) && (
                     <span className="ml-1 cursor-help font-normal text-ink-faint" title="All orders for the week may not have arrived. Please check yourself.">ⓘ</span>)}</td>
                   <td className="text-right font-mono text-ink-soft">{n(r.was.packs)}{r.was.kg ? <span className="block text-[10px] text-ink-faint">{r.was.sized ? '' : '~'}{n(r.was.kg)} kg</span> : null}</td>
                   <td className="text-right font-mono">{n(r.now.packs)}{r.now.kg ? <span className="block text-[10px] text-ink-faint">{r.now.sized ? '' : '~'}{n(r.now.kg)} kg</span> : null}</td>
-                  {delta(r.now.packs, r.was.packs)}
+                  {byKg ? delta(r.now.kg, r.was.kg, r.now.sized && r.was.sized) : delta(r.now.packs, r.was.packs)}
                 </tr>
               ))}
-              {!rows.length && <tr><td colSpan={5} className="py-3 text-ink-faint">Nothing either week.</td></tr>}
+              {!rows.length && <tr><td colSpan={5} className="py-3 text-ink-faint">Nothing in either window.</td></tr>}
               {rows.length > 0 && (
                 <tr className="border-t-2 border-line font-bold">
                   <td className="py-1.5">All categories</td>
                   <td className="text-right font-mono text-ink-soft">{n(total.was)}<span className="block text-[10px] font-normal text-ink-faint">{n(total.wasKg)} kg</span></td>
                   <td className="text-right font-mono">{n(total.now)}<span className="block text-[10px] font-normal text-ink-faint">{n(total.nowKg)} kg</span></td>
-                  {delta(total.now, total.was)}
+                  {byKg ? delta(total.nowKg, total.wasKg, rows.every(r => r.now.sized && r.was.sized)) : delta(total.now, total.was)}
                 </tr>
               )}
             </tbody>
           </table>
           <h4 className="mt-5 font-display text-sm font-bold">By product</h4>
           <table className="mt-1 w-full min-w-[720px] text-[13px] tabular-nums">
-            <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right">{prevName}</th><th className="text-right">{curName}</th>{sortHead(prodSort, setProdSort, 'change', 'Change')}{sortHead(prodSort, setProdSort, 'pct', '%')}</tr></thead>
+            <thead><tr className={eyebrow}><th className="py-1 text-left">Product</th><th className="text-left">Category</th><th className="text-right" title={prevName}>{prevCol}</th><th className="text-right" title={curName}>{curCol}</th>{sortHead(prodSort, setProdSort, 'change', 'Change')}{sortHead(prodSort, setProdSort, 'pct', '%')}</tr></thead>
             <tbody>
-              {bySort(prodRows, prodSort, x => x.now, x => x.was).map(x => (
+              {bySort(prodRows, prodSort, x => (byKg ? x.nowKg : x.now), x => (byKg ? x.wasKg : x.was)).map(x => (
                 <tr key={x.sku} className="border-t border-line-soft">
                   <td className="py-1.5 pr-2 font-bold">{x.name}</td>
                   <td className="pr-2 text-xs text-ink-soft">{x.cat}{ongoing && daily(x.cat) && (
                     <span className="ml-1 cursor-help text-ink-faint" title="All orders for the week may not have arrived. Please check yourself.">ⓘ</span>)}</td>
                   <td className="text-right font-mono text-ink-soft">{n(x.was)}{x.g && x.was ? <span className="block text-[10px] text-ink-faint">{n((x.was * x.g) / 1000)} kg</span> : null}</td>
                   <td className="text-right font-mono">{n(x.now)}{x.g && x.now ? <span className="block text-[10px] text-ink-faint">{n((x.now * x.g) / 1000)} kg</span> : null}</td>
-                  {delta(x.now, x.was)}
+                  {byKg ? delta(x.nowKg, x.wasKg, !!x.g) : delta(x.now, x.was)}
                 </tr>
               ))}
-              {!prodRows.length && <tr><td colSpan={6} className="py-3 text-ink-faint">Nothing either week.</td></tr>}
+              {!prodRows.length && <tr><td colSpan={6} className="py-3 text-ink-faint">Nothing in either window.</td></tr>}
             </tbody>
           </table>
         </div>

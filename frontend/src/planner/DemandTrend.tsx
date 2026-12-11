@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { apiGet } from '../api/client'
 import { fmtDateMonth, fmtDayMonth } from './dates'
 import { usePersisted } from './persist'
+import type { DemandRange } from './demandRange'
 
 // Demand and fulfilment, the last 8 windows. One small chart per channel (Tahsin 2026-11-09), each with two lines: Ordered
 // and Dispatched against those same POs, so a channel's fill gap reads straight off its own chart. An "All channels"
@@ -13,23 +14,32 @@ interface Totals { units: number; kg: number; unsizedUnits: number; byChannel: C
 interface Week extends Totals { start: string; end: string; partial: boolean; shippedByDue: Totals }
 interface Series { key: string; label: string; color: string; width: number; at: (w: Week) => number }
 
-type Metric = 'units' | 'kg'
+export type Metric = 'units' | 'kg'
 const METRICS: [Metric, string][] = [['units', 'Units'], ['kg', 'Weight']]
 // Same two colours in every chart: identity is Ordered vs Dispatched, never the channel.
 const ORDERED_COLOR = 'var(--color-ink)', DISPATCHED_COLOR = 'var(--series-1)'
 
-export default function DemandTrend({ start }: { start: string }) {
-  const [metric, setMetric] = usePersisted<Metric>('trendMetric', 'units')
+// range: Incoming demand's date range (Last 7 / 15 / 30 days, MTD — 8 windows of it, ending today); without it, the
+// 8 weeks ending with `start`'s. metric: owned by the caller when given, so the tables below follow the same toggle.
+export default function DemandTrend({ start, range, metric: given, setMetric: setGiven }: {
+  start: string; range?: DemandRange; metric?: Metric; setMetric?: (m: Metric) => void
+}) {
+  const [own, setOwn] = usePersisted<Metric>('trendMetric', 'units')
+  const metric = given ?? own, setMetric = setGiven ?? setOwn
   const [hover, setHover] = useState<number | null>(null)
-  const [weeks, setWeeks] = useState<{ start: string; data: Week[] } | null>(null)
+  const [weeks, setWeeks] = useState<{ q: string; data: Week[] } | null>(null)
   const [err, setErr] = useState(false)
+  const q = range ? `range=${range}` : `start=${start}`
   useEffect(() => {
     let live = true
-    apiGet<Week[]>(`/planner/demand-trend?start=${start}`).then(r => { if (live) { setWeeks({ start, data: r }); setErr(false) } }, () => { if (live) setErr(true) })
+    apiGet<Week[]>(`/planner/demand-trend?${q}`).then(r => { if (live) { setWeeks({ q, data: r }); setErr(false) } }, () => { if (live) setErr(true) })
     return () => { live = false }
-  }, [start])
-  const data = weeks?.start === start ? weeks.data : null
-  if (err) return <p className="text-xs text-bad">Could not load the 8-week trend.</p>
+  }, [q])
+  const data = weeks?.q === q ? weeks.data : null
+  if (err) return <p className="text-xs text-bad">Could not load the trend.</p>
+  const what = !range || range === '7' ? 'Last 8 weeks, each point a 7-day window by its first day'
+    : range === 'mtd' ? 'Last 8 months, each point the 1st of the month up to today\'s day (month to date)'
+    : `Last 8 windows of ${range} days, each point ${range} days ending on its last day`
   const fmt = metric === 'units' ? (n: number) => Math.round(n).toLocaleString('en-IN') : (n: number) => `${Math.round(n).toLocaleString('en-IN')} kg`
   const unit = metric === 'units' ? 'units' : 'kg'
   const pick = (t: Totals | undefined, key: string | null) => (key == null ? t?.[metric] ?? 0 : t?.byChannel?.find(c => c.key === key)?.[metric] ?? 0)
@@ -48,8 +58,8 @@ export default function DemandTrend({ start }: { start: string }) {
     <div className="planner-viz">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[11px] text-ink-faint">
-          Last 8 weeks, each point a 7-day window by its first day; hollow = still open. Ordered is by the PO's due date. Dispatched is from challans,
-          counted in the week its PO was due, so it never exceeds Ordered and can still grow as late shipments go out. Each chart has its own scale.
+          {what}; hollow = still open. Ordered is by the PO's due date. Dispatched is from challans,
+          counted in the window its PO was due, so it never exceeds Ordered and can still grow as late shipments go out. Each chart has its own scale.
           {unsized ? ` ${unsized.toLocaleString('en-IN')} units with no pack size are left out of kg.` : ''}
         </p>
         <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Units or weight">
@@ -60,7 +70,7 @@ export default function DemandTrend({ start }: { start: string }) {
         </div>
       </div>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {data && !channels.length && <p className="text-sm text-ink-faint">No orders in the last 8 weeks.</p>}
+        {data && !channels.length && <p className="text-sm text-ink-faint">No orders in these 8 windows.</p>}
         {(data ? charts : [{ key: 'all', title: 'All channels', series: pair(null) }]).map(c => {
           const top = data ? Math.max(0, ...c.series.flatMap(s => data.map(s.at))) : 0
           return <Line key={c.key} title={c.title} weeks={data} series={c.series} fmt={fmt} unit={unit} top={top} hover={hover} setHover={setHover} />
