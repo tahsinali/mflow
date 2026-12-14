@@ -141,20 +141,14 @@ function DayRow({ day, onDone }: { day: AttendanceDay; onDone: () => void }) {
   )
 }
 
-function MarkPanel({ onDone }: { onDone: () => void }) {
+function MarkPanel({ workers, onDone }: { workers: Worker[]; onDone: () => void }) {
   const [open, setOpen] = useState(false)
-  const [workers, setWorkers] = useState<Worker[]>([])
   const [userId, setUserId] = useState('')
   const [inAt, setInAt] = useState('')
   const [outAt, setOutAt] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-
-  useEffect(() => {
-    if (!open || workers.length) return
-    fetchWorkers().then(r => setWorkers(r.workers)).catch(() => setWorkers([]))
-  }, [open, workers.length])
 
   async function submit() {
     setBusy(true)
@@ -213,25 +207,45 @@ function MarkPanel({ onDone }: { onDone: () => void }) {
   )
 }
 
+// Sort the loaded days: newest first, or grouped by person (A–Z) and newest first within each.
+const SORTS = [
+  { key: 'date', label: 'Date (newest first)' },
+  { key: 'name', label: 'Employee name' },
+]
+
 export default function AttendanceReviewPage() {
   const [state, setState] = useState('open')
+  const [month, setMonth] = useState('')       // YYYY-MM, '' = any month
+  const [userId, setUserId] = useState('')     // '' = everyone
+  const [sort, setSort] = useState('date')
+  const [workers, setWorkers] = useState<Worker[]>([])
   const [days, setDays] = useState<AttendanceDay[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
+  useEffect(() => {
+    fetchWorkers().then(r => setWorkers(r.workers)).catch(() => setWorkers([]))
+  }, [])
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      setDays((await fetchReview(state)).days)
+      // Dates are YYYY-MM-DD strings, so "-31" bounds every month.
+      setDays((await fetchReview(state, { from: month ? `${month}-01` : undefined, to: month ? `${month}-31` : undefined, userId })).days)
       setError('')
     } catch (e) {
       setError(apiErrorMessage(e))
     } finally {
       setLoading(false)
     }
-  }, [state])
+  }, [state, month, userId])
 
   useEffect(() => { void load() }, [load])
+
+  const sorted = sort === 'name'
+    ? [...days].sort((a, b) => (a.userName || a.userId).localeCompare(b.userName || b.userId) || b.date.localeCompare(a.date))
+    : days
+  const capped = !month && !userId && days.length >= 500
 
   return (
     <div className="mx-auto max-w-3xl p-4 sm:p-6">
@@ -239,12 +253,12 @@ export default function AttendanceReviewPage() {
         <UserCheck size={20} /> Attendance Review
       </h1>
       <p className="mb-4 text-sm text-ink-soft">
-        Only days that need a decision appear here. Clean punches never reach this queue.
+        Needs review holds only the days that need a decision. All shows every day's punch in and out — pick an employee and a month for their punch log.
       </p>
 
-      <MarkPanel onDone={load} />
+      <MarkPanel workers={workers} onDone={load} />
 
-      <div className="mb-3 flex gap-2">
+      <div className="mb-3 flex flex-wrap gap-2">
         {STATES.map(s => (
           <button key={s.key} onClick={() => setState(s.key)}
             className={`rounded-full px-3 py-1 text-sm ${state === s.key ? 'bg-accent text-white' : 'bg-surface-alt text-ink-soft hover:bg-line'}`}>
@@ -252,6 +266,42 @@ export default function AttendanceReviewPage() {
           </button>
         ))}
       </div>
+
+      <div className="mb-3 flex flex-wrap items-end gap-3">
+        <label className="text-xs text-ink-soft">
+          Employee
+          <select value={userId} onChange={e => setUserId(e.target.value)}
+            className="mt-1 block rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-ink">
+            <option value="">Everyone</option>
+            {workers.map(w => <option key={w.userId} value={w.userId}>{w.name}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-ink-soft">
+          Month
+          <input type="month" value={month} onChange={e => setMonth(e.target.value)}
+            className="mt-1 block rounded-md border border-line bg-surface px-2 py-1 text-sm text-ink" />
+        </label>
+        <label className="text-xs text-ink-soft">
+          Sort by
+          <select value={sort} onChange={e => setSort(e.target.value)}
+            className="mt-1 block rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-ink">
+            {SORTS.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
+          </select>
+        </label>
+        {(month || userId) && (
+          <button onClick={() => { setMonth(''); setUserId('') }}
+            className="py-1.5 text-sm text-accent hover:underline">
+            Clear filters
+          </button>
+        )}
+      </div>
+
+      {!loading && days.length > 0 && (
+        <p className="mb-2 text-xs text-ink-soft">
+          {days.length} day{days.length === 1 ? '' : 's'}
+          {capped && ' — showing the newest 500; pick a month or an employee to see the rest'}
+        </p>
+      )}
 
       {error && <div className="mb-3 rounded-lg border border-bad bg-bad-soft p-3 text-sm text-bad">{error}</div>}
 
@@ -262,13 +312,15 @@ export default function AttendanceReviewPage() {
             <div className="rounded-lg border border-line bg-surface-alt p-8 text-center">
               <Clock size={28} className="mx-auto mb-2 text-ink-faint" />
               <p className="text-sm text-ink-soft">
-                {state === 'open' ? 'Nothing to review — every punch so far is clean.' : 'Nothing here yet.'}
+                {month || userId
+                  ? 'No days match these filters.'
+                  : state === 'open' ? 'Nothing to review — every punch so far is clean.' : 'Nothing here yet.'}
               </p>
             </div>
           )
           : (
             <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
-              {days.map(d => <DayRow key={d._id} day={d} onDone={load} />)}
+              {sorted.map(d => <DayRow key={d._id} day={d} onDone={load} />)}
             </ul>
           )}
     </div>

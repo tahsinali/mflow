@@ -243,7 +243,8 @@ router.get('/me/today', requireAuth, async (_req, res) => {
 
 // ── review ───────────────────────────────────────────────────────────────────
 
-// GET /api/attendance/review?state=open&from=YYYY-MM-DD&to=YYYY-MM-DD
+// GET /api/attendance/review?state=open&from=YYYY-MM-DD&to=YYYY-MM-DD&userId=uid
+// state=all includes clean days, so with a month and an employee this is that person's punch log.
 router.get('/review', requireAuth, async (req, res) => {
   if (!canReview(res)) { res.status(403).json({ error: 'forbidden' }); return }
   const orgId = res.locals.orgId as string
@@ -253,7 +254,10 @@ router.get('/review', requireAuth, async (req, res) => {
     if (state !== 'all') q.reviewState = state
     if (typeof req.query.from === 'string') q.date = { ...(q.date ?? {}), $gte: req.query.from }
     if (typeof req.query.to === 'string') q.date = { ...(q.date ?? {}), $lte: req.query.to }
-    const days = await AttendanceDay.find(q).sort({ date: -1, userName: 1 }).limit(500).lean() as any[]
+    if (typeof req.query.userId === 'string' && req.query.userId) q.userId = req.query.userId
+    // Unfiltered stays capped at the newest 500; a month (or one person) is bounded anyway, so let it all through.
+    const narrowed = q.userId || (q.date?.$gte && q.date?.$lte)
+    const days = await AttendanceDay.find(q).sort({ date: -1, userName: 1 }).limit(narrowed ? 5000 : 500).lean() as any[]
     res.json({ days: days.map(serializeDay) })
   } catch (err) {
     console.error('[attendance] review list failed', err)
