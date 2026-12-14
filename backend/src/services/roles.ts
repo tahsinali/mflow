@@ -67,6 +67,10 @@ export const HR_WAGES_ROLES = ['plant_manager', 'hr']
 // The Attendance Month grid (and its bulk day-marking) is narrower than the daily attendance work:
 // supervisor confirms days and marks OT, but doesn't get the whole roster's month (Shobhit, 2026-12-11).
 export const MONTH_GRID_ROLES = ATTENDANCE_MANAGEMENT_ROLES.filter(r => r !== 'supervisor')
+// Who may mark a monthly employee's day work-from-home directly, without the employee's own claim. A WFH day pays
+// like present, so it stays with the people who run pay (Shobhit, 2026-12-14). Everyone else gets WFH only by
+// approving a claim the employee made on Punch In/Out.
+export const WFH_MARK_ROLES = HR_WAGES_ROLES
 
 // What HR may grant when it creates a new joiner's account (2026-11-30): floor roles only. Every
 // manager, money and access role (plant/ops/accountant/auditor/analyst/QM/NPD, and hr itself) stays

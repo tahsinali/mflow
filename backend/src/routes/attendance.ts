@@ -11,7 +11,7 @@ import {
 } from '../services/attendanceCalendar'
 import { DISPOSITIONS, UNAUTHORISED_REASONS } from '../models/AttendanceDay'
 import { otState, otEligible, submitOt } from '../services/otApproval'
-import { ATTENDANCE_MANAGEMENT_ROLES, LEAVE_APPROVAL_ROLES } from '../services/roles'
+import { ATTENDANCE_MANAGEMENT_ROLES, LEAVE_APPROVAL_ROLES, WFH_MARK_ROLES } from '../services/roles'
 import { wageTypesForWorkers } from '../services/wages'
 import {
   debitLeaveDay, clearLeaveDay, leaveTrackingEnabled, trackingFromPolicy, balancesFor,
@@ -386,6 +386,11 @@ router.post('/day/:id/disposition', requireAuth, async (req, res) => {
   const leaveType = req.body?.leaveType ?? null
 
   if (!DISPOSITIONS.includes(disposition)) { res.status(400).json({ error: 'invalid_disposition' }); return }
+  // Marking WFH directly is plant manager / HR only — it makes a paid day. A pending claim on the day doesn't widen
+  // that: the other roles approve claims from the WFH list (/wfh/:id/decide), which is the employee's own ask.
+  if (disposition === 'wfh' && !WFH_MARK_ROLES.some(r => hasRole(res, r))) {
+    res.status(403).json({ error: 'wfh_mark_forbidden' }); return
+  }
   if (leaveType !== null && !LEAVE_TYPES.includes(leaveType)) {
     res.status(400).json({ error: 'invalid_leave_type' }); return
   }
@@ -418,6 +423,8 @@ router.post('/day/:id/disposition', requireAuth, async (req, res) => {
     // gate-on-a-field-the-new-form-sends rule, so no legacy day is touched by this deploy.
     const tracking = await leaveTrackingEnabled(orgId)
     const isMonthly = (await wageTypesForWorkers(orgId, [day.userId])).get(day.userId) !== 'daily'
+    // WFH is a monthly-employee day; a daily wager is paid for days present on the floor.
+    if (disposition === 'wfh' && !isMonthly) { res.status(400).json({ error: 'wfh_monthly_only' }); return }
     const drawsOnBalance = disposition === 'approved_leave' && isMonthly && tracking
     if (drawsOnBalance && !leaveType) {
       res.status(400).json({ error: 'leave_type_required' }); return

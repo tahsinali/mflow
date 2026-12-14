@@ -181,9 +181,10 @@ describe('deciding', () => {
     expect((await sup().get('/api/attendance/wfh')).body.days).toHaveLength(0)
   })
 
-  test('marking the day WFH from the ordinary queue grants the pending claim', async () => {
+  test('marking the day WFH grants the pending claim (plant manager / HR only)', async () => {
     const { body } = await request(yesterday)
-    const res = await sup().post(`/api/attendance/day/${body.day._id}/disposition`)
+    expect((await sup().post(`/api/attendance/day/${body.day._id}/disposition`).send({ disposition: 'wfh' })).status).toBe(403)
+    const res = await as({ roles: ['plant_manager'], orgId }).post(`/api/attendance/day/${body.day._id}/disposition`)
       .send({ disposition: 'wfh' })
     expect(res.status).toBe(200)
     expect(res.body.day.wfhRequest.state).toBe('approved')
@@ -251,4 +252,59 @@ test('the backdate window defaults to 7 days when unset', async () => {
   await Organization.updateOne({ slug: orgId }, { $unset: { 'settings.leave': 1 } })
   expect((await request(shiftDate(today, -6))).status).toBe(200)
   expect((await request(shiftDate(today, -8))).status).toBe(400)
+})
+
+// Marking WFH directly, without the employee's claim, is plant manager / HR only (2026-12-14), and only for a
+// monthly employee. Approving a claim from the WFH list stays open to every attendance manager.
+describe('marking WFH directly', () => {
+  const pm = () => as({ roles: ['plant_manager'], orgId })
+  const hr = () => as({ roles: ['hr'], orgId })
+  const ops = () => as({ roles: ['ops_manager'], orgId })
+  const dayOf = async (userId: string, date: string) => {
+    await materializeRange(orgId, date, date, 'actor')
+    return AttendanceDay.findOne({ orgId, userId, date }).lean() as any
+  }
+
+  test('plant manager and HR can; supervisor and ops manager cannot', async () => {
+    const d = await dayOf(ravi.firebaseUid, yesterday)
+    for (const who of [sup(), ops()]) {
+      const r = await who.post(`/api/attendance/day/${d._id}/disposition`).send({ disposition: 'wfh' })
+      expect(r.status).toBe(403)
+      expect(r.body.error).toBe('wfh_mark_forbidden')
+    }
+    const r = await hr().post(`/api/attendance/day/${d._id}/disposition`).send({ disposition: 'wfh' })
+    expect(r.status).toBe(200)
+    expect(r.body.day.disposition).toBe('wfh')
+    expect(r.body.day.wfhRequest).toBeNull()
+    // the rest of the picker is unchanged for the others
+    expect((await sup().post(`/api/attendance/day/${d._id}/disposition`).send({ disposition: 'present' })).status).toBe(200)
+  })
+
+  test('refused for a daily wager', async () => {
+    const dave = await makeUser(orgId, { displayName: 'Dave', joinedOn: new Date('2026-01-01'), wageType: 'daily' })
+    await WorkerWage.create({
+      orgId, userId: dave.firebaseUid, userName: 'Dave', dailyRate: 800,
+      effectiveMonth: '2026-01', weeklyOffDay: 0, createdBy: 'seed',
+    })
+    const d = await dayOf(dave.firebaseUid, yesterday)
+    const r = await pm().post(`/api/attendance/day/${d._id}/disposition`).send({ disposition: 'wfh' })
+    expect(r.status).toBe(400)
+    expect(r.body.error).toBe('wfh_monthly_only')
+  })
+
+  test('bulk: ops manager refused; plant manager marks and grants a pending claim', async () => {
+    const { body } = await request(yesterday)
+    const month = yesterday.slice(0, 7)
+    const send = (who: ReturnType<typeof pm>) => who.post(`/api/payroll/${month}/bulk-disposition`)
+      .send({ dates: [yesterday], userIds: [ravi.firebaseUid], disposition: 'wfh' })
+    const denied = await send(ops())
+    expect(denied.status).toBe(403)
+    expect(denied.body.error).toBe('wfh_mark_forbidden')
+    const ok = await send(pm())
+    expect(ok.status).toBe(200)
+    expect(ok.body.updated).toBe(1)
+    const fresh = await AttendanceDay.findById(body.day._id).lean() as any
+    expect(fresh.disposition).toBe('wfh')
+    expect(fresh.wfhRequest.state).toBe('approved')
+  })
 })
