@@ -133,9 +133,10 @@ export const WAGE_DEPENDENT_KEYS: Disposition[] = ['unauthorised_leave']
  *  2026-09-07). Offering `holiday` on their picker offers a silent ZERO-PAY day: it is neither
  *  `present` nor `approved_leave`, so it earns nothing, while the date still counts in their
  *  working-day denominator. Their real choices are Present, Paid leave, Unpaid leave, Weekly off,
- *  and the optional note carries anything else worth recording (e.g. that the mill was shut). */
+ *  and the optional note carries anything else worth recording (e.g. that the mill was shut).
+ *  Nor work from home: that is a monthly-employee day (the server refuses it with wfh_monthly_only). */
 export const dispositionAllowed = (d: Disposition, wageType: LabelWageType): boolean =>
-  !(wageType === 'daily' && d === 'holiday')
+  !(wageType === 'daily' && (d === 'holiday' || d === 'wfh'))
 
 // Recorded for pattern-spotting only. Every reason deducts identically — "unauthorised" means the
 // absence wasn't cleared in advance, not that there was no good cause.

@@ -21,10 +21,12 @@ import { WageTypeTabs, WAGE_TAB_LABELS, type WageTab } from './WageTypeTabs'
 
 const dayNum = (d: string) => Number(d.slice(8, 10))
 
-// 'wfh' is deliberately NOT offered here. A work-from-home day is claimed by the worker and granted
-// by an approver (attendance/api.ts requestWfh); letting it be set directly would make a payable
-// day out of nothing with nobody having asked for it. It still RENDERS in the grid and the legend.
+// 'wfh' is offered only to plant manager / HR (Shobhit, 2026-12-14): it makes a paid day without the employee's
+// own claim, so it stays with the people who run pay. Everyone else gets WFH by approving the claim an employee
+// makes on Punch In/Out (attendance/api.ts requestWfh). Mirrors backend WFH_MARK_ROLES; the server is the gate.
 const CHOICES: Disposition[] = ['present', 'approved_leave', 'unauthorised_leave', 'weekly_off', 'holiday']
+const WFH_CHOICES: Disposition[] = ['present', 'wfh', 'approved_leave', 'unauthorised_leave', 'weekly_off', 'holiday']
+const WFH_MARK_ROLES: Role[] = ['plant_manager', 'hr']
 const REASONS = Object.keys(REASON_LABELS) as UnauthorisedReason[]
 
 // Mirrors backend ATTENDANCE_MANAGEMENT_ROLES (services/roles.ts) — who may TYPE overtime in, as
@@ -37,6 +39,7 @@ const otUnsettled = (s: GridCell['otStatus']) => s === 'pending' || s === 'sent_
 export default function MonthGridPage() {
   const { user } = useAuth()
   const canMarkOt = OT_MARK_ROLES.some(r => (user?.roles ?? []).includes(r))
+  const canMarkWfh = WFH_MARK_ROLES.some(r => (user?.roles ?? []).includes(r))
   const [month, setMonth] = useState(currentMonth())
   const [grid, setGrid] = useState<MonthGrid | null>(null)
   const [loading, setLoading] = useState(true)
@@ -249,6 +252,7 @@ export default function MonthGridPage() {
           subtitle={sel.cell.dispositionSource === 'human' ? `Set by ${sel.cell.dispositionByName || 'a supervisor'}` : 'Set automatically'}
           wageType={sel.wageType}
           leaveTracking={grid?.leaveTracking ?? false}
+          canMarkWfh={canMarkWfh}
           onPick={applyOne}
           onClose={() => setSel(null)}
           extra={canMarkOt ? (
@@ -283,6 +287,7 @@ export default function MonthGridPage() {
           subtitle="Fills only the days still undecided — existing decisions are left alone."
           wageType={bulk.userId ? allRows.find(r => r.userId === bulk.userId)?.wageType : activeTab}
           leaveTracking={grid?.leaveTracking ?? false}
+          canMarkWfh={canMarkWfh}
           onPick={applyBulk}
           onClose={() => setBulk(null)}
         />
@@ -291,7 +296,7 @@ export default function MonthGridPage() {
   )
 }
 
-function Picker({ title, subtitle, wageType = 'monthly', leaveTracking = false, onPick, onClose, extra }: {
+function Picker({ title, subtitle, wageType = 'monthly', leaveTracking = false, canMarkWfh = false, onPick, onClose, extra }: {
   title: string
   subtitle: string
   /** Whose pay model the choices are being described in. Omitted where the action spans a mixed
@@ -300,7 +305,9 @@ function Picker({ title, subtitle, wageType = 'monthly', leaveTracking = false, 
   /** Whether paid leave draws on a balance in this org. When it does, a monthly employee's paid
    *  leave has to say WHICH balance — the server requires it, so the picker asks for it. */
   leaveTracking?: boolean
-  onPick: (d: Disposition, reason?: UnauthorisedReason, leaveType?: LeaveType) => void
+  /** Plant manager / HR: offer Work from home (monthly employees only, via dispositionAllowed). */
+  canMarkWfh?: boolean
+  onPick:(d: Disposition, reason?: UnauthorisedReason, leaveType?: LeaveType) => void
   onClose: () => void
   extra?: React.ReactNode
 }) {
@@ -350,7 +357,7 @@ function Picker({ title, subtitle, wageType = 'monthly', leaveTracking = false, 
           </div>
         ) : (
           <div className="mt-3 flex flex-wrap gap-2">
-            {CHOICES.filter(d => dispositionAllowed(d, wageType)).map(d => (
+            {(canMarkWfh ? WFH_CHOICES : CHOICES).filter(d => dispositionAllowed(d, wageType)).map(d => (
               <button key={d}
                 onClick={() => (
                   d === 'unauthorised_leave' || (d === 'approved_leave' && needsLeaveType)

@@ -11,7 +11,7 @@ import { otState, approvedOtMinutes, OT_UNSETTLED_OR } from '../services/otAppro
 import { wageTypesForWorkers } from '../services/wages'
 import { accrueThrough, debitLeaveDay, leaveTrackingEnabled, LEAVE_TYPES, type LeaveType } from '../services/leave'
 import { notifyOtEvent } from '../services/otApprovalNotify'
-import { ATTENDANCE_MANAGEMENT_ROLES, HR_WAGES_ROLES, MONTH_GRID_ROLES } from '../services/roles'
+import { ATTENDANCE_MANAGEMENT_ROLES, HR_WAGES_ROLES, MONTH_GRID_ROLES, WFH_MARK_ROLES } from '../services/roles'
 
 // Payroll: the ops-manager surface over the supervisor's daily work.
 //
@@ -343,6 +343,10 @@ router.post('/:month/bulk-disposition', requireAuth, async (req, res) => {
   const reason = req.body?.unauthorisedReason ?? null
   const leaveType = req.body?.leaveType ?? null
   if (!DISPOSITIONS.includes(disposition)) { res.status(400).json({ error: 'invalid_disposition' }); return }
+  // Same rule as the single-day route (routes/attendance.ts): WFH is marked directly by plant manager / HR only.
+  if (disposition === 'wfh' && !WFH_MARK_ROLES.some(r => hasRole(res, r))) {
+    res.status(403).json({ error: 'wfh_mark_forbidden' }); return
+  }
   if (disposition === 'unauthorised_leave') {
     if (!UNAUTHORISED_REASONS.includes(reason)) { res.status(400).json({ error: 'reason_required' }); return }
   } else if (reason) { res.status(400).json({ error: 'reason_not_allowed' }); return }
@@ -392,6 +396,16 @@ router.post('/:month/bulk-disposition', requireAuth, async (req, res) => {
         return
       }
     }
+    // WFH is a monthly-employee day: refused outright if the selection reaches a daily wager.
+    if (disposition === 'wfh') {
+      const dailyNames = [...new Set(targets
+        .filter(d => (wageTypes.get(d.userId) ?? 'monthly') === 'daily')
+        .map(d => d.userName || d.userId))]
+      if (dailyNames.length) {
+        res.status(400).json({ error: 'wfh_monthly_only', workers: dailyNames.slice(0, 10) })
+        return
+      }
+    }
 
     // Leave BALANCES are a monthly-employee concept: a daily wager's paid leave earns them a day
     // (services/payroll.ts) but draws on no accrued balance.
@@ -420,6 +434,21 @@ router.post('/:month/bulk-disposition', requireAuth, async (req, res) => {
         },
       },
     })
+
+    // A pending WFH claim on a day just marked WFH is granted by that mark, as on the single-day route — left
+    // pending it would block month close with nothing on screen to clear it.
+    if (disposition === 'wfh' && targets.length) {
+      await AttendanceDay.updateMany(
+        { _id: { $in: targets.map(d => d._id) }, 'wfhRequest.state': 'pending' },
+        {
+          $set: {
+            'wfhRequest.state': 'approved', 'wfhRequest.by': uid, 'wfhRequest.byName': byName, 'wfhRequest.at': at,
+            'wfhRequest.note': 'settled by marking the day wfh',
+          },
+          $push: { history: { event: 'wfh_approved', by: uid, byName, at, note: 'day marked wfh (bulk)' } },
+        },
+      )
+    }
 
     // The leave type is stamped, and the balances moved, only for the monthly workers — a daily
     // wager's day stays untyped, which is what "leave draws on nothing for them" looks like in the
