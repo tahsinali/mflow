@@ -200,8 +200,11 @@ export const fetchToday = () => apiGet<TodayState>('/attendance/me/today')
 export const punch = (type: PunchType, geo: { lat?: number; lng?: number; accuracyM?: number }) =>
   apiPost<{ punch: Punch; deduped?: boolean }>('/attendance/punch', { type, ...geo })
 
-export const fetchReview = (state = 'open') =>
-  apiGet<{ days: AttendanceDay[] }>(`/attendance/review?state=${encodeURIComponent(state)}`)
+export const fetchReview = (state = 'open', f: { from?: string; to?: string; userId?: string } = {}) => {
+  const qs = new URLSearchParams({ state })
+  for (const [k, v] of Object.entries(f)) if (v) qs.set(k, v)
+  return apiGet<{ days: AttendanceDay[] }>(`/attendance/review?${qs}`)
+}
 
 export const resolveDay = (
   id: string,
