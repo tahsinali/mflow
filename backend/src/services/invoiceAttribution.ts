@@ -5,6 +5,7 @@ import { attributedDispatchLines } from './dispatchAttribution'
 import { invoiceNoKeys, normInvoiceNo } from './grnParse'
 import { redateGrnDispatch } from './grnDispatchDate'
 import { emitFlag } from './flags'
+import { aliasGrnSku, loadSkuAliasIndex } from './skuAliases'
 
 // Per-invoice GRN attribution — the B2B Billing register's backbone (spec
 // docs/superpowers/specs/2026-09-15-b2b-billing-register-design.md §3–4).
@@ -222,6 +223,9 @@ export async function attributeReceiptUploads(
   if (!grns?.length) return sum
   const cands = await candidateChallans(orgId, poNumber, clientGstin)
   const valid = new Set(cands.map(c => c.challanId))
+  // The client's other code for a dispatched product reads as that product, or the qty fit rules the dispatch out.
+  const shipped = new Set(cands.flatMap(c => [...c.units.keys()]))
+  const aliases = await loadSkuAliasIndex(orgId, [clientGstin])
   const attached = new Set<string>()
   for (const g of grns) if (pinnedValid(g, valid)) for (const id of g.challanIds) attached.add(String(id))
 
@@ -230,7 +234,7 @@ export async function attributeReceiptUploads(
     if (pinnedValid(g, valid)) { sum.kept++; continue }
     const upload: UploadLite = {
       parsedInvoiceNos: [...(g.parsedInvoiceNos ?? [])],
-      lines: (g.parsedLines ?? []).map((l: any) => ({ clientSku: l.clientSku, receivedQty: l.receivedQty })),
+      lines: (g.parsedLines ?? []).map((l: any) => ({ clientSku: aliasGrnSku(aliases, clientGstin, l.clientSku, shipped), receivedQty: l.receivedQty })),
     }
     const d = decideAttribution(upload, cands, attached)
     const unallocate = (note: 'invoice_mismatch' | 'ambiguous' | 'no_dispatch') => {

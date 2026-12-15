@@ -9,6 +9,7 @@ import { reconcileReceivableCreditForPo } from './accountEntries'
 import type { AutoDispatch } from './grnDispatchRecognition'
 import { attributedDispatchLines } from './dispatchAttribution'
 import { attributeReceiptUploads, resolveMismatchFlags } from './invoiceAttribution'
+import { aliasGrnSku, loadSkuAliasIndex } from './skuAliases'
 
 const DISPATCHED_STATUSES = ['dispatched', 'reconciled', 'discrepancy'] as const
 
@@ -50,9 +51,13 @@ export async function recomputeAndSave(doc: any, orgId: string, poNumber: string
   const { lines, gstMode } = await poDispatchedLines(orgId, poNumber, clientGstin)
   const matchBy: GrnMatchBy = grnMatchStrategy(clientGstin)
   const dispatched = aggregateDispatched(lines, matchBy)
+  // A GRN code that's another of the client's codes for a dispatched product counts as that product (skuAliases).
+  const dispatchedSkus = new Set(lines.map(l => l.clientSku))
+  const aliases = await loadSkuAliasIndex(orgId, [clientGstin])
   const received = aggregateReceived(
     (doc.grns as any[]).flatMap(u => (u.parsedLines as any[]).map(p => ({
-      clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty, po: poNumber,
+      clientSku: aliasGrnSku(aliases, clientGstin, p.clientSku, dispatchedSkus),
+      batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty, po: poNumber,
     }))),
     matchBy,
   )
