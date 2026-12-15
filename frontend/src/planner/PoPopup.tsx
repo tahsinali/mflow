@@ -34,7 +34,9 @@ export default function PoPopup({ po, today, onClose, onChanged, onClosedDone }:
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const q = `poNumber=${encodeURIComponent(po.poNumber)}&clientGstin=${encodeURIComponent(po.clientGstin)}&draftId=${encodeURIComponent(po.draftId)}`
-  const load = () => apiGet<Lines>(`/po/aggregator/lines?${q}`).then(r => { setD(r); setErr(null) }, e => setErr(errorText(e)))
+  // Biggest order first; equal quantities keep the PO's own order (stable sort).
+  const load = () => apiGet<Lines>(`/po/aggregator/lines?${q}`)
+    .then(r => { setD({ ...r, lines: [...r.lines].sort((a, b) => b.ordered - a.ordered) }); setErr(null) }, e => setErr(errorText(e)))
   useEffect(() => { void load() }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
