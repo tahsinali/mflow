@@ -8,6 +8,7 @@ import { lineValue } from './grnReconcile'
 import { invoiceNoKeys, normInvoiceNo, looseInvoiceKey } from './grnParse'
 import { poNumbersMatch } from './grnMatch'
 import { candidateChallans, isPlaceholderInvoiceNo, allocateReceived } from './invoiceAttribution'
+import { aliasGrnSku, loadSkuAliasIndex } from './skuAliases'
 import Invoice from '../models/Invoice'
 import ImportedInvoice from '../models/ImportedInvoice'
 
@@ -140,6 +141,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
   const importSel = 'invoiceNo looseKey clientGstin clientName invoiceDate dispatchDate dispatchDateSource poNumber total source fileUrl'
   const docSel = 'fileHash fileUrl fileRemovedAt source uploadedAt clientGstin clientName grnNumber grnDate parsedPoNumber poNumber challanIds importedInvoiceIds lines.invoiceDate lines.invoiceKey lines.invoiceNo lines.clientSku lines.qty lines.value lines.amountMismatch'
   const knownPosP = PoDraft.distinct('sourcePos.poNumber', { orgId })
+  const aliasesP = loadSkuAliasIndex(orgId)
   const [terms, windowChallans, windowImports, datedDocs] = await Promise.all([
     ClientTerms.find({ orgId }).select('clientGstin clientName shortName channel').lean() as Promise<any[]>,
     Challan.find({ orgId, ...notTest, status: { $in: DISPATCHED_STATUSES }, dispatchedAt: { $gte: from, $lt: to } }).select(challanSel).lean() as Promise<any[]>,
@@ -377,6 +379,7 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
 
   // "PO in system": the GRN was filed against an MFlow PO, or its printed PO matches one ingested since.
   const knownPos = (await knownPosP).filter(Boolean).map(String)
+  const aliases = await aliasesP
   const poKnown = (po: string | null | undefined) => !!po && knownPos.some(k => poNumbersMatch(k, po))
 
   // Legacy challans carry no poNumbers tag — recover the PO from each line's job (dispatchAttribution's rule).
@@ -453,7 +456,12 @@ export async function buildBillingRegister(orgId: string, from: Date, to: Date):
     } else if (gLines.length && chs.length) {
       const diff = new Map<string, number>()
       for (const c of chs) for (const l of c.lines ?? []) diff.set(l.clientSku, (diff.get(l.clientSku) ?? 0) - (Number(l.dispatchedUnits) || 0))
-      for (const l of gLines) diff.set(l.clientSku, (diff.get(l.clientSku) ?? 0) + l.qty)
+      // The client's other code for a shipped product is that product (skuAliases), not a short plus an extra.
+      const shipped = new Set(diff.keys())
+      for (const l of gLines) {
+        const sku = aliasGrnSku(aliases, gstin, l.clientSku, shipped)
+        diff.set(sku, (diff.get(sku) ?? 0) + l.qty)
+      }
       const ds = [...diff.values()]
       status = ds.some(d => d < 0) ? 'short' : ds.some(d => d > 0) ? 'excess' : 'received'
     } else if (chs.length || imps.length) {
