@@ -1041,6 +1041,12 @@ function CategoryTotals({ title, tone, data, sum, untagged }: {
   untagged: { count: number; amount: number }
 }) {
   const rows = Object.values(data).sort((a, b) => b.amount - a.amount)
+  // Share of this section's total (transfers already excluded from both), so categories + untagged add to ~100%.
+  const pct = (amount: number) => {
+    if (!(sum > 0)) return ''
+    const p = (amount / sum) * 100
+    return p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`
+  }
   return (
     <div className="border border-line-soft rounded-lg p-3">
       <div className="flex justify-between text-sm font-semibold mb-1.5">
@@ -1054,7 +1060,7 @@ function CategoryTotals({ title, tone, data, sum, untagged }: {
           {rows.map((r, i) => (
             <div key={i} className="flex justify-between text-xs text-ink-soft">
               <span className="truncate">{r.label}</span>
-              <span className="tabular-nums">{rupees(r.amount)}</span>
+              <span className="tabular-nums whitespace-nowrap">{rupees(r.amount)}<span className="inline-block w-10 text-right text-ink-faint">{pct(r.amount)}</span></span>
             </div>
           ))}
           {/* Untagged remainder — makes the section reconcile (categories + untagged = total) and
@@ -1062,7 +1068,7 @@ function CategoryTotals({ title, tone, data, sum, untagged }: {
           {untagged.count > 0 && (
             <div className="flex justify-between text-xs text-warn border-t border-warn pt-1 mt-1">
               <span className="truncate">⚠ Untagged · {untagged.count} line{untagged.count === 1 ? '' : 's'}</span>
-              <span className="tabular-nums">{rupees(untagged.amount)}</span>
+              <span className="tabular-nums whitespace-nowrap">{rupees(untagged.amount)}<span className="inline-block w-10 text-right">{pct(untagged.amount)}</span></span>
             </div>
           )}
         </div>
