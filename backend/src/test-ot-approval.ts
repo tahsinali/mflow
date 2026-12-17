@@ -239,7 +239,8 @@ describe('5.2 — overtime enters the queue from both routes', () => {
     await cleanMonth()
     const day = await dayOn()
     await hr().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 60 })
-    expect(allRecipients()).toEqual(expect.arrayContaining(['pm@mill.test', 'sonu@mill.test']))
+    // notifyOtEvent is fire-and-forget: the response can land before the mail is sent.
+    await vi.waitFor(() => expect(allRecipients()).toEqual(expect.arrayContaining(['pm@mill.test', 'sonu@mill.test'])))
     expect(allRecipients()).not.toContain('hr@mill.test')
   })
 
