@@ -1,13 +1,13 @@
 import User from '../models/User'
 import { dedupeEmails, resolveRoleRecipients, sendResendEmail, esc } from './email'
-import { ATTENDANCE_MANAGEMENT_ROLES, HR_WAGES_ROLES } from './roles'
+import { ATTENDANCE_MANAGEMENT_ROLES, OT_APPROVE_ROLES } from './roles'
 
 // Overtime approval notifications — the `ot_approval` email pipeline. Modelled directly on
 // services/reimbursementNotify.ts (same helpers, same best-effort contract); this is the simpler of
 // the two, with no accounting-mailbox leg.
 //
 // Recipients by event:
-//   submitted → the approvers (plant_manager + hr)   — action needed
+//   submitted → the approvers (plant_manager + hr + supervisor), less the marker — action needed
 //   sent_back → the marker, plus the people who can adjust overtime — "fix it and resubmit"
 //   approved  → the worker whose overtime it is, plus the marker  — the outcome
 //   rejected  → same
@@ -25,8 +25,8 @@ export type OtEvent = 'submitted' | 'sent_back' | 'approved' | 'rejected'
 //           SUBMIT side.
 // APPROVE — deliberately NARROWER, and deliberately not the same list: the point of the workflow is
 //           that whoever records the minutes is not whoever authorises paying for them.
-//           HR_WAGES_ROLES (plant_manager + hr) — Tahsin's explicit design call (2026-08-18):
-//           managers/supervisors get attendance access, not wages access.
+//           OT_APPROVE_ROLES (plant_manager + hr; supervisor since 2026-12-17). A supervisor both marks
+//           and approves, so the marker is left off the mail asking for approval.
 
 export interface OtDayLike {
   userId?: string
@@ -67,7 +67,7 @@ export async function notifyOtEvent(orgId: string, day: OtDayLike, event: OtEven
 
     let to: string[] = []
     if (event === 'submitted') {
-      to = await resolveRoleRecipients(orgId, HR_WAGES_ROLES)
+      to = await resolveRoleRecipients(orgId, OT_APPROVE_ROLES, dec.submittedBy)
     } else if (event === 'sent_back') {
       // Back to whoever put it in the queue. Punch-derived overtime has no human submitter, so it
       // falls back to the roles that CAN change the minutes — otherwise a send-back on auto overtime

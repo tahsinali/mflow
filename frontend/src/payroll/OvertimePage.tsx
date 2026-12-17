@@ -14,8 +14,8 @@ import { fetchOt, decideOt, currentMonth, fmtHours, type OtDay } from './api'
 //
 // Three states, not two: 'pending' (never decided) and 'sent_back' (decided once, kicked back for a
 // correction) are both UNSETTLED — both keep the month from closing. 'approved'/'rejected' are
-// settled. canApprove (from the server) tells this screen whether the caller may decide at all: a
-// marker (who typed the minutes in) can only watch the queue, not act on it.
+// settled. canApprove (from the server) tells this screen whether the caller may decide at all, and each
+// day's decideBlock whether they may decide that one: a supervisor can't decide a day they marked or their own.
 
 const isUnsettled = (s: OtDay['otStatus']) => s === 'pending' || s === 'sent_back'
 
@@ -98,9 +98,12 @@ function OtRow({ day, canApprove, onDone }: { day: OtDay; canApprove: boolean; o
           {day.decision?.byName && <> · {day.decision.byName}</>}
           {day.decision?.note && <> · {day.decision.note}</>}
         </p>
-      ) : !canApprove ? (
+      ) : !canApprove || day.decideBlock ? (
         <p className="mt-1 text-xs text-ink-faint">
-          {day.otStatus === 'sent_back' ? 'Fix and re-mark, or wait for another look.' : 'Awaiting an approver.'}
+          {day.otStatus === 'sent_back' ? 'Fix and re-mark, or wait for another look.'
+            : day.decideBlock === 'own_submission' ? 'You marked this — another approver decides it.'
+            : day.decideBlock === 'own_ot' ? 'Your own overtime — another approver decides it.'
+            : 'Awaiting an approver.'}
         </p>
       ) : (
         <div className="mt-2 space-y-2">
@@ -172,7 +175,7 @@ export default function OvertimePage() {
 
       {!canApprove && (
         <p className="text-[11px] text-ink-faint">
-          Read-only — you can mark overtime but not approve it. Only plant/ops managers decide.
+          Read-only — you can mark overtime but not approve it. Plant manager, HR and supervisors decide.
         </p>
       )}
 

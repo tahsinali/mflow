@@ -152,6 +152,8 @@ export interface OtDay {
   otStatus: OtStatus
   sendBackReason: string
   submittedByName: string
+  // Set when this caller is an approver but may not decide THIS day: a supervisor's own day, or one they marked.
+  decideBlock: 'own_ot' | 'own_submission' | null
   decision: { action: string; minutes: number; note: string; byName: string; at: string } | null
 }
 

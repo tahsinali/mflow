@@ -44,7 +44,7 @@ let marker: any
 // mark-vs-approve tests below still prove the separation. Not the literal `hr` ROLE — the real
 // `hr` role is also an APPROVER now (HR_WAGES_ROLES), so using it here would defeat the point.
 const hr = () => as({ uid: marker.firebaseUid, roles: ['supervisor'], orgId, displayName: 'Meena' })
-const supervisor = () => as({ roles: ['supervisor'], orgId, displayName: 'Sonu' })
+const supervisor = () => as({ uid: 'sonu-uid', roles: ['supervisor'], orgId, displayName: 'Sonu' })
 const pm = () => as({ uid: approver.firebaseUid, roles: ['plant_manager'], orgId, displayName: 'Tahsin' })
 const packer = () => as({ roles: ['packer'], orgId })
 
@@ -195,17 +195,55 @@ describe('5.2 — overtime enters the queue from both routes', () => {
     expect(otState(after)).toBe('none')
   })
 
-  it('marking overtime is open to a supervisor, but approving it is not', async () => {
+  it('a supervisor can approve overtime someone else marked, but not what they marked themselves', async () => {
     await cleanMonth()
     const day = await dayOn()
+    // Sonu marks it: barred from deciding it, and told why on the queue.
     expect((await supervisor().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 60 })).status).toBe(200)
-    expectDenied(await supervisor().post(`/api/payroll/ot/${day._id}`).send({ action: 'approve', minutes: 60 }))
+    const own = await supervisor().post(`/api/payroll/ot/${day._id}`).send({ action: 'approve', minutes: 60 })
+    expect(own.status).toBe(403)
+    expect(own.body.error).toBe('own_submission')
+    const q = await supervisor().get(`/api/payroll/${MONTH}/ot`)
+    expect(q.body.canApprove).toBe(true)
+    expect(q.body.days[0].decideBlock).toBe('own_submission')
+    // Meena (another supervisor) marks it: Sonu may decide.
+    await hr().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 90 })
+    expect((await supervisor().get(`/api/payroll/${MONTH}/ot`)).body.days[0].decideBlock).toBeNull()
+    const ok = await supervisor().post(`/api/payroll/ot/${day._id}`).send({ action: 'approve', minutes: 60 })
+    expect(ok.status).toBe(200)
+    expect(otState(await dayOn())).toBe('approved')
     // …and a floor worker can do neither.
     expectDenied(await packer().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 60 }))
     expectDenied(await packer().post(`/api/payroll/ot/${day._id}`).send({ action: 'approve' }))
   })
 
-  it('the quality manager who marks it cannot also approve it', async () => {
+  it('a supervisor cannot decide their own overtime day', async () => {
+    await cleanMonth()
+    const day = await dayOn()
+    await pm().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 60 })
+    const asRavi = as({ uid: ravi.firebaseUid, roles: ['supervisor'], orgId, displayName: 'Ravi' })
+    const res = await asRavi.post(`/api/payroll/ot/${day._id}`).send({ action: 'approve', minutes: 60 })
+    expect(res.status).toBe(403)
+    expect(res.body.error).toBe('own_ot')
+  })
+
+  it('plant manager can still decide overtime they marked themselves', async () => {
+    await cleanMonth()
+    const day = await dayOn()
+    await pm().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 60 })
+    expect((await pm().post(`/api/payroll/ot/${day._id}`).send({ action: 'approve', minutes: 60 })).status).toBe(200)
+  })
+
+  it('the approval email goes to supervisors too, but not to the supervisor who marked it', async () => {
+    await makeUser(orgId, { displayName: 'Sonu', roles: ['supervisor'], notifyEmail: 'sonu@mill.test', joinedOn: new Date('2026-01-01') })
+    await cleanMonth()
+    const day = await dayOn()
+    await hr().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 60 })
+    expect(allRecipients()).toEqual(expect.arrayContaining(['pm@mill.test', 'sonu@mill.test']))
+    expect(allRecipients()).not.toContain('hr@mill.test')
+  })
+
+  it('the supervisor who marks it cannot also approve it', async () => {
     await cleanMonth()
     const day = await dayOn()
     await hr().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 60 })

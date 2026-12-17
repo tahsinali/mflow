@@ -71,6 +71,10 @@ export const MONTH_GRID_ROLES = ATTENDANCE_MANAGEMENT_ROLES.filter(r => r !== 's
 // like present, so it stays with the people who run pay (Shobhit, 2026-12-14). Everyone else gets WFH only by
 // approving a claim the employee made on Punch In/Out.
 export const WFH_MARK_ROLES = HR_WAGES_ROLES
+// Who may approve, send back or reject overtime. Supervisors joined the approvers (Shobhit, 2026-12-17); the
+// separation the workflow exists for survives for them: a supervisor can't decide overtime they marked themselves or
+// their own day's (routes/payroll.ts otDecideBlock). plant_manager and hr decide any day, as before.
+export const OT_APPROVE_ROLES = [...HR_WAGES_ROLES, 'supervisor']
 
 // What HR may grant when it creates a new joiner's account (2026-11-30): floor roles only. Every
 // manager, money and access role (plant/ops/accountant/auditor/analyst/QM/NPD, and hr itself) stays

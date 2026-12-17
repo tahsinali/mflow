@@ -57,10 +57,11 @@ export function resolvePoRecipients(settings: { poNotifyEmails?: string[] } | un
 // People-based recipients: every ACTIVE user in the org holding any of `roles`, addressed at their
 // notifyEmail (the real reachable inbox) and falling back to the login email when unset. Used by
 // role-targeted escalations (e.g. "a lot has sat uninspected — tell the managers") where the audience
-// is defined by who holds a role, not a hand-maintained address list. Empty roles ⇒ nobody.
-export async function resolveRoleRecipients(orgId: string, roles: string[]): Promise<string[]> {
+// is defined by who holds a role, not a hand-maintained address list. Empty roles ⇒ nobody. `exceptUid` leaves one
+// person out (the overtime marker, who is also an approver).
+export async function resolveRoleRecipients(orgId: string, roles: string[], exceptUid?: string): Promise<string[]> {
   if (!roles.length) return []
-  const users = await User.find({ orgId, roles: { $in: roles }, isActive: { $ne: false } } as any)
+  const users = await User.find({ orgId, roles: { $in: roles }, isActive: { $ne: false }, ...(exceptUid ? { firebaseUid: { $ne: exceptUid } } : {}) } as any)
     .select('email notifyEmail').lean()
   return dedupeEmails(users.map(u => (u as any).notifyEmail || (u as any).email))
 }
