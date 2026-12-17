@@ -11,7 +11,7 @@ import { otState, approvedOtMinutes, OT_UNSETTLED_OR } from '../services/otAppro
 import { wageTypesForWorkers } from '../services/wages'
 import { accrueThrough, debitLeaveDay, leaveTrackingEnabled, LEAVE_TYPES, type LeaveType } from '../services/leave'
 import { notifyOtEvent } from '../services/otApprovalNotify'
-import { ATTENDANCE_MANAGEMENT_ROLES, HR_WAGES_ROLES, MONTH_GRID_ROLES, WFH_MARK_ROLES } from '../services/roles'
+import { ATTENDANCE_MANAGEMENT_ROLES, HR_WAGES_ROLES, MONTH_GRID_ROLES, OT_APPROVE_ROLES, WFH_MARK_ROLES } from '../services/roles'
 
 // Payroll: the ops-manager surface over the supervisor's daily work.
 //
@@ -49,12 +49,21 @@ const canReopen = (res: Response) => hasRole(res, 'plant_manager')
 //
 //   MARK    — record or adjust the minutes, and see the queue. Same audience as confirming
 //             attendance (ATTENDANCE_MANAGEMENT_ROLES). No ₹.
-//   APPROVE — approve (partially), send back, or reject. HR_WAGES_ROLES (plant_manager + hr) only —
-//             narrowed from [plant_manager, ops_manager] to match "managers/supervisors get
-//             attendance, not wages" (Tahsin, 2026-08-18): ops_manager can mark OT but no longer
-//             signs off on paying it.
+//   APPROVE — approve (partially), send back, or reject. OT_APPROVE_ROLES: plant_manager + hr, and
+//             supervisor since 2026-12-17. ops_manager can mark OT but doesn't sign off on paying it
+//             (Tahsin, 2026-08-18). A supervisor who isn't also plant_manager/hr can't decide a day
+//             they marked or their own — otDecideBlock.
 const canMarkOt = (res: Response) => ATTENDANCE_MANAGEMENT_ROLES.some(r => hasRole(res, r))
-const canApproveOt = (res: Response) => HR_WAGES_ROLES.some(r => hasRole(res, r))
+const canApproveOt = (res: Response) => OT_APPROVE_ROLES.some(r => hasRole(res, r))
+// Why this caller may not decide this particular day, or null. Only a supervisor-only approver is held to it: the
+// marker and the approver stay two people.
+const otDecideBlock = (res: Response, day: { userId?: string; otDecision?: { submittedBy?: string } | null }): string | null => {
+  if (HR_WAGES_ROLES.some(r => hasRole(res, r))) return null
+  const uid = res.locals.uid as string
+  if (day.userId === uid) return 'own_ot'
+  if (day.otDecision?.submittedBy === uid) return 'own_submission'
+  return null
+}
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 
@@ -492,6 +501,8 @@ router.get('/:month/ot', requireAuth, async (req, res) => {
       canApprove: canApproveOt(res),
       days: days.map(d => ({
         _id: String(d._id), userId: d.userId, userName: d.userName, date: d.date,
+        // Per day: an approver may still be barred from THIS one (they marked it, or it's theirs).
+        decideBlock: canApproveOt(res) ? otDecideBlock(res, d) : null,
         otMinutes: d.otMinutes, workedMinutes: d.workedMinutes,
         // The day's first punch-in and last punch-out, so an approver can see the shift behind the
         // minutes without opening the month grid. Absent on a typed-in day with no punches.
@@ -516,7 +527,8 @@ router.get('/:month/ot', requireAuth, async (req, res) => {
 //
 // The decision half of the workflow, and the ONLY route that can settle overtime. Gated on
 // OT_APPROVER_ROLES — a marker can put minutes in the queue (POST /attendance/day/:id/ot) but cannot
-// sign them off, which is the separation the workflow exists for.
+// sign them off, which is the separation the workflow exists for (a supervisor is both, so
+// otDecideBlock stops them deciding what they marked).
 //
 //   approve   — terminal, paid. Partial-able: approve 60 of 90 recorded. Never more than recorded,
 //               so this screen cannot invent pay.
@@ -540,6 +552,8 @@ router.post('/ot/:id', requireAuth, async (req, res) => {
     const day = await AttendanceDay.findOne({ _id: req.params.id, orgId }).lean() as any
     if (!day) { res.status(404).json({ error: 'not_found' }); return }
     if (!(day.otMinutes > 0)) { res.status(400).json({ error: 'no_overtime' }); return }
+    const block = otDecideBlock(res, day)
+    if (block) { res.status(403).json({ error: block }); return }
 
     let minutes = 0
     if (action === 'approve') {
