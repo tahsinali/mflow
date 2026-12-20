@@ -18,7 +18,8 @@ export interface AccountEntryRow {
   source?: { kind: string; ref?: string }
   amount: number
   issuedAt?: string
-  dueDate?: string
+  dueDate?: string          // open receivables: when the money is expected (the client's actual payment days, if set)
+  agreedDueDate?: string    // set only when dueDate is such an expected date: the date by the agreed terms
   termsDays?: number
   status: 'committed' | 'open' | 'settled' | 'cancelled'
   // Receivables only: joined-in dispatch context from the source challan (date, qty, customer POs), or for an invoice

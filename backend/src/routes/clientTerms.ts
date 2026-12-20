@@ -38,6 +38,7 @@ router.get('/', requireAuth, async (_req, res) => {
         stateName: c?.stateName ?? '',
         pin: c?.pin ?? '',
         paymentTermsDays: c?.paymentTermsDays ?? 0,
+        actualPaymentDays: c?.actualPaymentDays ?? null,
         billingEmail: c?.billingEmail ?? '',
         sendReminders: c?.sendReminders ?? false,
         channel: c?.channel ?? null,
@@ -76,6 +77,15 @@ router.put('/', requireAuth, async (req, res) => {
     const d = Number(b.paymentTermsDays)
     if (!Number.isInteger(d) || d < 0 || d > 365) return res.status(400).json({ error: 'invalid_terms' })
     set.paymentTermsDays = d
+  }
+  if (b.actualPaymentDays !== undefined) {
+    const raw = b.actualPaymentDays
+    if (raw === null || raw === '') set.actualPaymentDays = null      // blank = follow the agreed terms
+    else {
+      const d = Number(raw)
+      if (!Number.isInteger(d) || d < 0 || d > 365) return res.status(400).json({ error: 'invalid_actual_days' })
+      set.actualPaymentDays = d
+    }
   }
   if (b.dispatchDaysFromPoDate !== undefined) {
     const raw = b.dispatchDaysFromPoDate

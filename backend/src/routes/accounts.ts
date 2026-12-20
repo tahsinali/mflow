@@ -1,6 +1,7 @@
 import { Router, Response } from 'express'
 import AccountEntry from '../models/AccountEntry'
 import Challan from '../models/Challan'
+import ClientTerms from '../models/ClientTerms'
 import ImportedInvoice from '../models/ImportedInvoice'
 import Organization from '../models/Organization'
 import { requireAuth, hasMoneyAccess } from '../middleware/auth'
@@ -13,6 +14,22 @@ import { expectedDraftOutflows, istMonth } from '../services/recurringExpenses'
 // Operational AR/AP read + settle surface. Pure ₹ → money roles (plant_manager or accountant).
 const router = Router()
 const money = (res: Response) => hasMoneyAccess(res)
+
+// When each open receivable should actually land: dispatch + the days that client really takes to pay (Client Setup →
+// "Usually pays in"), instead of the agreed terms. Read-time only — the stored dueDate stays the agreed one, so reminders,
+// the cash digest and B2B Billing are untouched. Undated rows (GRN credits, credit notes) and clients with no figure keep
+// what they had. The agreed date is returned as agreedDueDate so the Ledger can show both.
+async function useActualPaymentDays(orgId: string, entries: any[]): Promise<void> {
+  const terms = await ClientTerms.find({ orgId, actualPaymentDays: { $ne: null } }).select('clientGstin actualPaymentDays').lean() as any[]
+  const days = new Map(terms.map(t => [String(t.clientGstin), Number(t.actualPaymentDays)]))
+  for (const e of entries) {
+    if (e.type !== 'receivable' || e.status !== 'open' || !e.dueDate || !e.issuedAt) continue
+    const d = days.get(String(e.party?.gstin ?? ''))
+    if (d == null) continue
+    e.agreedDueDate = e.dueDate
+    e.dueDate = new Date(new Date(e.issuedAt).getTime() + d * 24 * 60 * 60 * 1000)
+  }
+}
 
 // GET /accounts/cashflow?weeks=8 — the forward weekly money-in/out timeline + projected balance.
 router.get('/cashflow', requireAuth, async (req, res) => {
@@ -31,7 +48,8 @@ router.get('/cashflow', requireAuth, async (req, res) => {
         { status: { $in: ['open', 'committed'] } },
         { 'source.kind': 'expense', status: 'settled', settledAt: { $gt: asOf } },
       ],
-    }).select('type status amount dueDate source.kind settledAt').lean()
+    }).select('type status amount dueDate issuedAt party.gstin source.kind settledAt').lean()
+    await useActualPaymentDays(orgId, entries)
     const flow: FlowEntry[] = entries.map((e: any) => ({
       type: e.type, status: e.status, amount: e.amount ?? 0,
       dueDate: e.dueDate ? new Date(e.dueDate) : null,
@@ -108,6 +126,7 @@ async function attachDispatchContext(orgId: string, entries: any[]): Promise<voi
 router.get('/receivables', requireAuth, async (_req, res) => {
   if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   const entries = await listEntries(res.locals.orgId, 'receivable')
+  await useActualPaymentDays(res.locals.orgId, entries)
   await attachDispatchContext(res.locals.orgId, entries)
   res.json({ entries })
 })

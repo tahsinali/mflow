@@ -55,6 +55,7 @@ interface DisplayRow {
   party: string
   amount: number
   dueDate: string | null   // invoice due = LATEST dispatch + terms (order fully dispatched)
+  agreedDueDate: string | null   // the agreed-terms date, when dueDate is an expected date instead
   overdue: boolean         // outstanding and that latest-dispatch due date has passed
   fullySettled: boolean
   hasCommitted: boolean
@@ -90,12 +91,14 @@ function buildRows(entries: AccountEntryRow[], tab: 'receivable' | 'payable', st
     // that final due date has passed.
     const dues = children.map(c => c.dueDate ? new Date(c.dueDate).getTime() : null).filter((t): t is number => t != null)
     const latest = dues.length ? new Date(Math.max(...dues)).toISOString() : null
+    const agreed = children.map(c => c.agreedDueDate ? new Date(c.agreedDueDate).getTime() : null).filter((t): t is number => t != null)
     const fullySettled = children.every(c => c.status === 'settled')
     rows.push({
       key: `inv:${invoiceNo}`, isGroup: true, invoiceNo,
       party: children.find(c => c.party?.name)?.party?.name || '—',
       amount: children.reduce((s, c) => s + (c.amount || 0), 0),
       dueDate: latest,
+      agreedDueDate: agreed.length ? new Date(Math.max(...agreed)).toISOString() : null,
       overdue: !fullySettled && !!latest && new Date(latest) < startOfToday,
       fullySettled,
       hasCommitted: false,
@@ -113,6 +116,7 @@ function singleRow(e: AccountEntryRow, startOfToday: Date, invoiceNo?: string): 
     party: e.party?.name || e.party?.gstin || '—',
     amount: e.amount || 0,
     dueDate: e.dueDate ?? null,
+    agreedDueDate: e.agreedDueDate ?? null,
     overdue: isOverdue(e, startOfToday),
     fullySettled: e.status === 'settled',
     hasCommitted: e.status === 'committed',
@@ -206,7 +210,7 @@ export default function CashFlowPage() {
       {/* Weekly timeline */}
       {cf && (
         <div className="bg-surface rounded-lg shadow-sm overflow-hidden">
-          <div className="px-4 py-3 border-b border-line-soft"><p className="text-sm font-medium text-ink-soft">Next 8 weeks · money in vs out</p></div>
+          <div className="px-4 py-3 border-b border-line-soft"><p className="text-sm font-medium text-ink-soft">Next 8 weeks · money in vs out</p><p className="text-xs text-ink-faint">Money in is dated by how long each client usually takes to pay (Client Setup).</p></div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="bg-surface-alt text-xs text-ink-soft">
@@ -409,7 +413,7 @@ function Row({ r, tab, busy, expanded, onExpand, onToggle }: {
 }) {
   const ro = useReadOnly()
   const dueText = r.hasCommitted ? 'committed (awaiting receipt)'
-    : r.dueDate ? `due ${fmtDate(r.dueDate)}` : ''
+    : r.dueDate ? (r.agreedDueDate && !r.fullySettled ? `expected ${fmtDate(r.dueDate)} (terms: ${fmtDate(r.agreedDueDate)})` : `due ${fmtDate(r.dueDate)}`) : ''
   const settleLabel = r.fullySettled ? 'Undo'
     : r.grnCredit || r.creditNote ? 'Mark applied'
     : tab === 'receivable' ? 'Mark received' : 'Mark paid'
@@ -426,7 +430,7 @@ function Row({ r, tab, busy, expanded, onExpand, onToggle }: {
             {r.party}
             {r.grnCredit && <span className="ml-1.5 text-[10px] font-medium text-warn bg-warn-soft border border-warn rounded px-1 py-0.5">GRN credit</span>}
             {r.creditNote && <span className="ml-1.5 text-[10px] font-medium text-warn bg-warn-soft border border-warn rounded px-1 py-0.5">Credit note{r.children[0]?.appliesTo?.invoiceNo ? ` · against ${r.children[0].appliesTo.invoiceNo}` : ''}</span>}
-            {r.overdue && <span className="ml-1.5 text-[10px] font-semibold text-bad bg-bad-soft border border-bad rounded px-1 py-0.5">OVERDUE</span>}
+            {r.overdue && <span className="ml-1.5 text-[10px] font-semibold text-bad bg-bad-soft border border-bad rounded px-1 py-0.5">{r.agreedDueDate && new Date(r.agreedDueDate) >= startOfTodayLocal() ? 'LATE' : 'OVERDUE'}</span>}
           </p>
           <p className="text-[11px] text-ink-faint">
             {r.isGroup ? `Invoice ${r.invoiceNo} · ${r.children.length} dispatches`
