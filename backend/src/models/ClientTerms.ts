@@ -16,6 +16,9 @@ const ClientTermsSchema = new mongoose.Schema({
   // here on Settings > Clients rather than re-entered per invoice.
   customerCode: { type: String, default: null },
   paymentTermsDays: { type: Number, default: 0 }, // net days from dispatch; 0 = due on dispatch
+  // How long this client ACTUALLY takes to pay, in days from dispatch. Drives the Ledger's dates only (when the money
+  // should land); the agreed paymentTermsDays still decides reminders, digests and B2B Billing. null = use the terms.
+  actualPaymentDays: { type: Number, default: null, min: 0, max: 365 },
   billingEmail: { type: String },                 // where outward AR reminders go (optional)
   sendReminders: { type: Boolean, default: false }, // opt-in to emailing THIS client dunning digests
   // B2B sales channel this client bills under (B2B Billing register). Brand, not legal entity: Moksh → noice,
