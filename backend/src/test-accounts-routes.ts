@@ -4,6 +4,7 @@ import { connectDB } from './db'
 import AccountEntry from './models/AccountEntry'
 import Challan from './models/Challan'
 import ClientTerms from './models/ClientTerms'
+import { applyExpected, stillExpected } from './services/receivableExpected'
 import { as, expectDenied, makeOrg } from './test/http'
 
 // Accounts read + settle + opening-balance surface. Plant-manager only (₹ gating).
@@ -119,4 +120,38 @@ test('the Ledger dates open receivables by the days a client actually takes; sto
   expect((await put({ actualPaymentDays: null })).status).toBe(200)            // blank → back to the terms
   expect(await ClientTerms.findOne({ orgId, clientGstin: '29AAA' }).lean()).toMatchObject({ actualPaymentDays: null, paymentTermsDays: 40 })
   expect(await weeksIn()).toBe(0)
+})
+
+const target = (o: object = {}) => ({ rowId: 'r1', ids: ['a'], basis: 'grn', invoiceValue: 1050, grnValue: null, taxRatio: 1 / 1.05, creditNotes: 0, paid: 0, ...o }) as any
+
+test('still expected on an invoice: GRN value less TDS, credit notes and payments', () => {
+  expect(stillExpected(target())).toBe(1049)                                                       // no GRN yet → invoice − TDS
+  expect(stillExpected(target({ grnValue: 840 }))).toBe(839.2)
+  expect(stillExpected(target({ basis: 'invoice', grnValue: 840 }))).toBe(839)                     // Noice pays its GRN value too
+  expect(stillExpected(target({ basis: 'invoice', grnValue: 840, creditNotes: 210 }))).toBe(839)   // same shortfall, not taken twice
+  expect(stillExpected(target({ paid: 400 }))).toBe(649)
+  expect(stillExpected(target({ basis: 'invoice', grnValue: 840, paid: 839.2 }))).toBe(0)          // paid on its GRN
+  expect(stillExpected(target({ basis: 'invoice', grnValue: 840, paid: 836.9 }))).toBe(2.1)        // clearly more to come
+  expect(stillExpected(target({ basis: 'invoice', grnValue: 840, paid: 837.5 }))).toBe(0)          // only a rounding tail left
+})
+
+test('expected amounts: a delivery entered twice counts once, credits count nothing, unknown bills keep their amount', () => {
+  const e = (kind: string, id: string, amount: number, o: object = {}) => ({ type: 'receivable', status: 'open', amount, source: { kind, id }, ...o }) as any
+  const rows = [e('challan', 'a', 1050), e('imported_invoice', 'b', 1050), e('grn_credit', 'g', -90), e('credit_note', 'c', -50), e('challan', 'zz', 77), e('challan', 'a', 1050, { status: 'settled' })]
+  applyExpected(rows, [target({ ids: ['a', 'b'] })])
+  expect(rows.map(r => r.expectedAmount)).toEqual([1049, 0, 0, 0, undefined, undefined])
+})
+
+test('Owed to us = what clients should still pay, not the sum of ledger rows; list and timeline agree', async () => {
+  const gstin = '29ABCDE1234F1Z5'
+  const ch = await Challan.create({ orgId, clientGstin: gstin, clientName: 'Acme', createdBy: 'seed', challanNo: 'CH-9', externalInvoiceNo: 'MS9001',
+    poNumbers: ['PO-9'], dispatchedAt: new Date(Date.now() - 86_400_000), status: 'dispatched', isTest: false, gstMode: 'intra',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 10, unitSellPrice: 100, gstRate: 5 }] })
+  const party = { gstin, name: 'Acme' }
+  const open = await entry({ party, amount: 1050, issuedAt: ch.get('dispatchedAt'), source: { kind: 'challan', id: ch._id, ref: 'CH-9' } })
+  await entry({ party, amount: -300, dueDate: null, source: { kind: 'grn_credit', id: new mongoose.Types.ObjectId(), ref: 'PO-OLD' } })  // credit on an invoice already paid
+  const [list, cf] = await Promise.all([pm().get('/api/accounts/receivables'), pm().get('/api/accounts/cashflow?weeks=4')])
+  expect(list.body.entries.find((e: any) => e._id === String(open._id))).toMatchObject({ amount: 1050, expectedAmount: 1049 })
+  expect(cf.body.totals.arOutstanding).toBe(1049)
+  expect((await AccountEntry.findById(open._id))!.get('amount')).toBe(1050)
 })

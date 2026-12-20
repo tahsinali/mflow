@@ -6,6 +6,7 @@ import ImportedInvoice from '../models/ImportedInvoice'
 import Organization from '../models/Organization'
 import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import { buildCashflow, type FlowEntry } from '../services/cashflow'
+import { attachExpectedAmounts } from '../services/receivableExpected'
 import { settleEntry, unsettleEntry } from '../services/accountEntries'
 import { financeSweep, financeSweepAllOrgs } from '../services/financeDigest'
 import { creditNoteSweep, creditNoteSweepAllOrgs } from '../services/creditNoteSweep'
@@ -48,10 +49,10 @@ router.get('/cashflow', requireAuth, async (req, res) => {
         { status: { $in: ['open', 'committed'] } },
         { 'source.kind': 'expense', status: 'settled', settledAt: { $gt: asOf } },
       ],
-    }).select('type status amount dueDate issuedAt party.gstin source.kind settledAt').lean()
-    await useActualPaymentDays(orgId, entries)
+    }).select('type status amount dueDate issuedAt party.gstin source.kind source.id settledAt').sort({ dueDate: 1, updatedAt: -1 }).lean()
+    await Promise.all([useActualPaymentDays(orgId, entries), attachExpectedAmounts(orgId, entries)])
     const flow: FlowEntry[] = entries.map((e: any) => ({
-      type: e.type, status: e.status, amount: e.amount ?? 0,
+      type: e.type, status: e.status, amount: e.expectedAmount ?? e.amount ?? 0,
       dueDate: e.dueDate ? new Date(e.dueDate) : null,
       sourceKind: e.source?.kind, settledAt: e.settledAt ? new Date(e.settledAt) : null,
     }))
@@ -126,7 +127,7 @@ async function attachDispatchContext(orgId: string, entries: any[]): Promise<voi
 router.get('/receivables', requireAuth, async (_req, res) => {
   if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   const entries = await listEntries(res.locals.orgId, 'receivable')
-  await useActualPaymentDays(res.locals.orgId, entries)
+  await Promise.all([useActualPaymentDays(res.locals.orgId, entries), attachExpectedAmounts(res.locals.orgId, entries)])
   await attachDispatchContext(res.locals.orgId, entries)
   res.json({ entries })
 })
