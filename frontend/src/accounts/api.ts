@@ -17,6 +17,7 @@ export interface AccountEntryRow {
   party?: { gstin?: string; name?: string }
   source?: { kind: string; ref?: string }
   amount: number
+  expectedAmount?: number   // open receivables: what should still come in (GRN value less TDS, credit notes, payments); credits are 0 — already inside their invoice
   issuedAt?: string
   dueDate?: string          // open receivables: when the money is expected (the client's actual payment days, if set)
   agreedDueDate?: string    // set only when dueDate is such an expected date: the date by the agreed terms
