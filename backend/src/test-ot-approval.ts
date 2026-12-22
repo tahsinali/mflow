@@ -227,6 +227,41 @@ describe('5.2 — overtime enters the queue from both routes', () => {
     expect(res.body.error).toBe('own_ot')
   })
 
+  it('nobody but the plant manager reviews their own attendance (Raja, 2026-12-22)', async () => {
+    await materializeMonth(orgId, MONTH, 'seed')
+    const day = await dayOn()
+    // Raja holds supervisor + ops_manager: neither lets him sign off his own day.
+    const asRavi = as({ uid: ravi.firebaseUid, roles: ['supervisor', 'ops_manager'], orgId, displayName: 'Ravi' })
+    const own = (r: any) => { expect(r.status).toBe(403); expect(r.body.error).toBe('own_attendance') }
+    own(await asRavi.post(`/api/attendance/day/${day._id}/disposition`).send({ disposition: 'present' }))
+    own(await asRavi.post(`/api/attendance/review/${day._id}/resolve`).send({ action: 'accepted' }))
+    own(await asRavi.post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 60 }))
+    own(await asRavi.post('/api/attendance/mark').send({ userId: ravi.firebaseUid, inAt: `${DATE}T03:30:00Z` }))
+    own(await asRavi.post(`/api/payroll/${MONTH}/bulk-disposition`).send({ dates: [DATE], userIds: [ravi.firebaseUid], disposition: 'present' }))
+    // A whole-column bulk action still lands on everyone else, just not on him.
+    await AttendanceDay.create({ orgId, userId: marker.firebaseUid, userName: 'Meena', date: DATE, createdBy: 'seed' })
+    const col = await asRavi.post(`/api/payroll/${MONTH}/bulk-disposition`).send({ dates: [DATE], disposition: 'present' })
+    expect(col.status).toBe(200)
+    expect((await dayOn()).disposition).toBeNull()
+    const others = await AttendanceDay.find({ orgId, date: DATE, userId: { $ne: ravi.firebaseUid } }).lean() as any[]
+    expect(others.length).toBeGreaterThan(0)
+    expect(others.every(d => d.disposition === 'present')).toBe(true)
+    // Someone else can review his day; the plant manager can review their own.
+    expect((await hr().post(`/api/attendance/day/${day._id}/disposition`).send({ disposition: 'present' })).status).toBe(200)
+    const asPm = as({ uid: ravi.firebaseUid, roles: ['plant_manager'], orgId, displayName: 'Ravi' })
+    expect((await asPm.post(`/api/attendance/day/${day._id}/disposition`).send({ disposition: 'weekly_off' })).status).toBe(200)
+  })
+
+  it('HR cannot decide their own overtime either', async () => {
+    await cleanMonth()
+    const day = await dayOn()
+    await pm().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 60 })
+    const asRaviHr = as({ uid: ravi.firebaseUid, roles: ['hr'], orgId, displayName: 'Ravi' })
+    const res = await asRaviHr.post(`/api/payroll/ot/${day._id}`).send({ action: 'approve', minutes: 60 })
+    expect(res.status).toBe(403)
+    expect(res.body.error).toBe('own_ot')
+  })
+
   it('plant manager can still decide overtime they marked themselves', async () => {
     await cleanMonth()
     const day = await dayOn()

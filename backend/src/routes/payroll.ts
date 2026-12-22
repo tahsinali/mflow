@@ -52,15 +52,15 @@ const canReopen = (res: Response) => hasRole(res, 'plant_manager')
 //   APPROVE — approve (partially), send back, or reject. OT_APPROVE_ROLES: plant_manager + hr, and
 //             supervisor since 2026-12-17. ops_manager can mark OT but doesn't sign off on paying it
 //             (Tahsin, 2026-08-18). A supervisor who isn't also plant_manager/hr can't decide a day
-//             they marked or their own — otDecideBlock.
+//             they marked; nobody but the plant manager decides their own — otDecideBlock.
 const canMarkOt = (res: Response) => ATTENDANCE_MANAGEMENT_ROLES.some(r => hasRole(res, r))
 const canApproveOt = (res: Response) => OT_APPROVE_ROLES.some(r => hasRole(res, r))
-// Why this caller may not decide this particular day, or null. Only a supervisor-only approver is held to it: the
-// marker and the approver stay two people.
+// Why this caller may not decide this particular day, or null. Own OT: everyone but the plant manager. Own
+// submission: only a supervisor-only approver is held to it — the marker and the approver stay two people.
 const otDecideBlock = (res: Response, day: { userId?: string; otDecision?: { submittedBy?: string } | null }): string | null => {
-  if (HR_WAGES_ROLES.some(r => hasRole(res, r))) return null
   const uid = res.locals.uid as string
-  if (day.userId === uid) return 'own_ot'
+  if (day.userId === uid && !hasRole(res, 'plant_manager')) return 'own_ot'   // HR included: only the plant manager signs off their own
+  if (HR_WAGES_ROLES.some(r => hasRole(res, r))) return null
   if (day.otDecision?.submittedBy === uid) return 'own_submission'
   return null
 }
@@ -378,6 +378,12 @@ router.post('/:month/bulk-disposition', requireAuth, async (req, res) => {
     const at = new Date()
     const filter: any = { orgId, date: { $in: dates }, disposition: null }
     if (userIds?.length) filter.userId = { $in: userIds }
+    // Never the caller's own days, unless they are the plant manager (the same rule as routes/attendance.ts ownDay).
+    // A column (a day off for everyone) still applies to everybody else.
+    if (!hasRole(res, 'plant_manager')) {
+      if (userIds?.length && userIds.every((u: string) => u === uid)) { res.status(403).json({ error: 'own_attendance' }); return }
+      filter.userId = userIds?.length ? { $in: userIds.filter((u: string) => u !== uid) } : { $ne: uid }
+    }
 
     // The days this will actually touch, read BEFORE the write. Paid leave debits a balance per
     // day (services/leave.ts) and updateMany does not say which rows it hit, so the set has to be

@@ -136,6 +136,7 @@ export async function apiDelete<T>(path: string): Promise<T> {
 // Turn that into a short operator-facing sentence so save failures aren't swallowed into silence.
 const ERR_MESSAGES: Record<string, string> = {
   read_only: 'This login is view-only — it can see and export, but not change anything.',
+  own_attendance: 'Your own attendance — someone else has to review it. Only the plant manager can sign off their own days.',
   forbidden: "You don't have permission to do this for this job — check you're logged in with the right role.",
   invalid_value: 'Enter a weight greater than 0.',
   job_not_found: 'This job could not be found — try reloading.',
