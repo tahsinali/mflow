@@ -64,8 +64,11 @@ export function paySummary(t: Pick<PayTarget, 'basis' | 'invoiceValue' | 'grnVal
     : 'part_paid'
   // A client paying what its GRN accepted, less TDS, has paid in full even when our invoice was higher (Shobhit
   // 2026-11-24: Noice pays exactly GRN − TDS). The gap is a GRN shortfall a debit note answers, not a short payment.
-  const onGrn = t.grnValue != null && t.grnValue < t.invoiceValue - 1 ? r2(t.grnValue - tdsOn(t.grnValue, t.taxRatio)) : null
-  if (status !== 'paid' && paid > 0 && onGrn != null && Math.abs(onGrn - paid) <= payTolerance(onGrn))
+  // Noice sometimes takes the TDS on our invoice value while paying the GRN value (MS001661: ₹10,600.90 − ₹13.19), so
+  // either TDS counts.
+  const onGrn = t.grnValue != null && t.grnValue < t.invoiceValue - 1
+    ? [tdsOn(t.grnValue, t.taxRatio), tdsOn(t.invoiceValue, t.taxRatio)].map(tds => r2(t.grnValue! - tds)) : null
+  if (status !== 'paid' && paid > 0 && onGrn?.some(v => Math.abs(v - paid) <= payTolerance(v)))
     return { ...e, paid, remaining, status: 'paid', paidOnGrn: true }
   return { ...e, paid, remaining, status, paidOnGrn: false }
 }

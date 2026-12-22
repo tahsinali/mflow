@@ -130,6 +130,11 @@ describe('what an invoice should be paid', () => {
     expect(paySummary(target({ invoiceValue: 26587.6, grnValue: 25789.48, paid: 25000 })).status).toBe('short')
   })
 
+  test('Noice paying its GRN less TDS taken on the invoice value is paid too (MS001661)', () => {
+    const t = target({ invoiceValue: 13851.05, grnValue: 10600.9, paid: 10587.73 })
+    expect(paySummary(t)).toMatchObject({ status: 'paid', paidOnGrn: true })
+  })
+
   test('short (nearly all of it, a deduction nobody explained) vs part-paid (more is coming)', () => {
     // MS1227 paid ₹800 of ₹1,245.89 — under 90%, so it reads as part-paid; the ₹445.89 still shows as remaining.
     expect(paySummary(target({ invoiceValue: 1247.08, paid: 800 })).status).toBe('part_paid')
