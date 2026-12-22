@@ -35,6 +35,11 @@ const router = Router()
 
 const canReview = (res: Response) => ATTENDANCE_MANAGEMENT_ROLES.some(r => hasRole(res, r))
 
+// Nobody signs off their own attendance except the plant manager (Shobhit 2026-12-22: a supervisor had been marking
+// himself present after the fact). Covers every write a reviewer makes to a day — resolving, dispositioning,
+// hand-marking punches, recording OT, deciding WFH or leave. A worker's own punches and requests are untouched.
+const ownDay = (res: Response, userId: string | undefined) => userId === res.locals.uid && !hasRole(res, 'plant_manager')
+
 // Recording overtime shares the same audience as confirming attendance, and is narrower than
 // APPROVING it: "HR, a supervisor, or a manager can also mark or adjust OT" (design §4). It
 // carries no ₹ and authorises nothing — the approval gate (HR_WAGES_ROLES, routes/payroll.ts) is
@@ -282,6 +287,7 @@ router.post('/review/:id/resolve', requireAuth, async (req, res) => {
   try {
     const day = await AttendanceDay.findOne({ _id: req.params.id, orgId }).lean() as any
     if (!day) { res.status(404).json({ error: 'not_found' }); return }
+    if (ownDay(res, day.userId)) { res.status(403).json({ error: 'own_attendance' }); return }
     const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : ''
 
     if (action === 'corrected') {
@@ -411,6 +417,7 @@ router.post('/day/:id/disposition', requireAuth, async (req, res) => {
   try {
     const day = await AttendanceDay.findOne({ _id: req.params.id, orgId }).lean() as any
     if (!day) { res.status(404).json({ error: 'not_found' }); return }
+    if (ownDay(res, day.userId)) { res.status(403).json({ error: 'own_attendance' }); return }
     const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : ''
     const changing = day.dispositionSource === 'human' && day.disposition !== disposition
     const at = new Date()
@@ -513,6 +520,7 @@ router.post('/day/:id/ot', requireAuth, async (req, res) => {
   try {
     const day = await AttendanceDay.findOne({ _id: req.params.id, orgId }).lean() as any
     if (!day) { res.status(404).json({ error: 'not_found' }); return }
+    if (ownDay(res, day.userId)) { res.status(403).json({ error: 'own_attendance' }); return }
 
     // Overtime is daily-wage only (services/otApproval.ts otEligible), and this is the hand-marked
     // half of that rule — without it the auto-derivation gate is only a suggestion, since a marker
@@ -615,6 +623,7 @@ router.post('/mark', requireAuth, async (req, res) => {
   try {
     const worker = await User.findOne({ orgId, firebaseUid: String(req.body?.userId ?? '') }).lean() as any
     if (!worker) { res.status(400).json({ error: 'unknown_worker' }); return }
+    if (ownDay(res, worker.firebaseUid)) { res.status(403).json({ error: 'own_attendance' }); return }
     const inAt = new Date(req.body?.inAt)
     if (isNaN(inAt.getTime())) { res.status(400).json({ error: 'invalid_date' }); return }
     const outAt = req.body?.outAt ? new Date(req.body.outAt) : null
@@ -778,6 +787,7 @@ router.post('/wfh/:id/decide', requireAuth, async (req, res) => {
   try {
     const day = await AttendanceDay.findOne({ _id: req.params.id, orgId }).lean() as any
     if (!day) { res.status(404).json({ error: 'not_found' }); return }
+    if (ownDay(res, day.userId)) { res.status(403).json({ error: 'own_attendance' }); return }
     if (day.wfhRequest?.state !== 'pending') { res.status(409).json({ error: 'not_pending' }); return }
     if (await PayrollMonth.exists({ orgId, month: String(day.date).slice(0, 7) })) {
       res.status(409).json({ error: 'month_closed' }); return
@@ -1033,6 +1043,7 @@ router.post('/leave-request/:groupId/decide', requireAuth, async (req, res) => {
     const pending = all.filter(d => d.leaveRequest?.state === 'pending')
     if (!all.length) { res.status(404).json({ error: 'not_found' }); return }
     if (!pending.length) { res.status(409).json({ error: 'not_pending' }); return }
+    if (pending.some(d => ownDay(res, d.userId))) { res.status(403).json({ error: 'own_attendance' }); return }
     if (await PayrollMonth.exists({ orgId, month: { $in: [...new Set(pending.map(d => String(d.date).slice(0, 7)))] } })) {
       res.status(409).json({ error: 'month_closed' }); return
     }
