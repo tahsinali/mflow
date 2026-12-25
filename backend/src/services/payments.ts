@@ -61,7 +61,7 @@ export async function targetsForRows(orgId: string, rows: RegisterRow[], opts: {
     Payment.find({ orgId, status: 'confirmed', 'lines.invoice.id': { $in: oids }, ...(opts.excludePaymentId ? { _id: { $ne: opts.excludePaymentId } } : {}) })
       .select('source lines.invoice lines.amount lines.creditNoteId lines.rawBillAmount').lean() as Promise<any[]>,
     AccountEntry.find({ orgId, 'source.kind': 'credit_note', status: { $ne: 'cancelled' }, 'party.gstin': { $in: [...new Set(billRows.map(r => r.clientGstin))] } })
-      .select('source.id appliesTo amount party.gstin').lean() as Promise<any[]>,
+      .select('source.id appliesTo appliesSplit amount party.gstin').lean() as Promise<any[]>,
   ])
   const ratioByChallan = new Map(invs.filter(i => Number(i.invoiceTotal) > 0).map(i => [String(i.challanId), Number(i.taxableTotal) / Number(i.invoiceTotal)]))
   // The old sheet and a later advice / bank credit describe the SAME money — the sheet just has no UTR to dedupe on
@@ -83,17 +83,19 @@ export async function targetsForRows(orgId: string, rows: RegisterRow[], opts: {
   const rowOfId = new Map<string, RegisterRow>()
   for (const r of billRows) for (const id of [...r.challanIds, ...r.importedInvoiceIds]) rowOfId.set(id, r)
   const cnByRow = new Map<string, number>()
+  const rowOfBill = (gstin: string | undefined, to: { invoiceNo?: string | null; challanId?: unknown } | undefined) => {
+    const chId = to?.challanId ? String(to.challanId) : null
+    return (chId && rowOfId.get(chId)) || (to?.invoiceNo
+      ? billRows.find(r => r.clientGstin === gstin && [r.invoiceNo, ...r.importedInvoices.map(i => i.invoiceNo)].some(n => n && looseInvoiceKey(n) === looseInvoiceKey(to.invoiceNo!)))
+      : undefined)
+  }
+  const add = (row: RegisterRow | undefined, amt: number) => { if (row) cnByRow.set(row.rowId, (cnByRow.get(row.rowId) ?? 0) + amt) }
   for (const c of cns) {
     const amt = Math.abs(Number(c.amount) || 0)
     const moved = repointed.get(String(c.source?.id))
-    let row: RegisterRow | undefined = moved ? rowOfId.get(moved) : undefined
-    if (!moved) {
-      const chId = c.appliesTo?.challanId ? String(c.appliesTo.challanId) : null
-      row = (chId && rowOfId.get(chId)) || (c.appliesTo?.invoiceNo
-        ? billRows.find(r => r.clientGstin === c.party?.gstin && [r.invoiceNo, ...r.importedInvoices.map(i => i.invoiceNo)].some(n => n && looseInvoiceKey(n) === looseInvoiceKey(c.appliesTo.invoiceNo)))
-        : undefined)
-    }
-    if (row) cnByRow.set(row.rowId, (cnByRow.get(row.rowId) ?? 0) + amt)
+    if (moved) add(rowOfId.get(moved), amt)
+    else if (c.appliesSplit?.length) for (const s of c.appliesSplit) add(rowOfBill(c.party?.gstin, s), Math.abs(Number(s.amount) || 0))
+    else add(rowOfBill(c.party?.gstin, c.appliesTo), amt)
   }
   return billRows.map(r => {
     const imported = r.importedInvoices[0]

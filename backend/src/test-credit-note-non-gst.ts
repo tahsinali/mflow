@@ -14,6 +14,7 @@ import { confirmNonGstCreditNote, fitOf } from './services/creditNoteNonGst'
 import { renderCreditNotePdf } from './services/creditNotePdf'
 import { buildSchedule, buildNonGstSchedule, pdfName } from './services/creditNoteExport'
 import { assignCreditNoteNo } from './services/challanNumber'
+import { upsertReceivableForCreditNote } from './services/accountEntries'
 import * as emailModule from './services/email'
 
 // FirstClub's monthly promotion discount (2026-11-28): a debit note with no GST that names no PO or invoice. It is
@@ -89,6 +90,22 @@ test('confirm against a typed invoice: FCN series, no tax, the deduction booked 
   expect(String(ar.appliesTo.challanId)).toBe(OLD_ID)
   // The GST series is untouched: the next GST credit note is still CN/…/0001.
   expect(await assignCreditNoteNo('A', NOW)).toBe('CN/26-27/0001')
+})
+
+test('a note set off against several bills books each part on its bill; one bill, or parts that don\'t add up, stay whole', async () => {
+  await connectDB(); const { id } = await seed()
+  await confirmNonGstCreditNote('A', id!, 'MS1154', actor, NOW)
+  const bills = [{ invoiceNo: 'MS1154', amount: 3000, challanId: OLD_ID }, { invoiceNo: 'MS1160', amount: 27 }]
+  await CreditNote.updateOne({ _id: id }, { $set: { 'debitNote.appliedBills': bills } })
+  await upsertReceivableForCreditNote('A', await CreditNote.findById(id).lean())
+  const ar = await AccountEntry.findOne({ orgId: 'A', 'source.kind': 'credit_note', 'source.id': id }).lean() as any
+  expect(ar.amount).toBe(-3027)
+  expect(ar.appliesSplit.map((s: any) => [s.invoiceNo, s.amount])).toEqual([['MS1154', 3000], ['MS1160', 27]])
+  await CreditNote.updateOne({ _id: id }, { $set: { 'debitNote.appliedBills.1.amount': 20 } })
+  await upsertReceivableForCreditNote('A', await CreditNote.findById(id).lean())
+  const whole = await AccountEntry.findOne({ orgId: 'A', 'source.kind': 'credit_note', 'source.id': id }).lean() as any
+  expect(whole.appliesSplit ?? null).toBe(null)
+  expect(whole.appliesTo.invoiceNo).toBe('MS1154')
 })
 
 test('the non-GST PDF renders without tax columns, and the CA export keeps it out of the GSTR-1 schedule', async () => {

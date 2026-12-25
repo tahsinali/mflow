@@ -272,6 +272,22 @@ describe('payments end to end', () => {
     expect(t311.creditNotes).toBe(0)
   })
 
+  test('a credit split over several bills lands each part on its own bill (DN-03366)', async () => {
+    const o = await setup()
+    const a = await dispatch(o, MOKSH, 'MS001320', '2026-10-10', 100, 100)
+    const b = await dispatch(o, MOKSH, 'MS001321', '2026-10-11', 100, 100)
+    const c = await dispatch(o, MOKSH, 'MS001322', '2026-10-12', 100, 100)
+    await AccountEntry.create({ orgId: o, type: 'receivable', party: { gstin: MOKSH }, source: { kind: 'credit_note', id: new mongoose.Types.ObjectId(), ref: 'FCN/26-27/0003' },
+      appliesTo: { invoiceNo: 'MS001320', challanId: a._id }, amount: -10600, status: 'open',
+      appliesSplit: [{ invoiceNo: 'MS001320', challanId: a._id, amount: 10490 }, { invoiceNo: 'MS001321', challanId: null, amount: 110 }] })
+    const ts = await loadTargets(o, [MOKSH])
+    expect(ts.find(t => t.invoiceNo === 'MS001320')!.creditNotes).toBe(10490)
+    expect(ts.find(t => t.invoiceNo === 'MS001321')!.creditNotes).toBe(110)    // found by its number
+    expect(ts.find(t => t.invoiceNo === 'MS001322')!.creditNotes).toBe(0)
+    expect(paySummary(ts.find(t => t.invoiceNo === 'MS001320')!).status).toBe('paid')
+    void b; void c
+  })
+
   test('Eternal: the entity is found by the match; Firstclub credits come from the bank statement', async () => {
     const o = await setup()
     const hp = await dispatch(o, HP, 'MS001400', '2026-10-05', 10, 100)   // ₹1,050, no GRN yet → expected on invoice

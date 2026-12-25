@@ -14,6 +14,9 @@ const AccountEntrySchema = new mongoose.Schema({
   // The bill a credit is set off against (credit_note only). For a client debit note this is the bill their
   // deduction LANDED on — not the invoice the credit note cites for GST (spec D7: MS0750 vs MS0826).
   appliesTo: { invoiceNo: String, challanId: mongoose.Schema.Types.ObjectId },
+  // A credit set off against several bills (FirstClub DN-03366 over four invoices), each with its part. When present,
+  // the parts — not appliesTo — say where the credit lands. Absent for the usual one-bill credit.
+  appliesSplit: { type: [{ _id: false, invoiceNo: String, challanId: mongoose.Schema.Types.ObjectId, amount: Number }], default: undefined },
   amount: { type: Number, default: 0 },     // ₹ incl GST, snapshot at event time
   issuedAt: { type: Date },                  // dispatch date (AR) / receipt date (AP, once received)
   termsDays: { type: Number, default: 0 },

@@ -58,7 +58,9 @@ export function paySummary(t: Pick<PayTarget, 'basis' | 'invoiceValue' | 'grnVal
   const e = expectedOf(t)
   const paid = r2(t.paid)
   const remaining = r2(e.expected - paid)
-  const status: PayStatus = paid <= 0 ? (overdue ? 'overdue' : 'unpaid')
+  // A bill its credit notes cover whole has nothing left to pay (DN-03366 took all of MS001673 and MS001701).
+  const covered = t.creditNotes > 0 && remaining <= payTolerance(e.basisValue)
+  const status: PayStatus = paid <= 0 && !covered ? (overdue ? 'overdue' : 'unpaid')
     : remaining <= payTolerance(e.expected) ? 'paid'
     : paid >= e.expected * 0.9 ? 'short'
     : 'part_paid'

@@ -88,14 +88,19 @@ export async function upsertReceivableForCreditNote(orgId: string, cn: any): Pro
   const appliesTo = bill
     ? { invoiceNo: bill.invoiceNo, challanId: bill.challanId ?? null }
     : { invoiceNo: cn.invoiceNo, challanId: cn.challanId ?? null }   // no applied bill printed → the original
-  const others = (cn.debitNote?.appliedBills ?? []).slice(1).map((b: any) => `${b.invoiceNo} ₹${b.amount}`)
+  const bills = (cn.debitNote?.appliedBills ?? []) as any[]
+  const others = bills.slice(1).map((b: any) => `${b.invoiceNo} ₹${b.amount}`)
+  // Several bills whose parts add up to the credit: each part lands on its own bill. Otherwise the whole on the first.
+  const total = cn.totals?.total ?? 0
+  const splits = bills.length > 1 && Math.abs(bills.reduce((s, b) => s + (Number(b.amount) || 0), 0) - total) <= 1
+    ? bills.map(b => ({ invoiceNo: b.invoiceNo, challanId: b.challanId ?? null, amount: Number(b.amount) })) : null
   await AccountEntry.findOneAndUpdate(
     { orgId, 'source.kind': 'credit_note', 'source.id': cn._id },
     { $set: {
         orgId, type: 'receivable',
         party: { gstin: cn.invoiceClientGstin || cn.clientGstin, name: cn.clientName },
         source: { kind: 'credit_note', id: cn._id, ref: cn.creditNoteNo },
-        appliesTo, amount: -(cn.totals?.total ?? 0), issuedAt: cn.creditNoteDate, termsDays: 0, dueDate: null,
+        appliesTo, appliesSplit: splits, amount: -total, issuedAt: cn.creditNoteDate, termsDays: 0, dueDate: null,
         note: `${cn.kind === 'non_gst' ? 'Non-GST credit note' : 'Credit note'} ${cn.creditNoteNo} against invoice ${cn.invoiceNo} (debit note ${cn.debitNote?.number}); their deduction applied to ${appliesTo.invoiceNo}`
           + (others.length ? ` and ${others.join(', ')}` : '') + '.',
       },
