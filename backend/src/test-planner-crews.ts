@@ -8,8 +8,9 @@ import PlanCrew from './models/PlanCrew'
 import WorkerWage from './models/WorkerWage'
 import { as, makeUser } from './test/http'
 
-// The Work tab's Who row (stage 3). Dates are in Dec 2026 so they stay "today or later" for the route's real clock.
-const D1 = '2026-12-01', D2 = '2026-12-02', D3 = '2026-12-03'
+// The Work tab's Who row (stage 3). The route refuses past days on the real clock, so these are the next three IST days.
+const istDayFromNow = (n: number) => new Date(Date.now() + 5.5 * 3600_000 + n * 86400_000).toISOString().slice(0, 10)
+const D1 = istDayFromNow(1), D2 = istDayFromNow(2), D3 = istDayFromNow(3)
 const weekday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay()
 
 async function setup(org: string) {

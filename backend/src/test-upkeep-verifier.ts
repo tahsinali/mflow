@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { connectDB } from './db'
 import ComplianceSchedule from './models/ComplianceSchedule'
 import ComplianceLog from './models/ComplianceLog'
@@ -95,8 +95,12 @@ describe('send-back notification', () => {
       .post(`/api/compliance/logs/${log._id}/verify`).send({ decision: 'fail', failReason: 'residue left behind' })
     expect(res.status).toBe(200)
 
-    const notif = await Notification.findOne({ orgId, uid: worker.get('firebaseUid') }).lean()
-    expect(notif).toBeTruthy()
+    // The route sends this without waiting for it, so it can land just after the response.
+    const notif = await vi.waitFor(async () => {
+      const n = await Notification.findOne({ orgId, uid: worker.get('firebaseUid') }).lean()
+      expect(n).toBeTruthy()
+      return n
+    }, { timeout: 5000 })
     expect((notif as any).kind).toBe('sent_back')
 
     const list = await as({ uid: worker.get('firebaseUid') as string, roles: ['packer'], orgId }).get('/api/notifications')

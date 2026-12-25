@@ -69,9 +69,9 @@ describe('B2B Billing: one multi-PO Excel GRN, uploaded once', () => {
     expect(row('MS001262')).toMatchObject({ grnValue: 420 })
     expect(row('MS001261')).toMatchObject({ status: 'awaiting', grnValue: null })
     expect(row('MS1253_S')).toMatchObject({ grnValue: 1050 })
-    const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)
-    const all = today >= '2026-10-01' && today < '2026-11-01' ? rows
-      : (await as(pm(o)).get(`/api/billing/register?from=${encodeURIComponent(`${today}T00:00:00+05:30`)}&to=${encodeURIComponent(`${today}T23:59:59+05:30`)}`)).body.rows as any[]
+    // P4's own GRN row is dated the day it was uploaded. The register's end day is exclusive, so ask up to tomorrow.
+    const istDay = (n: number) => new Date(Date.now() + 5.5 * 3600_000 + n * 86400_000).toISOString().slice(0, 10)
+    const all = (await as(pm(o)).get(`/api/billing/register?from=${encodeURIComponent(`${istDay(0)}T00:00:00+05:30`)}&to=${encodeURIComponent(`${istDay(1)}T00:00:00+05:30`)}`)).body.rows as any[]
     expect(all.find(r => r.poNumbers.includes(P4))).toMatchObject({ grnValue: 315, challanIds: [] })
     expect(String(c2a._id)).not.toBe(String(c2b._id))
 
