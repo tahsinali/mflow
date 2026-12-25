@@ -49,7 +49,7 @@ describe('dispatch — back-date + no invoice + per-PO close', () => {
   it('rejects a future dispatch date and leaves the challan a draft', async () => {
     const org = await makeOrg()
     const { challan } = await seedPo(org, 'PO-FUT', 'S1', 10)
-    const res = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], dispatchedAt: '2027-01-01' })
+    const res = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], dispatchedAt: new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10) })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('future_dispatch_date')
     expect((await Challan.findById(challan._id))!.get('status')).toBe('draft')
