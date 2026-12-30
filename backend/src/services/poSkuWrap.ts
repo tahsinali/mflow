@@ -32,17 +32,17 @@ export function isCutShort(code: string, full: string): boolean {
 
 const normDesc = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
-export interface SkuWrapFix { from: string; to: string }
+export interface SkuWrapFix { line: number; from: string; to: string }   // line = index: one cut-short code can be two products
 
 /** Pure: cut-short codes with exactly ONE known code they could be, ordered before under the same description. */
 export function findCutShortSkus(lines: ParsedPoLine[], known: Map<string, Set<string>>): SkuWrapFix[] {
   const upper = new Set([...known.keys()].map(k => k.toUpperCase()))
   const out: SkuWrapFix[] = []
-  for (const l of lines) {
+  for (const [line, l] of lines.entries()) {
     if (!l.clientSku || upper.has(l.clientSku.toUpperCase())) continue
     const d = normDesc(l.description)
     const hits = [...known].filter(([full, descs]) => isCutShort(l.clientSku, full) && !!d && descs.has(d))
-    if (hits.length === 1) out.push({ from: l.clientSku, to: hits[0][0] })
+    if (hits.length === 1) out.push({ line, from: l.clientSku, to: hits[0][0] })
   }
   return out
 }
@@ -61,8 +61,7 @@ export async function repairCutShortSkus(orgId: string, clientGstin: string | nu
     .sort({ createdAt: -1 }).limit(HISTORY_DRAFTS).select('sourcePos.lines.clientSku sourcePos.lines.description').lean() as any[]
   for (const p of drafts) for (const s of p.sourcePos ?? []) for (const l of s.lines ?? []) known.get(String(l.clientSku))?.add(normDesc(l.description))
   const fixes = findCutShortSkus(lines, known)
-  const to = new Map(fixes.map(f => [f.from, f.to]))
-  for (const l of lines) l.clientSku = to.get(l.clientSku) ?? l.clientSku
+  for (const f of fixes) lines[f.line].clientSku = f.to
   if (fixes.length) console.info('[po-sku-wrap] cut-short SKU codes completed', { orgId, clientGstin, fixes })
   return fixes
 }

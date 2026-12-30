@@ -28,7 +28,7 @@ test('isCutShort covers every misread seen, and not a different code of the same
 
 test('the description picks between codes sharing a prefix; no match or two matches leaves the code as read', () => {
   const known = new Map([[CHILLI, new Set(['millstorychillipowder100g'])], [MORINGA, new Set(['millstorymoringasattudrinkmix200g'])]])
-  expect(findCutShortSkus([ln('SKU26401121', 'Mill Story Chilli Powder 100 g')], known)).toEqual([{ from: 'SKU26401121', to: CHILLI }])
+  expect(findCutShortSkus([ln('SKU26401121', 'Mill Story Chilli Powder 100 g')], known)).toEqual([{ line: 0, from: 'SKU26401121', to: CHILLI }])
   expect(findCutShortSkus([ln('SKU26401121', 'Mill Story New Thing 100 g')], known)).toEqual([])
   known.get(MORINGA)!.add('millstorychillipowder100g')
   expect(findCutShortSkus([ln('SKU26401121', 'Mill Story Chilli Powder 100 g')], known)).toEqual([])
@@ -47,6 +47,11 @@ test('repairs from the same client\'s other GSTIN, confirmed codes only', async 
   const lines = [ln('SKU26401121', 'Mill Story Chilli Powder 100g'), ln('SKU264011211', 'Mill Story Moringa Sattu Drink Mix 200 g'), ln(CHILLI, 'Mill Story Chilli Powder 100 g')]
   await repairCutShortSkus(ORG, HYD, lines)
   expect(lines.map(l => l.clientSku)).toEqual([CHILLI, 'SKU264011211', CHILLI])
+  // Two products cut to the SAME code: each line is judged on its own description.
+  await ClientSkuMapping.updateOne({ orgId: ORG, clientSku: MORINGA }, { status: 'confirmed' })
+  const same = [ln('SKU26401121', 'Mill Story Chilli Powder 100 g'), ln('SKU26401121', 'Mill Story Moringa Sattu Drink Mix 200 g'), ln('SKU26401121', 'Mill Story New Thing')]
+  await repairCutShortSkus(ORG, HYD, same)
+  expect(same.map(l => l.clientSku)).toEqual([CHILLI, MORINGA, 'SKU26401121'])
   const other = [ln('SKU26401121', 'Mill Story Chilli Powder 100 g')]
   expect(await repairCutShortSkus(ORG, '29AAACZ8867B1ZW', other)).toEqual([])
 })
