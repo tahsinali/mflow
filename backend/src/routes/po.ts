@@ -6,6 +6,7 @@ import ProductionJob from '../models/ProductionJob'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
 import { normalizeGstInclusivePrices } from '../services/poPriceGst'
+import { repairCutShortSkus } from '../services/poSkuWrap'
 import { pdfHash, dedupAction } from '../services/poDedup'
 import { ensureProductConfig, resolveNewSkuFlags } from '../services/skuDetermination'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from '../services/poRun'
@@ -75,6 +76,7 @@ router.post('/upload', requireAuth, async (req, res) => {
     }
 
     const parsed = await parsePoPdf(dataBase64)
+    await repairCutShortSkus(orgId, parsed.clientGstin, parsed.lines ?? [])   // before pricing: price history is per code
     await normalizeGstInclusivePrices(orgId, parsed.clientGstin, parsed.lines ?? [])
 
     // Guard: refuse to re-create a PO that's already a MEMBER of a COMPLETED run (fully produced +

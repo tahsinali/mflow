@@ -3,6 +3,7 @@ import { promoteBufferedPos } from './inboundPoPromote'
 import PoDraft from '../models/PoDraft'
 import { parsePoPdf, type ParsedPo } from './poParse'
 import { normalizeGstInclusivePrices } from './poPriceGst'
+import { repairCutShortSkus } from './poSkuWrap'
 import { fetchInboundPdfBase64, fetchInboundEmailText, senderAllowed, extractEmail } from './resendInbound'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from './poRun'
@@ -141,6 +142,7 @@ export async function processInboundPo(
     // actually written, so a skipped re-forward stores nothing. Best-effort: null on failure.
     const saveFile = deps.saveFile ?? savePoFile
     const fileUrl = () => saveFile(org.orgId, file)
+    await repairCutShortSkus(org.orgId, parsed.clientGstin, parsed.lines ?? [])   // before pricing: price history is per code
     await normalizeGstInclusivePrices(org.orgId, parsed.clientGstin, parsed.lines ?? [])
 
     // A PO number we ALREADY hold. Two very different things arrive this way: a pointless re-forward,

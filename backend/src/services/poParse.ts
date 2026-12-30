@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { joinSkuCell } from './poSkuWrap'
 
 export interface ParsedPoLine { clientSku: string; description: string; qty: number; hsn?: string | null; unitPrice?: number | null; gstRate?: number | null
   // The line's printed NET amount (qty × unit price, ex-tax), read verbatim from the PO — used only to
@@ -88,7 +89,8 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
  "poDate": string|null,       // the date the PO was raised / issued ("PO Date", "Order Date", "PO Created On") as ISO 'YYYY-MM-DD'; null if not shown
  "deliveryAddress": string|null, // the "Ship To" / "Deliver To" / "Delivery Address" / warehouse address the goods must be delivered to, verbatim, with line breaks as \\n; NOT the buyer's billing/registered address and NOT the vendor's address; null if no delivery address is shown
  "billingAddress": string|null,  // the BUYER's "Bill To" / "Billing Address" / registered address printed with the buyer's name and GSTIN, verbatim, with line breaks as \\n — the company name line itself is NOT part of it; NOT the ship-to/delivery address and NOT the vendor's (supplier's) address; null if the PO shows no buyer billing address
- "lines": [{"clientSku": string,      // the "SKU Code" or "Item Code" column
+ "lines": [{"clientSku": string,      // the COMPLETE code in the "SKU Code" or "Item Code" column. The column is narrow, so a long code often WRAPS: "SKU26401121" with "13" printed under it in the same cell is ONE code, SKU2640112113. Never drop the wrapped digits, and never take them for the HSN or quantity
+            "skuCellLines": string[], // that same SKU cell exactly as printed, one entry per printed line, top to bottom — e.g. ["SKU26401121","13"], or ["SKU252911252"] when it fits on one line
             "description": string,    // item description, verbatim
             "qty": number,            // integer order quantity (units)
             "unitPrice": number|null, // per-UNIT TRADE price the buyer actually pays us (the "Unit Price"/"Unit Cost"/"Rate"/"Basic Rate" column), exclusive of tax if both shown — when a PO prints both a basic/unit cost and a GST-INCLUSIVE "Landing Rate"/"Landed Cost" (Hyperpure does: 68.57 basic vs 72.00 landing at 5%), take the basic cost, never the landing rate; null if absent. NOT the line total. NEVER take a printed "MRP"/"Retail Price"/"List Price" column — those are consumer prices, not what the buyer pays; if a line shows ONLY an MRP and no trade rate, return null.
@@ -99,7 +101,7 @@ Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); do
 
   const resp = await client.messages.create({
     model: 'claude-haiku-4-5',
-    max_tokens: 4096,
+    max_tokens: 8192,
     messages: [{
       role: 'user',
       content: [
@@ -124,7 +126,8 @@ Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); do
     ? parsed.billingAddress.trim() : null
   parsed.lines = flagUnverifiedPrices((parsed.lines ?? [])
     .filter(l => l && l.clientSku && Number.isFinite(l.qty))
-    .map(l => ({ ...l,
+    .map(({ skuCellLines, ...l }: ParsedPoLine & { skuCellLines?: unknown }) => ({ ...l,
+      clientSku: joinSkuCell(l.clientSku, skuCellLines),
       unitPrice: Number.isFinite(l.unitPrice as number) && (l.unitPrice as number) >= 0 ? Number(l.unitPrice) : null,
       gstRate: Number.isFinite(l.gstRate as number) && (l.gstRate as number) >= 0 ? Number(l.gstRate) : null,
       lineTotal: Number.isFinite(l.lineTotal as number) && (l.lineTotal as number) >= 0 ? Number(l.lineTotal) : null })))
