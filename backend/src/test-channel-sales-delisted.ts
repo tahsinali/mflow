@@ -44,16 +44,17 @@ describe('potentially delisted', () => {
     const item = (productName: string) => ({ productName, lastSold: asOf, priorUnits: 1 })
     const items = [
       item('Pay at https://phish.example/x now'), item('Go phish.example/x'), item('Mail a@phish.example'),
+      item('пример.рф/x'), item('1.2.3.4/x'), item('_https://phish.example'), item('phish\uFF0Eexample'), item('phish\u3002example'), item('x'.repeat(200000)),
       item('Atta (Maize) 2.5kg - Coriander(Dhaniya)'), item('Z'.repeat(500)),
       ...Array.from({ length: 45 }, (_, i) => item(`P${i}`)),
     ]
     const c = salesReceiptContent({ status: 'committed', reason: 'ingested' }, { from: 'a@firstclub.co.in', subject: 'MTD' },
       { from: asOf, asOf, cities: [{ city: 'HYD', reported: true, items }] })
     for (const out of [c.html, c.text]) {
-      expect(out).not.toContain('phish')
+      expect(out).not.toMatch(/phish[^ ]*example|пример[^ ]*рф|1\.2\.3|https?:|@phish/)
       expect(out).toContain('Atta (Maize) 2.5kg - Coriander(Dhaniya)')
       expect(out).not.toContain('Z'.repeat(101))
-      expect(out).toContain('and 10 more')
+      expect(out).toContain('and 16 more')
     }
   })
 
@@ -64,7 +65,8 @@ describe('potentially delisted', () => {
     expect(c.text).toContain('Potentially delisted: no sales on 26 Dec or 27 Dec')
     expect(c.text).toContain('Hyderabad (3)')
     expect(c.text).toContain('- Jeera: last sold 19 Dec, 12 units')
-    expect(c.html).toContain('&lt;b&gt;X&lt;/b&gt;')
+    expect(c.html).toContain('b X /b')
+    expect(c.html).not.toContain('<b>')
     expect(salesReceiptContent({ status: 'rejected', reason: 'no_csv_attachment' }, evt, r).text).not.toContain('delisted')
   })
 })

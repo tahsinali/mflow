@@ -66,16 +66,16 @@ const shortDay = (d: Date) => new Date(d).toLocaleDateString('en-IN', { day: 'nu
 const CITY_TEXT: Record<string, string> = { BLR: 'Bangalore', HYD: 'Hyderabad' }
 
 // Product and city names come out of the emailed file, and the From header it is trusted on can be
-// forged. Drop anything a mail client would turn into a link, and cap the length and the row count.
+// forged. Keep only characters a product name needs, and no dot except in a plain decimal ("2.5kg"):
+// without dots, colons or @ a mail client has nothing to turn into a link. Cut first, so the
+// patterns only ever see a short string.
 const MAX_DELISTED_ROWS = 40
 const MAX_DELISTED_CITIES = 6
 function reportName(s: string, max = 100): string {
-  const clean = s
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, '[link removed]')
-    .replace(/\S+@\S+/g, '[link removed]')
-    .replace(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\S*/gi, '[link removed]')
-    .replace(/\s+/g, ' ').trim()
+  const clean = s.slice(0, 300).normalize('NFKC').slice(0, 300)
+    .replace(/[^\p{L}\p{M}\p{N} ()&+,'%/.-]/gu, ' ')
+    .replace(/[\d.]*\.[\d.]*/g, m => (/^\d+\.\d+$/.test(m) ? m : ' '))
+    .replace(/ +/g, ' ').trim()
   return clean.length > max ? `${clean.slice(0, max)}…` : clean
 }
 
