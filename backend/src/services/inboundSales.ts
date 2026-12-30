@@ -3,6 +3,7 @@ import { fetchInboundCsvText, fetchInboundEmailText, senderAllowed, extractEmail
 import { ChannelSalesParseError } from './channelSalesParse'
 import { ingestChannelSalesCsv } from './channelSalesIngest'
 import type { InboundEmailEvent } from './inboundGrn'
+import { getPotentiallyDelisted, DELISTED_LOOKBACK_DAYS, type DelistedReport } from './channelSalesDelisted'
 import { sendResendEmail, resolveRoleRecipients, esc } from './email'
 
 // Orchestrates one inbound `email.received` event into channel sell-through rows. The webhook route
@@ -61,11 +62,43 @@ function reasonText(reason: string): string {
 }
 const day = (d: Date) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
-// Only our own words and the sender address go into the receipt. The subject is shown only for
+const shortDay = (d: Date) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const CITY_TEXT: Record<string, string> = { BLR: 'Bangalore', HYD: 'Hyderabad' }
+
+function delistedSection(d: DelistedReport): { html: string; text: string } {
+  const days = `${shortDay(d.from)} or ${shortDay(d.asOf)}`
+  const title = `Potentially delisted: no sales on ${days}`
+  const note = `Products that sold in the city in the ${DELISTED_LOOKBACK_DAYS} days before, but not on ${days}. Biggest sellers first; slow sellers can miss two days by chance.`
+  const text = [title, note]
+  let html = `<h3 style="margin:24px 0 4px">${esc(title)}</h3><p>${esc(note)}</p>`
+  const th = 'text-align:left;padding:4px 12px 4px 0;border-bottom:1px solid #ccc'
+  const td = 'padding:4px 12px 4px 0;border-bottom:1px solid #eee'
+  for (const c of d.cities) {
+    const name = CITY_TEXT[c.city] ?? c.city
+    const heading = c.reported ? `${name} (${c.items.length})` : name
+    html += `<h4 style="margin:16px 0 4px">${esc(heading)}</h4>`
+    if (!c.items.length) {
+      const line = c.reported
+        ? 'None.'
+        : `The report has no ${name} sales at all for at least one of these days, so nothing is listed. Check the report.`
+      html += `<p>${esc(line)}</p>`
+      text.push(`${heading}\n${line}`)
+      continue
+    }
+    html += `<table style="border-collapse:collapse;font-size:13px"><tr><th style="${th}">Product</th><th style="${th}">Last sold</th><th style="${th}">Units, ${DELISTED_LOOKBACK_DAYS} days before</th></tr>`
+      + c.items.map(i => `<tr><td style="${td}">${esc(i.productName)}</td><td style="${td}">${shortDay(i.lastSold)}</td><td style="${td}">${i.priorUnits}</td></tr>`).join('')
+      + '</table>'
+    text.push(`${heading}\n` + c.items.map(i => `- ${i.productName}: last sold ${shortDay(i.lastSold)}, ${i.priorUnits} units in the ${DELISTED_LOOKBACK_DAYS} days before`).join('\n'))
+  }
+  return { html, text: text.join('\n\n') }
+}
+
+// Only our own words, the sender address and (from allowed senders' reports) product names go into the receipt. The subject is shown only for
 // allowed senders, and no email body is ever relayed: the From header is spoofable, and a receipt
 // sent from our domain must not carry an outsider's text to the plant managers.
 export function salesReceiptContent(
   o: InboundSalesOutcome, evt: Pick<InboundEmailEvent, 'from' | 'subject'>,
+  delisted?: DelistedReport | null,
 ): { subject: string; html: string; text: string } {
   const channel = o.channel ?? 'channel'
   const loaded = o.status === 'committed'
@@ -85,16 +118,24 @@ export function salesReceiptContent(
   const trusted = o.reason !== 'sender_not_allowed' && o.reason !== 'forwarding_confirmation'
   const meta = `From ${extractEmail(evt.from) || '—'}${trusted ? ` · subject: ${evt.subject || '—'}` : ''}`
   const body = [...lines.filter(Boolean), meta]
-  const text = body.join('\n\n')
+  const section = loaded && delisted?.cities.length ? delistedSection(delisted) : null
+  const text = body.join('\n\n') + (section ? `\n\n${section.text}` : '')
   const html = `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:14px;color:#1b1b22">`
-    + body.map(l => `<p>${esc(l)}</p>`).join('') + `</div>`
+    + body.map(l => `<p>${esc(l)}</p>`).join('') + (section?.html ?? '') + `</div>`
   return { subject, html, text }
 }
 
 async function sendSalesReceipt(orgId: string, o: InboundSalesOutcome, evt: InboundEmailEvent) {
   try {
     const to = await resolveRoleRecipients(orgId, SALES_RECEIPT_ROLES)
-    const c = salesReceiptContent(o, evt)
+    // The list is an extra: if it fails, the loaded / NOT loaded receipt must still go out.
+    const delisted = o.status === 'committed' && o.channel && o.window
+      ? await getPotentiallyDelisted(orgId, o.channel, o.window.to).catch(err => {
+          console.error('[inbound-sales] potentially-delisted list failed', err)
+          return null
+        })
+      : null
+    const c = salesReceiptContent(o, evt, delisted)
     await sendResendEmail(to, c.subject, c.html, c.text)
   } catch (err) {
     console.error('[inbound-sales] receipt email failed', err)   // never let the receipt fail the ingest
