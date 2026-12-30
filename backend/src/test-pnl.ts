@@ -175,6 +175,18 @@ describe('MisOverride', () => {
 })
 
 // ── Task 5: computePnlReport assembler ────────────────────────────────────────
+test('staff pay: bank narration → person → line', async () => {
+  const { payeeOf, staffLineFor } = await import('./services/staffPay')
+  expect(payeeOf('NEFT-DEVI B-CMS3442659400625')).toBe('DEVI B')
+  expect(payeeOf('UPI/B  DEVI/SBIN/405880871679/Payment from')).toBe('B DEVI')
+  expect(payeeOf('SentIMPS635213987828SHOBHIT BH/SBINX6663/salary')).toBe('SHOBHIT BH')
+  const office = [{ name: 'RAJA', line: 'supervisor_qa' as const }, { name: 'DEVI', line: 'management' as const }]
+  expect(staffLineFor('RAJA MANI', office)).toEqual({ name: 'RAJA', line: 'supervisor_qa' })
+  expect(staffLineFor('RAJKUMAR DAS', office).line).toBe('contract')
+  expect(staffLineFor('SHREEDEVI', office).line).toBe('contract')
+  expect(staffLineFor('B DEVI', office).line).toBe('management')
+})
+
 describe('computePnlReport', () => {
   let orgId: string
   // Revenue is GRN-basis: give the fixtures' PO a GRN on file (no reconciliation → accepted in full) for
@@ -234,7 +246,14 @@ describe('computePnlReport', () => {
   test('per-channel base, revenue-allocation, and EBITDA reconciliation', async () => {
     await seedTwoChannel()
     const { computePnlReport } = await import('./services/pnl')
-    // Pin "now" past the month so wages aren't pro-rated — the assertions below expect full-month wages.
+    // Staff cost is what the bank paid, in the month paid — not the 15000 + 40000 on the wage register.
+    const BankStatement = (await import('./models/BankStatement')).default
+    const pay = (description: string, amount: number, categoryKey: string, direction = 'out') => ({ date: new Date('2026-08-07'), direction, amount, categoryKey, description })
+    await BankStatement.create({ orgId, month: '2026-08', accountLabel: 'A', status: 'committed', uploadedBy: 'u',
+      lines: [pay('NEFT-MILLER KUMAR-CMS3442659400631', 14000, 'wages'), pay('NEFT-OPS B-CMS3442659400632', 41000, 'salary'), pay('UPI/OPS  B/SBIN/405880871679/refund', 500, 'salary', 'in')] })
+    await BankStatement.create({ orgId, month: '2026-08', accountLabel: 'B', status: 'committed', uploadedBy: 'u', lines: [pay('UPI/OPS  B/SBIN/405880871679/ot', 700, 'overtime')] })
+    await BankStatement.create({ orgId, month: '2026-08', accountLabel: 'C', status: 'draft', uploadedBy: 'u', lines: [pay('NEFT-OPS B-CMS3442659400633', 9999, 'salary')] })
+    await BankStatement.create({ orgId, month: '2026-09', accountLabel: 'A', status: 'committed', uploadedBy: 'u', lines: [pay('NEFT-OPS B-CMS3442659400634', 8888, 'salary')] })
     const rep = await computePnlReport(orgId, '2026-08', null, new Date('2026-09-05T00:00:00Z'))
 
     expect(rep.channels.map((c: any) => c.key).sort()).toEqual(['G1', 'G2', 'dtc'])
@@ -246,11 +265,17 @@ describe('computePnlReport', () => {
     expect(elec.cells.G1).toBe(667)   // round(1000 * 12000/18000)
     expect(elec.cells.G2).toBe(333)
 
-    // payroll buckets
-    expect(line(rep, 'contract_wages').combined).toBe(15000)
+    // staff lines: committed statements only, both accounts, this month, money out
+    expect(line(rep, 'contract_wages').combined).toBe(14000)
     expect(line(rep, 'supervisor_qa').combined).toBe(0)
-    // management_salary = payroll management (40000) + salary expense (5000)
-    expect(line(rep, 'management_salary').combined).toBe(45000)
+    // neither payroll's 40000 nor the 5000 logged under Salary is added on top of the bank
+    expect(line(rep, 'management_salary').combined).toBe(41700)
+    expect(rep.staffPay).toMatchObject({ statementsFound: 2, rows: [{ payee: 'OPS', line: 'management', amount: 41700, payments: 2 }, { payee: 'MILLER KUMAR', line: 'contract', amount: 14000, payments: 1 }] })
+    // and it is counted once: never again as unlogged spend, even with that switched on
+    expect(rep.unlogged.rows).toEqual([])
+    const { setUnloggedApplied } = await import('./services/misOverride')
+    await setUnloggedApplied(orgId, '2026-08', true, 'u')
+    expect(line(await computePnlReport(orgId, '2026-08', null), 'management_salary').combined).toBe(41700)
 
     // EBITDA reconciles: revenue − Σ cost lines + Σ credit lines (by-product adds)
     const netCost = rep.lines.filter((l: any) => l.kind === 'line').reduce((s: number, l: any) => s + (l.credit ? -l.combined : l.combined), 0)

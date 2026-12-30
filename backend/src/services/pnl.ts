@@ -6,7 +6,7 @@
 //
 // Sourcing per line (see PnlLineDef.source):
 //   computed raw/packing — per channel, from that channel's dispatched challans (reuses mis.ts).
-//   payroll              — one company-wide pool per role bucket (payroll.ts labourByRole).
+//   staff                — wages/salary the bank paid in the month, one pool per role bucket (staffPay.ts).
 //   expense              — one company-wide pool per misLine (Expense lines in the month).
 //   manual               — base 0; the value comes from a saved MisOverride.
 //
@@ -26,7 +26,7 @@ import BankStatement from '../models/BankStatement'
 import GrnReceipt from '../models/GrnReceipt'
 import GrnDocument from '../models/GrnDocument'
 import { istMonthRange } from './misMonth'
-import { labourByRole } from './payroll'
+import { staffPayForMonth, STAFF_PAY_KEYS, type StaffPay } from './staffPay'
 import { getOverrides, getUnloggedApplied } from './misOverride'
 import {
   getConfigByVariety, costAsOf, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, outsourcedCostForUnits,
@@ -87,10 +87,8 @@ export interface PnlReport {
   revenue: { cells: Record<string, number>; combined: number; gst: { cells: Record<string, number>; combined: number } }
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
-  labourSource: 'actual' | 'estimate'
-  // When the month is still in progress, wage lines are the register estimate PRO-RATED to `day` of
-  // `days` elapsed (so MTD costs compare with MTD revenue). Absent once the month is fully elapsed/closed.
-  wageProRata?: { day: number; days: number }
+  // What the bank paid staff this month, by person — the source of the three staff lines.
+  staffPay: StaffPay
   // Data-gap disclosure — mirrors mis.ts. costGapFlags: lines EXCLUDED from the waterfall (revenue AND
   // cost) because price/raw-cost is missing and booking ₹0 would distort margin. costWarnings: lines
   // still counted, but with a zero-packing-cost gap worth fixing. Absent when there are none.
@@ -120,8 +118,7 @@ interface PnlBase {
   totalRevenue: number
   // lineKey -> channelKey -> ₹ base (direct + allocated), for the 20 non-subtotal lines
   base: Map<string, Map<string, number>>
-  labourSource: 'actual' | 'estimate'
-  wageProRata: { day: number; days: number } | null
+  staffPay: StaffPay
   costGapFlags: CostGapFlag[]
   costWarnings: CostWarning[]
   unmappedExpenses: UnmappedExpense[]
@@ -141,7 +138,7 @@ function displayName(l: any, map: any): { productLabel?: string; packSizeGrams?:
   return { ...(label ? { productLabel: String(label) } : {}), ...(grams ? { packSizeGrams: grams } : {}) }
 }
 
-async function computeBase(orgId: string, month: string, now: Date = new Date()): Promise<PnlBase> {
+async function computeBase(orgId: string, month: string): Promise<PnlBase> {
   const { start, end } = istMonthRange(month)
 
   const challans = await Challan.find({ orgId, status: { $in: DISPATCHED }, dispatchedAt: { $gte: start, $lt: end } })
@@ -390,6 +387,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   const accrue = (lines: any[]) => {
     for (const l of lines || []) {
       if (!(l.expenseDate >= start && l.expenseDate < end)) continue
+      if (STAFF_PAY_KEYS.includes(l.categoryKey)) continue   // staff cost comes from the bank only (staffPay.ts)
       if (!misLineByKey.has(l.categoryKey)) { flagUnmapped(l, 'unknown_category'); continue }
       const line = misLineByKey.get(l.categoryKey)!
       if (line === 'excluded') continue          // deliberate: not in P&L (costed elsewhere)
@@ -425,7 +423,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   //
   // Only categories whose misLine is set and NOT 'excluded' participate, which is precisely "this
   // rupee would have moved the P&L". That automatically skips raw materials and packing (costed from
-  // GrainLot/MaterialBom on dispatch), wages/overtime (costed from payroll), capex, loan repayments
+  // GrainLot/MaterialBom on dispatch), wages/salary/overtime (counted in full by staffPay), capex, loan repayments
   // and inter-account transfers — all of which appear as large bank debits and none of which belong
   // in an expense pool. No separate watch-list to maintain: remap a category and this follows.
   //
@@ -453,6 +451,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   for (const st of stmts)
     for (const l of st.lines || []) {
       if (l.direction !== 'out') continue
+      if (STAFF_PAY_KEYS.includes(l.categoryKey)) continue   // already counted in full by staffPay
       const key = l.categoryKey || UNTAGGED_KEY
       const line = l.categoryKey ? misLineByKey.get(l.categoryKey) : UNTAGGED_LINE
       if (!line || line === 'excluded') continue
@@ -479,8 +478,8 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
     rows: unloggedRows,
   }
 
-  // Payroll pools by bucket.
-  const labour = await labourByRole(orgId, month, now)
+  // Staff cost: what the bank paid in the month, never payroll.
+  const staffPay = await staffPayForMonth(orgId, month)
 
   // Allocation weights by revenue (equal split if revenue is zero).
   const b2b = channels.filter(c => c.key !== DTC_KEY)
@@ -502,7 +501,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
   const allocatedPool = (key: string): number => {
     const def = PNL_LINES.find(l => l.key === key)!
     if (def.source.kind === 'computed') return def.source.part === 'raw' ? poolRaw : poolPacking
-    if (def.source.kind === 'payroll') return labour[def.source.bucket]
+    if (def.source.kind === 'staff') return staffPay.pools[def.source.bucket]
     if (def.source.kind === 'manual') return 0
     if (def.source.kind === 'byproduct') return byproductPool
     // expense-fed (management_salary is handled specially in the base loop, never here)
@@ -515,9 +514,9 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
     const direct = def.source.kind === 'computed'
       ? (def.source.part === 'raw' ? directRaw : directPacking)
       : null
-    // management_salary draws BOTH the payroll management pool AND the salary expense pool.
+    // management_salary draws the management staff pay AND any expense category mapped to it.
     const pool = def.key === 'management_salary'
-      ? (labour.management + (expensePool.get('management_salary') ?? 0))
+      ? (staffPay.pools.management + (expensePool.get('management_salary') ?? 0))
       : allocatedPool(def.key)
     for (const ch of channels) {
       const d = direct?.get(ch.key) ?? 0
@@ -526,9 +525,7 @@ async function computeBase(orgId: string, month: string, now: Date = new Date())
     base.set(def.key, cells)
   }
 
-  const wageProRata = labour.source === 'estimate' && labour.proRata.fraction < 1
-    ? { day: labour.proRata.day, days: labour.proRata.days } : null
-  return { channels, revByChannel, gstByChannel, totalRevenue, base, labourSource: labour.source, wageProRata, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged, awaitingGrn, priceChecks: [...priceCheckByKey.values()] }
+  return { channels, revByChannel, gstByChannel, totalRevenue, base, staffPay, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged, awaitingGrn, priceChecks: [...priceCheckByKey.values()] }
 }
 
 // Lines that used to be typed in by hand and are now computed: a figure saved for them before is ignored.
@@ -560,10 +557,10 @@ function addGstToRevenue(pb: PnlBase): void {
   pb.totalRevenue += total
 }
 
-export async function computePnlReport(orgId: string, month: string, compareMonth?: string | null, now: Date = new Date(), opts: { inclGst?: boolean } = {}): Promise<PnlReport> {
+export async function computePnlReport(orgId: string, month: string, compareMonth?: string | null, _now: Date = new Date(), opts: { inclGst?: boolean } = {}): Promise<PnlReport> {
   const compare = compareMonth === undefined ? prevMonth(month) : compareMonth
   const inclGst = !!opts.inclGst
-  const [pb, overrides] = await Promise.all([computeBase(orgId, month, now), getOverrides(orgId, month)])
+  const [pb, overrides] = await Promise.all([computeBase(orgId, month), getOverrides(orgId, month)])
   // GST on the ex-GST revenue, read before it is folded in, so the report can still say how much of revenue it is.
   const gstCells: Record<string, number> = {}
   for (const ch of pb.channels) gstCells[ch.key] = r0(pb.gstByChannel.get(ch.key) ?? 0)
@@ -572,7 +569,7 @@ export async function computePnlReport(orgId: string, month: string, compareMont
   // comparison percentages (null when no compare month) — its own base + its own saved overrides
   let comparePct: Map<string, number> | null = null
   if (compare) {
-    const [cbase, coverrides] = await Promise.all([computeBase(orgId, compare, now), getOverrides(orgId, compare)])
+    const [cbase, coverrides] = await Promise.all([computeBase(orgId, compare), getOverrides(orgId, compare)])
     if (inclGst) addGstToRevenue(cbase)   // same basis both months, or every bps would carry the GST rate
     comparePct = combinedPercents(cbase, coverrides)
   }
@@ -620,8 +617,7 @@ export async function computePnlReport(orgId: string, month: string, compareMont
     revenue: { cells: revenueCells, combined: r0(rev), gst: { cells: gstCells, combined: Object.values(gstCells).reduce((s, v) => s + v, 0) } },
     lines,
     savedOverrides: overrides,
-    labourSource: pb.labourSource,
-    ...(pb.wageProRata ? { wageProRata: pb.wageProRata } : {}),
+    staffPay: pb.staffPay,
     ...(pb.costGapFlags.length ? { costGapFlags: pb.costGapFlags } : {}),
     ...(pb.costWarnings.length ? { costWarnings: pb.costWarnings } : {}),
     ...(pb.unmappedExpenses.length ? { unmappedExpenses: pb.unmappedExpenses } : {}),

@@ -8,7 +8,7 @@
 // Each line draws its per-channel value from ONE of four source kinds (see `source`):
 //   computed:raw     — raw-material ₹ from milling yield (reused from services/mis.ts machinery)
 //   computed:packing — packing ₹ from the SKU's MaterialBom
-//   payroll:<bucket> — wage/salary pool for a role bucket (services/payroll.ts labourByRole)
+//   staff:<bucket>   — wages/salary the bank paid in the month, by role bucket (services/staffPay.ts)
 //   expense          — Σ Expense lines whose category.misLine === this line key
 //   manual           — no system source; the value comes from a saved MisOverride (base 0)
 //
@@ -16,14 +16,14 @@
 // instead of subtracting. It's still entered/stored as a positive ₹ figure; the sign lives in the
 // waterfall math (services/pnl.ts), never in the stored override.
 //
-// `management_salary` is special: it takes BOTH payroll (management-role staff on the wage
-// register) AND expense (the `salary` category, for directors paid outside payroll).
+// `management_salary` is special: it takes BOTH management staff pay from the bank AND any expense category
+// mapped to it (never `salary` itself, which staffPay already counts).
 
 export type PnlTier = 'cm1' | 'cm2' | 'overhead'
 export type PayrollBucket = 'contract' | 'supervisor_qa' | 'management'
 export type PnlSource =
   | { kind: 'computed'; part: 'raw' | 'packing' }
-  | { kind: 'payroll'; bucket: PayrollBucket }
+  | { kind: 'staff'; bucket: PayrollBucket }
   | { kind: 'expense' }
   | { kind: 'manual' }
   | { kind: 'byproduct' }   // money in from by-product (choker) sales, from tagged bank statement lines
@@ -37,7 +37,7 @@ export interface PnlLineDef {
   manual: boolean
   /** Income line: ADDS to the subtotal instead of subtracting (By-product Sales). */
   credit?: boolean
-  /** A payroll bucket contribution IN ADDITION to `source` (only management_salary uses this). */
+  /** An expense contribution IN ADDITION to `source` (only management_salary uses this). */
   extraExpense?: boolean
 }
 
@@ -54,7 +54,7 @@ export const PNL_LINES: PnlLineDef[] = [
   L('by_product_sales',  'By-product Sales',          'cm1', { kind: 'byproduct' }, { credit: true }),
   L('raw_material',      'Raw Materials',             'cm1', { kind: 'computed', part: 'raw' }),
   L('packing',           'Packaging for FG',          'cm1', { kind: 'computed', part: 'packing' }),
-  L('contract_wages',    'Contract Wages',            'cm1', { kind: 'payroll', bucket: 'contract' }),
+  L('contract_wages',    'Contract Wages',            'cm1', { kind: 'staff', bucket: 'contract' }),
   // Ad-hoc / piece-rate contract labour paid as an EXPENSE (an outside miller, a porter) — someone
   // who never appears on the wage register, so payroll's `contract` bucket can't see them. Distinct
   // from contract_wages (payroll-fed) so the two stay separately auditable. Before this line existed,
@@ -72,11 +72,11 @@ export const PNL_LINES: PnlLineDef[] = [
   L('perf_marketing',    'Performance Marketing',     'cm2', { kind: 'manual' }),
   L('free_samples',      'Free Sample Distribution',  'cm2', { kind: 'manual' }),
   // ── Overhead · fixed operating cost (→ EBITDA) ──
-  L('supervisor_qa',     'Supervisor / QA Salary',    'overhead', { kind: 'payroll', bucket: 'supervisor_qa' }),
+  L('supervisor_qa',     'Supervisor / QA Salary',    'overhead', { kind: 'staff', bucket: 'supervisor_qa' }),
   L('rent_utilities',    'Rent & Utilities',          'overhead', { kind: 'expense' }),
   L('repairs_maint',     'Repair & Maintenance',      'overhead', { kind: 'expense' }),
   L('brand_building',    'Brand Building',            'overhead', { kind: 'expense' }),
-  L('management_salary', 'Salary (incl. directors)',  'overhead', { kind: 'payroll', bucket: 'management' }, { extraExpense: true }),
+  L('management_salary', 'Salary (incl. directors)',  'overhead', { kind: 'staff', bucket: 'management' }, { extraExpense: true }),
   // Bought-in services that are not consulting (Tahsin 2026-11-05): its own line so Consulting stays advice only.
   L('services',          'Services',                  'overhead', { kind: 'expense' }),
   L('consulting',        'Consulting',                'overhead', { kind: 'expense' }),

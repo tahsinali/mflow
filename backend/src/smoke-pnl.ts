@@ -13,7 +13,7 @@ async function run() {
   const pnl = await computePnlReport(orgId, month, null)
   console.log(`\n=== Detailed P&L — ${orgId} ${month} ===`)
   console.log(`channels: ${pnl.channels.map(c => `${c.name}(${c.key})`).join(', ') || '(none)'}`)
-  console.log(`revenue combined: ₹${pnl.revenue.combined.toLocaleString('en-IN')}   labourSource=${pnl.labourSource}`)
+  console.log(`revenue combined: ₹${pnl.revenue.combined.toLocaleString('en-IN')}   bankStatements=${pnl.staffPay.statementsFound}`)
   console.log('line                       combined      % rev')
   for (const l of pnl.lines) {
     const pad = (l.kind === 'subtotal' ? '▸ ' : '  ') + l.label

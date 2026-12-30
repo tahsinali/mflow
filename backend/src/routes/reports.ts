@@ -7,6 +7,7 @@ import { buildPnlWorkbook } from '../services/pnlXlsx'
 import { sanitizeOverrides, setOverrides, setUnloggedApplied } from '../services/misOverride'
 import { computeCashFlowStatement, redactIncome } from '../services/cashFlowStatement'
 import { istMonth } from '../services/recurringExpenses'
+import { HR_WAGES_ROLES } from '../services/roles'
 import { computeSkuProfitReport } from '../services/skuProfit'
 import { missingGrnPos } from '../services/missingGrn'
 import { resolveRange, istDay } from './demand'
@@ -34,6 +35,8 @@ router.get('/pnl', requireAuth, async (req, res) => {
     // Revenue includes GST unless the page asks for ex-GST (`gst=excl`): output GST is offset against input credit,
     // so it is money the business keeps.
     const report = await computePnlReport(res.locals.orgId, month, compare, new Date(), { inclGst: req.query.gst !== 'excl' })
+    // Pay by person is for the people who may see wages; everyone else on the MIS gets the totals only.
+    if (!HR_WAGES_ROLES.some(r => hasRole(res, r))) report.staffPay.rows = []
     res.json(report)
   } catch (err) { console.error('[reports.pnl]', err); res.status(400).json({ error: 'pnl_failed' }) }
 })

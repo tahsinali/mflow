@@ -449,11 +449,34 @@ export default function ProfitLossPage() {
         )
       })()}
 
-      {report?.labourSource === 'estimate' && (
-        <div className="mb-3 rounded border border-line bg-surface-alt p-2.5 text-xs text-ink-soft">
-          Wage lines are an <b>estimate</b> from the wage register{report.wageProRata ? <> — <b>pro-rated to day {report.wageProRata.day} of {report.wageProRata.days}</b> ({Math.round(report.wageProRata.day / report.wageProRata.days * 100)}% of the month) so they compare like-for-like with month-to-date revenue</> : ''}. They become the full actual payable once payroll for {monthLabel(month)} is closed.
+      {report?.staffPay && (report.staffPay.statementsFound === 0 ? (
+        <div className="mb-3 rounded border border-warn bg-warn-soft p-2.5 text-xs text-warn">
+          <b>No staff cost in {monthLabel(month)} yet.</b> Wages and salaries come from the bank statement, and none has been committed for this month.
         </div>
-      )}
+      ) : (
+        <div className="mb-3 rounded border border-line bg-surface-alt p-2.5 text-xs text-ink-soft">
+          Contract Wages, Supervisor / QA Salary and Salary (incl. directors) are what the bank paid in {monthLabel(month)} under the Wages, Salary and Overtime tags. Salaries are usually paid the month after the work. Payroll is not used.
+          {report.staffPay.rows.length > 0 && (
+            <details className="mt-1">
+              <summary className="cursor-pointer font-semibold text-accent">Who was paid ({report.staffPay.rows.length})</summary>
+              <div className="overflow-x-auto mt-1">
+                <table className="text-xs">
+                  <tbody>
+                    {report.staffPay.rows.map(r => (
+                      <tr key={r.payee}>
+                        <td className="py-0.5 pr-4">{r.payee}</td>
+                        <td className="py-0.5 pr-4">{r.line === 'contract' ? 'Contract Wages' : r.line === 'supervisor_qa' ? 'Supervisor / QA Salary' : 'Salary (incl. directors)'}</td>
+                        <td className="py-0.5 pr-4 text-right tabular-nums">{rupees(r.amount)}</td>
+                        <td className="py-0.5 text-right tabular-nums">{r.payments} payment{r.payments === 1 ? '' : 's'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+        </div>
+      ))}
 
       {report?.costGapFlags && report.costGapFlags.length > 0 && (
         <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">

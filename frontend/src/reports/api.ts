@@ -47,8 +47,9 @@ export interface PnlReport {
   revenue: { cells: Record<string, number>; combined: number; gst?: { cells: Record<string, number>; combined: number } }
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
-  labourSource: 'actual' | 'estimate'
-  wageProRata?: { day: number; days: number }   // present mid-month: wages pro-rated to day/days elapsed
+  // Staff cost = what the bank paid staff in the month. `rows` is empty for people who may not see wages.
+  // Optional so the page still renders against an older API.
+  staffPay?: { statementsFound: number; rows: { payee: string; line: 'contract' | 'supervisor_qa' | 'management'; amount: number; payments: number }[] }
   costGapFlags?: CostGapFlag[]
   costWarnings?: CostWarning[]
   unmappedExpenses?: UnmappedExpense[]
