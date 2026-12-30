@@ -65,6 +65,20 @@ const day = (d: Date) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric
 const shortDay = (d: Date) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 const CITY_TEXT: Record<string, string> = { BLR: 'Bangalore', HYD: 'Hyderabad' }
 
+// Product and city names come out of the emailed file, and the From header it is trusted on can be
+// forged. Drop anything a mail client would turn into a link, and cap the length and the row count.
+const MAX_DELISTED_ROWS = 40
+const MAX_DELISTED_CITIES = 6
+function reportName(s: string, max = 100): string {
+  const clean = s
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, '[link removed]')
+    .replace(/\S+@\S+/g, '[link removed]')
+    .replace(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\S*/gi, '[link removed]')
+    .replace(/\s+/g, ' ').trim()
+  return clean.length > max ? `${clean.slice(0, max)}…` : clean
+}
+
 function delistedSection(d: DelistedReport): { html: string; text: string } {
   const days = `${shortDay(d.from)} or ${shortDay(d.asOf)}`
   const title = `Potentially delisted: no sales on ${days}`
@@ -73,8 +87,10 @@ function delistedSection(d: DelistedReport): { html: string; text: string } {
   let html = `<h3 style="margin:24px 0 4px">${esc(title)}</h3><p>${esc(note)}</p>`
   const th = 'text-align:left;padding:4px 12px 4px 0;border-bottom:1px solid #ccc'
   const td = 'padding:4px 12px 4px 0;border-bottom:1px solid #eee'
-  for (const c of d.cities) {
-    const name = CITY_TEXT[c.city] ?? c.city
+  for (const c of d.cities.slice(0, MAX_DELISTED_CITIES)) {
+    const name = CITY_TEXT[c.city] ?? reportName(c.city, 20)
+    const items = c.items.slice(0, MAX_DELISTED_ROWS).map(i => ({ ...i, productName: reportName(i.productName) }))
+    const more = c.items.length > items.length ? `and ${c.items.length - items.length} more` : ''
     const heading = c.reported ? `${name} (${c.items.length})` : name
     html += `<h4 style="margin:16px 0 4px">${esc(heading)}</h4>`
     if (!c.items.length) {
@@ -86,9 +102,9 @@ function delistedSection(d: DelistedReport): { html: string; text: string } {
       continue
     }
     html += `<table style="border-collapse:collapse;font-size:13px"><tr><th style="${th}">Product</th><th style="${th}">Last sold</th><th style="${th}">Units, ${DELISTED_LOOKBACK_DAYS} days before</th></tr>`
-      + c.items.map(i => `<tr><td style="${td}">${esc(i.productName)}</td><td style="${td}">${shortDay(i.lastSold)}</td><td style="${td}">${i.priorUnits}</td></tr>`).join('')
-      + '</table>'
-    text.push(`${heading}\n` + c.items.map(i => `- ${i.productName}: last sold ${shortDay(i.lastSold)}, ${i.priorUnits} units in the ${DELISTED_LOOKBACK_DAYS} days before`).join('\n'))
+      + items.map(i => `<tr><td style="${td}">${esc(i.productName)}</td><td style="${td}">${shortDay(i.lastSold)}</td><td style="${td}">${i.priorUnits}</td></tr>`).join('')
+      + '</table>' + (more ? `<p>${more}</p>` : '')
+    text.push(`${heading}\n` + items.map(i => `- ${i.productName}: last sold ${shortDay(i.lastSold)}, ${i.priorUnits} units in the ${DELISTED_LOOKBACK_DAYS} days before`).join('\n') + (more ? `\n${more}` : ''))
   }
   return { html, text: text.join('\n\n') }
 }

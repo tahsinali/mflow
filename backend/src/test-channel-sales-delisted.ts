@@ -40,6 +40,23 @@ describe('potentially delisted', () => {
     expect(r.cities[0].items).toEqual([])
   })
 
+  it('never relays a link from the file, and caps names and rows; ordinary names are untouched', () => {
+    const item = (productName: string) => ({ productName, lastSold: asOf, priorUnits: 1 })
+    const items = [
+      item('Pay at https://phish.example/x now'), item('Go phish.example/x'), item('Mail a@phish.example'),
+      item('Atta (Maize) 2.5kg - Coriander(Dhaniya)'), item('Z'.repeat(500)),
+      ...Array.from({ length: 45 }, (_, i) => item(`P${i}`)),
+    ]
+    const c = salesReceiptContent({ status: 'committed', reason: 'ingested' }, { from: 'a@firstclub.co.in', subject: 'MTD' },
+      { from: asOf, asOf, cities: [{ city: 'HYD', reported: true, items }] })
+    for (const out of [c.html, c.text]) {
+      expect(out).not.toContain('phish')
+      expect(out).toContain('Atta (Maize) 2.5kg - Coriander(Dhaniya)')
+      expect(out).not.toContain('Z'.repeat(101))
+      expect(out).toContain('and 10 more')
+    }
+  })
+
   it('goes in the loaded receipt, and never in a NOT-loaded one', () => {
     const evt = { from: 'a@firstclub.co.in', subject: 'MTD' }
     const r = computePotentiallyDelisted([...rows, row('2026-12-20', '<b>X</b>', 'HYD')], asOf)
