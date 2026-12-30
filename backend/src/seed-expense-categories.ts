@@ -30,6 +30,8 @@ export const CHART = [
   { key: 'capex',          label: 'Capex',          active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'investing' },
   { key: 'loan_repayment', label: 'Loan repayment', active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'financing' },
   { key: 'interest_paid',  label: 'Interest paid',  active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'operating' },
+  // Paying staff back for an approved claim. Excluded: the MIS already counts the claim itself.
+  { key: 'reimbursement', label: 'Reimbursement', active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'operating' },
   { key: 'owner_drawings', label: 'Owner drawings', active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'financing' },
 ]
 

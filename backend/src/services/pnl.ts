@@ -384,7 +384,7 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
     u.amount += l.amount || 0; u.count++
     unmappedByKey.set(l.categoryKey, u)
   }
-  const accrue = (lines: any[]) => {
+  const accrue = (lines: any[], offsetsBank: boolean) => {
     for (const l of lines || []) {
       if (!(l.expenseDate >= start && l.expenseDate < end)) continue
       if (STAFF_PAY_KEYS.includes(l.categoryKey)) continue   // staff cost comes from the bank only (staffPay.ts)
@@ -393,18 +393,18 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
       if (line === 'excluded') continue          // deliberate: not in P&L (costed elsewhere)
       if (!line) { flagUnmapped(l, 'unmapped_misline'); continue }  // category exists but misLine never chosen
       expensePool.set(line, (expensePool.get(line) ?? 0) + (l.amount || 0))
-      loggedByCategory.set(l.categoryKey, (loggedByCategory.get(l.categoryKey) ?? 0) + (l.amount || 0))
+      if (offsetsBank) loggedByCategory.set(l.categoryKey, (loggedByCategory.get(l.categoryKey) ?? 0) + (l.amount || 0))
     }
   }
   const expenses = await Expense.find({ orgId, status: { $in: ['verified', 'logged'] } }).select('lines').lean() as any[]
-  for (const e of expenses) accrue(e.lines)
+  for (const e of expenses) accrue(e.lines, true)
   // Staff reimbursement claims are real operating cost too, on the same category taxonomy. Accrued
   // from submission onward: 'submitted' + 'needs_info' (money already spent, awaiting/queried in
   // approval) + 'approved' (owed) + 'paid' (settled) — mirroring the expense gate that counts 'logged'
   // before verification. Only 'draft' (not yet submitted), 'rejected', and 'withdrawn' are excluded.
   // They feed the identical misLine map (and the same unmapped disclosure).
   const reimbs = await ReimbursementClaim.find({ orgId, status: { $in: ['submitted', 'needs_info', 'approved', 'paid'] } }).select('lines').lean() as any[]
-  for (const rc of reimbs) accrue(rc.lines)
+  for (const rc of reimbs) accrue(rc.lines, false)   // never offset against the bank: see below
 
   // ── Unlogged bank spend ───────────────────────────────────────────────────────────────────────
   // The team pays porters, couriers and small suppliers by UPI from the business account but does
@@ -439,9 +439,10 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
   // over-log and pulls its line DOWN — so every account the business pays from should be uploaded
   // for the month before the adjustment is applied.
   //
-  // Reimbursement lines count toward loggedTotal alongside expenses: the claim already put the cost
-  // in the pool, and its payout to the employee shows in the statement, so omitting it would add the
-  // same rupee twice.
+  // Reimbursement claims do NOT count toward loggedTotal (Tahsin 2026-12-30). The claim puts the cost on its own
+  // line, and the payout to the employee is tagged 'Reimbursement' (misLine excluded) on the statement, so it never
+  // reaches a category here. Counting claims as logged used to cancel them against unrelated spend in the same
+  // category. A payout tagged with a real category or Wages/Salary instead WOULD be counted twice: retag it.
   const stmts = await BankStatement.find({ orgId, month, status: 'committed' })
     .select('accountLabel lines').lean() as any[]
   const bankByCategory = new Map<string, number>()

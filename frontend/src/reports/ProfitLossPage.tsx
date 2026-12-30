@@ -455,7 +455,7 @@ export default function ProfitLossPage() {
         </div>
       ) : (
         <div className="mb-3 rounded border border-line bg-surface-alt p-2.5 text-xs text-ink-soft">
-          Contract Wages, Supervisor / QA Salary and Salary (incl. directors) are what the bank paid in {monthLabel(month)} under the Wages, Salary and Overtime tags. Salaries are usually paid the month after the work. Payroll is not used.
+          Contract Wages, Supervisor / QA Salary and Salary (incl. directors) are what the bank paid in {monthLabel(month)} under the Wages, Salary and Overtime tags. Salaries are usually paid the month after the work. Payroll is not used. Tag money paid back to staff for claims as Reimbursement, not Wages: the claims are already counted under expenses.
           {report.staffPay.rows.length > 0 && (
             <details className="mt-1">
               <summary className="cursor-pointer font-semibold text-accent">Who was paid ({report.staffPay.rows.length})</summary>

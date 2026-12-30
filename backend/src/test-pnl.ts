@@ -731,14 +731,19 @@ describe('computePnlReport', () => {
       expect(line(rep, 'raw_material').combined).toBe(Math.round(300 * 40 / 0.9))       // unchanged: yield-costed
     })
 
-    test('reimbursement claims count as logged, so the same rupee is not added twice', async () => {
+    test('a reimbursement claim is counted once: on its own line, with its Reimbursement-tagged payout left out', async () => {
       await seedTwoChannel(); await setCats()
+      await Organization.updateOne({ slug: orgId }, { $push: { 'settings.expenseCategories': { key: 'reimbursement', label: 'Reimbursement', costType: 'excluded', misLine: 'excluded', usableFor: ['expense'], active: true } } })
       const ReimbursementClaim = (await import('./models/ReimbursementClaim')).default
-      await ReimbursementClaim.create({ orgId, submittedBy: 'u', createdBy: 'u', status: 'approved',
+      await ReimbursementClaim.create({ orgId, submittedBy: 'u', createdBy: 'u', status: 'paid',
         lines: [{ categoryKey: 'consumables', categoryLabel: 'Consumables', amount: 2500, expenseDate: new Date('2026-08-10') }] })
-      await stmt('2026-08', [debit('consumables', 3000)])
+      await stmt('2026-08', [debit('consumables', 3000), debit('reimbursement', 2500)])
+      const { setUnloggedApplied } = await import('./services/misOverride')
+      await setUnloggedApplied(orgId, '2026-08', true, 'u')
       const rep = await report()
-      expect(rep.unlogged.total).toBe(500)                                   // 3000 − 2500, not 3000
+      expect(rep.unlogged.total).toBe(3000)                                  // the shop spend; the claim does not cancel it
+      expect(line(rep, 'sga_others').combined).toBe(5500)                    // 3000 bank + 2500 claim, payout ignored
+      expect(rep.staffPay.rows).toEqual([])                                  // and not staff cost
     })
 
     test('only the reported month is compared — an adjacent statement never leaks in', async () => {
