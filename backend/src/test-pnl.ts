@@ -184,6 +184,19 @@ test('staff pay: bank narration → person → line', async () => {
   expect(staffLineFor('B DEVI', office).line).toBe('management')
 })
 
+test('matching claims to payments stays bounded when someone files hundreds of claims', async () => {
+  const { matchClaims } = await import('./services/reimbursementPay')
+  const at = new Date('2026-08-08'), date = new Date('2026-08-10')
+  const claim = (total: number, createdAt = at) => ({ name: 'Sonu', total, createdAt, lines: [{ categoryKey: 'consumables', amount: total }] })
+  // the real case: 13 claims settled by one transfer
+  const real = [335, 438, 270, 130, 420, 111, 173, 600, 750, 830, 830, 656, 1276].map(n => claim(n))
+  expect(matchClaims([{ date, payee: 'SONU YADHAV', amount: 6819 }], real)[0].parts).toHaveLength(13)
+  const many = Array.from({ length: 600 }, (_, i) => claim(100 + i * 1.37 + (i % 7) * 0.11, new Date('2026-07-01')))
+  const t0 = Date.now()
+  matchClaims(Array.from({ length: 20 }, (_, i) => ({ date, payee: 'SONU YADHAV', amount: 90000 + i })), many)
+  expect(Date.now() - t0).toBeLessThan(5000)
+})
+
 describe('computePnlReport', () => {
   let orgId: string
   // Revenue is GRN-basis: give the fixtures' PO a GRN on file (no reconciliation → accepted in full) for

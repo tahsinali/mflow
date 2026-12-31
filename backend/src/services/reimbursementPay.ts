@@ -12,6 +12,9 @@ export interface ReimbClaim { name: string; total: number; createdAt: Date; paid
 export interface ReimbSplit extends ReimbPayment { parts: { categoryKey: string; amount: number }[] }   // parts empty = no claim found
 
 const DAY = 864e5
+// Anyone can file claims, so the search is bounded: the claims filed nearest the payment, and at most this many sums.
+// Past the limit it settles for what it has found; at worst the payment is listed as having no claim.
+const MAX_CLAIMS = 40, MAX_SUMS = 20_000
 const first = (s: string) => String(s ?? '').toUpperCase().split(/[^A-Z]+/).filter(Boolean)[0] ?? ''
 
 /** Pure: pair each payment, oldest first, with the fewest of that person's unused claims that add up to it (the bank
@@ -23,10 +26,11 @@ export function matchClaims(payments: ReimbPayment[], claims: ReimbClaim[]): Rei
     const words = new Set(p.payee.split(/[^A-Z]+/))
     const open = claims.filter(c => !used.has(c) && c.total > 0 && first(c.name) && words.has(first(c.name))
       && +c.createdAt <= +p.date + 3 * DAY && (!c.paidAt || Math.abs(+c.paidAt - +p.date) < 21 * DAY))
-      .sort((a, b) => +a.createdAt - +b.createdAt)
+      .sort((a, b) => Math.abs(+a.createdAt - +p.date) - Math.abs(+b.createdAt - +p.date)).slice(0, MAX_CLAIMS)
     const target = Math.round(p.amount * 100)
     let sums = new Map<number, ReimbClaim[]>([[0, []]])
     for (const c of open) {
+      if (sums.size * 2 > MAX_SUMS) break
       const next = new Map(sums)
       for (const [sum, pick] of sums) {
         const t = sum + Math.round(c.total * 100)
