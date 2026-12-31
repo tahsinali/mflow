@@ -64,7 +64,7 @@ export const PNL_LINES: PnlLineDef[] = [
   // Paying an outside manufacturer to make product for us (Tahsin 2026-11-03): an operating cost above CM1, its own
   // line so it is not lost inside labour. Fed by the 'Contract manufacturing' expense category.
   L('contract_mfg',      'Contract Manufacturing',    'cm1', { kind: 'expense' }),
-  L('electricity',       'Electric Bill',             'cm1', { kind: 'expense' }),
+  L('electricity',       'Electricity, Genset & Fuel', 'cm1', { kind: 'expense' }),
   L('inward_logistics',  'Logistics (Inward)',        'cm1', { kind: 'expense' }),
   // ── CM2 · variable selling / channel costs ──
   L('outward_logistics', 'Logistics (Outward)',       'cm2', { kind: 'expense' }),

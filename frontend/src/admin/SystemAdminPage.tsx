@@ -9,7 +9,7 @@ const MIS_LINE_OPTIONS: { key: string; label: string }[] = [
   { key: 'contract_labour', label: 'Contract Labour (ad-hoc)' },
   { key: 'contract_mfg', label: 'Contract Manufacturing' },
   { key: 'inward_logistics', label: 'Logistics (Inward)' },
-  { key: 'electricity', label: 'Electric Bill' },
+  { key: 'electricity', label: 'Electricity, Genset & Fuel' },
   { key: 'rent_utilities', label: 'Rent & Utilities' },
   { key: 'repairs_maint', label: 'Repair & Maintenance' },
   { key: 'outward_logistics', label: 'Logistics (Outward)' },

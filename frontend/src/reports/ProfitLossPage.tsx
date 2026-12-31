@@ -135,7 +135,7 @@ export default function ProfitLossPage() {
     [report],
   )
   // Unlogged rows grouped by the P&L line they feed. Several categories can share one line
-  // (Electricity + Generator/Diesel → Electric Bill; six categories → Others), so a category row on
+  // (Electricity + Generator/Diesel → Electricity, Genset & Fuel; six categories → Others), so a category row on
   // its own never reconciles against the line above — the group total is what moves the waterfall.
   const unloggedGroups = useMemo(() => {
     const by = new Map<string, UnloggedExpense[]>()
