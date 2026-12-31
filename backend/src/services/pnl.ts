@@ -25,6 +25,7 @@ import BankStatement from '../models/BankStatement'
 import GrnReceipt from '../models/GrnReceipt'
 import GrnDocument from '../models/GrnDocument'
 import { istMonthRange } from './misMonth'
+import { invoiceNoKeys } from './grnParse'
 import { reimbursementsForMonth } from './reimbursementPay'
 import { staffPayForMonth, STAFF_PAY_KEYS, type StaffPay } from './staffPay'
 import { getOverrides, getUnloggedApplied } from './misOverride'
@@ -100,7 +101,7 @@ export interface PnlReport {
   unmappedExpenses?: UnmappedExpense[]
   // Bank spend the team never logged as an Expense, folded into the cost lines. Always present.
   unlogged: UnloggedBlock
-  // Dispatches this month held out of revenue AND cost because their PO has no GRN yet (GRN-basis revenue).
+  // Dispatches this month held out of revenue AND cost because they have no GRN of their own yet (GRN-basis revenue).
   awaitingGrn: { lines: number; value: number }
   // GRN-backed lines where the GRN's price differs from ours. Absent when there are none.
   priceChecks?: PriceCheckFlag[]
@@ -153,37 +154,102 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
   // Mappings still awaiting confirmation: a line they would have costed is flagged 'unconfirmed_mapping', not 'uncosted'.
   const pendingSku = new Set((await ClientSkuMapping.find({ orgId, status: { $ne: 'confirmed' } }).select('clientGstin clientSku').lean() as any[])
     .map(s => `${s.clientGstin}::${s.clientSku}`))
+  // Every shipment, in any month, of the POs this month touched — needed to tell which of them the GRNs on file cover.
+  const poKeys = new Set<string>()
+  for (const c of challans) for (const p of c.poNumbers ?? []) poKeys.add(String(p))
+  const poShipments = poKeys.size
+    ? await Challan.find({ orgId, status: { $in: DISPATCHED }, poNumbers: { $in: [...poKeys] } })
+      .select('clientGstin poNumbers externalInvoiceNo invoiceNo lines.clientSku lines.jobId lines.dispatchedUnits').sort({ dispatchedAt: 1 }).lean() as any[]
+    : []
   const jobIds = new Set<string>()
-  challans.forEach(c => c.lines?.forEach((l: any) => l.jobId && jobIds.add(String(l.jobId))))
+  for (const c of [...challans, ...poShipments]) c.lines?.forEach((l: any) => l.jobId && jobIds.add(String(l.jobId)))
   const jobs = await ProductionJob.find({ orgId, _id: { $in: [...jobIds].map(id => new mongoose.Types.ObjectId(id)) } })
     .select('grainVariety poNumber').lean() as any[]
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
 
   // ── GRN basis (Tahsin 2026-11-03) ─────────────────────────────────────────────────────────────
   // Revenue is booked only once the client's GRN confirms it: accepted units × the price we invoiced, in
-  // the month the goods were dispatched/invoiced. A dispatch whose PO has no GRN yet is held out of the
+  // the month the goods were dispatched/invoiced. A dispatch with no GRN of its own yet is held out of the
   // month entirely — revenue AND its cost, so margin stays matched — and listed as awaiting GRN; it lands
   // when the GRN arrives. Closing a PO by hand therefore books nothing. Cost stays on the full dispatched
   // units of a GRN-backed line: units the client rejected were still made and shipped.
-  // Acceptance per (client, PO, SKU) = received ÷ dispatched from the PO's GRN reconciliation, capped at 1.
+  // Per SHIPMENT, not per PO (2026-12-31): FirstClub takes one PO in many deliveries with a GRN each, so a PO's
+  // first GRN must not release the shipments still waiting for theirs — that booked their cost with no revenue.
+  // Acceptance per (client, PO, SKU) = received ÷ dispatched on the shipments the GRNs cover, capped at 1.
   // A GRN on file with no reconciliation yet (e.g. filed on B2B Billing only) counts as accepted in full.
-  const poKeys = new Set<string>()
-  for (const c of challans) for (const p of c.poNumbers ?? []) poKeys.add(String(p))
+  // The PO(s) a challan line belongs to: the challan's only PO, else its job's PO, else all of them.
+  const linePosOf = (c: any, l: any): string[] => {
+    const pos: string[] = (c.poNumbers ?? []).map(String)
+    const jobPo = jobById.get(String(l.jobId))?.poNumber
+    return pos.length === 1 ? pos : jobPo && pos.includes(String(jobPo)) ? [String(jobPo)] : pos
+  }
   const grnByPo = new Map<string, Map<string, number> | null>()   // `${gstin}::${po}` → sku → factor (null = no reconciliation)
+  // `${gstin}::${po}::${challanId}` of shipments still waiting for their own GRN.
+  const awaitingShipments = new Set<string>()
   if (poKeys.size) {
     const recs = await GrnReceipt.find({ orgId, poNumber: { $in: [...poKeys] }, 'grns.0': { $exists: true } })
-      .select('poNumber clientGstin reconciliation.lines').lean() as any[]
+      .select('poNumber clientGstin reconciliation.lines grns.challanIds').lean() as any[]
+    const docs = await GrnDocument.find({ orgId, poNumber: { $in: [...poKeys] }, removedAt: null })
+      .select('poNumber clientGstin challanIds lines.invoiceKey').lean() as any[]
+    const shipmentsByPo = new Map<string, any[]>()
+    for (const c of poShipments) for (const p of c.poNumbers ?? []) {
+      const k = `${c.clientGstin}::${p}`
+      shipmentsByPo.set(k, [...(shipmentsByPo.get(k) ?? []), c])
+    }
+    // The PO's shipments a billing GRN document covers: attached by a person, or by the invoice number it prints.
+    const coveredByDoc = (d: any): string[] => {
+      const ids = new Set((d.challanIds ?? []).map(String)), keys = new Set((d.lines ?? []).map((l: any) => l.invoiceKey).filter(Boolean))
+      return (shipmentsByPo.get(`${d.clientGstin}::${d.poNumber}`) ?? [])
+        .filter(c => ids.has(String(c._id)) || [c.externalInvoiceNo, c.invoiceNo].some(no => [...invoiceNoKeys(no)].some(n => keys.has(n))))
+        .map(c => String(c._id))
+    }
+    const unitsFor = (c: any, po: string) => {
+      const m = new Map<string, number>()
+      for (const l of c.lines ?? []) if (linePosOf(c, l).includes(po)) m.set(String(l.clientSku), (m.get(String(l.clientSku)) ?? 0) + (Number(l.dispatchedUnits) || 0))
+      return m
+    }
+    // Which shipments wait: those no GRN on the PO covers. A GRN tied to no shipment might be anyone's, so a PO
+    // carrying one holds nothing back. When a PO has receipts they decide that; billing documents can only add cover.
+    const receipts = new Map(recs.map(g => [`${g.clientGstin}::${g.poNumber}`, g]))
+    const docsByPo = new Map<string, any[]>()
+    for (const d of docs) { const k = `${d.clientGstin}::${d.poNumber}`; docsByPo.set(k, [...(docsByPo.get(k) ?? []), d]) }
+    for (const k of new Set([...receipts.keys(), ...docsByPo.keys()])) {
+      const fromDocs = (docsByPo.get(k) ?? []).map(coveredByDoc)
+      const fromReceipt = receipts.get(k)?.grns.map((g: any) => (g.challanIds ?? []).map(String)) as string[][] | undefined
+      if ((fromReceipt ?? fromDocs).some(ids => !ids.length)) continue
+      const covered = new Set([...(fromReceipt ?? []), ...fromDocs].flat())
+      // The link can be incomplete (one GRN for several shipments, pinned to one of them; common before October). Units
+      // received beyond what the covered shipments carried arrived on the others: oldest first, those aren't waiting.
+      const spare = new Map<string, number>()
+      for (const rl of receipts.get(k)?.reconciliation?.lines ?? []) spare.set(String(rl.clientSku), Number(rl.receivedUnits) || 0)
+      const take = (units: Map<string, number>) => units.forEach((u, sku) => spare.set(sku, (spare.get(sku) ?? 0) - u))
+      const po = k.slice(k.indexOf('::') + 2), shipments = shipmentsByPo.get(k) ?? []
+      for (const c of shipments) if (covered.has(String(c._id))) take(unitsFor(c, po))
+      for (const c of shipments) {
+        if (covered.has(String(c._id))) continue
+        const units = unitsFor(c, po)
+        if ([...units.keys()].some(sku => (spare.get(sku) ?? 0) > 0)) take(units)
+        else awaitingShipments.add(`${k}::${c._id}`)
+      }
+    }
+    // Units on waiting shipments come out of the reconciliation's dispatched total, or they'd read as a shortfall
+    // on the shipments that did get their GRN.
+    const waitingUnits = new Map<string, number>()   // `${gstin}::${po}::${sku}`
+    for (const c of poShipments) for (const l of c.lines ?? []) for (const po of linePosOf(c, l))
+      if (awaitingShipments.has(`${c.clientGstin}::${po}::${c._id}`)) {
+        const k = `${c.clientGstin}::${po}::${l.clientSku}`
+        waitingUnits.set(k, (waitingUnits.get(k) ?? 0) + (Number(l.dispatchedUnits) || 0))
+      }
     for (const g of recs) {
       const lines = g.reconciliation?.lines as any[] | undefined
       if (!lines?.length) { grnByPo.set(`${g.clientGstin}::${g.poNumber}`, null); continue }
       const bySku = new Map<string, number>()
       for (const rl of lines) {
-        const d = Number(rl.dispatchedUnits) || 0, r = Number(rl.receivedUnits) || 0
+        const d = (Number(rl.dispatchedUnits) || 0) - (waitingUnits.get(`${g.clientGstin}::${g.poNumber}::${rl.clientSku}`) ?? 0), r = Number(rl.receivedUnits) || 0
         bySku.set(String(rl.clientSku), d > 0 ? Math.min(1, Math.max(0, r / d)) : 1)
       }
       grnByPo.set(`${g.clientGstin}::${g.poNumber}`, bySku)
     }
-    const docs = await GrnDocument.find({ orgId, poNumber: { $in: [...poKeys] }, removedAt: null }).select('poNumber clientGstin').lean() as any[]
     for (const d of docs) { const k = `${d.clientGstin}::${d.poNumber}`; if (!grnByPo.has(k)) grnByPo.set(k, null) }
   }
   // The GRN's own printed rates, for the price cross-check. A GRN document is tied to a dispatch by its PO (matched
@@ -215,19 +281,13 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
   // Equal to the paisa; or, for a GRN that prints no GST %, our price plus GST (it prints GST-inclusive).
   const ratesAgree = (grn: { rate: number; showsGst: boolean }, price: number, gstRate: number) =>
     Math.abs(grn.rate - price) <= 0.01 || (!grn.showsGst && Math.abs(grn.rate - price * (1 + gstRate / 100)) <= 0.05)
-  // The share of a challan line the client's GRN accepted; null = no GRN on file for its PO yet.
-  // The PO(s) a challan line belongs to: the challan's only PO, else its job's PO, else all of them.
-  const linePosOf = (c: any, l: any): string[] => {
-    const pos: string[] = (c.poNumbers ?? []).map(String)
-    const jobPo = jobById.get(String(l.jobId))?.poNumber
-    return pos.length === 1 ? pos : jobPo && pos.includes(String(jobPo)) ? [String(jobPo)] : pos
-  }
+  // The share of a challan line the client's GRN accepted; null = this shipment has no GRN yet.
   const acceptedShare = (c: any, l: any): number | null => {
     const linePos = linePosOf(c, l)
     let share: number | null = null
     for (const po of linePos) {
       const k = `${c.clientGstin}::${po}`
-      if (!grnByPo.has(k)) continue
+      if (!grnByPo.has(k) || awaitingShipments.has(`${k}::${c._id}`)) continue
       const bySku = grnByPo.get(k)
       const f = bySku ? (bySku.get(String(l.clientSku)) ?? 1) : 1
       share = share === null ? f : Math.max(share, f)
@@ -263,7 +323,7 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
       // gap to disclose (below), never a number to substitute.
       const price = Number(l.unitSellPrice) || 0
       const units = l.dispatchedUnits || 0
-      // GRN basis: a client line with no GRN on its PO is held out of this month (revenue and cost).
+      // GRN basis: a client line whose shipment has no GRN is held out of this month (revenue and cost).
       const accepted = gstin ? acceptedShare(c, l) : 1
       if (accepted === null) {
         if (units > 0) { awaitingGrn.lines += 1; awaitingGrn.value = Math.round((awaitingGrn.value + units * price) * 100) / 100 }

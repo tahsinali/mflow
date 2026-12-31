@@ -581,6 +581,55 @@ describe('computePnlReport', () => {
     expect(rep.awaitingGrn).toEqual({ lines: 1, value: 100 * 60 })
   })
 
+  // One PO, several shipments (FirstClub): a GRN releases only the shipment it receipts, never its siblings.
+  test('GRN basis: on a part-delivered PO a shipment without its own GRN is held out, revenue and cost', async () => {
+    const { sku } = await seedTwoChannel()                       // G1 200u, G2 100u @ ₹60, raw ₹40/kg ÷0.9
+    const GrnReceipt = (await import('./models/GrnReceipt')).default
+    const Challan = (await import('./models/Challan')).default
+    const ship = (day: string, units: number) => Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date(day), clientGstin: 'G1', clientName: 'Zomato', poNumbers: ['PO-M'], createdBy: 'u',
+      lines: [{ clientSku: sku, dispatchedUnits: units, dispatchedWeightKg: units, gstRate: 0.05, unitSellPrice: 60 }] })
+    const first = await ship('2026-08-12', 100), second = await ship('2026-08-20', 50)
+    const next = await ship('2026-09-02', 30)                     // another month's shipment, also waiting
+    const grn = (fileHash: string, ids: any[]) => ({ uploadedAt: new Date('2026-08-13'), uploadedBy: 'u', fileHash, challanIds: ids })
+    const recon = (receivedUnits: number) => ({ lines: [{ clientSku: sku, dispatchedUnits: 180, receivedUnits, qtyStatus: 'short' }] })
+    await GrnReceipt.create({ orgId, poNumber: 'PO-M', clientGstin: 'G1', grns: [grn('m1', [first._id])], reconciliation: recon(90) })
+    const { computePnlReport } = await import('./services/pnl')
+    const run = () => computePnlReport(orgId, '2026-08', null, new Date('2026-09-05T00:00:00Z'))
+    let rep = await run()
+    expect(rep.revenue.cells.G1).toBe((200 + 90) * 60)            // 90 of the first 100 accepted
+    expect(Math.abs(line(rep, 'raw_material').combined - 400 / 0.9 * 40)).toBeLessThanOrEqual(1)   // (each channel rounds) PO-T both channels + first shipment in full
+    expect(rep.awaitingGrn).toEqual({ lines: 1, value: 50 * 60 })
+    // its own GRN lands → both sides book
+    await GrnReceipt.updateOne({ orgId, poNumber: 'PO-M' }, { $push: { grns: grn('m2', [second._id]) }, $set: { reconciliation: recon(140) } })
+    rep = await run()
+    expect(rep.revenue.cells.G1).toBe(Math.round((200 + 150 * (140 / 150)) * 60))
+    expect(rep.awaitingGrn).toEqual({ lines: 0, value: 0 })
+    // one GRN for both shipments but linked to the first only: 140 received can't all be the first 100
+    await GrnReceipt.updateOne({ orgId, poNumber: 'PO-M' }, { $set: { grns: [grn('m1', [first._id])] } })
+    rep = await run()
+    expect(rep.revenue.cells.G1).toBe((200 + 140) * 60)
+    expect(rep.awaitingGrn).toEqual({ lines: 0, value: 0 })
+    // a GRN we could not tie to any shipment might be anyone's: nothing on the PO is held
+    await GrnReceipt.updateOne({ orgId, poNumber: 'PO-M' }, { $set: { grns: [grn('m1', [first._id]), grn('m3', [])] } })
+    expect((await run()).awaitingGrn).toEqual({ lines: 0, value: 0 })
+    expect(next).toBeTruthy()
+  })
+
+  test('GRN basis: a GRN filed only on B2B Billing releases the shipment whose invoice it prints, not its siblings', async () => {
+    const { sku } = await seedTwoChannel()
+    const GrnDocument = (await import('./models/GrnDocument')).default
+    const Challan = (await import('./models/Challan')).default
+    for (const [day, no] of [['2026-08-12', 'MS000901'], ['2026-08-20', 'MS000902']])
+      await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date(day), clientGstin: 'G1', clientName: 'Zomato', poNumbers: ['PO-D'], externalInvoiceNo: no, createdBy: 'u',
+        lines: [{ clientSku: sku, dispatchedUnits: 10, dispatchedWeightKg: 10, gstRate: 0.05, unitSellPrice: 60 }] })
+    await GrnDocument.create({ orgId, fileHash: 'd1', source: 'upload', uploadedAt: new Date(), uploadedBy: 'u', clientGstin: 'G1', grnNumber: 'D1', poNumber: 'PO-D',
+      lines: [{ clientSku: sku, qty: 10, invoiceNo: 'MS000901', invoiceKey: 'MS000901' }] })
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null, new Date('2026-09-05T00:00:00Z'))
+    expect(rep.revenue.cells.G1).toBe((200 + 10) * 60)
+    expect(rep.awaitingGrn).toEqual({ lines: 1, value: 10 * 60 })
+  })
+
   test('GST: revenue stays ex-GST; GST on it is reported per channel at each line\'s own rate', async () => {
     await seedTwoChannel()
     const Challan = (await import('./models/Challan')).default
