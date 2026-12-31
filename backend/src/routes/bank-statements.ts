@@ -11,6 +11,7 @@ import CounterpartyMapping from '../models/CounterpartyMapping'
 import BankStatementParseCache from '../models/BankStatementParseCache'
 import Organization from '../models/Organization'
 import { isOrgStorageFileUrl } from '../services/photos'
+import { tagsFromClaims, rowKey, REIMBURSEMENT_KEY } from '../services/reimbursementPay'
 
 const router = Router()
 const cpKey = (s: string | null | undefined) => String(s ?? '').trim().toLowerCase()
@@ -55,6 +56,7 @@ router.post('/resolve', requireAuth, async (req, res) => {
     // Tags to preserve by transaction identity when reopening committed statement(s) (empty otherwise
     // → tag from learned mappings below, same as a fresh parse).
     const committedTagsByKey = new Map<string, string>()
+    const savedTagsByKey = new Map<string, string>()
     let parsed: { month: any; accountLabel: any; openingBalance: any; closingBalance: any; lines: any[] }
     if (cached) {
       parsed = { month: cached.month, accountLabel: cached.accountLabel, openingBalance: cached.openingBalance, closingBalance: cached.closingBalance, lines: cached.parsedLines ?? [] }
@@ -82,16 +84,24 @@ router.post('/resolve', requireAuth, async (req, res) => {
       openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance,
       parsedLines: parsed.lines, createdAt: new Date(),
     } }, { upsert: true })
-    // Tag each line: a reopened committed statement keeps its OWN reviewed tags (matched by reference
-    // number / content, not position); otherwise pre-apply ONLY a remembered (counterparty, direction)
-    // mapping learned from past human tagging. No AI/source-column auto-tagging — unmatched lines stay
-    // untagged for the human to tag.
+    // Tag each line, first that applies: (1) the tag already saved on this same transaction, whether the file is a
+    // reopened one or a new file covering days already in — a person reviewed it; (2) for a payment that settles
+    // someone's reimbursement claim, the category entered on the claim; (3) the remembered (counterparty, direction)
+    // mapping. No AI auto-tagging — the rest stay untagged for the human to tag.
+    if (!committedTagsByKey.size) {
+      const months = [...new Set((parsed.lines as any[]).map(l => String(l.date ?? '').slice(0, 7)).filter(Boolean))]
+      const savedDocs = await BankStatement.find({ orgId, status: 'committed', month: { $in: months } }).select('lines').lean() as any[]
+      for (const d of savedDocs) for (const l of d.lines ?? []) if (l.categoryKey) savedTagsByKey.set(rowKey(l), l.categoryKey)
+    }
+    const claimTags = await tagsFromClaims(orgId, parsed.lines)
     const maps = await CounterpartyMapping.find({ orgId }).lean() as any[]
     const byKey = new Map(maps.map(m => [`${m.counterpartyKey}|${m.direction}`, m]))
     const lines = (parsed.lines as any[]).map((l: any, index: number) => {
       const categoryKey = committedTagsByKey.size
         ? (committedTagsByKey.get(transactionKey(l)) ?? null)
-        : (byKey.get(`${cpKey(l.counterparty)}|${l.direction}`)?.categoryKey ?? null)
+        : (savedTagsByKey.get(rowKey(l))
+          ?? (labelByKey.has(claimTags.get(index) ?? '') ? claimTags.get(index)! : null)
+          ?? byKey.get(`${cpKey(l.counterparty)}|${l.direction}`)?.categoryKey ?? null)
       const categoryLabel = categoryKey ? (labelByKey.get(categoryKey) ?? null) : null
       return { index, ...l, categoryKey, categoryLabel }
     })
@@ -248,9 +258,11 @@ router.post('/commit', requireAuth, async (req, res) => {
       allLinesForLearning.push(...lines)
     }
 
-    // Learn mappings from the confirmed tags, across every month this commit touched.
-    for (const l of allLinesForLearning) {
-      if (!l.categoryKey || !l.counterparty) continue
+    // Learn mappings from the confirmed tags, across every month this commit touched — but never from a payment that
+    // settles a claim: its tag is about that claim, and would come back on the person's next salary.
+    const claimRows = await tagsFromClaims(orgId, allLinesForLearning)
+    for (const [i, l] of allLinesForLearning.entries()) {
+      if (!l.categoryKey || !l.counterparty || claimRows.has(i) || l.categoryKey === REIMBURSEMENT_KEY) continue
       await CounterpartyMapping.updateOne(
         { orgId, counterpartyKey: cpKey(l.counterparty), direction: l.direction },
         { $set: { categoryKey: l.categoryKey, categoryLabel: l.categoryLabel ?? '', updatedBy: res.locals.uid } },
@@ -351,8 +363,9 @@ router.patch('/:id/lines', requireAuth, async (req, res) => {
     for (const l of lines) { if (!l.categoryKey) continue; const side = totalsByCategory[l.direction]; side[l.categoryKey] = Math.round(((side[l.categoryKey] ?? 0) + l.amount) * 100) / 100 }
     s.set('lines', lines); s.set('totalsByCategory', totalsByCategory)
     await s.save()
-    for (const l of lines) {
-      if (!l.categoryKey || !l.counterparty) continue
+    const claimRows = await tagsFromClaims(res.locals.orgId, lines)
+    for (const [i, l] of lines.entries()) {
+      if (!l.categoryKey || !l.counterparty || claimRows.has(i) || l.categoryKey === REIMBURSEMENT_KEY) continue
       await CounterpartyMapping.updateOne({ orgId: res.locals.orgId, counterpartyKey: cpKey(l.counterparty), direction: l.direction },
         { $set: { categoryKey: l.categoryKey, categoryLabel: l.categoryLabel ?? '', updatedBy: res.locals.uid } }, { upsert: true })
     }

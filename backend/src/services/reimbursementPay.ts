@@ -1,6 +1,7 @@
 import BankStatement from '../models/BankStatement'
 import ReimbursementClaim from '../models/ReimbursementClaim'
 import { payeeOf } from './staffPay'
+import { transactionKey } from './bankStatementSplit'
 
 // Reimbursement cost in the MIS = bank payments tagged 'Reimbursement', in the month paid (Tahsin 2026-12-30: people
 // do not always file a claim). The claim is never a cost of its own; when one matches the payment it only says which
@@ -52,12 +53,49 @@ export async function reimbursementsForMonth(orgId: string, month: string): Prom
   const [stmts, claims] = await Promise.all([
     BankStatement.find({ orgId, status: 'committed', month: { $lte: month }, 'lines.categoryKey': REIMBURSEMENT_KEY })
       .select('month lines.date lines.direction lines.categoryKey lines.amount lines.description lines.counterparty').lean() as any,
-    ReimbursementClaim.find({ orgId, status: { $in: ['submitted', 'needs_info', 'approved', 'paid'] } })
-      .select('submittedByName total createdAt paidAt lines.categoryKey lines.amount').lean() as any,
-  ]) as [any[], any[]]
+    loadClaims(orgId),
+  ]) as [any[], ReimbClaim[]]
   const payments = stmts.flatMap(s => (s.lines ?? [])
     .filter((l: any) => l.direction === 'out' && l.categoryKey === REIMBURSEMENT_KEY)
     .map((l: any) => ({ month: s.month, date: new Date(l.date ?? `${s.month}-01`), payee: payeeOf(l.description || l.counterparty || ''), amount: Number(l.amount) || 0 })))
-  const split = matchClaims(payments, claims.map(c => ({ name: c.submittedByName, total: c.total, createdAt: c.createdAt, paidAt: c.paidAt, lines: c.lines ?? [] })))
+  const split = matchClaims(payments, claims)
   return split.filter(r => (r as any).month === month)
+}
+
+const loadClaims = async (orgId: string): Promise<ReimbClaim[]> =>
+  ((await ReimbursementClaim.find({ orgId, status: { $in: ['submitted', 'needs_info', 'approved', 'paid'] } })
+    .select('submittedByName total createdAt paidAt lines.categoryKey lines.amount').lean()) as any[])
+    .map(c => ({ name: c.submittedByName, total: c.total, createdAt: c.createdAt, paidAt: c.paidAt, lines: c.lines ?? [] }))
+
+export interface BankRow { date?: string | Date | null; direction: string; amount: number; counterparty?: string | null; description?: string | null; referenceNo?: string | null }
+// Fields picked one by one: a saved row can be a Mongoose subdocument, which does not spread.
+export const rowKey = (l: BankRow) => transactionKey({
+  date: l.date ? new Date(l.date).toISOString() : null, direction: l.direction, amount: l.amount,
+  counterparty: l.counterparty, description: l.description, referenceNo: l.referenceNo,
+})
+
+/** Tags for statement rows that pay someone back for a claim, by row index: the claim's category when it has just one,
+ *  'reimbursement' when it is mixed (the MIS then splits it by claim). Payments already saved take their claims first,
+ *  so an old claim is not used again for a new payment of the same amount. */
+export async function tagsFromClaims(orgId: string, rows: BankRow[]): Promise<Map<number, string>> {
+  const tags = new Map<number, string>()
+  const dated = rows.map((l, index) => ({ l, index })).filter(x => x.l.direction === 'out' && x.l.date)
+  if (!dated.length) return tags
+  const claims = await loadClaims(orgId)
+  if (!claims.length) return tags
+  const names = new Set(claims.map(c => first(c.name)))
+  const pay = (l: BankRow, index: number) => ({ index, date: new Date(l.date!), payee: payeeOf(l.description || l.counterparty || ''), amount: Number(l.amount) || 0 })
+  const toClaimant = (p: { payee: string }) => p.payee.split(/[^A-Z]+/).some(w => names.has(w))
+  const times = dated.map(x => +new Date(x.l.date!))
+  const from = new Date(Math.min(...times) - 45 * DAY).toISOString().slice(0, 7), to = new Date(Math.max(...times)).toISOString().slice(0, 7)
+  const saved = await BankStatement.find({ orgId, status: 'committed', month: { $gte: from, $lte: to } }).select('lines').lean() as any[]
+  const inFile = new Set(rows.map(rowKey))
+  const earlier = saved.flatMap(s => (s.lines ?? []) as BankRow[]).filter(l => l.direction === 'out' && l.date && !inFile.has(rowKey(l))).map(l => pay(l, -1))
+  for (const m of matchClaims([...earlier, ...dated.map(x => pay(x.l, x.index))].filter(toClaimant), claims)) {
+    const index = (m as any).index as number
+    if (index < 0 || !m.parts.length) continue
+    const cats = new Set(m.parts.map(x => x.categoryKey))
+    tags.set(index, cats.size === 1 ? [...cats][0] : REIMBURSEMENT_KEY)
+  }
+  return tags
 }

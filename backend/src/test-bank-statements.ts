@@ -809,3 +809,38 @@ test('a file adds to the month: it replaces only the days it covers, keeping ear
   await acc().post('/api/bank-statements/commit').send({ fileHash: r2.body.fileHash, accountLabel: 'HDFC', lines: [] })
   expect((await BankStatement.findOne({ orgId, month: '2026-07' }).lean() as any).lines).toHaveLength(4)
 })
+
+test('a payment that settles a reimbursement claim is tagged from the claim; saved tags win; it never trains the payee', async () => {
+  const cat = (key: string) => ({ key, label: key, active: true, isTransfer: false })
+  await Organization.updateOne({ slug: orgId }, { $set: {
+    'settings.expenseCategories': ['salary', 'travel', 'consumables', 'reimbursement', 'inward_logistics'].map(cat),
+    'settings.bankAccounts': [{ label: 'HDFC', active: true }],
+  } })
+  const ReimbursementClaim = (await import('./models/ReimbursementClaim')).default
+  const claim = (total: number, lines: [string, number][]) => ReimbursementClaim.create({ orgId, submittedBy: 's', submittedByName: 'Sonu', createdBy: 's', status: 'paid', total, createdAt: new Date('2026-07-09'), paidAt: new Date('2026-07-10'),
+    lines: lines.map(([categoryKey, amount]) => ({ categoryKey, categoryLabel: categoryKey, amount, expenseDate: new Date('2026-07-08') })) })
+  await claim(360, [['travel', 360]]); await claim(941, [['travel', 337], ['consumables', 604]])
+  await CounterpartyMapping.create({ orgId, counterpartyKey: 'sonu yadhav', direction: 'out', categoryKey: 'salary', categoryLabel: 'salary', updatedBy: 'u' })
+  const row = (date: string, amount: number, referenceNo: string) => ({ date, description: `NEFT-SONU YADHAV-CMS344265940${referenceNo}`, counterparty: 'SONU YADHAV', direction: 'out', amount, referenceNo })
+  const file = (lines: any[]) => (parseBankStatement as any).mockResolvedValueOnce({ month: '2026-07', accountLabel: 'HDFC', openingBalance: 0, closingBalance: 0, lines })
+  const upload = async (name: string) => (await acc().post('/api/bank-statements/resolve').send({ dataBase64: Buffer.from(name).toString('base64'), mediaType: 'text/csv' })).body
+  const week = [row('2026-07-07', 23800, '0001'), row('2026-07-10', 360, '0002'), row('2026-07-11', 941, '0003')]
+
+  file(week)
+  const a = await upload('week')
+  expect(a.lines.map((l: any) => l.categoryKey)).toEqual(['salary', 'travel', 'reimbursement'])   // mixed claim → Reimbursement
+  // a person changes one by hand, then saves
+  await acc().post('/api/bank-statements/commit').send({ fileHash: a.fileHash, accountLabel: 'HDFC', lines: a.lines.map((l: any) => ({ index: l.index, categoryKey: l.amount === 941 ? 'inward_logistics' : l.categoryKey })) })
+  expect((await CounterpartyMapping.findOne({ orgId, counterpartyKey: 'sonu yadhav' }).lean() as any).categoryKey).toBe('salary')
+
+  // a new file over the same days keeps what was saved, and the settled claim is not used again
+  file([...week, row('2026-07-14', 360, '0004')])
+  const b = await upload('week plus one day')
+  expect(b.lines.map((l: any) => l.categoryKey)).toEqual(['salary', 'travel', 'inward_logistics', 'salary'])
+
+  // retagging on the saved statement does not train the payee either
+  const doc = await BankStatement.findOne({ orgId, month: '2026-07' }).lean() as any
+  const i = doc.lines.findIndex((l: any) => l.amount === 360)
+  await acc().patch(`/api/bank-statements/${doc._id}/lines`).send({ lines: [{ index: i, categoryKey: 'consumables' }] })
+  expect((await CounterpartyMapping.findOne({ orgId, counterpartyKey: 'sonu yadhav' }).lean() as any).categoryKey).toBe('salary')
+})
