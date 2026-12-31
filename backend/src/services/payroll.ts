@@ -540,8 +540,6 @@ export async function labourCostForMonth(orgId: string, month: string, now: Date
 export interface LabourByRole {
   /** Floor/task workers → COGS "Contract Wages". */
   contract: number
-  /** supervisor + quality_manager → OpEx "Supervisor / QA Salary". */
-  supervisor_qa: number
   /** ops/plant manager + accountant/analyst → SG&A "Salary (incl. directors)". */
   management: number
   source: 'actual' | 'estimate'
@@ -564,7 +562,7 @@ export async function labourByRole(orgId: string, month: string, now: Date = new
   const users = await User.find({ orgId }).select('firebaseUid roles').lean() as any[]
   const rolesByUid = new Map<string, string[]>(users.map(u => [u.firebaseUid, u.roles || []]))
   const elapsed = monthElapsed(month, now)
-  const out: LabourByRole = { contract: 0, supervisor_qa: 0, management: 0, source: 'estimate', proRata: { day: elapsed.days, days: elapsed.days, fraction: 1 } }
+  const out: LabourByRole = { contract: 0, management: 0, source: 'estimate', proRata: { day: elapsed.days, days: elapsed.days, fraction: 1 } }
   const add = (uid: string, amount: number) => { out[bucketForRoles(rolesByUid.get(uid))] += amount }
 
   const closed = await PayrollMonth.findOne({ orgId, month }).select('lines').lean() as any
@@ -585,7 +583,7 @@ export async function labourByRole(orgId: string, month: string, now: Date = new
     const { perWorker } = await employmentBoundedWagePool(orgId, month, now)
     for (const [uid, amount] of perWorker) add(uid, amount)
   }
-  out.contract = paise(out.contract); out.supervisor_qa = paise(out.supervisor_qa); out.management = paise(out.management)
+  out.contract = paise(out.contract); out.management = paise(out.management)
   return out
 }
 

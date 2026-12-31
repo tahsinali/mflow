@@ -23,12 +23,12 @@ test('monthElapsed pro-rates the current month and returns full for past/future'
 })
 
 // ── Task 2: taxonomy + role buckets ──────────────────────────────────────────
-test('PNL_LINES has the expected 23 line keys in tier order', () => {
+test('PNL_LINES has the expected 22 line keys in tier order', () => {
   const keys = PNL_LINES.map(l => l.key)
   expect(keys).toEqual([
     'by_product_sales', 'raw_material', 'packing', 'contract_wages', 'contract_labour', 'contract_mfg', 'electricity', 'inward_logistics',
     'outward_logistics', 'marketplace_ads', 'perf_marketing', 'free_samples',
-    'supervisor_qa', 'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'services', 'consulting', 'office_expenses', 'testing_analysis', 'subscriptions', 'sga_others',
+    'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'services', 'consulting', 'office_expenses', 'testing_analysis', 'subscriptions', 'sga_others',
   ])
   // tiers are contiguous cm1 → cm2 → overhead
   const tiers = PNL_LINES.map(l => l.tier)
@@ -51,14 +51,13 @@ test('MIS_LINE_KEYS covers every expense-fed line + management_salary + excluded
   expect(MIS_LINE_KEYS).not.toContain('perf_marketing')    // manual
 })
 
-test('bucketForRoles resolves by functional precedence (supervisor/QA beats granted manager perms)', () => {
+test('bucketForRoles resolves by salaried vs floor', () => {
   expect(bucketForRoles(['miller'])).toBe('contract')
-  expect(bucketForRoles(['packer', 'supervisor'])).toBe('supervisor_qa')
-  expect(bucketForRoles(['quality_manager'])).toBe('supervisor_qa')
-  // real MillStory rosters: supervisors/QA also carry ops_manager for app access — still supervisor_qa
-  expect(bucketForRoles(['supervisor', 'miller', 'ops_manager', 'inventory_manager', 'siever'])).toBe('supervisor_qa')  // Sonu
-  expect(bucketForRoles(['quality_manager', 'inventory_manager', 'ops_manager'])).toBe('supervisor_qa')        // Vedika
-  // true management (no supervisor/QA role) → management
+  expect(bucketForRoles(['packer', 'supervisor'])).toBe('management')
+  expect(bucketForRoles(['quality_manager'])).toBe('management')
+  // real MillStory rosters: supervisors also carry floor roles
+  expect(bucketForRoles(['supervisor', 'miller', 'ops_manager', 'inventory_manager', 'siever'])).toBe('management')  // Sonu
+  expect(bucketForRoles(['quality_manager', 'inventory_manager', 'ops_manager'])).toBe('management')        // Vedika
   expect(bucketForRoles(['ops_manager', 'plant_manager'])).toBe('management')                                 // Shobhit
   expect(bucketForRoles(['accountant', 'analyst', 'hr'])).toBe('management')                                   // Devi
   expect(bucketForRoles(['siever', 'ops_manager'])).toBe('management')
@@ -117,15 +116,13 @@ describe('labourByRole', () => {
     expect(r.source).toBe('estimate')
     expect(r.proRata.fraction).toBe(1)
     expect(r.contract).toBe(15000)           // miller only — 'u-ghost' has no User doc, excluded
-    expect(r.supervisor_qa).toBe(30000)      // QA
-    expect(r.management).toBe(46000)         // ops_manager wins over packer
+    expect(r.management).toBe(76000)         // QA + ops_manager (wins over packer)
 
     // Mid-month (day 12 of 31) → every register bucket pro-rated by 12/31.
     const mid = await labourByRole(orgId, '2026-08', new Date('2026-08-12T04:30:00Z'))
     expect(mid.proRata).toEqual({ day: 12, days: 31, fraction: 12 / 31 })
     expect(mid.contract).toBeCloseTo(15000 * 12 / 31, 2)
-    expect(mid.supervisor_qa).toBeCloseTo(30000 * 12 / 31, 2)
-    expect(mid.management).toBeCloseTo(46000 * 12 / 31, 2)
+    expect(mid.management).toBeCloseTo(76000 * 12 / 31, 2)
   })
 
   // Design §5's whole point: the CM MIS figure (labourCostForMonth/sumWagePool) and the detailed
@@ -148,7 +145,7 @@ describe('labourByRole', () => {
 
     expect(role.contract).toBe(15000)                                          // 'u-left' departed before August
     expect(cm).toEqual({ amount: 15000, source: 'estimate' })
-    expect(role.contract + role.supervisor_qa + role.management).toBe(cm.amount)
+    expect(role.contract + role.management).toBe(cm.amount)
   })
 })
 
@@ -180,8 +177,8 @@ test('staff pay: bank narration → person → line', async () => {
   expect(payeeOf('NEFT-DEVI B-CMS3442659400625')).toBe('DEVI B')
   expect(payeeOf('UPI/B  DEVI/SBIN/405880871679/Payment from')).toBe('B DEVI')
   expect(payeeOf('SentIMPS635213987828SHOBHIT BH/SBINX6663/salary')).toBe('SHOBHIT BH')
-  const office = [{ name: 'RAJA', line: 'supervisor_qa' as const }, { name: 'DEVI', line: 'management' as const }]
-  expect(staffLineFor('RAJA MANI', office)).toEqual({ name: 'RAJA', line: 'supervisor_qa' })
+  const office = [{ name: 'RAJA', line: 'management' as const }, { name: 'DEVI', line: 'management' as const }]
+  expect(staffLineFor('RAJA MANI', office)).toEqual({ name: 'RAJA', line: 'management' })
   expect(staffLineFor('RAJKUMAR DAS', office).line).toBe('contract')
   expect(staffLineFor('SHREEDEVI', office).line).toBe('contract')
   expect(staffLineFor('B DEVI', office).line).toBe('management')
@@ -267,7 +264,7 @@ describe('computePnlReport', () => {
 
     // staff lines: committed statements only, both accounts, this month, money out
     expect(line(rep, 'contract_wages').combined).toBe(14000)
-    expect(line(rep, 'supervisor_qa').combined).toBe(0)
+    expect(line(rep, 'supervisor_qa')).toBeUndefined()
     // neither payroll's 40000 nor the 5000 logged under Salary is added on top of the bank
     expect(line(rep, 'management_salary').combined).toBe(41700)
     expect(rep.staffPay).toMatchObject({ statementsFound: 2, rows: [{ payee: 'OPS', line: 'management', amount: 41700, payments: 2 }, { payee: 'MILLER KUMAR', line: 'contract', amount: 14000, payments: 1 }] })
@@ -731,18 +728,23 @@ describe('computePnlReport', () => {
       expect(line(rep, 'raw_material').combined).toBe(Math.round(300 * 40 / 0.9))       // unchanged: yield-costed
     })
 
-    test('a reimbursement claim is counted once: on its own line, with its Reimbursement-tagged payout left out', async () => {
+    test('reimbursements count from the bank payment; the claim only picks the line', async () => {
       await seedTwoChannel(); await setCats()
       await Organization.updateOne({ slug: orgId }, { $push: { 'settings.expenseCategories': { key: 'reimbursement', label: 'Reimbursement', costType: 'excluded', misLine: 'excluded', usableFor: ['expense'], active: true } } })
       const ReimbursementClaim = (await import('./models/ReimbursementClaim')).default
-      await ReimbursementClaim.create({ orgId, submittedBy: 'u', createdBy: 'u', status: 'paid',
-        lines: [{ categoryKey: 'consumables', categoryLabel: 'Consumables', amount: 2500, expenseDate: new Date('2026-08-10') }] })
-      await stmt('2026-08', [debit('consumables', 3000), debit('reimbursement', 2500)])
+      const claim = (total: number, lines: [string, number][], status: 'paid' | 'approved' = 'paid') => ReimbursementClaim.create({ orgId, submittedBy: 'u', submittedByName: 'Sonu', createdBy: 'u', status, total, createdAt: new Date('2026-08-08'),
+        lines: lines.map(([categoryKey, amount]) => ({ categoryKey, categoryLabel: categoryKey, amount, expenseDate: new Date('2026-08-08') })) })
+      await claim(2500, [['consumables', 2000], ['raw_materials', 500]]); await claim(300, [['outward_logistics', 300]])
+      await claim(999, [['consumables', 999]], 'approved')                   // not paid out yet → no cost yet
+      const pay = (description: string, amount: number, day = 10) => ({ ...debit('reimbursement', amount, day), description })
+      await stmt('2026-08', [debit('consumables', 3000), pay('NEFT-SONU YADHAV-CMS3172651082001', 2800), pay('UPI/RAJA MANI/ICIC/40587/Payment', 700), pay('NEFT-SONU YADHAV-CMS3172651082002', 300, 20)])
       const { setUnloggedApplied } = await import('./services/misOverride')
       await setUnloggedApplied(orgId, '2026-08', true, 'u')
       const rep = await report()
-      expect(rep.unlogged.total).toBe(3000)                                  // the shop spend; the claim does not cancel it
-      expect(line(rep, 'sga_others').combined).toBe(5500)                    // 3000 bank + 2500 claim, payout ignored
+      expect(line(rep, 'sga_others').combined).toBe(3000 + 2000 + 700 + 300) // shop spend + claim part + no claim + repeat payment
+      expect(line(rep, 'outward_logistics').combined).toBe(300)
+      expect(rep.reimbursements.total).toBe(3800)                            // the 500 of raw materials is costed on dispatch
+      expect(rep.reimbursements.noClaim).toEqual([{ date: '2026-08-10', payee: 'RAJA MANI', amount: 700 }, { date: '2026-08-20', payee: 'SONU YADHAV', amount: 300 }])
       expect(rep.staffPay.rows).toEqual([])                                  // and not staff cost
     })
 

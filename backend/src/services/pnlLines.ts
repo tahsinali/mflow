@@ -20,7 +20,7 @@
 // mapped to it (never `salary` itself, which staffPay already counts).
 
 export type PnlTier = 'cm1' | 'cm2' | 'overhead'
-export type PayrollBucket = 'contract' | 'supervisor_qa' | 'management'
+export type PayrollBucket = 'contract' | 'management'
 export type PnlSource =
   | { kind: 'computed'; part: 'raw' | 'packing' }
   | { kind: 'staff'; bucket: PayrollBucket }
@@ -72,7 +72,6 @@ export const PNL_LINES: PnlLineDef[] = [
   L('perf_marketing',    'Performance Marketing',     'cm2', { kind: 'manual' }),
   L('free_samples',      'Free Sample Distribution',  'cm2', { kind: 'manual' }),
   // ── Overhead · fixed operating cost (→ EBITDA) ──
-  L('supervisor_qa',     'Supervisor / QA Salary',    'overhead', { kind: 'staff', bucket: 'supervisor_qa' }),
   L('rent_utilities',    'Rent & Utilities',          'overhead', { kind: 'expense' }),
   L('repairs_maint',     'Repair & Maintenance',      'overhead', { kind: 'expense' }),
   L('brand_building',    'Brand Building',            'overhead', { kind: 'expense' }),
@@ -107,27 +106,17 @@ export const MIS_LINE_LABELS: Record<string, string> = {
   excluded: 'Excluded from MIS',
 }
 
-// Role → payroll bucket. A person's whole wage lands in ONE bucket. Precedence is by FUNCTIONAL
-// SPECIFICITY, not org hierarchy: at MillStory the `roles` array is an app-permission grant, and
-// nearly everyone carries `ops_manager` for access. If "most senior wins", every functional
-// supervisor/QA (who also holds ops_manager) is dragged into overhead and CM tiers lose their labour.
-// So a supervisor/quality_manager assignment — a specific job — WINS over the broadly-granted manager
-// permissions. `plant_manager` is a true-director signal that real supervisors don't carry, so it
-// still resolves to management.
+// Role → staff line. A person's whole pay lands on ONE line: supervisors, QA and management on Salary (Tahsin
+// 2026-12-30: supervisors and QA no longer have a line of their own), everyone else on Contract Wages. Any salaried
+// role wins over floor roles, since supervisors also carry miller / siever / inventory permissions.
 const BUCKET_BY_ROLE: Record<string, PayrollBucket> = {
   plant_manager: 'management', ops_manager: 'management', accountant: 'management', analyst: 'management',
   hr: 'management',
-  supervisor: 'supervisor_qa', quality_manager: 'supervisor_qa',
+  supervisor: 'management', quality_manager: 'management',
   miller: 'contract', siever: 'contract', packer: 'contract', dispatcher: 'contract',
   inventory_manager: 'contract', housekeeping: 'contract',
 }
-// Checked in order: a functional supervisor/QA role wins over a manager permission; management wins
-// over floor. (Purely CM1 floor workers fall through to 'contract'.)
-const PRECEDENCE: PayrollBucket[] = ['supervisor_qa', 'management', 'contract']
-
-/** Resolve a set of roles to one bucket by functional precedence. Unknown/empty → 'contract'. */
+/** 'management' if any role is a salaried one, else 'contract' (also for unknown / empty). */
 export function bucketForRoles(roles: string[] | undefined | null): PayrollBucket {
-  const buckets = new Set((roles || []).map(r => BUCKET_BY_ROLE[r]).filter(Boolean) as PayrollBucket[])
-  for (const b of PRECEDENCE) if (buckets.has(b)) return b
-  return 'contract'
+  return (roles || []).some(r => BUCKET_BY_ROLE[r] === 'management') ? 'management' : 'contract'
 }

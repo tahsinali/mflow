@@ -36,7 +36,7 @@ export async function staffPayForMonth(orgId: string, month: string): Promise<St
   ]) as [any[], any[]]
   const office = users.map(u => ({ name: wordsOf(u.displayName)[0] ?? '', line: bucketForRoles(u.roles) }))
     .filter(o => o.name && o.line !== 'contract')
-  const pools: Record<PayrollBucket, number> = { contract: 0, supervisor_qa: 0, management: 0 }
+  const pools: Record<PayrollBucket, number> = { contract: 0, management: 0 }
   const rows = new Map<string, StaffPayRow>()
   for (const s of stmts) for (const l of s.lines ?? []) {
     if (l.direction !== 'out' || !STAFF_PAY_KEYS.includes(String(l.categoryKey))) continue

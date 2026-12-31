@@ -20,12 +20,12 @@ import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import Expense from '../models/Expense'
-import ReimbursementClaim from '../models/ReimbursementClaim'
 import Organization from '../models/Organization'
 import BankStatement from '../models/BankStatement'
 import GrnReceipt from '../models/GrnReceipt'
 import GrnDocument from '../models/GrnDocument'
 import { istMonthRange } from './misMonth'
+import { reimbursementsForMonth } from './reimbursementPay'
 import { staffPayForMonth, STAFF_PAY_KEYS, type StaffPay } from './staffPay'
 import { getOverrides, getUnloggedApplied } from './misOverride'
 import {
@@ -89,6 +89,8 @@ export interface PnlReport {
   savedOverrides: Record<string, Record<string, number>>
   // What the bank paid staff this month, by person — the source of the three staff lines.
   staffPay: StaffPay
+  // Bank payments tagged Reimbursement this month; noClaim = no claim found, so counted under Others.
+  reimbursements: { total: number; noClaim: { date: string; payee: string; amount: number }[] }
   // Data-gap disclosure — mirrors mis.ts. costGapFlags: lines EXCLUDED from the waterfall (revenue AND
   // cost) because price/raw-cost is missing and booking ₹0 would distort margin. costWarnings: lines
   // still counted, but with a zero-packing-cost gap worth fixing. Absent when there are none.
@@ -119,6 +121,8 @@ interface PnlBase {
   // lineKey -> channelKey -> ₹ base (direct + allocated), for the 20 non-subtotal lines
   base: Map<string, Map<string, number>>
   staffPay: StaffPay
+  // Bank payments tagged Reimbursement this month; noClaim = no claim found, so counted under Others.
+  reimbursements: { total: number; noClaim: { date: string; payee: string; amount: number }[] }
   costGapFlags: CostGapFlag[]
   costWarnings: CostWarning[]
   unmappedExpenses: UnmappedExpense[]
@@ -384,7 +388,7 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
     u.amount += l.amount || 0; u.count++
     unmappedByKey.set(l.categoryKey, u)
   }
-  const accrue = (lines: any[], offsetsBank: boolean) => {
+  const accrue = (lines: any[]) => {
     for (const l of lines || []) {
       if (!(l.expenseDate >= start && l.expenseDate < end)) continue
       if (STAFF_PAY_KEYS.includes(l.categoryKey)) continue   // staff cost comes from the bank only (staffPay.ts)
@@ -393,18 +397,24 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
       if (line === 'excluded') continue          // deliberate: not in P&L (costed elsewhere)
       if (!line) { flagUnmapped(l, 'unmapped_misline'); continue }  // category exists but misLine never chosen
       expensePool.set(line, (expensePool.get(line) ?? 0) + (l.amount || 0))
-      if (offsetsBank) loggedByCategory.set(l.categoryKey, (loggedByCategory.get(l.categoryKey) ?? 0) + (l.amount || 0))
+      loggedByCategory.set(l.categoryKey, (loggedByCategory.get(l.categoryKey) ?? 0) + (l.amount || 0))
     }
   }
   const expenses = await Expense.find({ orgId, status: { $in: ['verified', 'logged'] } }).select('lines').lean() as any[]
-  for (const e of expenses) accrue(e.lines, true)
-  // Staff reimbursement claims are real operating cost too, on the same category taxonomy. Accrued
-  // from submission onward: 'submitted' + 'needs_info' (money already spent, awaiting/queried in
-  // approval) + 'approved' (owed) + 'paid' (settled) — mirroring the expense gate that counts 'logged'
-  // before verification. Only 'draft' (not yet submitted), 'rejected', and 'withdrawn' are excluded.
-  // They feed the identical misLine map (and the same unmapped disclosure).
-  const reimbs = await ReimbursementClaim.find({ orgId, status: { $in: ['submitted', 'needs_info', 'approved', 'paid'] } }).select('lines').lean() as any[]
-  for (const rc of reimbs) accrue(rc.lines, false)   // never offset against the bank: see below
+  for (const e of expenses) accrue(e.lines)
+  // Money paid back to staff: counted from the bank payment, in the month paid, never from the claim (reimbursementPay.ts).
+  // A matching claim says which line it belongs to; claim lines in an excluded category (raw materials, costed on
+  // dispatch) stay out. No claim, or a category with no line → Others, and listed on the page.
+  const reimbPaid = await reimbursementsForMonth(orgId, month)
+  for (const r of reimbPaid)
+    for (const x of r.parts.length ? r.parts : [{ categoryKey: '', amount: r.amount }]) {
+      const line = misLineByKey.get(x.categoryKey) || UNTAGGED_LINE
+      if (line !== 'excluded') expensePool.set(line, (expensePool.get(line) ?? 0) + x.amount)
+    }
+  const reimbursements = {
+    total: Math.round(reimbPaid.reduce((t, r) => t + r.amount, 0) * 100) / 100,
+    noClaim: reimbPaid.filter(r => !r.parts.length).map(r => ({ date: r.date.toISOString().slice(0, 10), payee: r.payee, amount: r.amount })),
+  }
 
   // ── Unlogged bank spend ───────────────────────────────────────────────────────────────────────
   // The team pays porters, couriers and small suppliers by UPI from the business account but does
@@ -439,10 +449,8 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
   // over-log and pulls its line DOWN — so every account the business pays from should be uploaded
   // for the month before the adjustment is applied.
   //
-  // Reimbursement claims do NOT count toward loggedTotal (Tahsin 2026-12-30). The claim puts the cost on its own
-  // line, and the payout to the employee is tagged 'Reimbursement' (misLine excluded) on the statement, so it never
-  // reaches a category here. Counting claims as logged used to cancel them against unrelated spend in the same
-  // category. A payout tagged with a real category or Wages/Salary instead WOULD be counted twice: retag it.
+  // Reimbursement payouts are tagged 'Reimbursement' (misLine excluded), so they never reach a category here; they are
+  // counted in full above, whether or not this adjustment is applied.
   const stmts = await BankStatement.find({ orgId, month, status: 'committed' })
     .select('accountLabel lines').lean() as any[]
   const bankByCategory = new Map<string, number>()
@@ -526,7 +534,7 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
     base.set(def.key, cells)
   }
 
-  return { channels, revByChannel, gstByChannel, totalRevenue, base, staffPay, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged, awaitingGrn, priceChecks: [...priceCheckByKey.values()] }
+  return { channels, revByChannel, gstByChannel, totalRevenue, base, staffPay, reimbursements, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged, awaitingGrn, priceChecks: [...priceCheckByKey.values()] }
 }
 
 // Lines that used to be typed in by hand and are now computed: a figure saved for them before is ignored.
@@ -619,6 +627,7 @@ export async function computePnlReport(orgId: string, month: string, compareMont
     lines,
     savedOverrides: overrides,
     staffPay: pb.staffPay,
+    reimbursements: pb.reimbursements,
     ...(pb.costGapFlags.length ? { costGapFlags: pb.costGapFlags } : {}),
     ...(pb.costWarnings.length ? { costWarnings: pb.costWarnings } : {}),
     ...(pb.unmappedExpenses.length ? { unmappedExpenses: pb.unmappedExpenses } : {}),

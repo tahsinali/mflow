@@ -455,7 +455,7 @@ export default function ProfitLossPage() {
         </div>
       ) : (
         <div className="mb-3 rounded border border-line bg-surface-alt p-2.5 text-xs text-ink-soft">
-          Contract Wages, Supervisor / QA Salary and Salary (incl. directors) are what the bank paid in {monthLabel(month)} under the Wages, Salary and Overtime tags. Salaries are usually paid the month after the work. Payroll is not used. Tag money paid back to staff for claims as Reimbursement, not Wages: the claims are already counted under expenses.
+          Contract Wages and Salary (incl. directors) are what the bank paid in {monthLabel(month)} under the Wages, Salary and Overtime tags. Salaries are usually paid the month after the work. Payroll is not used. Tag money paid back to staff for expenses as Reimbursement, not Wages.
           {report.staffPay.rows.length > 0 && (
             <details className="mt-1">
               <summary className="cursor-pointer font-semibold text-accent">Who was paid ({report.staffPay.rows.length})</summary>
@@ -465,7 +465,7 @@ export default function ProfitLossPage() {
                     {report.staffPay.rows.map(r => (
                       <tr key={r.payee}>
                         <td className="py-0.5 pr-4">{r.payee}</td>
-                        <td className="py-0.5 pr-4">{r.line === 'contract' ? 'Contract Wages' : r.line === 'supervisor_qa' ? 'Supervisor / QA Salary' : 'Salary (incl. directors)'}</td>
+                        <td className="py-0.5 pr-4">{r.line === 'contract' ? 'Contract Wages' : 'Salary (incl. directors)'}</td>
                         <td className="py-0.5 pr-4 text-right tabular-nums">{rupees(r.amount)}</td>
                         <td className="py-0.5 text-right tabular-nums">{r.payments} payment{r.payments === 1 ? '' : 's'}</td>
                       </tr>
@@ -477,6 +477,18 @@ export default function ProfitLossPage() {
           )}
         </div>
       ))}
+
+      {report?.reimbursements && report.reimbursements.total > 0 && (
+        <div className="mb-3 rounded border border-line bg-surface-alt p-2.5 text-xs text-ink-soft">
+          Reimbursements are {rupees(report.reimbursements.total)} this month, from bank payments tagged Reimbursement. Each goes to the expense lines on the person's claim; any raw or packing material on a claim is left out because it is already costed.
+          {report.reimbursements.noClaim.length > 0 && (
+            <details className="mt-1">
+              <summary className="cursor-pointer font-semibold text-accent">Paid without a matching claim, counted under Others ({report.reimbursements.noClaim.length})</summary>
+              {report.reimbursements.noClaim.map((r, i) => <div key={i} className="py-0.5 tabular-nums">{r.date} · {r.payee} · {rupees(r.amount)}</div>)}
+            </details>
+          )}
+        </div>
+      )}
 
       {report?.costGapFlags && report.costGapFlags.length > 0 && (
         <div className="text-warn bg-warn-soft border border-warn rounded p-3 mb-3">

@@ -49,7 +49,9 @@ export interface PnlReport {
   savedOverrides: Record<string, Record<string, number>>
   // Staff cost = what the bank paid staff in the month. `rows` is empty for people who may not see wages.
   // Optional so the page still renders against an older API.
-  staffPay?: { statementsFound: number; rows: { payee: string; line: 'contract' | 'supervisor_qa' | 'management'; amount: number; payments: number }[] }
+  staffPay?: { statementsFound: number; rows: { payee: string; line: 'contract' | 'management'; amount: number; payments: number }[] }
+  // Bank payments tagged Reimbursement; noClaim rows matched no claim and sit under Others.
+  reimbursements?: { total: number; noClaim: { date: string; payee: string; amount: number }[] }
   costGapFlags?: CostGapFlag[]
   costWarnings?: CostWarning[]
   unmappedExpenses?: UnmappedExpense[]
