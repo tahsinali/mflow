@@ -10,19 +10,31 @@ import { useStickyState } from '../hooks/useStickyState'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import {
   downloadPdf, fetchAnalytics, fetchCoverage, fetchInsights, fetchProductRows, makeInsights, uploadCsv,
-  type Analytics, type Coverage, type GrowthStatus, type Insights, type ProductStat, type EdgeTotals, type RecentTotals,
+  type Analytics, type Channel, type Coverage, type GrowthStatus, type Insights, type ProductStat, type EdgeTotals, type RecentTotals,
   type SaleRow, type UploadResult,
 } from './api'
 
-// Sell-through reported BY a sales channel (FirstClub today), analysed on its own terms — this page
+// Sell-through reported BY a sales channel (FirstClub, Blinkit), one channel at a time, analysed on its own terms — this page
 // deliberately joins nothing from our POs, jobs or dispatch.
 //
 // Two things it must keep saying honestly:
-//  1. GMV is the CHANNEL'S RETAIL value (what the shopper paid), NOT our revenue. Every ₹ on this
-//     page is labelled "GMV" and the header says so once, plainly.
+//  1. GMV is the CHANNEL'S value, NOT our revenue, and it means different things per channel (see
+//     CHANNELS). Every ₹ on this page is labelled "GMV" and the header says what it is once, plainly.
+//     That difference is also why there is no combined view: the two ₹ figures do not add up.
 //  2. Rows are grouped by product NAME, not by the channel's listing id, because the channel re-lists
 //     one product under a fresh id over time. A product showing >1 listing id gets a "relisted" chip
 //     so the grouping is visible rather than magic.
+
+const CHANNELS: Record<Channel, { name: string; source: string; gmvNote: string; gmvTile: string }> = {
+  firstclub: {
+    name: 'FirstClub', source: 'from their own MTD report',
+    gmvNote: 'GMV is their retail value to the shopper — not our revenue.', gmvTile: 'GMV (retail)',
+  },
+  blinkit: {
+    name: 'Blinkit', source: 'pulled every morning from their partner portal',
+    gmvNote: 'GMV is packs × MRP, before any discount — not what shoppers paid, and not our revenue.', gmvTile: 'GMV (at MRP)',
+  },
+}
 
 const MEASURES = { units: 'Units', gmv: 'GMV' } as const
 // Lower-cased forms for running text. 'GMV' is an acronym and stays upper-case — MEASURES[m]
@@ -337,13 +349,13 @@ function presetRange(days: number, coverage: Coverage | null): { from: string; t
 // ---- Per-section scope -------------------------------------------------------------------------
 // Every section carries its OWN date range and city, beside it (2026-10-27): one filter bar at the
 // top of a long page read as if it governed everything, and scrolling up to check it was useless.
-type Scope = { from?: string; to?: string; city?: string }
+type Scope = { channel: Channel; from?: string; to?: string; city?: string }
 
 // Sections that happen to share a scope share one request. Keyed by `version` too, so an upload
 // (which bumps it) refetches everything.
 const analyticsCache = new Map<string, Promise<Analytics>>()
 function useAnalytics(scope: Scope | null, version: number): { data: Analytics | null; failed: boolean } {
-  const key = scope ? `${version}|${scope.from ?? ''}|${scope.to ?? ''}|${scope.city ?? ''}` : ''
+  const key = scope ? `${scope.channel}|${version}|${scope.from ?? ''}|${scope.to ?? ''}|${scope.city ?? ''}` : ''
   const [state, setState] = useState<{ key: string; data: Analytics | null; failed: boolean } | null>(null)
   useEffect(() => {
     if (!scope) return
@@ -375,21 +387,24 @@ interface SectionScope {
 // so "last 30 days" anchored on today would always include a week of nothing.
 // Only the tiles, Gaining/Slowing and the AI note pick dates (2026-10-27): the tables and charts are
 // read all-time, since WoW, MoM and the trend line already say what moved recently.
-function useSectionScope(key: string, coverage: Coverage | null, defaultPreset: string, withDates = true): SectionScope {
+function useSectionScope(channel: Channel, section: string, coverage: Coverage | null, defaultPreset: string, withDates = true): SectionScope {
+  // Remembered per channel: the two name their cities differently (BLR vs BENGALURU), so a city carried
+  // across would match nothing. FirstClub keeps the original keys.
+  const key = channel === 'firstclub' ? section : `${channel}.${section}`
   const [preset, setPreset] = useStickyState(`channelSales.${key}.preset`, defaultPreset)
   const [from, setFrom] = useStickyState(`channelSales.${key}.from`, '')
   const [to, setTo] = useStickyState(`channelSales.${key}.to`, '')
   const [city, setCity] = useStickyState(`channelSales.${key}.city`, 'ALL')
   const scope = useMemo((): Scope | null => {
     const c = city === 'ALL' ? undefined : city
-    if (!withDates) return { city: c }
-    if (preset === 'custom') return { from: from || undefined, to: to || undefined, city: c }
+    if (!withDates) return { channel, city: c }
+    if (preset === 'custom') return { channel, from: from || undefined, to: to || undefined, city: c }
     const days = Number(preset)
-    if (!days) return { city: c }                     // all time
+    if (!days) return { channel, city: c }                     // all time
     if (!coverage) return null
     const r = presetRange(days, coverage)
-    return r ? { from: r.from, to: r.to, city: c } : null
-  }, [preset, from, to, city, coverage, withDates])
+    return r ? { channel, from: r.from, to: r.to, city: c } : null
+  }, [channel, preset, from, to, city, coverage, withDates])
   return { preset, setPreset, from, setFrom, to, setTo, city, setCity, withDates, scope }
 }
 
@@ -465,6 +480,9 @@ const share30 = (m: Measure, own: RecentTotals, all: RecentTotals) => {
   return den ? (m === 'gmv' ? own.gmv30 : own.units30) / den : 0
 }
 // One recent-total cell, in the table's measure.
+// Names the week, because it is not always the newest: one with under 4 days is passed over.
+const wowSub = (a: Analytics | null) => (a?.wowWeek ? `${recentSpan(a.wowWeek)} vs week before` : 'latest wk vs previous')
+
 function RecentCell({ units, gmv, measure }: { units: number; gmv: number; measure: Measure }) {
   return (
     <td className="px-3 py-2 text-right tabular-nums text-ink">
@@ -487,9 +505,9 @@ const MAX_LABELLED_BARS = 10
 // Growth by category: one small bar chart per category, each on ITS OWN scale, so a 2%-of-sales
 // category's rise or fall is as visible as wheat flour's. Same bars as the main chart — period totals,
 // hollow when partial, rates and change in the tooltip. Heights compare WITHIN a chart, never across.
-function CategoryTrends({ coverage, version, cities }: { coverage: Coverage | null; version: number; cities: string[] }) {
+function CategoryTrends({ channel, coverage, version, cities }: { channel: Channel; coverage: Coverage | null; version: number; cities: string[] }) {
   const chart = useChartTheme()
-  const sc = useSectionScope('categoryTrends', coverage, 'all', false)
+  const sc = useSectionScope(channel, 'categoryTrends', coverage, 'all', false)
   const r = useAnalytics(sc.scope, version)
   const d = r.data?.window ? r.data : null
   const [measure, setMeasure] = useStickyState('channelSales.categoryTrends.measure', 'gmv')
@@ -583,22 +601,31 @@ const INFERRED_FIELD_TEXT: Record<string, string> = {
   city: 'city', units: 'units sold', gmv: 'GMV',
 }
 
+// The switch remounts everything below it, so no state, open drawer or in-flight request from one
+// channel can land on the other.
 export default function ChannelSalesPage() {
+  const [stored, setChannel] = useStickyState('channelSales.channel', 'firstclub')
+  const channel: Channel = stored === 'blinkit' ? 'blinkit' : 'firstclub'
+  return <ChannelView key={channel} channel={channel} onChannel={setChannel} />
+}
+
+function ChannelView({ channel, onChannel }: { channel: Channel; onChannel: (c: Channel) => void }) {
+  const info = CHANNELS[channel]
   const chart = useChartTheme()
   const [coverage, setCoverage] = useState<Coverage | null>(null)
   const [covErr, setCovErr] = useState(false)
   // Bumped by an upload so every section refetches.
   const [version, setVersion] = useState(0)
   const loadCoverage = useCallback(async () => {
-    try { setCoverage(await fetchCoverage()); setCovErr(false) } catch { setCovErr(true) }
-  }, [])
+    try { setCoverage(await fetchCoverage(channel)); setCovErr(false) } catch { setCovErr(true) }
+  }, [channel])
   useEffect(() => { void loadCoverage() }, [loadCoverage])
   const allCities = coverage?.cities ?? []
 
-  const chartScope = useSectionScope('chart', coverage, 'all', false)
-  const insightScope = useSectionScope('insights', coverage, '30')
-  const productScope = useSectionScope('products', coverage, 'all', false)
-  const categoryScope = useSectionScope('categories', coverage, 'all', false)
+  const chartScope = useSectionScope(channel, 'chart', coverage, 'all', false)
+  const insightScope = useSectionScope(channel, 'insights', coverage, '30')
+  const productScope = useSectionScope(channel, 'products', coverage, 'all', false)
+  const categoryScope = useSectionScope(channel, 'categories', coverage, 'all', false)
   const chartR = useAnalytics(chartScope.scope, version)
   const productR = useAnalytics(productScope.scope, version)
   const categoryR = useAnalytics(categoryScope.scope, version)
@@ -608,7 +635,7 @@ export default function ChannelSalesPage() {
 
   // Tiles: their own range + city (default last 7 days), each figure against the period of the SAME
   // length just before it. "All time" has no before, so its change lines say so instead of a %.
-  const tileScope = useSectionScope('tiles', coverage, '7')
+  const tileScope = useSectionScope(channel, 'tiles', coverage, '7')
   const tileDays = useMemo(() => {
     const sc = tileScope.scope
     if (!sc?.from || !sc.to) return null
@@ -618,8 +645,8 @@ export default function ChannelSalesPage() {
     const sc = tileScope.scope
     if (!sc?.from || !tileDays) return null
     const start = new Date(`${sc.from}T12:00:00Z`).getTime()
-    return { from: iso(new Date(start - tileDays * 86400000)), to: iso(new Date(start - 86400000)), city: sc.city }
-  }, [tileScope.scope, tileDays])
+    return { channel, from: iso(new Date(start - tileDays * 86400000)), to: iso(new Date(start - 86400000)), city: sc.city }
+  }, [channel, tileScope.scope, tileDays])
   const tileR = useAnalytics(tileScope.scope, version)
   const tileNow = tileR.data?.window ? tileR.data : null
   const tileBefore = useAnalytics(tileBeforeScope, version).data
@@ -720,7 +747,7 @@ export default function ChannelSalesPage() {
   const openRows = async (productName: string) => {
     setOpenProduct(productName); setProductRows(null)
     try {
-      const r = await fetchProductRows(productName, productScope.scope ?? {})
+      const r = await fetchProductRows(productName, productScope.scope ?? { channel })
       setProductRows(r.rows)
     } catch { setProductRows([]) }
   }
@@ -786,7 +813,7 @@ export default function ChannelSalesPage() {
 
   const exportCsv = () => {
     if (!dp) return
-    downloadCsv(`channel-sales-${csvStamp()}.csv`, toCsv(dp.products, [
+    downloadCsv(`channel-sales-${channel}-${csvStamp()}.csv`, toCsv(dp.products, [
       { header: 'Product', value: r => r.productName },
       { header: 'Listing IDs', value: r => r.channelSkus.join(' | ') },
       { header: 'Units share of last 30 days', value: r => (dp.recentTotals.units30 ? r.recent.units30 / dp.recentTotals.units30 : 0) },
@@ -842,11 +869,17 @@ export default function ChannelSalesPage() {
           <div>
             <h1 className="text-xl font-bold text-ink">Channel Sales</h1>
             <p className="mt-0.5 text-sm text-ink-soft">
-              What FirstClub actually sold, from their own MTD report.{' '}
-              <span className="text-ink-faint">GMV is their retail value to the shopper — not our revenue.</span>
+              What {info.name} actually sold, {info.source}.{' '}
+              <span className="text-ink-faint">{info.gmvNote}</span>
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <SegmentedControl
+              options={(Object.keys(CHANNELS) as Channel[]).map(c => ({ value: c, label: CHANNELS[c].name }))}
+              value={channel} onChange={onChannel}
+            />
+            {/* Blinkit's numbers arrive by themselves, and its file has a different shape. */}
+            {channel === 'firstclub' && (<>
             <input
               ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
               onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f) }}
@@ -857,6 +890,7 @@ export default function ChannelSalesPage() {
             >
               <Upload size={14} />{uploading ? 'Reading…' : 'Upload report'}
             </button>
+            </>)}
           </div>
         </div>
 
@@ -916,10 +950,12 @@ export default function ChannelSalesPage() {
         <Card className="px-5 py-8 text-center">
           <p className="text-sm font-medium text-ink">No channel sales yet</p>
           <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
+            {channel === 'blinkit' ? 'Blinkit sales load each morning once the daily Blinkit pull is switched on.' : (<>
             Upload a FirstClub MTD report with the button above, or forward the emails to{' '}
             <code className="rounded bg-surface-alt px-1.5 py-0.5 text-xs text-ink">sales-millstory@nexaawiot.resend.app</code>{' '}
             once inbound sales is switched on. Reports overlap by design — forwarding the same month
             twice will not double-count anything.
+            </>)}
           </p>
         </Card>
       )}
@@ -939,7 +975,7 @@ export default function ChannelSalesPage() {
           <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-3">
             <Tile label="Units sold" value={u(tileNow.summary.units)}
               sub={<ChangeLine days={tileDays} pct={tileBefore ? changePct(tileNow.summary.units, tileBefore.summary.units) : undefined} />} />
-            <Tile label="GMV (retail)" value={money(tileNow.summary.gmv)}
+            <Tile label={info.gmvTile} value={money(tileNow.summary.gmv)}
               sub={<ChangeLine days={tileDays} pct={tileBefore ? changePct(tileNow.summary.gmv, tileBefore.summary.gmv) : undefined} />} />
             <Tile label="Top 5 share · GMV" value={pct1(top5GmvShare)}
               sub={`${pct1(tileNow.summary.top5UnitsShare)} of units`} />
@@ -993,7 +1029,7 @@ export default function ChannelSalesPage() {
                     </th>
                     <th className="px-3 py-2 text-right font-bold">
                       {MEASURES[mc]}/day WoW
-                      <span className="block text-[10px] font-normal normal-case tracking-normal text-ink-faint">latest wk vs previous</span>
+                      <span className="block text-[10px] font-normal normal-case tracking-normal text-ink-faint">{wowSub(dc)}</span>
                     </th>
                     <th className="px-3 py-2 text-right font-bold">
                       {MEASURES[mc]}/day MoM
@@ -1033,15 +1069,14 @@ export default function ChannelSalesPage() {
               </table>
             </div>
             <p className="px-4 py-2 text-[11px] text-ink-faint">
-              Categories are keyword rules on the channel's listing name — FirstClub sends no product
-              master. An unmatched listing reports as "Other" rather than being forced into a group.
+              Categories are keyword rules on the channel's listing name. An unmatched listing reports as "Other" rather than being forced into a group.
             </p>
             </>)}
           </Card>
 
 
           <SectionDivider label="Category trends" />
-          <CategoryTrends coverage={coverage} version={version} cities={allCities} />
+          <CategoryTrends channel={channel} coverage={coverage} version={version} cities={allCities} />
 
           <SectionDivider label="Sales over time" />
           <Card className="mb-4 px-4 py-4">
@@ -1157,7 +1192,7 @@ export default function ChannelSalesPage() {
                     <SortHeader id="recent30" label="Last 30 days" sub={recentSpan(dp?.recentWindows?.d30)} sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="share30" label="Share" sub="of last 30 days" sort={sort} dir={dir} onSort={onSort} />
                     {/* Named for the rate they compare — per day, so a part-week/month is fair. */}
-                    <SortHeader id="wow" label={`${MEASURES[mp]}/day WoW`} sub="latest wk vs previous" sort={sort} dir={dir} onSort={onSort} />
+                    <SortHeader id="wow" label={`${MEASURES[mp]}/day WoW`} sub={wowSub(dp)} sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="mom" label={`${MEASURES[mp]}/day MoM`} sub="this month vs last" sort={sort} dir={dir} onSort={onSort} />
                     <SortHeader id="trend" label={dp?.window ? `Change since ${trendSince(dp.window.from)}` : 'Change since start'} sort={sort} dir={dir} onSort={onSort} />
                     {/* Not sortable: a sparkline has no single value to sort by — the Trend column
@@ -1182,7 +1217,7 @@ export default function ChannelSalesPage() {
                           {p.channelSkus.length > 1 && (
                             <span
                               className="ml-1.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent"
-                              title={`FirstClub listed this product under ${p.channelSkus.length} IDs: ${p.channelSkus.join(', ')}`}
+                              title={`${info.name} listed this product under ${p.channelSkus.length} IDs: ${p.channelSkus.join(', ')}`}
                             >
                               relisted ×{p.channelSkus.length}
                             </span>

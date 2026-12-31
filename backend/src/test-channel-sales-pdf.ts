@@ -47,5 +47,6 @@ describe('channel sales PDF', () => {
     const rows = real()
     const a = computeChannelSalesAnalytics(rows, rows)
     expect(channelSalesPdfFilename(a, 'BLR')).toBe('channel-sales-2026-08-01_2026-08-31-blr.pdf')
+    expect(channelSalesPdfFilename(a, 'BENGALURU', 'blinkit')).toBe('channel-sales-blinkit-2026-08-01_2026-08-31-bengaluru.pdf')
   })
 })

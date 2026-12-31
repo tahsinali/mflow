@@ -3,6 +3,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { connectDB } from './db'
 import { as, makeOrg } from './test/http'
+import ChannelSale from './models/ChannelSale'
 import Organization from './models/Organization'
 import { resolveInboundSalesOrg } from './services/inboundSales'
 
@@ -95,6 +96,23 @@ describe('channel sales routes', () => {
     const seen = await as(mgr(b)).get('/api/channel-sales/analytics')
     expect(seen.body.summary.units).toBe(0)
     expect(seen.body.window).toBeNull()
+  })
+
+  it('keeps Blinkit and FirstClub apart on every read, defaulting to FirstClub', async () => {
+    const org = await makeOrg()
+    await as(mgr(org)).post('/api/channel-sales/upload').send({ csv: fixture(FULL), filename: 'f.csv' })
+    const day = (d: string) => new Date(`${d}T00:00:00.000Z`)
+    await ChannelSale.create([
+      { orgId: org, channel: 'blinkit', saleDate: day('2026-08-10'), channelSku: '1', productName: 'Chilla Mix', city: 'BENGALURU', units: 2, gmv: 300 },
+      { orgId: org, channel: 'blinkit', saleDate: day('2026-08-11'), channelSku: '1', productName: 'Chilla Mix', city: 'HYDERABAD', units: 1, gmv: 150 },
+    ])
+    const get = (path: string) => as(mgr(org)).get(`/api/channel-sales/${path}`)
+    expect((await get('coverage?channel=blinkit')).body).toMatchObject({ rows: 2, cities: ['BENGALURU', 'HYDERABAD'] })
+    expect((await get('analytics?channel=blinkit')).body.summary).toMatchObject({ units: 3, gmv: 450 })
+    expect((await get('analytics?channel=blinkit&city=HYDERABAD')).body.summary.units).toBe(1)
+    expect((await get('rows?channel=blinkit&productName=Chilla%20Mix')).body.rows).toHaveLength(2)
+    expect((await get('analytics')).body.summary.units).toBe(15678)
+    expect((await get('pdf?channel=blinkit')).headers['content-disposition']).toContain('channel-sales-blinkit-')
   })
 
   it('rejects an empty or structurally wrong file with a reason, and stores nothing', async () => {

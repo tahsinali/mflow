@@ -559,3 +559,25 @@ describe('growth on GMV/day, alongside growth on units/day', () => {
     expect(c.gmvPerDay).toBe(c.unitsPerDay * 100)
   })
 })
+
+// Blinkit loads daily, so most mornings its newest week is only a few days old.
+describe('WoW skips a week too short to compare', () => {
+  const r = (d: string, productName: string, units: number): SaleRowLite =>
+    ({ saleDate: new Date(`${d}T00:00:00.000Z`), channelSku: productName, productName, city: 'BENGALURU', units, gmv: units * 100 })
+  // Weeks of 7 and 14 Dec 2026 (Mondays), then 21-22 Dec only.
+  const base = [r('2026-12-07', 'A', 10), r('2026-12-16', 'A', 5), r('2026-12-20', 'B', 1), r('2026-12-22', 'C', 1)]
+  const at = (rows: SaleRowLite[], n: string) => computeChannelSalesAnalytics(rows).products.find(p => p.productName === n)!
+
+  it('compares the last week of 4+ days, and says which', () => {
+    const a = computeChannelSalesAnalytics(base)
+    expect(a.wowWeek).toEqual({ from: '2026-12-14', to: '2026-12-20' })
+    expect(at(base, 'A').wowPct).toBeCloseTo(-50, 0)
+    expect(at(base, 'C').wowStatus).toBe('new')   // sold only in the skipped days: new, not dormant
+  })
+
+  it('uses the newest week once it has 4 days', () => {
+    const rows = [...base, r('2026-12-24', 'B', 3)]
+    expect(computeChannelSalesAnalytics(rows).wowWeek).toEqual({ from: '2026-12-21', to: '2026-12-24' })
+    expect(at(rows, 'A').wowPct).toBe(-100)
+  })
+})

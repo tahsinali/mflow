@@ -8,7 +8,7 @@ import { getChannelSalesAnalytics } from './services/channelSalesAnalytics'
 import { buildInsightFacts, generateInsights } from './services/channelSalesInsights'
 
 const ORG = 'millstory-bangalore'
-const CHANNEL = 'firstclub'
+const CHANNEL = process.argv[2] ?? 'firstclub'
 ;(async () => {
   await mongoose.connect(process.env.MONGODB_URI!)
   const analytics = await getChannelSalesAnalytics(ORG, CHANNEL, {})

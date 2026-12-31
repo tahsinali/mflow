@@ -192,6 +192,8 @@ export interface ChannelSalesAnalytics {
    * different number for every range.
    */
   periodsAllTime: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
+  /** The week every product/category WoW reports, against the week before it. null = no pair yet. */
+  wowWeek: { from: string; to: string } | null
 }
 
 const iso = (d: Date) => new Date(d).toISOString().slice(0, 10)
@@ -282,6 +284,18 @@ export function bucketPeriods(
   return out
 }
 
+// A week needs at least half its days before it is worth comparing. Blinkit loads daily, so on a
+// Tuesday its latest week is two days old and a product selling six a week reads as -100%.
+const MIN_WEEK_DAYS = 4
+
+/** Index of the newest period fair to compare with the one before it; -1 when there is no such pair.
+ *  Weeks under MIN_WEEK_DAYS at the end are passed over; months always use the latest. */
+export function latestComparable(pts: PeriodPoint[], grain: 'week' | 'month'): number {
+  let i = pts.length - 1
+  if (grain === 'week' && i >= 0 && pts[i].days < MIN_WEEK_DAYS) i--
+  return i >= 1 ? i : -1
+}
+
 export interface SaleRowLite {
   saleDate: Date; channelSku: string; productName: string; city: string; units: number; gmv: number
 }
@@ -297,6 +311,7 @@ export function computeChannelSalesAnalytics(
     movers: { risers: [], fallers: [], split: null },
     periods: { weekly: [], monthly: [] },
     periodsAllTime: { weekly: [], monthly: [] },
+    wowWeek: null,
     weekLabels: [],
     edgeWindows: null,
     recentWindows: null,
@@ -394,10 +409,12 @@ export function computeChannelSalesAnalytics(
     const pts = bucketPeriods(own, allFrom, allTo, grain)
     // Buckets span ALL history regardless of this product's rows, so fewer than two means the
     // channel itself has not been recorded for two periods — not that this product went quiet.
-    if (pts.length < 2) return { pct: null, status: 'no_prior' }
-    const last = pts[pts.length - 1], prior = pts[pts.length - 2]
+    const at = latestComparable(pts, grain)
+    if (at < 0) return { pct: null, status: 'no_prior' }
+    const last = pts[at], prior = pts[at - 1]
     if (prior.units > 0) return { pct: measure === 'gmv' ? last.gmvChangePct : last.changePct, status: 'change' }
-    if (last.units <= 0) return { pct: null, status: 'dormant' }
+    // Includes a too-short week passed over above: a product selling only since Monday is not dormant.
+    if (pts.slice(at).every(p => p.units <= 0)) return { pct: null, status: 'dormant' }
     // Selling now with no prior period: genuinely new only if its first ever sale is inside the
     // latest period. Otherwise it sold before, went quiet, and has come back — a different story.
     const firstTs = Math.min(...own.map(r => new Date(r.saleDate).getTime()))
@@ -420,7 +437,7 @@ export function computeChannelSalesAnalytics(
   // and the fit then reads a 74% collapse that did not happen. Keep only buckets covering at least
   // half their span — the same rule the page's headline growth already uses — for BOTH the fit and
   // the drawn line, so the number and the shape are always the same points.
-  const keptWeeks = windowWeeks.map((w, i) => (w.days >= 4 ? i : -1)).filter(i => i >= 0)
+  const keptWeeks = windowWeeks.map((w, i) => (w.days >= MIN_WEEK_DAYS ? i : -1)).filter(i => i >= 0)
   const weekLabels = keptWeeks.map(i => windowWeeks[i].label)
   const seriesOf = (own: SaleRowLite[], measure: 'units' | 'gmv' = 'units'): number[] => {
     const pts = bucketPeriods(own, from, to, 'week')
@@ -574,6 +591,10 @@ export function computeChannelSalesAnalytics(
   const top5UnitsShare = totalUnits
     ? round(products.slice(0, 5).reduce((s, p) => s + p.units, 0) / totalUnits, 4) : 0
 
+  const allWeeks = bucketPeriods(allRows, allFrom, allTo, 'week')
+  const wowAt = latestComparable(allWeeks, 'week')
+  const wowWeek = wowAt < 0 ? null : { from: allWeeks[wowAt].from, to: allWeeks[wowAt].to }
+
   return {
     window: { from: iso(from), to: iso(to), days },
     summary: {
@@ -591,8 +612,9 @@ export function computeChannelSalesAnalytics(
       weekly: windowWeeks,
       monthly: bucketPeriods(rows, from, to, 'month'),
     },
+    wowWeek,
     periodsAllTime: {
-      weekly: bucketPeriods(allRows, allFrom, allTo, 'week'),
+      weekly: allWeeks,
       monthly: bucketPeriods(allRows, allFrom, allTo, 'month'),
     },
     weekLabels,

@@ -8,7 +8,7 @@ import { streamChannelSalesPdf } from '../services/channelSalesPdf'
 import ChannelSalesInsight from '../models/ChannelSalesInsight'
 import { buildInsightFacts, factSignature, generateInsights } from '../services/channelSalesInsights'
 
-// Sell-through reported BY a sales channel (FirstClub's MTD export today). Channel-level commercial
+// Sell-through reported BY a sales channel (FirstClub's MTD export, Blinkit's daily portal pull). Channel-level commercial
 // performance — narrower than the Demand dashboard's manager gate on Tahsin's explicit call
 // (2026-09-07): plant_manager ONLY, not ops_manager.
 const VIEW_ROLES = ['plant_manager']
@@ -70,7 +70,7 @@ router.get('/pdf', requireAuth, async (req, res) => {
       channel: channelOf(req.query.channel),
       scopeKey: scopeKeyOf(from ? String(req.query.from) : '', to ? String(req.query.to) : '', city),
     }).lean() as any
-    streamChannelSalesPdf(res, a, { city, insight: doc?.text ?? null })
+    streamChannelSalesPdf(res, a, { city, channel: channelOf(req.query.channel), insight: doc?.text ?? null })
   } catch (err) {
     console.error('[channel-sales pdf]', err)
     if (!res.headersSent) res.status(500).json({ error: 'pdf_failed' })

@@ -1,3 +1,4 @@
+import { channelInfo } from './channelSalesChannels'
 import PDFDocument from 'pdfkit'
 import type { Response } from 'express'
 import type { ChannelSalesAnalytics, PeriodPoint } from './channelSalesAnalytics'
@@ -37,10 +38,10 @@ const STATUS_WORD: Record<string, string> = {
 const growthText = (p: number | null, status: string): string =>
   status === 'change' && p !== null ? signed(p) : (STATUS_WORD[status] ?? PH)
 
-export const channelSalesPdfFilename = (a: ChannelSalesAnalytics, city: string): string => {
+export const channelSalesPdfFilename = (a: ChannelSalesAnalytics, city: string, channel = 'firstclub'): string => {
   const w = a.window ? `${a.window.from}_${a.window.to}` : 'empty'
   const c = city && city !== 'ALL' ? `-${city.toLowerCase()}` : ''
-  return `channel-sales-${w}${c}.pdf`.replace(/[^\w.-]/g, '_')
+  return `channel-sales-${channel === 'firstclub' ? '' : `${channel}-`}${w}${c}.pdf`.replace(/[^\w.-]/g, '_')
 }
 
 function ensure(doc: PDFKit.PDFDocument, need: number): void {
@@ -150,11 +151,12 @@ function periodTable(doc: PDFKit.PDFDocument, points: PeriodPoint[], L: number):
 }
 
 export function streamChannelSalesPdf(
-  res: Response, a: ChannelSalesAnalytics, opts: { city: string; insight?: string | null },
+  res: Response, a: ChannelSalesAnalytics, opts: { city: string; channel?: string; insight?: string | null },
 ): void {
+  const ch = channelInfo(opts.channel ?? 'firstclub')
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 40 })
   res.setHeader('Content-Type', 'application/pdf')
-  res.setHeader('Content-Disposition', `attachment; filename="${channelSalesPdfFilename(a, opts.city)}"`)
+  res.setHeader('Content-Disposition', `attachment; filename="${channelSalesPdfFilename(a, opts.city, opts.channel)}"`)
   doc.pipe(res)
 
   const L = doc.page.margins.left
@@ -164,7 +166,7 @@ export function streamChannelSalesPdf(
 
   // ── Letterhead ──
   const top = doc.y
-  doc.fontSize(17).font('Helvetica-Bold').fillColor(INK).text('Channel Sales — FirstClub', L, top, { width: W })
+  doc.fontSize(17).font('Helvetica-Bold').fillColor(INK).text(`Channel Sales — ${ch.name}`, L, top, { width: W })
   doc.fontSize(9).font('Helvetica').fillColor(MUTED).text(
     a.window
       ? `${day(a.window.from)} – ${day(a.window.to)} · ${a.window.days} days · ${scope}`
@@ -202,7 +204,7 @@ export function streamChannelSalesPdf(
   })
   doc.fillColor(INK)
   doc.y = ty + 44
-  note(doc, 'GMV is FirstClub’s retail value to the shopper, not the mill’s revenue.', L, W)
+  note(doc, ch.gmvNote, L, W)
 
   if (opts.insight) {
     header(doc, 'What this says', L, W)
@@ -219,7 +221,7 @@ export function streamChannelSalesPdf(
   // ── Products ──
   const cityCols = a.cities.slice(0, 3).map(c => c.city)
   header(doc, `Products (${a.products.length})`, L, W)
-  note(doc, 'WoW and MoM compare the latest week/month against the one before, across ALL history — they do not move with the date range above. Trend is the growth implied by a line fitted through this range’s WEEKLY units/day points, and Weekly draws those points.', L, W)
+  note(doc, 'WoW and MoM compare the latest week (of 4 days or more) and month against the one before, across ALL history — they do not move with the date range above. Trend is the growth implied by a line fitted through this range’s WEEKLY units/day points, and Weekly draws those points.', L, W)
   doc.moveDown(0.2)
 
   // The numeric columns have fixed widths; the product name absorbs whatever is left, so adding a
@@ -257,7 +259,7 @@ export function streamChannelSalesPdf(
 
   // ── Categories ──
   header(doc, `Categories (${a.categories.length})`, L, W)
-  note(doc, 'Keyword groups on the channel’s listing name — FirstClub sends no product master. Both shares are shown side by side because the gap between them is price point, not performance: a cheap 100g line must hold more of the units than of the value.', L, W)
+  note(doc, 'Keyword groups on the channel’s listing name. Both shares are shown side by side because the gap between them is price point, not performance: a cheap 100g line must hold more of the units than of the value.', L, W)
   doc.moveDown(0.2)
   table(doc, [
     { label: 'Category', width: 170, align: 'left' },

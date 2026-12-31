@@ -1,6 +1,8 @@
 import crypto from 'crypto'
 import Anthropic from '@anthropic-ai/sdk'
+import { channelInfo } from './channelSalesChannels'
 import ChannelSalesInsight from '../models/ChannelSalesInsight'
+import { latestComparable } from './channelSalesAnalytics'
 import type { ChannelSalesAnalytics, PeriodPoint, SaleRowLite } from './channelSalesAnalytics'
 
 // The AI narrative for the Channel Sales page.
@@ -128,7 +130,7 @@ function describePeriod(p: PeriodPoint, kind: 'week' | 'month', last: boolean): 
   return last ? `${p.label} so far (${days})` : `${p.label} (${days} only)`
 }
 function latestVsPrior(pts: PeriodPoint[], kind: 'week' | 'month', at?: PeriodPoint | null): string | null {
-  const i = at ? pts.indexOf(at) : pts.length - 1
+  const i = at ? pts.indexOf(at) : latestComparable(pts, kind)
   if (i < 1) return null
   return `${describePeriod(pts[i], kind, i === pts.length - 1)} vs ${describePeriod(pts[i - 1], kind, false)}, per day`
 }
@@ -284,15 +286,15 @@ function rollup(a: ChannelSalesAnalytics, key: (p: ChannelSalesAnalytics['produc
 export const factSignature = (f: InsightFacts) =>
   crypto.createHash('sha256').update(JSON.stringify(f)).digest('hex').slice(0, 32)
 
-const PROMPT = `You are writing a short analyst note for a flour mill's operations lead about how their
-products are selling THROUGH a retail channel (FirstClub). You are given PRECOMPUTED FACTS as JSON.
+const promptFor = (channel: string) => `You are writing a short analyst note for a flour mill's operations lead about how their
+products are selling THROUGH a retail channel (${channelInfo(channel).name}). You are given PRECOMPUTED FACTS as JSON.
 
 Hard rules:
 - Use ONLY the numbers in FACTS. Never compute, estimate, extrapolate or invent a number.
 - If a value is null, that means "not computable from the data available" — say so plainly or omit it.
   Never describe a null as zero or flat.
-- gmv is the CHANNEL'S RETAIL value to the shopper, NOT the mill's revenue. Never call it revenue,
-  income, earnings or turnover. Call it GMV or retail value.
+- ${channelInfo(channel).gmvPrompt} Never call it revenue,
+  income, earnings or turnover. Call it GMV.
 - Growth figures are already computed on units per DAY, so part-weeks and part-months are already
   handled. Do not caveat them as partial-period artefacts.
 - "cycles" indices are relative to 100 = that period's own average. weekendIndex 128 means weekends
@@ -311,7 +313,7 @@ Hard rules:
 - A category's unitsSharePct is its share of UNITS and gmvSharePct its share of GMV; those two
   differing is normal and is driven by avgPriceRs, not by performance. A cheap 100g line MUST hold a
   larger share of units than of value — do not call that a problem in itself.
-- A product's wowPctAllTime / momPctAllTime compare the LATEST week/month against the one before,
+- A product's wowPctAllTime / momPctAllTime compare the LATEST week (of 4+ days)/month against the one before,
   across all history — they are NOT about the window in "window". changeSinceStartPct compares the
   window's last 4 weeks with its first 4 weeks, on units (null when the window is under 8 weeks or the
   product did not sell in its first 4 weeks). A riser's or faller's changePct is the
@@ -355,7 +357,7 @@ FACTS:
 // call. Kept deliberately plain — it should read as a summary, not as a failed AI attempt.
 export function templateInsights(f: InsightFacts): string {
   const out: string[] = []
-  out.push(`- ${f.totals.units.toLocaleString('en-IN')} units sold over ${f.window.days} days (${f.totals.unitsPerDay.toFixed(0)}/day), ₹${Math.round(f.totals.gmv).toLocaleString('en-IN')} GMV at retail.`)
+  out.push(`- ${f.totals.units.toLocaleString('en-IN')} units sold over ${f.window.days} days (${f.totals.unitsPerDay.toFixed(0)}/day), ₹${Math.round(f.totals.gmv).toLocaleString('en-IN')} GMV.`)
   if (f.top[0]) out.push(`- ${f.top[0].name} leads with ${f.top[0].units.toLocaleString('en-IN')} units (${f.top[0].unitsSharePct}% of all units); the top 5 are ${f.top5UnitsSharePct}%.`)
   if (f.growth.wowPct !== null) out.push(`- Week on week, units per day moved ${f.growth.wowPct > 0 ? 'up' : 'down'} ${Math.abs(f.growth.wowPct)}% (${f.comparing.channelWeek ?? f.growth.wowLabel}).`)
   if (f.cycles.weekendIndex !== null) out.push(`- Weekends run at index ${f.cycles.weekendIndex} against an average day of 100, weekdays at ${f.cycles.weekdayIndex}.`)
@@ -383,7 +385,7 @@ export async function generateInsights(
         // Room for the channel bullets PLUS one per category. At 600 a ten-bullet note came back
         // at 595 output tokens — one category away from being cut off mid-sentence.
         model: 'claude-haiku-4-5', max_tokens: 1200,
-        messages: [{ role: 'user', content: PROMPT + JSON.stringify(facts) }],
+        messages: [{ role: 'user', content: promptFor(channel) + JSON.stringify(facts) }],
       })
       const out = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('').trim()
       // The stored cap is a sanity bound on a runaway response, not a length target: a note with a

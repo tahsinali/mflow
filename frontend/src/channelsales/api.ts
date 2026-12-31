@@ -96,6 +96,8 @@ export interface Analytics {
   }
   periods: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
   periodsAllTime: { weekly: PeriodPoint[]; monthly: PeriodPoint[] }
+  /** The week the WoW columns report, against the week before it. */
+  wowWeek: { from: string; to: string } | null
   weekLabels: string[]
   edgeWindows: { first: { from: string; to: string }; last: { from: string; to: string } } | null
   recentWindows: { d7: { from: string; to: string }; d30: { from: string; to: string } } | null
@@ -126,15 +128,18 @@ const qs = (o: Record<string, string | undefined>) => {
   return s ? `?${s}` : ''
 }
 
-export const fetchCoverage = () => apiGet<Coverage>('/channel-sales/coverage')
+export type Channel = 'firstclub' | 'blinkit'
+type ScopeQuery = { channel?: Channel; from?: string; to?: string; city?: string }
 
-export const fetchAnalytics = (o: { from?: string; to?: string; city?: string }) =>
+export const fetchCoverage = (channel: Channel) => apiGet<Coverage>(`/channel-sales/coverage${qs({ channel })}`)
+
+export const fetchAnalytics = (o: ScopeQuery) =>
   apiGet<Analytics>(`/channel-sales/analytics${qs(o)}`)
 
-export const fetchProductRows = (productName: string, o: { from?: string; to?: string; city?: string }) =>
+export const fetchProductRows = (productName: string, o: ScopeQuery) =>
   apiGet<{ rows: SaleRow[] }>(`/channel-sales/rows${qs({ productName, ...o })}`)
 
-export const downloadPdf = (o: { from?: string; to?: string; city?: string }) =>
+export const downloadPdf = (o: ScopeQuery) =>
   apiDownloadFile(`/channel-sales/pdf${qs(o)}`, 'channel-sales.pdf')
 
 export const uploadCsv = (csv: string, filename: string) =>
@@ -148,8 +153,8 @@ export interface Insights {
   empty: boolean
 }
 
-export const fetchInsights = (o: { from?: string; to?: string; city?: string }) =>
+export const fetchInsights = (o: ScopeQuery) =>
   apiGet<Insights>(`/channel-sales/insights${qs(o)}`)
 
-export const makeInsights = (o: { from?: string; to?: string; city?: string }) =>
+export const makeInsights = (o: ScopeQuery) =>
   apiPost<Insights>('/channel-sales/insights', o)
