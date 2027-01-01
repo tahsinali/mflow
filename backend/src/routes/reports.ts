@@ -32,9 +32,7 @@ router.get('/pnl', requireAuth, async (req, res) => {
     // `compare` defaults to the prior month (computePnlReport applies that when undefined); an
     // explicit blank/invalid value disables the comparison (bps all 0).
     const compare = 'compare' in req.query ? monthOrNull(req.query.compare) : undefined
-    // Revenue includes GST unless the page asks for ex-GST (`gst=excl`): output GST is offset against input credit,
-    // so it is money the business keeps.
-    const report = await computePnlReport(res.locals.orgId, month, compare, new Date(), { inclGst: req.query.gst !== 'excl' })
+    const report = await computePnlReport(res.locals.orgId, month, compare)
     // Pay by person is for the people who may see wages; everyone else on the MIS gets the totals only.
     if (!HR_WAGES_ROLES.some(r => hasRole(res, r))) report.staffPay.rows = []
     res.json(report)
@@ -67,7 +65,7 @@ router.post('/pnl/missing-grn/dismiss', requireAuth, async (req, res) => {
 })
 
 // The MIS for a run of months as a formatted Excel workbook (services/pnlXlsx): a Summary of Combined per month, then a
-// sheet per month with every channel. Same engine as the page; `gst=excl` gives ex-GST revenue like the page's toggle.
+// sheet per month with every channel. Same engine as the page.
 const MAX_XLSX_MONTHS = 12
 router.get('/pnl/xlsx', requireAuth, async (req, res) => {
   if (!money(res)) return res.status(403).json({ error: 'forbidden' })
@@ -78,10 +76,9 @@ router.get('/pnl/xlsx', requireAuth, async (req, res) => {
     for (let [y, m] = from.split('-').map(Number); `${y}-${String(m).padStart(2, '0')}` <= to; m === 12 ? (y++, m = 1) : m++)
       months.push(`${y}-${String(m).padStart(2, '0')}`)
     if (months.length > MAX_XLSX_MONTHS) return res.status(400).json({ error: 'too_many_months' })
-    const inclGst = req.query.gst !== 'excl'
     const reports = []
-    for (const m of months) reports.push(await computePnlReport(res.locals.orgId, m, null, new Date(), { inclGst }))   // one at a time: each is heavy on Atlas
-    const buf = await buildPnlWorkbook(reports, inclGst)
+    for (const m of months) reports.push(await computePnlReport(res.locals.orgId, m, null))   // one at a time: each is heavy on Atlas
+    const buf = await buildPnlWorkbook(reports)
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     res.setHeader('Content-Disposition', `attachment; filename="MIS ${from === to ? from : `${from} to ${to}`}.xlsx"`)
     res.send(buf)

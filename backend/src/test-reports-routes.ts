@@ -106,6 +106,7 @@ test('MIS Excel: money-gated, a workbook with a Summary and a sheet per month, r
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load(res.body)
   expect(wb.worksheets.map(w => w.name)).toEqual(['Summary', 'Nov 2026', 'Dec 2026', 'Jan 2027'])   // crosses the year
+  expect([5, 6, 7, 8].map(i => wb.worksheets[0].getCell(i, 1).value)).toEqual(['Product Sales (incl. GST)', 'Less: GST', 'By-Product Sales', 'Revenue'])
 
   expect((await pm().get('/api/reports/pnl/xlsx?from=2026-09&to=2026-08')).status).toBe(400)
   expect((await pm().get('/api/reports/pnl/xlsx?from=2025-01&to=2026-01')).body.error).toBe('too_many_months')

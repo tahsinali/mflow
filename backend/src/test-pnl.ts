@@ -23,10 +23,10 @@ test('monthElapsed pro-rates the current month and returns full for past/future'
 })
 
 // ── Task 2: taxonomy + role buckets ──────────────────────────────────────────
-test('PNL_LINES has the expected 22 line keys in tier order', () => {
+test('PNL_LINES has the expected 21 line keys in tier order', () => {
   const keys = PNL_LINES.map(l => l.key)
   expect(keys).toEqual([
-    'by_product_sales', 'raw_material', 'packing', 'contract_wages', 'contract_labour', 'contract_mfg', 'electricity', 'inward_logistics',
+    'raw_material', 'packing', 'contract_wages', 'contract_labour', 'contract_mfg', 'electricity', 'inward_logistics',
     'outward_logistics', 'marketplace_ads', 'perf_marketing', 'free_samples',
     'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'services', 'consulting', 'office_expenses', 'testing_analysis', 'subscriptions', 'sga_others',
   ])
@@ -37,9 +37,8 @@ test('PNL_LINES has the expected 22 line keys in tier order', () => {
   expect(PNL_SUBTOTALS.map(s => s.key)).toEqual(['cm1', 'cm2', 'ebitda'])
 })
 
-test('manual lines are exactly the three no-source lines; by-product is the only credit', () => {
+test('manual lines are exactly the two no-source lines', () => {
   expect(PNL_LINES.filter(l => l.manual).map(l => l.key)).toEqual(['perf_marketing', 'free_samples'])
-  expect(PNL_LINES.filter(l => l.credit).map(l => l.key)).toEqual(['by_product_sales'])
 })
 
 test('MIS_LINE_KEYS covers every expense-fed line + management_salary + excluded, not manual/payroll-only/computed', () => {
@@ -287,37 +286,39 @@ describe('computePnlReport', () => {
     await setUnloggedApplied(orgId, '2026-08', true, 'u')
     expect(line(await computePnlReport(orgId, '2026-08', null), 'management_salary').combined).toBe(41700)
 
-    // EBITDA reconciles: revenue − Σ cost lines + Σ credit lines (by-product adds)
-    const netCost = rep.lines.filter((l: any) => l.kind === 'line').reduce((s: number, l: any) => s + (l.credit ? -l.combined : l.combined), 0)
+    // EBITDA reconciles: revenue − Σ cost lines
+    const netCost = rep.lines.filter((l: any) => l.kind === 'line').reduce((s: number, l: any) => s + l.combined, 0)
     expect(line(rep, 'ebitda').combined).toBe(rep.revenue.combined - netCost)
-    // CM1 = revenue − Σ cm1 lines (net of the by-product credit)
-    const cm1Cost = rep.lines.filter((l: any) => l.tier === 'cm1' && l.kind === 'line').reduce((s: number, l: any) => s + (l.credit ? -l.combined : l.combined), 0)
+    // CM1 = revenue − Σ cm1 lines
+    const cm1Cost = rep.lines.filter((l: any) => l.tier === 'cm1' && l.kind === 'line').reduce((s: number, l: any) => s + l.combined, 0)
     expect(line(rep, 'cm1').combined).toBe(rep.revenue.combined - cm1Cost)
     // no compare month → bps 0
     expect(line(rep, 'ebitda').bps).toBe(0)
   })
 
-  test('inclGst folds the GST charged into revenue, so CM1 and EBITDA rise by exactly that and costs stay put', async () => {
+  test('income rows: product sales incl. GST, less GST, plus by-product = revenue; margins and % run from it', async () => {
     const challan = (await import('./models/Challan')).default
     await seedTwoChannel()
-    await challan.updateMany({ orgId }, { $set: { 'lines.$[].gstRate': 5 } })
     const { computePnlReport } = await import('./services/pnl')
-    const now = new Date('2026-09-05T00:00:00Z')
-    const ex = await computePnlReport(orgId, '2026-08', null, now)
-    const inc = await computePnlReport(orgId, '2026-08', null, now, { inclGst: true })
+    const noGst = await computePnlReport(orgId, '2026-08', null)
+    await challan.updateMany({ orgId }, { $set: { 'lines.$[].gstRate': 5 } })
+    const BankStatement = (await import('./models/BankStatement')).default
+    await BankStatement.create({ orgId, month: '2026-08', accountLabel: 'A', status: 'committed', uploadedBy: 'u',
+      lines: [{ date: new Date('2026-08-05'), direction: 'in', amount: 1000, categoryKey: 'choker_sale' }] })
+    const rep = await computePnlReport(orgId, '2026-08', null)
 
-    expect(ex.inclGst).toBe(false)
-    expect(inc.inclGst).toBe(true)
-    expect(ex.revenue.gst.combined).toBe(900)   // 5% of 18000
-    expect(inc.revenue.combined).toBe(18900)
-    expect(inc.revenue.cells.G1).toBe(12600)
-    expect(inc.revenue.gst.combined).toBe(900) // still reported, as the GST inside revenue
-    // costs (incl. revenue-allocated overheads) don't move
-    expect(line(inc, 'electricity').cells).toEqual(line(ex, 'electricity').cells)
-    expect(line(inc, 'cm1').combined).toBe(line(ex, 'cm1').combined + 900)
-    expect(line(inc, 'ebitda').combined).toBe(line(ex, 'ebitda').combined + 900)
-    // % of revenue runs off the GST-inclusive figure
-    expect(line(inc, 'electricity').pct).toBeCloseTo(1000 / 18900 * 100, 5)
+    expect(rep.revenue.productSales.combined).toBe(18900)   // 18000 + 5%
+    expect(rep.revenue.gst.combined).toBe(900)
+    expect(rep.revenue.byProduct).toEqual({ cells: { G1: 667, G2: 333, dtc: 0 }, combined: 1000 })
+    expect(rep.revenue.combined).toBe(19000)
+    for (const ch of ['G1', 'G2', 'dtc']) expect(rep.revenue.cells[ch]).toBe(rep.revenue.productSales.cells[ch] - rep.revenue.gst.cells[ch] + rep.revenue.byProduct.cells[ch])
+    // GST never reaches a margin; shared costs are still split by product sales
+    expect(line(rep, 'ebitda').combined).toBe(line(noGst, 'ebitda').combined + 1000)
+    expect(line(rep, 'electricity').cells).toEqual(line(noGst, 'electricity').cells)
+    expect(line(rep, 'electricity').pct).toBeCloseTo(1000 / 19000 * 100, 5)
+    // the comparison month is measured the same way: a month against itself moves nothing
+    const self = await computePnlReport(orgId, '2026-08', '2026-08')
+    expect(self.lines.filter((l: any) => l.bps !== 0)).toEqual([])
   })
 
   test('DTC: typed-in revenue (incl. GST), raw and packaging; carries its share of overheads, none of the computed pool', async () => {
@@ -343,8 +344,7 @@ describe('computePnlReport', () => {
     // combined EBITDA moves by exactly DTC revenue − its raw − its packaging (overheads are only re-split)
     expect(line(ex, 'ebitda').combined).toBe(line(before, 'ebitda').combined + 18000 - 7000 - 1500)
 
-    const inc = await computePnlReport(orgId, '2026-08', null, now, { inclGst: true })
-    expect(inc.revenue.cells.dtc).toBe(18900)   // what was typed
+    expect(ex.revenue.productSales.cells.dtc).toBe(18900)   // what was typed
   })
 
   test('a saved override replaces a manual line and moves EBITDA', async () => {
@@ -361,7 +361,7 @@ describe('computePnlReport', () => {
     expect(line(after, 'ebitda').combined).toBe(ebitdaBefore - 4500)
   })
 
-  test('by-product sales is a credit line — it raises CM1 and EBITDA', async () => {
+  test('by-product sales are revenue — they raise CM1 and EBITDA', async () => {
     await seedTwoChannel()
     const { computePnlReport } = await import('./services/pnl')
     const { setOverrides } = await import('./services/misOverride')
@@ -378,8 +378,8 @@ describe('computePnlReport', () => {
       { date: new Date('2026-08-21'), direction: 'in', amount: 500, categoryKey: 'other_income', categoryLabel: 'Other', counterparty: 'X' },
     ] })
     const after = await computePnlReport(orgId, '2026-08', null)
-    expect(line(after, 'by_product_sales').combined).toBe(3000)
-    // a credit ADDS to the running subtotal → CM1 and EBITDA both rise by 3000
+    expect(after.revenue.byProduct.combined).toBe(3000)
+    expect(after.revenue.combined).toBe(before.revenue.combined + 3000)
     expect(line(after, 'cm1').combined).toBe(cm1Before + 3000)
     expect(line(after, 'ebitda').combined).toBe(ebitdaBefore + 3000)
   })

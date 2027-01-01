@@ -6,6 +6,7 @@ import CopyList from '../lib/CopyList'
 import { fetchPnl, downloadPnlXlsx, savePnlOverrides, setPnlUnlogged, type PnlReport, type PnlOverrides, type UnloggedExpense, fetchMissingGrn, dismissMissingGrn, type MissingGrnPo } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
+const less = (n: number) => n ? `−${rupees(n)}` : rupees(0)   // a deduction
 const lakh = (n: number) => `₹${(Math.round(Number(n) || 0) / 100000).toFixed(2)}L`
 const thisMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
 const prevMonthOf = (m: string) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}` }
@@ -14,12 +15,13 @@ const closeReasonLabel = (note: string) => /^bulk close/i.test(note) ? 'bulk-clo
 const monthLabel = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }) }
 
 type Mode = 'actuals' | 'whatif'
-type Edits = Record<string, Record<string, number>>   // lineKey -> channelKey -> ₹  ('__revenue__' = revenue row)
-const REV = '__revenue__'
+type Edits = Record<string, Record<string, number>>   // lineKey -> channelKey -> ₹  (PS = product sales incl. GST)
+const PS = '__revenue__'
+const BYP = 'by_product_sales'   // by-product row: read from the bank, editable only in what-if
 // DTC (our storefront): a fixed column whose revenue (incl. GST), raw material and packaging are typed in each month.
 const DTC = 'dtc'
-const DTC_GST = 0.05
-const DTC_TYPED = new Set([REV, 'raw_material', 'packing'])
+const GST_RATE = 0.05   // for a channel with no sales to read a rate from (flour)
+const DTC_TYPED = new Set([PS, 'raw_material', 'packing'])
 // A saved What-if snapshot: the headline figures at save time + the edits/channels so it can be reloaded.
 type Scenario = { id: string; name: string; rev: number; cm1: number; cm2: number; ebitda: number; edits: Edits; added: { key: string; name: string }[] }
 
@@ -39,13 +41,8 @@ export default function ProfitLossPage() {
   const [month, setMonth] = useState(() => saved('mis.month') ?? prevMonthOf(thisMonth()))
   const [compare, setCompare] = useState(() => saved('mis.compare') ?? prevMonthOf(saved('mis.month') ?? prevMonthOf(thisMonth())))
   useEffect(() => { try { localStorage.setItem('mis.month', month); localStorage.setItem('mis.compare', compare) } catch { /* storage off — non-fatal */ } }, [month, compare])
-  // Show revenue with GST on top (then less GST, back to net). Display only — the waterfall always runs from net.
-  // On by default (Tahsin 2026-12-08): output GST is offset against input credit, so revenue with GST is what reaches
-  // the bank. A fresh key, so a box someone unticked under the old display-only toggle doesn't start them off ex-GST.
-  const [inclGst, setInclGst] = useState(() => { try { return localStorage.getItem('mis.revenueInclGst') !== '0' } catch { return true } })
-  useEffect(() => { try { localStorage.setItem('mis.revenueInclGst', inclGst ? '1' : '0') } catch { /* storage off — non-fatal */ } }, [inclGst])
   const [report, setReport] = useState<PnlReport | null>(null)
-  const [loading, setLoading] = useState(false)   // true while a month / compare / GST change is being fetched
+  const [loading, setLoading] = useState(false)   // true while a month / compare change is being fetched
   // Excel download: a run of months, opened from the toolbar. Defaults to the month on screen.
   const [xlsxOpen, setXlsxOpen] = useState(false)
   const [xlsxFrom, setXlsxFrom] = useState('')
@@ -57,7 +54,7 @@ export default function ProfitLossPage() {
   const openXlsx = () => { setXlsxFrom(month); setXlsxTo(month); setXlsxErr(''); setXlsxOpen(o => !o) }
   const downloadXlsx = async () => {
     setXlsxBusy(true); setXlsxErr('')
-    try { await downloadPnlXlsx(xlsxFrom, xlsxTo, inclGst); setXlsxOpen(false) }
+    try { await downloadPnlXlsx(xlsxFrom, xlsxTo); setXlsxOpen(false) }
     catch { setXlsxErr('Could not build the file. Try fewer months.') }
     finally { setXlsxBusy(false) }
   }
@@ -98,7 +95,7 @@ export default function ProfitLossPage() {
     setLoading(true)
     try {
       setErr('')
-      const r = await fetchPnl(month, compare, inclGst)
+      const r = await fetchPnl(month, compare)
       if (seq !== reqSeq.current) return
       setReport(r)
       setEdits({}); setAddedChannels([])
@@ -108,7 +105,7 @@ export default function ProfitLossPage() {
     } finally {
       if (seq === reqSeq.current) setLoading(false)
     }
-  }, [month, compare, inclGst])
+  }, [month, compare])
   useEffect(() => { load() }, [load])
 
   // Leaving what-if drops the hypothetical; entering it snapshots nothing (actuals live in `report`).
@@ -152,7 +149,11 @@ export default function ProfitLossPage() {
   const channels = useMemo(() => report ? [...report.channels, ...addedChannels] : [], [report, addedChannels])
   const baseCell = useMemo(() => {
     const m: Record<string, Record<string, number>> = {}
-    if (report) for (const l of report.lines) if (l.kind === 'line') m[l.key] = l.cells
+    if (report) {
+      for (const l of report.lines) if (l.kind === 'line') m[l.key] = l.cells
+      m[PS] = report.revenue.productSales.cells
+      m[BYP] = report.revenue.byProduct.cells
+    }
     return m
   }, [report])
   // per-line comparison % (server pct − server bps/100), for live Δbps as cells are edited
@@ -165,18 +166,23 @@ export default function ProfitLossPage() {
   const cellVal = useCallback((lineKey: string, ch: string): number => {
     const e = edits[lineKey]?.[ch]
     if (e !== undefined) return e
-    if (lineKey === REV) return report?.revenue.cells[ch] ?? 0
     return baseCell[lineKey]?.[ch] ?? 0
-  }, [edits, report, baseCell])
+  }, [edits, baseCell])
 
-  const revLabel = report?.inclGst ? 'Revenue (incl. GST)' : 'Net Revenue'
+  // GST inside a channel's product sales. An edited figure keeps the channel's own GST share.
+  const gstCh = (ch: string): number => {
+    const sales = cellVal(PS, ch), gst = report?.revenue.gst.cells[ch] ?? 0
+    if (edits[PS]?.[ch] === undefined) return gst
+    const was = report?.revenue.productSales.cells[ch] ?? 0
+    return Math.round(sales * (was > 0 ? gst / was : GST_RATE / (1 + GST_RATE)))
+  }
+  const revCh = (ch: string) => cellVal(PS, ch) - gstCh(ch) + cellVal(BYP, ch)
   const lineDefs = useMemo(() => report ? report.lines.filter(l => l.kind === 'line') : [], [report])
-  const combinedRev = () => channels.reduce((s, c) => s + cellVal(REV, c.key), 0)
+  const combinedRev = () => channels.reduce((s, c) => s + revCh(c.key), 0)
   const combinedLine = (k: string) => channels.reduce((s, c) => s + cellVal(k, c.key), 0)
-  // credit lines (By-product Sales) count negative in a tier's cost sum — they add margin.
-  const tierSumCh = (tier: string, ch: string) => lineDefs.filter(l => l.tier === tier).reduce((s, l) => s + (l.credit ? -cellVal(l.key, ch) : cellVal(l.key, ch)), 0)
+  const tierSumCh = (tier: string, ch: string) => lineDefs.filter(l => l.tier === tier).reduce((s, l) => s + cellVal(l.key, ch), 0)
   const subCh = (key: string, ch: string) => {
-    const cm1 = cellVal(REV, ch) - tierSumCh('cm1', ch)
+    const cm1 = revCh(ch) - tierSumCh('cm1', ch)
     if (key === 'cm1') return cm1
     const cm2 = cm1 - tierSumCh('cm2', ch)
     if (key === 'cm2') return cm2
@@ -213,7 +219,7 @@ export default function ProfitLossPage() {
   // What-if: edit a cell as a % of that channel's revenue → back-solve ₹ = pct × channelRevenue.
   const setPct = (lineKey: string, ch: string, raw: string) => {
     const p = parseFloat(raw.replace(/[^0-9.]/g, '')) || 0
-    const chRev = cellVal(REV, ch)
+    const chRev = revCh(ch)
     setEdits(prev => ({ ...prev, [lineKey]: { ...(prev[lineKey] ?? {}), [ch]: Math.round(p / 100 * chRev) } }))
   }
   const addChannel = () => {
@@ -240,16 +246,16 @@ export default function ProfitLossPage() {
     setSaving(true)
     try {
       // union of already-saved overrides + current edits, limited to REAL channels (added ones are
-      // what-if only) and real line keys (drop the revenue row — revenue isn't an override).
+      // what-if only) and real line keys (drop the sales row — sales aren't an override).
       const realChannels = new Set(report.channels.map(c => c.key))
       const merged: PnlOverrides = JSON.parse(JSON.stringify(report.savedOverrides || {}))
       for (const [lineKey, byCh] of Object.entries(edits)) {
-        // Revenue isn't an override — except DTC's, which is typed in and always saved GST-inclusive (as banked).
-        if (lineKey === REV && !byCh[DTC]) continue
+        // Product sales aren't an override — except DTC's, which are typed in GST-inclusive (as banked).
+        if (lineKey === PS && !byCh[DTC]) continue
         for (const [ch, v] of Object.entries(byCh)) {
           if (!realChannels.has(ch)) continue
-          if (lineKey === REV && ch !== DTC) continue
-          ;(merged[lineKey] ??= {})[ch] = lineKey === REV && !report.inclGst ? Math.round(v * (1 + DTC_GST)) : v
+          if (lineKey === PS && ch !== DTC) continue
+          ;(merged[lineKey] ??= {})[ch] = v
         }
       }
       await savePnlOverrides(month, merged)
@@ -276,9 +282,9 @@ export default function ProfitLossPage() {
 
   const moneyCell = (lineKey: string, ch: string, editable: boolean) => {
     const v = cellVal(lineKey, ch)
-    const chRev = cellVal(REV, ch)
+    const chRev = revCh(ch)
     const pctVal = chRev > 0 ? (v / chRev) * 100 : 0
-    const showPct = lineKey !== REV                       // revenue is always 100% of itself
+    const showPct = lineKey !== PS && lineKey !== BYP     // income rows build up to revenue; % starts below it
     const pctEditable = mode === 'whatif' && editable     // % is editable only in what-if
     const isEdited = edits[lineKey]?.[ch] !== undefined
     const moneyKey = `${lineKey}|${ch}|money`, pctKey = `${lineKey}|${ch}|pct`
@@ -327,10 +333,6 @@ export default function ProfitLossPage() {
             </button>
           ))}
         </div>}
-        <label className="text-sm text-ink-soft flex items-center gap-1.5" title="Revenue includes the GST we charge: it is offset against input credit, so it stays in the bank. Every margin and % runs from this revenue. Untick for revenue before GST.">
-          <input type="checkbox" checked={inclGst} onChange={e => setInclGst(e.target.checked)} />
-          Revenue incl. GST
-        </label>
         <div className="ml-auto flex items-center gap-2">
           <div className="relative">
             <button onClick={openXlsx} className="text-sm border rounded px-3 py-1">Download Excel</button>
@@ -342,7 +344,7 @@ export default function ProfitLossPage() {
                 <label className="flex items-center justify-between gap-2 mb-2 text-ink-soft">To
                   <input type="month" value={xlsxTo} min={xlsxFrom || undefined} onChange={e => setXlsxTo(e.target.value)} className="border rounded px-2 py-1" /></label>
                 <p className="text-xs text-ink-soft mb-2">
-                  A summary of all channels by month, then a sheet per month with every channel. Revenue {inclGst ? 'includes' : 'excludes'} GST, as on screen.
+                  A summary of all channels by month, then a sheet per month with every channel. Same rows as on screen.
                   {xlsxCount > 12 && <b className="block text-bad mt-1">12 months at most.</b>}
                 </p>
                 {xlsxErr && <p className="text-xs text-bad mb-2">{xlsxErr}</p>}
@@ -502,7 +504,7 @@ export default function ProfitLossPage() {
                   <th className="p-1 pr-4">Client</th>
                   <th className="p-1 pr-4">Product</th>
                   <th className="p-1 pr-4 text-right">Units</th>
-                  <th className="p-1 pr-4 text-right">{revLabel}</th>
+                  <th className="p-1 pr-4 text-right">Sales (excl. GST)</th>
                   <th className="p-1">Reason</th>
                 </tr>
               </thead>
@@ -555,9 +557,9 @@ export default function ProfitLossPage() {
 
       <p className="mb-3 text-xs text-ink-soft">
         Revenue is booked from GRNs: the units the client accepted × the price we invoiced, in the month the goods were dispatched.
-        A dispatch with no GRN yet counts nowhere (neither revenue nor its cost) until the GRN arrives. By-product Sales are the month's bank receipts tagged Choker Sale.
-        {' '}{inclGst ? 'Revenue includes the GST we charge, since it is offset against input credit and stays in the bank; every margin and % runs from it. Untick Revenue incl. GST for revenue before GST.' : 'Revenue is before GST.'} Each price is checked against the rate printed on the client's GRN.
-        {' '}DTC is typed in: its revenue (as it reaches the bank, incl. GST), raw materials and packaging; it carries its revenue share of every other cost.
+        A dispatch with no GRN yet counts nowhere (neither revenue nor its cost) until the GRN arrives. Product Sales are shown with GST, which is then taken off. By-Product Sales are the month's bank receipts tagged Choker Sale, shared across channels by sales. Revenue is what is left, and every margin and % runs from it.
+        {' '}Each price is checked against the rate printed on the client's GRN.
+        {' '}DTC is typed in: its product sales (as they reach the bank, incl. GST), raw materials and packaging; it carries its revenue share of every other cost.
         {report?.awaitingGrn && report.awaitingGrn.lines > 0 && <> <b className="text-warn">{rupees(report.awaitingGrn.value)} of this month's dispatches ({report.awaitingGrn.lines} line{report.awaitingGrn.lines === 1 ? '' : 's'}) is waiting for a GRN.</b></>}
       </p>
 
@@ -722,13 +724,25 @@ export default function ProfitLossPage() {
               </tr>
             </thead>
             <tbody>
-              {/* Revenue — incl. GST or not, per the toggle; the waterfall and every % run from it */}
-              <tr className="font-semibold">
-                <td className="p-2 sticky left-0 bg-surface">{revLabel}</td>
-                {channels.map(c => moneyCell(REV, c.key, canEditCell(REV, c.key, false)))}
-                <td className="text-right p-2 border-l tabular-nums bg-good-soft/40">{rupees(rev)}</td>
-                <td className="text-right p-2 text-ink-soft">100.0%</td>
-                <td className="text-right p-2">{bpsEl(100, "__revenue__stub", true)}</td>
+              {/* Income → Revenue. The waterfall and every % run from Revenue. */}
+              {([
+                { key: PS, label: 'Product Sales (incl. GST)', cell: (ch: string) => moneyCell(PS, ch, canEditCell(PS, ch, false)), total: combinedLine(PS) },
+                { key: 'gst', label: 'Less: GST', cell: (ch: string) => <td key={ch} className="text-right p-2 tabular-nums align-top">{less(gstCh(ch))}</td>, total: -channels.reduce((s, c) => s + gstCh(c.key), 0) },
+                { key: BYP, label: 'By-Product Sales', cell: (ch: string) => moneyCell(BYP, ch, canEditCell(BYP, ch, false)), total: combinedLine(BYP) },
+              ]).map(r => (
+                <tr key={r.key}>
+                  <td className="p-2 sticky left-0 bg-surface whitespace-nowrap">{r.label}</td>
+                  {channels.map(c => r.cell(c.key))}
+                  <td className="text-right p-2 border-l tabular-nums font-medium bg-good-soft/40">{r.total < 0 ? less(-r.total) : rupees(r.total)}</td>
+                  <td /><td />
+                </tr>
+              ))}
+              <tr className="bg-surface-alt font-semibold">
+                <td className="p-2 sticky left-0 bg-surface-alt">Revenue</td>
+                {channels.map(c => <td key={c.key} className="text-right p-2 tabular-nums">{rupees(revCh(c.key))}</td>)}
+                <td className="text-right p-2 border-l tabular-nums">{rupees(rev)}</td>
+                <td className="text-right p-2 text-ink-soft tabular-nums">100.0%</td>
+                <td className="text-right p-2 text-ink-faint">—</td>
               </tr>
 
               {(['cm1', 'cm2', 'overhead'] as const).map(tier => {
@@ -747,7 +761,7 @@ export default function ProfitLossPage() {
                       const pct = rev > 0 ? comb / rev * 100 : 0
                       return (
                         <tr key={l.key}>
-                          <td className="p-2 sticky left-0 bg-surface">{l.label}{l.credit && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-good bg-good-soft rounded px-1.5 py-0.5">+ income</span>}{l.manual && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-good bg-good-soft rounded px-1.5 py-0.5">Manual</span>}</td>
+                          <td className="p-2 sticky left-0 bg-surface">{l.label}{l.manual && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-good bg-good-soft rounded px-1.5 py-0.5">Manual</span>}</td>
                           {channels.map(c => moneyCell(l.key, c.key, canEditCell(l.key, c.key, l.manual)))}
                           <td className="text-right p-2 border-l tabular-nums font-medium bg-good-soft/40">{rupees(comb)}</td>
                           <td className="text-right p-2 text-ink-soft tabular-nums">{pct.toFixed(1)}%</td>
@@ -758,7 +772,7 @@ export default function ProfitLossPage() {
                     <tr className={subKey === 'ebitda' ? 'bg-good-soft font-semibold' : 'bg-surface-alt font-semibold'}>
                       <td className={`p-2 sticky left-0 ${subKey === 'ebitda' ? 'bg-good-soft text-good' : 'bg-surface-alt'}`}>{subLabel}</td>
                       {channels.map(c => {
-                        const sv = subCh(subKey, c.key), cr = cellVal(REV, c.key)
+                        const sv = subCh(subKey, c.key), cr = revCh(c.key)
                         return (
                           <td key={c.key} className="text-right p-2 tabular-nums align-top">{rupees(sv)}
                             <div className="text-[10px] text-ink-soft">{cr > 0 ? (sv / cr * 100).toFixed(1) : '0.0'}%</div>

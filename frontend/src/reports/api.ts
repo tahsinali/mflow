@@ -7,7 +7,6 @@ export interface PnlLineOut {
   tier: 'cm1' | 'cm2' | 'overhead' | 'subtotal'
   kind: 'line' | 'subtotal'
   manual: boolean
-  credit: boolean                 // income line (By-product Sales): adds instead of subtracts
   cells: Record<string, number>   // channelKey -> ₹
   combined: number                // Σ channels
   pct: number                     // combined / combined revenue
@@ -39,12 +38,12 @@ export interface PriceCheckFlag {
   productLabel?: string; packSizeGrams?: number
   units: number; invoicePrice: number; grnRates: number[]; grnShowsGst: boolean; grnNumbers: string[]
 }
+export interface RevenueRow { cells: Record<string, number>; combined: number }   // channelKey -> ₹
 export interface PnlReport {
   month: string; compareMonth: string | null
   channels: PnlChannel[]
-  // Ex-GST. `gst` = GST charged on it; optional so the page renders against an older API.
-  inclGst?: boolean   // revenue (and every % off it) includes GST
-  revenue: { cells: Record<string, number>; combined: number; gst?: { cells: Record<string, number>; combined: number } }
+  // Revenue = productSales (incl. GST) − gst + byProduct. Every margin and % runs from it.
+  revenue: RevenueRow & { productSales: RevenueRow; gst: RevenueRow; byProduct: RevenueRow }
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
   // Staff cost = what the bank paid staff in the month. `rows` is empty for people who may not see wages.
@@ -75,10 +74,10 @@ export const dismissMissingGrn = (poNumber: string, clientGstin: string, dismiss
 export const fetchMissingGrn = (month: string) =>
   apiGet<{ month: string; pos: MissingGrnPo[] }>(`/reports/pnl/missing-grn?month=${month}`)
 
-export const downloadPnlXlsx = (from: string, to: string, inclGst: boolean) =>
-  apiDownloadFile(`/reports/pnl/xlsx?from=${from}&to=${to}` + (inclGst ? '' : '&gst=excl'), `MIS ${from === to ? from : `${from} to ${to}`}.xlsx`)
-export const fetchPnl = (month: string, compare?: string | null, inclGst = true) =>
-  apiGet<PnlReport>(`/reports/pnl?month=${month}` + (compare === undefined ? '' : `&compare=${compare ?? ''}`) + (inclGst ? '' : '&gst=excl'))
+export const downloadPnlXlsx = (from: string, to: string) =>
+  apiDownloadFile(`/reports/pnl/xlsx?from=${from}&to=${to}`, `MIS ${from === to ? from : `${from} to ${to}`}.xlsx`)
+export const fetchPnl = (month: string, compare?: string | null) =>
+  apiGet<PnlReport>(`/reports/pnl?month=${month}` + (compare === undefined ? '' : `&compare=${compare ?? ''}`))
 export const savePnlOverrides = (month: string, overrides: PnlOverrides) =>
   apiPut<{ ok: boolean; overrides: PnlOverrides }>('/reports/pnl/overrides', { month, overrides })
 /** Pull the month's unlogged bank spend into the MIS cost lines (or take it back out). */

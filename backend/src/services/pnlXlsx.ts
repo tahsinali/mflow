@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs'
-import type { PnlReport } from './pnl'
+import type { PnlReport, RevenueRow } from './pnl'
 
 // The MIS as a formatted Excel workbook: a Summary sheet with the Combined column of every chosen month side by side
 // (₹ and % of revenue), then one sheet per month with every channel. Built from the same reports the page shows, so
@@ -21,13 +21,21 @@ const TIER_LABEL: Record<string, string> = { cm1: 'CM1 · Variable Production', 
 
 type Row = { kind: 'revenue' | 'tier' | 'line' | 'subtotal'; key: string; label: string }
 
-// The row order of one report: revenue, then each tier's header, its lines and its subtotal.
-function rowsOf(r: PnlReport, revLabel: string): Row[] {
-  const out: Row[] = [{ kind: 'revenue', key: '__revenue__', label: revLabel }]
+// How Revenue is reached; the GST row is shown as a deduction.
+const INCOME: Record<string, { label: string; of: (r: PnlReport) => RevenueRow; sign: 1 | -1 }> = {
+  'rev:product': { label: 'Product Sales (incl. GST)', of: r => r.revenue.productSales, sign: 1 },
+  'rev:gst': { label: 'Less: GST', of: r => r.revenue.gst, sign: -1 },
+  'rev:byproduct': { label: 'By-Product Sales', of: r => r.revenue.byProduct, sign: 1 },
+  'rev:total': { label: 'Revenue', of: r => r.revenue, sign: 1 },
+}
+
+// The row order of one report: income down to revenue, then each tier's header, its lines and its subtotal.
+function rowsOf(r: PnlReport): Row[] {
+  const out: Row[] = Object.entries(INCOME).map(([key, x]) => ({ kind: key === 'rev:total' ? 'revenue' : 'line', key, label: x.label }))
   let tier: string | null = null
   for (const l of r.lines) {
     if (l.kind === 'line' && l.tier !== tier) { tier = l.tier; out.push({ kind: 'tier', key: `tier:${tier}`, label: TIER_LABEL[tier] ?? tier }) }
-    out.push({ kind: l.kind === 'subtotal' ? 'subtotal' : 'line', key: l.key, label: l.label + (l.credit ? ' (+ income)' : '') })
+    out.push({ kind: l.kind === 'subtotal' ? 'subtotal' : 'line', key: l.key, label: l.label })
   }
   return out
 }
@@ -76,22 +84,20 @@ function channelNames(r: PnlReport): string[] {
 }
 
 function valueOf(r: PnlReport, key: string, ch: string | null): number {
-  if (key === '__revenue__') return ch ? r.revenue.cells[ch] ?? 0 : r.revenue.combined
+  const inc = INCOME[key]
+  if (inc) return inc.sign * (ch ? inc.of(r).cells[ch] ?? 0 : inc.of(r).combined) || 0   // || 0: no "-0"
   const l = r.lines.find(x => x.key === key)
   if (!l) return 0
   return ch ? l.cells[ch] ?? 0 : l.combined
 }
 
-export async function buildPnlWorkbook(reports: PnlReport[], inclGst: boolean): Promise<Buffer> {
+export async function buildPnlWorkbook(reports: PnlReport[]): Promise<Buffer> {
   const wb = new ExcelJS.Workbook()
   wb.creator = 'MFlow'
   wb.created = new Date()
-  const revLabel = inclGst ? 'Revenue (incl. GST)' : 'Net Revenue (ex-GST)'
-  const basis = inclGst
-    ? 'Revenue includes the GST charged (offset against input credit); every % is of that revenue.'
-    : 'Revenue is before GST; every % is of that revenue.'
+  const basis = 'Revenue is after GST and includes by-product sales; every % is of that revenue.'
   const generated = `Generated ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })} IST. ${basis}`
-  const rows = rowsOf(reports[0], revLabel)
+  const rows = rowsOf(reports[0])
 
   // ── Summary: Combined per month ───────────────────────────────────────────────
   const sum = wb.addWorksheet('Summary', { views: [{ state: 'frozen', xSplit: 1, ySplit: 4 }] })

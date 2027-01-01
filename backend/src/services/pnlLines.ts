@@ -1,7 +1,7 @@
 // The canonical line taxonomy for the detailed MIS report (services/pnl.ts).
 //
 // A 3-tier contribution-margin waterfall:
-//   CM1 (variable production contribution) = revenue + by-product − variable production costs
+//   CM1 (variable production contribution) = revenue − variable production costs
 //   CM2 (channel contribution)             = CM1 − variable selling / channel costs
 //   EBITDA                                 = CM2 − fixed operating overhead
 //
@@ -12,9 +12,8 @@
 //   expense          — Σ Expense lines whose category.misLine === this line key
 //   manual           — no system source; the value comes from a saved MisOverride (base 0)
 //
-// A `credit` line (By-product Sales) is INCOME, not a cost: its value ADDS to the running subtotal
-// instead of subtracting. It's still entered/stored as a positive ₹ figure; the sign lives in the
-// waterfall math (services/pnl.ts), never in the stored override.
+// Every line here is a COST. Income sits above the waterfall, in the report's `revenue` block: Product Sales less GST,
+// plus By-Product Sales (Tahsin 2027-01-01; by-product used to be an income line inside CM1).
 //
 // `management_salary` is special: it takes BOTH management staff pay from the bank AND any expense category
 // mapped to it (never `salary` itself, which staffPay already counts).
@@ -26,7 +25,6 @@ export type PnlSource =
   | { kind: 'staff'; bucket: PayrollBucket }
   | { kind: 'expense' }
   | { kind: 'manual' }
-  | { kind: 'byproduct' }   // money in from by-product (choker) sales, from tagged bank statement lines
 
 export interface PnlLineDef {
   key: string
@@ -35,23 +33,20 @@ export interface PnlLineDef {
   source: PnlSource
   /** True when the line has no engine source — user fills it (Wastage, Channel Margin, …). */
   manual: boolean
-  /** Income line: ADDS to the subtotal instead of subtracting (By-product Sales). */
-  credit?: boolean
   /** An expense contribution IN ADDITION to `source` (only management_salary uses this). */
   extraExpense?: boolean
 }
 
 const L = (
   key: string, label: string, tier: PnlTier, source: PnlSource,
-  extra?: { extraExpense?: boolean; credit?: boolean },
+  extra?: { extraExpense?: boolean },
 ): PnlLineDef => ({
   key, label, tier, source,
-  manual: source.kind === 'manual', credit: extra?.credit, extraExpense: extra?.extraExpense,
+  manual: source.kind === 'manual', extraExpense: extra?.extraExpense,
 })
 
 export const PNL_LINES: PnlLineDef[] = [
   // ── CM1 · variable production contribution ──
-  L('by_product_sales',  'By-product Sales',          'cm1', { kind: 'byproduct' }, { credit: true }),
   L('raw_material',      'Raw Materials',             'cm1', { kind: 'computed', part: 'raw' }),
   L('packing',           'Packaging for FG',          'cm1', { kind: 'computed', part: 'packing' }),
   L('contract_wages',    'Contract Wages',            'cm1', { kind: 'staff', bucket: 'contract' }),

@@ -2,7 +2,7 @@
 //
 // A 3-tier contribution-margin waterfall (CM1 → CM2 → EBITDA), itemized by the line taxonomy
 // (pnlLines.ts) and reported PER REVENUE CHANNEL with a Combined = row-sum column. By-product Sales
-// is a `credit` line — it adds to the subtotal instead of subtracting (see pnlLines.ts).
+// are revenue, not a cost line: they sit above the waterfall with Product Sales and the GST taken off (revenueOf).
 //
 // Sourcing per line (see PnlLineDef.source):
 //   computed raw/packing — per channel, from that channel's dispatched challans (reuses mis.ts).
@@ -64,7 +64,7 @@ export interface UnloggedBlock {
 }
 export interface PnlLineOut {
   key: string; label: string; tier: PnlTier | 'subtotal'; kind: 'line' | 'subtotal'
-  manual: boolean; credit: boolean; cells: Record<string, number>; combined: number; pct: number; bps: number
+  manual: boolean; cells: Record<string, number>; combined: number; pct: number; bps: number
 }
 // A GRN-backed dispatch line whose price on the client's GRN differs from the price we invoiced. Revenue stays
 // at the invoiced price; this is the cross-check that says when the two have drifted apart (Tahsin 2026-11-05).
@@ -78,14 +78,13 @@ export interface PriceCheckFlag {
   grnShowsGst: boolean       // false ⇒ the GRN printed no GST %, so its rate was also tried as GST-inclusive
   grnNumbers: string[]
 }
+export interface RevenueRow { cells: Record<string, number>; combined: number }   // channelKey -> ₹
 export interface PnlReport {
   month: string; compareMonth: string | null
   channels: PnlChannel[]
-  // Revenue is GST-inclusive when `inclGst` (the page's default: output GST is offset against input credit, so it
-  // stays in the bank) and ex-GST otherwise. Either way the whole waterfall and every % run from that figure.
-  // `gst` is the GST charged on the ex-GST revenue (each dispatch line's own rate).
-  inclGst: boolean
-  revenue: { cells: Record<string, number>; combined: number; gst: { cells: Record<string, number>; combined: number } }
+  // Revenue = productSales (incl. GST) − gst (each dispatch line's own rate) + byProduct. The whole waterfall and
+  // every % run from it (Tahsin 2027-01-01; before, a toggle could leave the GST in).
+  revenue: RevenueRow & { productSales: RevenueRow; gst: RevenueRow; byProduct: RevenueRow }
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
   // What the bank paid staff this month, by person — the source of the three staff lines.
@@ -118,7 +117,8 @@ interface PnlBase {
   channels: PnlChannel[]
   revByChannel: Map<string, number>
   gstByChannel: Map<string, number>
-  totalRevenue: number
+  byProductByChannel: Map<string, number>
+  totalRevenue: number   // product sales ex-GST: what shared costs are split by
   // lineKey -> channelKey -> ₹ base (direct + allocated), for the 20 non-subtotal lines
   base: Map<string, Map<string, number>>
   staffPay: StaffPay
@@ -562,9 +562,11 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
 
   // By-product (choker) sales: bank money-in tagged as a by-product sale, in this month's committed statements.
   const byStmts = await BankStatement.find({ orgId, month, status: 'committed' }).select('lines.direction lines.categoryKey lines.amount').lean() as any[]
+  // No client buys it, so it is spread by sales share, like the shared costs.
   let byproductPool = 0
   for (const st of byStmts) for (const l of st.lines ?? [])
     if (l.direction === 'in' && BYPRODUCT_INCOME_KEYS.includes(String(l.categoryKey))) byproductPool += Number(l.amount) || 0
+  const byProductByChannel = new Map(channels.map(c => [c.key, r0(byproductPool * shareOf(c.key))]))
 
   // Per-line allocated company-wide pool.
   const allocatedPool = (key: string): number => {
@@ -572,7 +574,6 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
     if (def.source.kind === 'computed') return def.source.part === 'raw' ? poolRaw : poolPacking
     if (def.source.kind === 'staff') return staffPay.pools[def.source.bucket]
     if (def.source.kind === 'manual') return 0
-    if (def.source.kind === 'byproduct') return byproductPool
     // expense-fed (management_salary is handled specially in the base loop, never here)
     return expensePool.get(key) ?? 0
   }
@@ -594,20 +595,15 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
     base.set(def.key, cells)
   }
 
-  return { channels, revByChannel, gstByChannel, totalRevenue, base, staffPay, reimbursements, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged, awaitingGrn, priceChecks: [...priceCheckByKey.values()] }
+  return { channels, revByChannel, gstByChannel, byProductByChannel, totalRevenue, base, staffPay, reimbursements, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()], unlogged, awaitingGrn, priceChecks: [...priceCheckByKey.values()] }
 }
-
-// Lines that used to be typed in by hand and are now computed: a figure saved for them before is ignored.
-const COMPUTED_NOW = new Set(['by_product_sales'])
 
 // Combined-level % of revenue for every line + subtotal of a base (used for bps comparison).
 function combinedPercents(pb: PnlBase, overrides: Record<string, Record<string, number>>): Map<string, number> {
-  const cellVal = (line: string, ch: string): number => (COMPUTED_NOW.has(line) ? undefined : overrides[line]?.[ch]) ?? pb.base.get(line)?.get(ch) ?? 0
+  const cellVal = (line: string, ch: string): number => overrides[line]?.[ch] ?? pb.base.get(line)?.get(ch) ?? 0
   const combinedOf = (line: string) => pb.channels.reduce((s, c) => s + cellVal(line, c.key), 0)
-  // Net cost of a tier: credit lines (By-product Sales) count negative — they reduce cost / add margin.
-  const tierCost = (tier: PnlTier) => PNL_LINES.filter(l => l.tier === tier)
-    .reduce((s, l) => s + (l.credit ? -combinedOf(l.key) : combinedOf(l.key)), 0)
-  const rev = pb.totalRevenue
+  const tierCost = (tier: PnlTier) => PNL_LINES.filter(l => l.tier === tier).reduce((s, l) => s + combinedOf(l.key), 0)
+  const rev = revenueOf(pb).combined
   const cm1 = rev - tierCost('cm1')
   const cm2 = cm1 - tierCost('cm2')
   const ebitda = cm2 - tierCost('overhead')
@@ -619,32 +615,33 @@ function combinedPercents(pb: PnlBase, overrides: Record<string, Record<string, 
   return pct
 }
 
-// Revenue with the GST charged on it added in, per channel — the "money that reaches the bank" view. Mutates `pb`.
-function addGstToRevenue(pb: PnlBase): void {
-  let total = 0
-  for (const [ch, g] of pb.gstByChannel) { pb.revByChannel.set(ch, (pb.revByChannel.get(ch) ?? 0) + g); total += g }
-  pb.totalRevenue += total
+// The top of the report. Product Sales are as invoiced (incl. GST), the GST comes off, By-Product Sales go on, and
+// Revenue is what is left: every margin and % runs from it. Whole rupees per channel, so the rows add up as shown.
+function revenueOf(pb: PnlBase): PnlReport['revenue'] {
+  const row = (of: (ch: string) => number): RevenueRow => {
+    const cells = Object.fromEntries(pb.channels.map(c => [c.key, of(c.key)]))
+    return { cells, combined: Object.values(cells).reduce((s, v) => s + v, 0) }
+  }
+  const productSales = row(ch => r0((pb.revByChannel.get(ch) ?? 0) + (pb.gstByChannel.get(ch) ?? 0)))
+  const gst = row(ch => productSales.cells[ch] - r0(pb.revByChannel.get(ch) ?? 0))
+  const byProduct = row(ch => pb.byProductByChannel.get(ch) ?? 0)
+  return { ...row(ch => productSales.cells[ch] - gst.cells[ch] + byProduct.cells[ch]), productSales, gst, byProduct }
 }
 
-export async function computePnlReport(orgId: string, month: string, compareMonth?: string | null, _now: Date = new Date(), opts: { inclGst?: boolean } = {}): Promise<PnlReport> {
+export async function computePnlReport(orgId: string, month: string, compareMonth?: string | null, _now: Date = new Date()): Promise<PnlReport> {
   const compare = compareMonth === undefined ? prevMonth(month) : compareMonth
-  const inclGst = !!opts.inclGst
   const [pb, overrides] = await Promise.all([computeBase(orgId, month), getOverrides(orgId, month)])
-  // GST on the ex-GST revenue, read before it is folded in, so the report can still say how much of revenue it is.
-  const gstCells: Record<string, number> = {}
-  for (const ch of pb.channels) gstCells[ch.key] = r0(pb.gstByChannel.get(ch.key) ?? 0)
-  if (inclGst) addGstToRevenue(pb)
+  const revenue = revenueOf(pb)
 
   // comparison percentages (null when no compare month) — its own base + its own saved overrides
   let comparePct: Map<string, number> | null = null
   if (compare) {
     const [cbase, coverrides] = await Promise.all([computeBase(orgId, compare), getOverrides(orgId, compare)])
-    if (inclGst) addGstToRevenue(cbase)   // same basis both months, or every bps would carry the GST rate
     comparePct = combinedPercents(cbase, coverrides)
   }
 
-  const cellVal = (line: string, ch: string): number => (COMPUTED_NOW.has(line) ? undefined : overrides[line]?.[ch]) ?? pb.base.get(line)?.get(ch) ?? 0
-  const rev = pb.totalRevenue
+  const cellVal = (line: string, ch: string): number => overrides[line]?.[ch] ?? pb.base.get(line)?.get(ch) ?? 0
+  const rev = revenue.combined
   const bps = (pct: number, key: string) => comparePct ? r0((pct - (comparePct.get(key) ?? 0)) * 100) : 0
 
   // Ordered output: tier lines then that tier's subtotal.
@@ -655,35 +652,31 @@ export async function computePnlReport(orgId: string, month: string, compareMont
       for (const ch of pb.channels) cells[ch.key] = cellVal(def.key, ch.key)
       const combined = pb.channels.reduce((s, c) => s + cells[c.key], 0)
       const pct = rev > 0 ? combined / rev * 100 : 0
-      lines.push({ key: def.key, label: def.label, tier, kind: 'line', manual: def.manual, credit: !!def.credit, cells, combined, pct, bps: bps(pct, def.key) })
+      lines.push({ key: def.key, label: def.label, tier, kind: 'line', manual: def.manual, cells, combined, pct, bps: bps(pct, def.key) })
     }
   }
-  // running per-channel subtotal (revenue − Σcosts so far; credit lines ADD instead of subtract)
-  const running: Record<string, number> = Object.fromEntries(pb.channels.map(c => [c.key, pb.revByChannel.get(c.key) ?? 0]))
+  // running per-channel subtotal (revenue − Σcosts so far)
+  const running: Record<string, number> = Object.fromEntries(pb.channels.map(c => [c.key, revenue.cells[c.key]]))
   const applyTier = (tier: PnlTier) => {
     for (const def of PNL_LINES.filter(l => l.tier === tier))
-      for (const ch of pb.channels) running[ch.key] += (def.credit ? 1 : -1) * cellVal(def.key, ch.key)
+      for (const ch of pb.channels) running[ch.key] -= cellVal(def.key, ch.key)
   }
   const emitSubtotal = (key: string, label: string) => {
     const cells: Record<string, number> = {}
     for (const ch of pb.channels) cells[ch.key] = r0(running[ch.key])
     const combined = pb.channels.reduce((s, c) => s + cells[c.key], 0)
     const pct = rev > 0 ? combined / rev * 100 : 0
-    lines.push({ key, label, tier: 'subtotal', kind: 'subtotal', manual: false, credit: false, cells, combined, pct, bps: bps(pct, key) })
+    lines.push({ key, label, tier: 'subtotal', kind: 'subtotal', manual: false, cells, combined, pct, bps: bps(pct, key) })
   }
 
   emitTier('cm1'); applyTier('cm1'); emitSubtotal('cm1', 'CM1')
   emitTier('cm2'); applyTier('cm2'); emitSubtotal('cm2', 'CM2')
   emitTier('overhead'); applyTier('overhead'); emitSubtotal('ebitda', 'EBITDA')
 
-  const revenueCells: Record<string, number> = {}
-  for (const ch of pb.channels) revenueCells[ch.key] = r0(pb.revByChannel.get(ch.key) ?? 0)
-
   return {
     month, compareMonth: compare ?? null,
     channels: pb.channels,
-    inclGst,
-    revenue: { cells: revenueCells, combined: r0(rev), gst: { cells: gstCells, combined: Object.values(gstCells).reduce((s, v) => s + v, 0) } },
+    revenue,
     lines,
     savedOverrides: overrides,
     staffPay: pb.staffPay,
